@@ -8,6 +8,7 @@
 #include "dom/events/ui_events.h"
 #include "generated/dom/attribute_names.h"
 #include "generated/dom/element_names.h"
+#include "html/mathml/mathml_element.h"
 
 namespace web::html {
 
@@ -184,9 +185,9 @@ void HTMLElement::showPopover(ExceptionState& es) {
   if (!dispatchEvent(*before)) return;
   popoverOpen_ = true;
   document().addToTopLayer(*this);
-  if (document().renderingHost()) document().renderingHost()->pseudoStateChanged(*this, "popover-open");
+  if (document().renderingHost()) document().renderingHost()->pseudoStateChanged(*this, dom::PseudoState::PopoverOpen);
   RefPtr<dom::ToggleEvent> after = makeRef<dom::ToggleEvent>(AtomicString("toggle"), "closed", "open");
-  document().eventLoop()->postTask(TaskSource::DOMManipulation, [self = RefPtr<HTMLElement>(this), after] { self->dispatchEvent(*after); });
+  document().eventLoop().postTask(TaskSource::DOMManipulation, [self = RefPtr<HTMLElement>(this), after] { self->dispatchEvent(*after); });
 }
 
 void HTMLElement::hidePopover(ExceptionState& es) {
@@ -202,9 +203,9 @@ void HTMLElement::hidePopover(ExceptionState& es) {
   dispatchEvent(*before);
   popoverOpen_ = false;
   document().removeFromTopLayer(*this);
-  if (document().renderingHost()) document().renderingHost()->pseudoStateChanged(*this, "popover-open");
+  if (document().renderingHost()) document().renderingHost()->pseudoStateChanged(*this, dom::PseudoState::PopoverOpen);
   RefPtr<dom::ToggleEvent> after = makeRef<dom::ToggleEvent>(AtomicString("toggle"), "open", "closed");
-  document().eventLoop()->postTask(TaskSource::DOMManipulation, [self = RefPtr<HTMLElement>(this), after] { self->dispatchEvent(*after); });
+  document().eventLoop().postTask(TaskSource::DOMManipulation, [self = RefPtr<HTMLElement>(this), after] { self->dispatchEvent(*after); });
 }
 
 bool HTMLElement::togglePopover(std::optional<bool> force, ExceptionState& es) {
@@ -219,7 +220,7 @@ bool HTMLElement::togglePopover(std::optional<bool> force, ExceptionState& es) {
   return popoverOpen_;
 }
 
-HTMLElement::TextDirection HTMLElement::directionality() const { return Element::directionality(); }
+gfx::TextDirection HTMLElement::directionality() const { return Element::directionality(); }
 
 int HTMLElement::tabIndex() const { return Element::tabIndex(); }
 
@@ -293,8 +294,7 @@ void registerHTMLElements() {
   done = true;
   initWellKnownNames();
   ElementClassRegistry& registry = elementClassRegistry();
-#define CALL_HOOK(name) \
-  if (name) name(registry);
+#define CALL_HOOK(name) name(registry);
   HTML_ELEMENT_PACKAGE_HOOKS(CALL_HOOK)
 #undef CALL_HOOK
   dom::registerElementFactory(ns_names::kHTML, [](dom::Document& doc, const dom::QualifiedName& name, bool createdByParser) -> RefPtr<dom::Element> {
@@ -302,6 +302,7 @@ void registerHTMLElements() {
     if (html_names::interfaceForTag(name.localName())) return adoptRef(new HTMLElement(doc, name));
     return adoptRef(new HTMLUnknownElement(doc, name));
   });
+  registerMathMLElements();
 }
 
 }  // namespace web::html

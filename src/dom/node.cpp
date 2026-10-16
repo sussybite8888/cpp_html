@@ -17,6 +17,9 @@
 namespace web::dom {
 
 Node::Node(Document& document, NodeType type) : document_(&document), treeScope_(&document), nodeType_(type) {
+  // DOM §4.2.1: a node is connected when its shadow-including root is a
+  // document, so a Document is always connected.
+  isConnected_ = type == NodeType::Document;
   document.nodeCreated();
 }
 
@@ -348,9 +351,15 @@ void Node::insertBeforeInternal(RefPtr<Node> node, Node* child, bool suppressObs
     }
     n->setTreeScopeRecursively(treeScope(), isConnected_, isInShadowTree_ || isShadowRoot());
     document().incrementTreeVersion();
+    // The subtree's root changed from itself to this tree's root (§6.3);
+    // js re-homes the wrappers at its next safe point.
+    web::notifyWrapperOwnerChanged(*n);
     n->notifyInserted(*self);
     ChildrenChange change{ChildrenChange::Type::Inserted, n.get(), n->previousSibling(), n->nextSibling(), n->createdByParser()};
     childrenChanged(change);
+    // "Children changed steps" for rendering (ARCHITECTURE.md §8.2).
+    if (RenderingHost* rendering = document().renderingHost())
+      rendering->childrenChanged(*self, ChildChange{ChildChange::Type::Inserted, n->previousSibling(), n->nextSibling(), n.get()});
   }
   if (isShadowRoot()) static_cast<ShadowRoot*>(this)->setSlotAssignmentDirty();
   if (parent_ && parent_->isElementNode() && static_cast<Element*>(parent_)->isShadowHost()) {
@@ -365,12 +374,14 @@ void Node::removeChildInternal(Node& child, bool suppressObservers) {
   // DOM §4.2.3 "remove".
   DCHECK(child.parent_ == this);
   RefPtr<Node> keep(&child);
+  // Rendering is told first, while the parent is still set (style walks
+  // `:has()` ancestors and siblings, layout detaches synchronously).
+  if (RenderingHost* rendering = document().renderingHost()) rendering->nodeWillBeRemoved(child);
   unsigned index = NodeTraversal::index(child);
   for (Range* r : document().liveRanges()) r->nodeWillBeRemoved(child);
   (void)index;
   Node* oldPrevious = child.previous_;
   Node* oldNext = child.next_.get();
-  if (document().renderingHost()) document().renderingHost()->subtreeRemoved(child);
   // Unlink.
   if (oldPrevious)
     oldPrevious->next_ = child.next_;
@@ -386,9 +397,14 @@ void Node::removeChildInternal(Node& child, bool suppressObservers) {
   document().incrementTreeVersion();
   auto* self = static_cast<ContainerNode*>(this);
   child.setTreeScopeRecursively(child.isShadowRoot() ? child.treeScope() : document(), false, false);
+  // The removed subtree is now its own root (§6.3).
+  web::notifyWrapperOwnerChanged(child);
   child.notifyRemoved(*self);
+  if (RenderingHost* rendering = document().renderingHost()) rendering->subtreeRemoved(child);
   ChildrenChange change{ChildrenChange::Type::Removed, &child, oldPrevious, oldNext, false};
   childrenChanged(change);
+  if (RenderingHost* rendering = document().renderingHost())
+    rendering->childrenChanged(*self, ChildChange{ChildChange::Type::Removed, oldPrevious, oldNext, &child});
   if (isShadowRoot()) static_cast<ShadowRoot*>(this)->setSlotAssignmentDirty();
   if (isElementNode() && static_cast<Element*>(this)->isShadowHost())
     if (auto* root = static_cast<Element*>(this)->authorShadowRoot()) root->setSlotAssignmentDirty();
@@ -550,19 +566,19 @@ void Node::setHovered(bool v) {
   if (hovered_ == v) return;
   hovered_ = v;
   userAction_ = true;
-  if (isElementNode() && document_->renderingHost()) document_->renderingHost()->pseudoStateChanged(static_cast<Element&>(*this), "hover");
+  if (isElementNode() && document_->renderingHost()) document_->renderingHost()->pseudoStateChanged(static_cast<Element&>(*this), PseudoState::Hover);
 }
 void Node::setActive(bool v) {
   if (active_ == v) return;
   active_ = v;
   userAction_ = true;
-  if (isElementNode() && document_->renderingHost()) document_->renderingHost()->pseudoStateChanged(static_cast<Element&>(*this), "active");
+  if (isElementNode() && document_->renderingHost()) document_->renderingHost()->pseudoStateChanged(static_cast<Element&>(*this), PseudoState::Active);
 }
 void Node::setFocused(bool v) {
   if (focused_ == v) return;
   focused_ = v;
   userAction_ = true;
-  if (isElementNode() && document_->renderingHost()) document_->renderingHost()->pseudoStateChanged(static_cast<Element&>(*this), "focus");
+  if (isElementNode() && document_->renderingHost()) document_->renderingHost()->pseudoStateChanged(static_cast<Element&>(*this), PseudoState::Focus);
 }
 
 // --- events ------------------------------------------------------------------------------

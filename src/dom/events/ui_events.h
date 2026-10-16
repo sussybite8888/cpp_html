@@ -20,6 +20,8 @@ namespace web::dom {
 class Element;
 
 class UIEvent : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : EventInit {
     EventTarget* view = nullptr;  // Window
@@ -44,6 +46,8 @@ struct EventModifierInit : UIEvent::Init {
 };
 
 class MouseEvent : public UIEvent {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : EventModifierInit {
     double screenX = 0, screenY = 0, clientX = 0, clientY = 0;
@@ -98,6 +102,8 @@ class MouseEvent : public UIEvent {
 };
 
 class PointerEvent final : public MouseEvent {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : MouseEvent::Init {
     int pointerId = 0;
@@ -131,6 +137,8 @@ class PointerEvent final : public MouseEvent {
 };
 
 class WheelEvent final : public MouseEvent {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : MouseEvent::Init {
     double deltaX = 0, deltaY = 0, deltaZ = 0;
@@ -149,6 +157,8 @@ class WheelEvent final : public MouseEvent {
 };
 
 class KeyboardEvent final : public UIEvent {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : EventModifierInit {
     String key, code;
@@ -180,6 +190,8 @@ class KeyboardEvent final : public UIEvent {
 };
 
 class FocusEvent final : public UIEvent {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : UIEvent::Init {
     EventTarget* relatedTarget = nullptr;
@@ -195,13 +207,15 @@ class FocusEvent final : public UIEvent {
 };
 
 class InputEvent final : public UIEvent {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : UIEvent::Init {
     String data;  // null when not applicable
     bool isComposing = false;
     String inputType;
     std::vector<RefPtr<class StaticRange>> targetRanges;
-    void* dataTransferHandle = nullptr;
+    JSValueSlot dataTransfer;  // DataTransfer object, or empty for null
   };
   InputEvent(const AtomicString& type, const Init& init) : UIEvent(type, init), init_(init) {}
   bool isInputEvent() const override { return true; }
@@ -210,12 +224,16 @@ class InputEvent final : public UIEvent {
   bool isComposing() const { return init_.isComposing; }
   const String& inputType() const { return init_.inputType; }
   const std::vector<RefPtr<class StaticRange>>& getTargetRanges() const { return init_.targetRanges; }
+  const JSValueSlot& dataTransfer() const { return init_.dataTransfer; }
+  void traceJS(JSTracer& tracer) const override;
 
  private:
   Init init_;
 };
 
 class CompositionEvent final : public UIEvent {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : UIEvent::Init {
     String data;
@@ -231,6 +249,8 @@ class CompositionEvent final : public UIEvent {
 // --- Simple data events ------------------------------------------------------------
 
 class ProgressEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   ProgressEvent(const AtomicString& type, bool lengthComputable, double loaded, double total, const EventInit& init = {})
       : Event(type, init), lengthComputable_(lengthComputable), loaded_(loaded), total_(total) {}
@@ -245,11 +265,13 @@ class ProgressEvent final : public Event {
 };
 
 class ErrorEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init : EventInit {
     String message, filename;
     unsigned lineno = 0, colno = 0;
-    void* errorHandle = nullptr;
+    JSValueSlot error;  // any JS value
   };
   ErrorEvent(const AtomicString& type, const Init& init) : Event(type, init), init_(init) {}
   const char* interfaceName() const override { return "ErrorEvent"; }
@@ -257,7 +279,7 @@ class ErrorEvent final : public Event {
   const String& filename() const { return init_.filename; }
   unsigned lineno() const { return init_.lineno; }
   unsigned colno() const { return init_.colno; }
-  void* errorHandle() const { return init_.errorHandle; }
+  const JSValueSlot& error() const { return init_.error; }
   void traceJS(JSTracer& tracer) const override;
 
  private:
@@ -265,6 +287,8 @@ class ErrorEvent final : public Event {
 };
 
 class HashChangeEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   HashChangeEvent(const AtomicString& type, const String& oldURL, const String& newURL, const EventInit& init = {})
       : Event(type, init), oldURL_(oldURL), newURL_(newURL) {}
@@ -277,6 +301,8 @@ class HashChangeEvent final : public Event {
 };
 
 class PageTransitionEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   PageTransitionEvent(const AtomicString& type, bool persisted, const EventInit& init = {}) : Event(type, init), persisted_(persisted) {}
   const char* interfaceName() const override { return "PageTransitionEvent"; }
@@ -287,6 +313,8 @@ class PageTransitionEvent final : public Event {
 };
 
 class BeforeUnloadEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   explicit BeforeUnloadEvent(const AtomicString& type) : Event(type, EventInit{false, true, false}) {}
   const char* interfaceName() const override { return "BeforeUnloadEvent"; }
@@ -298,6 +326,8 @@ class BeforeUnloadEvent final : public Event {
 };
 
 class AnimationEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   AnimationEvent(const AtomicString& type, const String& animationName, double elapsedTime, const String& pseudoElement,
                  const EventInit& init = {})
@@ -314,6 +344,8 @@ class AnimationEvent final : public Event {
 };
 
 class TransitionEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   TransitionEvent(const AtomicString& type, const String& propertyName, double elapsedTime, const String& pseudoElement,
                   const EventInit& init = {})
@@ -330,6 +362,8 @@ class TransitionEvent final : public Event {
 };
 
 class ToggleEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   ToggleEvent(const AtomicString& type, const String& oldState, const String& newState, const EventInit& init = {})
       : Event(type, init), oldState_(oldState), newState_(newState) {}
@@ -342,6 +376,8 @@ class ToggleEvent final : public Event {
 };
 
 class SubmitEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   SubmitEvent(const AtomicString& type, Element* submitter, const EventInit& init) : Event(type, init), submitter_(submitter) {}
   const char* interfaceName() const override { return "SubmitEvent"; }
@@ -352,17 +388,111 @@ class SubmitEvent final : public Event {
 };
 
 class PopStateEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
-  PopStateEvent(const AtomicString& type, void* stateHandle, bool hasUAVisualTransition, const EventInit& init = {})
-      : Event(type, init), state_(stateHandle), hasUAVisualTransition_(hasUAVisualTransition) {}
+  PopStateEvent(const AtomicString& type, JSValueSlot state, bool hasUAVisualTransition, const EventInit& init = {})
+      : Event(type, init), state_(std::move(state)), hasUAVisualTransition_(hasUAVisualTransition) {}
   const char* interfaceName() const override { return "PopStateEvent"; }
-  void* stateHandle() const { return state_; }
+  const JSValueSlot& state() const { return state_; }
   bool hasUAVisualTransition() const { return hasUAVisualTransition_; }
   void traceJS(JSTracer& tracer) const override;
 
  private:
-  void* state_;
+  JSValueSlot state_;
   bool hasUAVisualTransition_;
+};
+
+// --- Events with JS values or cross-module payloads (declared in wave 0;
+// webapi and browser create and dispatch them) -----------------------------------
+
+class MessageEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  struct Init : EventInit {
+    JSValueSlot data;
+    String origin = String::emptyString();
+    String lastEventId = String::emptyString();
+    RefPtr<EventTarget> source;  // WindowProxy or MessagePort, or null
+    std::vector<RefPtr<EventTarget>> ports;  // MessagePorts
+  };
+  MessageEvent(const AtomicString& type, const Init& init);
+  const char* interfaceName() const override { return "MessageEvent"; }
+  const JSValueSlot& data() const { return data_; }
+  const String& origin() const { return origin_; }
+  const String& lastEventId() const { return lastEventId_; }
+  EventTarget* source() const { return source_.get(); }
+  std::vector<EventTarget*> ports() const;
+  void initMessageEvent(const AtomicString& type, bool bubbles, bool cancelable, JSValueSlot data, const String& origin,
+                        const String& lastEventId, EventTarget* source, std::vector<RefPtr<EventTarget>> ports);
+  void traceJS(JSTracer& tracer) const override;
+
+ private:
+  JSValueSlot data_;
+  String origin_, lastEventId_;
+  WrapperRef<EventTarget> source_;
+  std::vector<WrapperRef<EventTarget>> ports_;
+};
+
+class CloseEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  struct Init : EventInit {
+    bool wasClean = false;
+    unsigned short code = 0;
+    String reason = String::emptyString();
+  };
+  CloseEvent(const AtomicString& type, const Init& init) : Event(type, init), init_(init) {}
+  const char* interfaceName() const override { return "CloseEvent"; }
+  bool wasClean() const { return init_.wasClean; }
+  unsigned short code() const { return init_.code; }
+  const String& reason() const { return init_.reason; }
+
+ private:
+  Init init_;
+};
+
+class StorageEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  struct Init : EventInit {
+    String key, oldValue, newValue;  // null Strings for IDL null
+    String url = String::emptyString();
+    // The Storage object (a webapi::StorageArea wrapper), or empty.
+    RefPtr<RefCountedBase> storageAreaKeepAlive;
+    ScriptWrappable* storageArea = nullptr;
+  };
+  StorageEvent(const AtomicString& type, const Init& init) : Event(type, init), init_(init) {}
+  const char* interfaceName() const override { return "StorageEvent"; }
+  const String& key() const { return init_.key; }
+  const String& oldValue() const { return init_.oldValue; }
+  const String& newValue() const { return init_.newValue; }
+  const String& url() const { return init_.url; }
+  ScriptWrappable* storageArea() const { return init_.storageArea; }
+
+ private:
+  Init init_;
+};
+
+class PromiseRejectionEvent final : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  struct Init : EventInit {
+    JSValueSlot promise;  // the rejected JS promise (required)
+    JSValueSlot reason;
+  };
+  PromiseRejectionEvent(const AtomicString& type, const Init& init) : Event(type, init), promise_(init.promise), reason_(init.reason) {}
+  const char* interfaceName() const override { return "PromiseRejectionEvent"; }
+  const JSValueSlot& promise() const { return promise_; }
+  const JSValueSlot& reason() const { return reason_; }
+  void traceJS(JSTracer& tracer) const override;
+
+ private:
+  JSValueSlot promise_, reason_;
 };
 
 }  // namespace web::dom

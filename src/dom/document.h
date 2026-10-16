@@ -28,10 +28,13 @@
 #include <vector>
 
 #include "base/event_loop.h"
+#include "base/script_wrappable.h"
 #include "dom/element.h"
+#include "dom/execution_context.h"
 #include "dom/node.h"
 #include "dom/tree_scope.h"
 #include "gfx/geometry.h"
+#include "loader/resource_loader.h"
 #include "url/url.h"
 
 namespace web::loader {
@@ -57,6 +60,7 @@ class Selection;
 class Text;
 class TreeWalker;
 class NodeFilter;
+class DOMTimerManager;
 
 enum class DocumentMode : uint8_t { NoQuirks, LimitedQuirks, Quirks };
 enum class DocumentReadyState : uint8_t { Loading, Interactive, Complete };
@@ -91,18 +95,47 @@ class DocumentHost {
   virtual void documentDetached() {}
 };
 
-// Implemented by the js module (js/script_host.cpp).
+// Module scripts (docs/design/js.md §7). The source is a URL or inline text.
+struct ModuleSource {
+  std::optional<url::URL> url;
+  String inlineText;
+  url::URL baseURL;
+};
+struct ModuleFetchOptions {
+  loader::CredentialsMode credentials = loader::CredentialsMode::SameOrigin;
+  String integrity;
+  String nonce;
+  loader::ReferrerPolicy referrerPolicy = loader::ReferrerPolicy::Default;
+  bool parserInserted = false;
+};
+// A fetched module graph, ready to evaluate. js implements it (its subclass
+// also exposes the parse error as a js::ScriptValue).
+class ModuleScript : public RefCounted<ModuleScript> {
+ public:
+  ~ModuleScript() override = default;
+  virtual bool hasParseError() const = 0;
+  // The parse/instantiation error value (empty without one).
+  virtual const JSValueSlot& errorValue() const = 0;
+};
+
+// Implemented by the js module (js/script/script_host.cpp); no_js.cpp gives
+// one whose scriptingEnabled() is false.
 class ScriptHost {
  public:
   virtual ~ScriptHost() = default;
   virtual bool scriptingEnabled() const = 0;
-  // Runs a classic script; `sourceUrl` for stack traces. Reports exceptions
-  // to the window's error event. Returns false on parse/throw.
-  virtual bool runClassicScript(Document& doc, const String& source, const url::URL& sourceUrl, bool mutedErrors) = 0;
-  // Module graph: fetch dependencies via the fetcher, evaluate, invoke done.
-  virtual void runModuleScript(Document& doc, const String& source, const url::URL& baseUrl,
-                               std::function<void(bool ok)> done) = 0;
-  virtual void runInlineModuleScript(Document& doc, const String& source, const url::URL& baseUrl, std::function<void(bool ok)> done) = 0;
+  // Runs a classic script; `sourceUrl` and `startLine` (1-based line of the
+  // first character, for inline scripts) for stack traces. Reports
+  // exceptions to the window's error event. Returns false on parse/throw.
+  virtual bool runClassicScript(Document& doc, const String& source, const url::URL& sourceUrl, int startLine,
+                                bool mutedErrors) = 0;
+  // Fetches the module graph rooted at `source` (async); `ready` runs as a
+  // task with the graph, or null on fetch failure.
+  virtual void fetchModuleGraph(Document& doc, const ModuleSource& source, const ModuleFetchOptions& options,
+                                std::function<void(RefPtr<ModuleScript>)> ready) = 0;
+  virtual void evaluateModuleScript(Document& doc, ModuleScript& script) = 0;
+  // <script type=importmap>: parses and merges into the document's import map.
+  virtual void registerImportMap(Document& doc, const String& json, const url::URL& baseURL) = 0;
   // Creates a listener from an event handler content attribute body.
   virtual RefPtr<EventListener> createAttributeEventHandler(Element& element, const AtomicString& eventType,
                                                             const String& body, const url::URL& sourceUrl, int line) = 0;
@@ -133,20 +166,38 @@ class SelectorEngine {
   virtual void queryAll(const Compiled& selectors, ContainerNode& root, std::vector<Element*>& out, bool firstOnly) = 0;
 };
 
-// Implemented by the style/layout glue (style::StyleEngine).
+// One structural change of a parent's child list (ARCHITECTURE.md §8.2),
+// with the siblings at the time of the change.
+struct ChildChange {
+  enum class Type : uint8_t { Inserted, Removed, TextChanged } type;
+  Node* previousSibling = nullptr;
+  Node* nextSibling = nullptr;
+  Node* changed = nullptr;  // the inserted/removed child, or the Text whose data changed
+};
+
+// Implemented by the style/layout glue (style::StyleEngine). Called from the
+// node.cpp/element.cpp mutation paths in spec order.
 class RenderingHost {
  public:
   virtual ~RenderingHost() = default;
-  // A node with a layout object is being destroyed or removed.
+  // A node with a layout object is being destroyed.
   virtual void nodeWillBeDestroyed(Node& node) = 0;
+  // `child` is about to be removed; its parent is still set (DOM "remove",
+  // before the node is detached).
+  virtual void nodeWillBeRemoved(Node& child) = 0;
+  // `root` (now detached) was removed from the tree.
   virtual void subtreeRemoved(Node& root) = 0;
+  // After a child was inserted or removed, or a child Text node's data
+  // changed ("children changed steps").
+  virtual void childrenChanged(ContainerNode& parent, const ChildChange& change) = 0;
   // Style dirtiness changed on `node` (already recorded via Node flags).
   virtual void styleInvalidated(Node& node, StyleChangeType type) = 0;
   // Attribute/class/id/pseudo-class state changes for selector invalidation.
   virtual void attributeChanged(Element& element, const QualifiedName& name) = 0;
   virtual void classAttributeChanged(Element& element, const std::vector<AtomicString>& oldClasses,
                                      const std::vector<AtomicString>& newClasses) = 0;
-  virtual void pseudoStateChanged(Element& element, const char* pseudoClass) = 0;
+  virtual void idChanged(Element& element, const AtomicString& oldId, const AtomicString& newId) = 0;
+  virtual void pseudoStateChanged(Element& element, PseudoState state) = 0;
   // Text content changed (layout text relayout).
   virtual void textChanged(CharacterData& node) = 0;
   // A style sheet was added/removed/changed in the document.
@@ -160,7 +211,11 @@ void registerElementFactory(const AtomicString& namespaceURI, ElementFactoryFn f
 
 // --- Document ------------------------------------------------------------------------
 
-class Document : public ContainerNode, public TreeScope {
+// Document implements ExecutionContext for Window realms
+// (ARCHITECTURE.md §6.10).
+class Document : public ContainerNode, public TreeScope, public ExecutionContext {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct Init {
     url::URL url;
@@ -180,13 +235,16 @@ class Document : public ContainerNode, public TreeScope {
   Document& document() const = delete;  // use *this
 
   // --- identity -------------------------------------------------------------------
-  const url::URL& url() const { return url_; }
+  const url::URL& url() const override { return url_; }
   void setURL(const url::URL& url);
-  const url::URL& baseURL() const;  // document base URL (fallback base + <base>)
+  const url::URL& baseURL() const override;  // document base URL (fallback base + <base>)
   void setBaseElementURL(const url::URL& url);  // from <base href>
   String documentURI() const { return url_.toString(); }
   String URL() const { return url_.toString(); }
-  String origin() const { return String::fromLatin1(url_.origin()); }
+  // Serialized origin ("null" for opaque). Defaults to the URL's origin;
+  // browser overrides it (about:blank inheritance, sandboxing).
+  const std::string& origin() const override { return origin_; }
+  void setOrigin(std::string origin);
   const std::string& contentType() const { return contentType_; }
   bool isHTMLDocument() const { return type_ == DocumentType_::HTML; }
   bool isXMLDocument() const { return type_ == DocumentType_::XML; }
@@ -289,8 +347,7 @@ class Document : public ContainerNode, public TreeScope {
   void setSelectorEngine(SelectorEngine* e) { selectorEngine_ = e; }
   RenderingHost* renderingHost() const { return renderingHost_; }
   void setRenderingHost(RenderingHost* r) { renderingHost_ = r; }
-  EventLoop* eventLoop() const;  // host's loop, or a document-owned fallback loop for inert docs
-  loader::ResourceFetcher* fetcher() const;
+  bool hasHost() const { return host_ != nullptr; }
   EventTarget* windowEventTarget() const { return host_ ? host_->windowEventTarget() : nullptr; }
   CustomElementRegistry* customElementRegistry() const { return customElements_.get(); }
   void setCustomElementRegistry(RefPtr<CustomElementRegistry> r);
@@ -322,11 +379,20 @@ class Document : public ContainerNode, public TreeScope {
   // Called by the browser at a rendering opportunity; runs style, layout
   // (via RenderingHost) and the resize/scroll/animation steps hosts hook in.
   void updateStyleAndLayoutIfNeeded();
-  // Pending stylesheet loads block rendering and script execution (HTML §4.2.7).
-  int pendingStylesheetCount() const { return pendingStylesheets_; }
-  void addPendingStylesheet() { ++pendingStylesheets_; }
-  void removePendingStylesheet();
-  bool haveRenderBlockingResourcesLoaded() const { return pendingStylesheets_ == 0; }
+  // HTML §4.2.7 "has a style sheet that is blocking scripts": parser-inserted
+  // style sheets still loading. The parser waits for zero before running a
+  // parsing-blocking script.
+  int scriptBlockingStyleSheetCount() const { return scriptBlockingStyleSheets_; }
+  void addScriptBlockingStyleSheet() { ++scriptBlockingStyleSheets_; }
+  void removeScriptBlockingStyleSheet();
+  // Runs `callback` (once) when scriptBlockingStyleSheetCount() next drops to
+  // zero, or immediately if it is zero.
+  void whenScriptBlockingStyleSheetsLoaded(std::function<void()> callback);
+  // HTML §4.2.7 render-blocking resources (blocking=render, stylesheets in
+  // head, preloaded fonts): rendering is suppressed while non-zero.
+  int renderBlockingResourceCount() const { return renderBlockingResources_; }
+  void addRenderBlockingResource() { ++renderBlockingResources_; }
+  void removeRenderBlockingResource();
   // Document-level style sheets list is owned by style:: and stored opaquely.
   RefCountedBase* styleSheetListData() const { return styleSheetList_.get(); }
   void setStyleSheetListData(RefPtr<RefCountedBase> d) { styleSheetList_ = std::move(d); }
@@ -346,6 +412,24 @@ class Document : public ContainerNode, public TreeScope {
   // open()/close()/write() are implemented by the html parser module (hooks).
   void* parserPointer() const { return parser_; }
   void setParserPointer(void* p) { parser_ = p; }
+  // HTML §4.12.1.1: document.currentScript (an HTML or SVG script element).
+  Element* currentScript() const { return currentScript_.get(); }
+  void setCurrentScript(Element* script) { currentScript_ = script; }
+  // HTML §8.4 dynamic markup insertion counters.
+  unsigned ignoreDestructiveWritesCounter() const { return ignoreDestructiveWritesCounter_; }
+  void incrementIgnoreDestructiveWritesCounter() { ++ignoreDestructiveWritesCounter_; }
+  void decrementIgnoreDestructiveWritesCounter() {
+    if (ignoreDestructiveWritesCounter_) --ignoreDestructiveWritesCounter_;
+  }
+  unsigned throwOnDynamicMarkupInsertionCounter() const { return throwOnDynamicMarkupInsertionCounter_; }
+  void incrementThrowOnDynamicMarkupInsertionCounter() { ++throwOnDynamicMarkupInsertionCounter_; }
+  void decrementThrowOnDynamicMarkupInsertionCounter() {
+    if (throwOnDynamicMarkupInsertionCounter_) --throwOnDynamicMarkupInsertionCounter_;
+  }
+  // Per-document state owned by higher modules (html::ScriptRunner, ...),
+  // keyed by the address of a static object of the owning module.
+  RefCountedBase* supplement(const void* key) const;
+  void setSupplement(const void* key, RefPtr<RefCountedBase> data);
   // Form submission / navigation helpers are on the host.
 
   // --- events --------------------------------------------------------------------
@@ -356,11 +440,26 @@ class Document : public ContainerNode, public TreeScope {
   const ScriptWrappable* wrapperOwner() const override { return nullptr; }
   void traceJS(JSTracer& tracer) const override;
 
+  // --- ExecutionContext (ARCHITECTURE.md §6.10) -----------------------------
+  // The host's loop, or a document-owned fallback loop for inert documents.
+  EventLoop& eventLoop() override;
+  TaskGroup& taskGroup() override { return taskGroup_; }
+  // The host's fetcher, or a document-owned fallback for inert documents.
+  loader::ResourceFetcher& fetcher() override;
+  const std::string& storageKey() const override { return storageKey_; }
+  bool isSecureContext() const override;
+  bool isWindowContext() const override { return true; }
+  DOMTimerManager& timers() override;
+  void reportException(const String& message, const url::URL& url, int line, int column) override;
+  Document* responsibleDocument() override { return this; }
+
  private:
   explicit Document(const Init& init);
   friend class Node;
   friend class Element;
+  void updateOriginAndStorageKey();
   url::URL url_, baseElementURL_;
+  std::string origin_, storageKey_;
   mutable url::URL cachedBaseURL_;
   DocumentType_ type_;
   std::string contentType_;
@@ -373,6 +472,12 @@ class Document : public ContainerNode, public TreeScope {
   SelectorEngine* selectorEngine_ = nullptr;
   RenderingHost* renderingHost_ = nullptr;
   std::unique_ptr<EventLoop> fallbackLoop_;
+  std::unique_ptr<loader::ResourceFetcher> fallbackFetcher_;
+  TaskGroup taskGroup_;
+  std::unique_ptr<DOMTimerManager> timers_;
+  RefPtr<Element> currentScript_;
+  std::vector<std::pair<const void*, RefPtr<RefCountedBase>>> supplements_;
+  std::vector<std::function<void()>> scriptBlockingSheetCallbacks_;
   RefPtr<CustomElementRegistry> customElements_;
   std::unique_ptr<DOMImplementation> implementation_;
   RefPtr<Document> templateDocument_;
@@ -384,7 +489,8 @@ class Document : public ContainerNode, public TreeScope {
   void* parser_ = nullptr;
   uint64_t treeVersion_ = 0, styleVersion_ = 0;
   size_t nodeCount_ = 0;
-  int pendingStylesheets_ = 0, loadEventDelayCount_ = 0;
+  int scriptBlockingStyleSheets_ = 0, renderBlockingResources_ = 0, loadEventDelayCount_ = 0;
+  unsigned ignoreDestructiveWritesCounter_ = 0, throwOnDynamicMarkupInsertionCounter_ = 0;
   bool inertScripting_ = false, parsing_ = false, loadEventFinished_ = false, needsLayout_ = true, styleSheetsDirty_ = true;
   bool visible_ = true, designMode_ = false, isTemplateDocument_ = false;
 };

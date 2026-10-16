@@ -9,6 +9,7 @@
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "html/elements/html_element.h"
+#include "html/elements/scripting/script_runner.h"
 #include "html/parser/html_parser.h"
 #include "html/parser/tokenizer.h"
 #include "html/parser/tree_builder.h"
@@ -29,6 +30,7 @@ struct HTMLDocumentParser::Impl {
   bool sniffed = false, finished = false, paused = false, stopped = false;
   int scriptNesting = 0;
   Bytes firstBytes;
+  TextPosition scriptPosition;  // first character after the last <script> start tag
 };
 
 HTMLDocumentParser::HTMLDocumentParser(dom::Document& document, const Options& options) : impl_(std::make_unique<Impl>()), document_(&document) {
@@ -90,28 +92,26 @@ void HTMLDocumentParser::pump() {
   if (impl_->finished || impl_->stopped || impl_->paused) return;
   while (true) {
     Token token = impl_->tokenizer->next();
+    if (token.type == Token::Type::StartTag && token.name == "script")
+      impl_->scriptPosition = TextPosition{static_cast<uint32_t>(impl_->input.line()), static_cast<uint32_t>(impl_->input.column())};
     TreeBuilder::Result result = impl_->builder->processToken(token);
     if (result == TreeBuilder::Result::NeedMoreInput) return;
     if (result == TreeBuilder::Result::Finished) {
       impl_->finished = true;
-      document_->finishedParsing();
+      // HTML §13.2.7 "the end": scripts that will execute when the document
+      // has finished parsing, then DOMContentLoaded and the load steps.
+      RefPtr<dom::Document> doc(document_);
+      ScriptRunner::of(*document_).executeScriptsWaitingForParsing([doc] { doc->finishedParsing(); });
       return;
     }
     if (result == TreeBuilder::Result::PausedForScript) {
-      RefPtr<dom::Element> script = impl_->builder->takeScriptToProcess();
-      // Script execution: handled by the html-scripting package through
-      // dom::ScriptHost (the "prepare the script element" steps). The stub
-      // runs inline classic scripts synchronously.
-      if (script && document_->scriptingEnabled()) {
-        dom::ScriptHost* host = document_->scriptHost();
-        const AtomicString& type = script->getAttribute(dom::QualifiedName::attribute(AtomicString("type")));
-        const AtomicString& src = script->getAttribute(dom::QualifiedName::attribute(AtomicString("src")));
-        bool classic = type.isNull() || type.isEmpty() || type.equalsIgnoringASCIICase(u"text/javascript") || type.equalsIgnoringASCIICase(u"module") == false;
-        if (host && src.isNull() && classic && !type.equalsIgnoringASCIICase(u"module")) {
-          ++impl_->scriptNesting;
-          host->runClassicScript(*document_, script->textContent(), document_->url(), false);
-          --impl_->scriptNesting;
-        }
+      // HTML §13.2.6.4.4 "an end tag whose tag name is script": prepare the
+      // script element through html::ScriptRunner (wave 0 runs classic
+      // scripts immediately, so no parsing-blocking script is left pending).
+      if (RefPtr<dom::Element> script = impl_->builder->takeScriptToProcess()) {
+        ++impl_->scriptNesting;
+        ScriptRunner::of(*document_).prepareScriptElement(*script, true, impl_->scriptPosition);
+        --impl_->scriptNesting;
       }
       continue;
     }

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "dom/node.h"
+#include "gfx/writing_mode.h"
 
 namespace web::dom {
 
@@ -33,6 +34,111 @@ struct Attribute {
   QualifiedName name;
   AtomicString value;
   bool matches(const QualifiedName& q) const { return name == q; }
+};
+
+// Dynamic pseudo-class states reported through
+// RenderingHost::pseudoStateChanged (ARCHITECTURE.md §8.2). Style owns the
+// meaning; dom and html only say which state of which element changed.
+enum class PseudoState : uint16_t {
+  Hover,
+  Active,
+  Focus,
+  FocusVisible,
+  FocusWithin,
+  Target,
+  TargetCurrent,
+  Defined,
+  Checked,
+  Indeterminate,
+  Default,
+  Disabled,
+  Enabled,
+  Valid,
+  Invalid,
+  UserValid,
+  UserInvalid,
+  InRange,
+  OutOfRange,
+  Required,
+  Optional,
+  ReadOnly,
+  ReadWrite,
+  PlaceholderShown,
+  Autofill,
+  Open,
+  PopoverOpen,
+  Modal,
+  Fullscreen,
+  PictureInPicture,
+  Playing,
+  Paused,
+  Seeking,
+  Buffering,
+  Stalled,
+  Muted,
+  VolumeLocked,
+  Link,
+  Visited,
+  CustomState,  // :state(ident), ElementInternals.states
+  Dir,          // :dir() (directionality changed)
+  Lang,         // :lang() (inherited language changed)
+  HasSlotted,
+  ActiveViewTransition,
+  Count
+};
+
+// Pseudo-element ids (CSS Pseudo 4 and the Chrome additions).
+enum class PseudoId : uint8_t {
+  None,
+  Before,
+  After,
+  Marker,
+  FirstLetter,
+  FirstLine,
+  Backdrop,
+  Placeholder,
+  Selection,
+  FileSelectorButton,
+  Highlight,
+  TargetText,
+  SpellingError,
+  GrammarError,
+  ViewTransition,
+  ScrollMarker,
+  DetailsContent,
+  Picker,
+  PickerIcon,
+  Checkmark,
+  Column,
+  ScrollMarkerGroup,
+  ScrollButton,
+  Cue,
+  Part,
+  ViewTransitionGroup,
+  ViewTransitionImagePair,
+  ViewTransitionOld,
+  ViewTransitionNew,
+  Count
+};
+
+// Identifies one pseudo-element of an element: the id, its argument
+// (`::highlight(name)`, `::view-transition-*(name)`, `::part(name)`,
+// `::scroll-button(dir)`), and for nested pseudos the outer pseudo
+// (`::column::scroll-marker`, `::after::marker`). `parent` is borrowed: it
+// must outlive the key (Element copies the chain when storing).
+struct PseudoKey {
+  PseudoId id = PseudoId::None;
+  AtomicString argument;
+  const PseudoKey* parent = nullptr;
+
+  PseudoKey() = default;
+  PseudoKey(PseudoId pseudoId) : id(pseudoId) {}  // NOLINT: implicit from an id
+  PseudoKey(PseudoId pseudoId, AtomicString arg, const PseudoKey* outer = nullptr)
+      : id(pseudoId), argument(std::move(arg)), parent(outer) {}
+  bool isNone() const { return id == PseudoId::None && !parent; }
+  // Deep comparison (argument and the whole parent chain).
+  bool operator==(const PseudoKey& other) const;
+  bool operator!=(const PseudoKey& other) const { return !(*this == other); }
 };
 
 enum class ShadowRootMode : uint8_t { Open, Closed };
@@ -55,6 +161,8 @@ struct AttributeModification {
 };
 
 class Element : public ContainerNode {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   ~Element() override;
 
@@ -150,6 +258,8 @@ class Element : public ContainerNode {
   virtual bool isValidShadowHost() const;  // DOM §4.9 attachShadow element list
 
   // --- custom elements ---------------------------------------------------------
+  // Opaque slot for the element's custom element definition (js::toJS asks
+  // it for the definition's prototype, ARCHITECTURE.md §6.2).
   CustomElementDefinition* customElementDefinition() const;
   void setCustomElementDefinition(CustomElementDefinition* def);
   const AtomicString& isValue() const;  // the `is` attribute value captured at creation
@@ -159,14 +269,23 @@ class Element : public ContainerNode {
   enum CustomElementState : uint8_t { kUncustomized = 0, kUndefined = 1, kFailed = 2, kPrecustomized = 3, kCustom = 4 };
 
   // --- pseudo-elements & style data (owned logically by style/) --------------
-  enum class PseudoId : uint8_t {
-    None, Before, After, Marker, FirstLetter, FirstLine, Backdrop, Placeholder, Selection, FileSelectorButton,
-    Highlight, TargetText, SpellingError, GrammarError, ViewTransition, ScrollMarker, DetailsContent, Count
-  };
-  const std::shared_ptr<const style::ComputedStyle>& pseudoElementStyle(PseudoId id) const;
-  void setPseudoElementStyle(PseudoId id, std::shared_ptr<const style::ComputedStyle> style);
-  layout::LayoutObject* pseudoElementLayoutObject(PseudoId id) const;
-  void setPseudoElementLayoutObject(PseudoId id, layout::LayoutObject* o);
+  using PseudoId = dom::PseudoId;
+  // Pseudo styles and layout objects live in a small map in ElementRareData
+  // keyed by PseudoKey (deep equality), so `::highlight(a)` and
+  // `::highlight(b)` are distinct entries. Setting both to null removes the
+  // entry.
+  const std::shared_ptr<const style::ComputedStyle>& pseudoElementStyle(const PseudoKey& key) const;
+  void setPseudoElementStyle(const PseudoKey& key, std::shared_ptr<const style::ComputedStyle> style);
+  layout::LayoutObject* pseudoElementLayoutObject(const PseudoKey& key) const;
+  void setPseudoElementLayoutObject(const PseudoKey& key, layout::LayoutObject* o);
+  // Visits every stored pseudo entry (the key is valid during the call).
+  void forEachPseudoElementData(
+      const std::function<void(const PseudoKey&, const std::shared_ptr<const style::ComputedStyle>&, layout::LayoutObject*)>& fn) const;
+  void clearPseudoElementData();
+  // Opaque bit set that dom stores and style owns (`:has()` invalidation
+  // flags, docs/design/style.md §7.1); present without a computed style.
+  uint32_t styleAffectedFlags() const { return styleAffectedFlags_; }
+  void setStyleAffectedFlags(uint32_t flags) { styleAffectedFlags_ = flags; }
   // Opaque per-element data the animation system (style/animation) owns.
   RefCountedBase* animationData() const;
   void setAnimationData(RefPtr<RefCountedBase> data);
@@ -176,8 +295,7 @@ class Element : public ContainerNode {
   // Cached `lang` for :lang() and font selection (nearest ancestor lang/xml:lang).
   AtomicString computeInheritedLanguage() const;
   // Directionality (HTML §3.2.6.4 "the directionality"): ltr/rtl/auto resolution.
-  enum class TextDirection : uint8_t { Ltr, Rtl };
-  virtual TextDirection directionality() const;
+  virtual gfx::TextDirection directionality() const;
 
   // --- focus & interaction (HTML §6.6; implemented by html/browser) -----------
   virtual bool supportsFocus() const { return hasAttribute(QualifiedName::attribute(AtomicString("tabindex"))); }
@@ -204,7 +322,7 @@ class Element : public ContainerNode {
   virtual bool layoutObjectIsNeeded() const { return true; }
   virtual bool isReplacedElement() const { return false; }  // img, video, canvas, iframe, input...
   void traceJS(JSTracer& tracer) const override;
-  TextDirection directionalityForContent() const;
+  gfx::TextDirection directionalityForContent() const;
 
  protected:
   Element(Document& document, const QualifiedName& tagName);
@@ -223,6 +341,7 @@ class Element : public ContainerNode {
   QualifiedName tagName_;
   std::vector<Attribute> attributes_;
   AtomicString id_;
+  uint32_t styleAffectedFlags_ = 0;
   std::unique_ptr<ElementRareData> rareData_;
 };
 

@@ -25,6 +25,8 @@
 namespace web::html {
 
 class HTMLElement : public dom::Element {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   HTMLElement(dom::Document& document, const dom::QualifiedName& name);
   ~HTMLElement() override;
@@ -74,7 +76,7 @@ class HTMLElement : public dom::Element {
   bool togglePopover(std::optional<bool> force, ExceptionState& es);
   bool popoverOpen() const { return popoverOpen_; }
   // HTML "the directionality" with dir=auto text-content rules for HTML elements.
-  TextDirection directionality() const override;
+  gfx::TextDirection directionality() const override;
   int tabIndex() const override;
   bool supportsFocus() const override;
   bool isInteractiveContent() const override;
@@ -115,6 +117,8 @@ class HTMLElement : public dom::Element {
 };
 
 class HTMLUnknownElement final : public HTMLElement {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   HTMLUnknownElement(dom::Document& document, const dom::QualifiedName& name) : HTMLElement(document, name) {}
 };
@@ -137,14 +141,15 @@ class ElementClassRegistry {
   std::map<AtomicString, HTMLElementFactoryFn> factories_;
 };
 
-// Installs the HTML namespace factory into dom::registerElementFactory and
-// runs the package hooks below. Idempotent; called by Document creation paths
-// in browser/ and by tests.
+// Installs the HTML namespace factory into dom::registerElementFactory, runs
+// the package hooks below and registers the MathML element factory
+// (html/mathml/mathml_element.h). Idempotent; called by
+// browser::initializeEngine(), the parser and tests.
 void registerHTMLElements();
 ElementClassRegistry& elementClassRegistry();
 
-// Per-package registration hooks. Declared weak: a package defines the strong
-// symbol in its own registration file (e.g. src/html/elements/forms_registration.cpp).
+// Per-package registration hooks, each defined in the owning package's
+// src/html/elements/<area>/registration.cpp (wave 0 created empty stubs).
 #define HTML_ELEMENT_PACKAGE_HOOKS(X) \
   X(registerDocumentMetadataElements) /* html head title base link meta style */ \
   X(registerSectioningAndGroupingElements) /* body div p headings lists hr pre blockquote ... */ \
@@ -156,7 +161,7 @@ ElementClassRegistry& elementClassRegistry();
   X(registerScriptingElements)       /* script noscript template slot */ \
   X(registerObsoleteElements)        /* font marquee frame frameset dir ... */
 
-#define DECLARE_HOOK(name) void name(ElementClassRegistry& registry) __attribute__((weak));
+#define DECLARE_HOOK(name) void name(ElementClassRegistry& registry);
 HTML_ELEMENT_PACKAGE_HOOKS(DECLARE_HOOK)
 #undef DECLARE_HOOK
 

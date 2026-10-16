@@ -3,6 +3,8 @@
 #include <algorithm>
 #include "base/string_utils.h"
 #include "dom/abort_controller.h"
+#include "dom/execution_context.h"
+#include "dom/timers.h"
 #include "dom/attr.h"
 #include "dom/character_data.h"
 #include "dom/custom_elements.h"
@@ -20,25 +22,28 @@ namespace web::dom {
 
 // --- AbortController / AbortSignal --------------------------------------------------------------------
 
-RefPtr<AbortSignal> AbortSignal::create(Document& document) { return adoptRef(new AbortSignal(document)); }
-RefPtr<AbortSignal> AbortSignal::abort(Document& document, void* reason) {
-  auto s = create(document);
+RefPtr<AbortSignal> AbortSignal::create(ExecutionContext& context) { return adoptRef(new AbortSignal(context)); }
+RefPtr<AbortSignal> AbortSignal::abort(ExecutionContext& context, JSValueSlot reason) {
+  auto s = create(context);
   s->aborted_ = true;
-  s->reason_ = reason;
+  s->reason_ = std::move(reason);
   return s;
 }
-RefPtr<AbortSignal> AbortSignal::timeout(Document& document, double milliseconds) {
-  auto s = create(document);
-  document.eventLoop()->postDelayedTask(TaskSource::Timer, milliseconds / 1000.0, [s] { s->signalAbort(nullptr); });
+RefPtr<AbortSignal> AbortSignal::timeout(ExecutionContext& context, double milliseconds) {
+  // DOM §3.2: "timeout(milliseconds)" runs on the global's timer task source.
+  auto s = create(context);
+  int ms = milliseconds > 2147483647.0 ? 2147483647 : static_cast<int>(milliseconds < 0 ? 0 : milliseconds);
+  context.timers().setTimeout(NativeTimerHandler::create([s] { s->signalAbort(JSValueSlot(), DOMExceptionCode::TimeoutError); }), ms);
   return s;
 }
-RefPtr<AbortSignal> AbortSignal::any(Document& document, const std::vector<RefPtr<AbortSignal>>& signals) {
-  auto s = create(document);
+RefPtr<AbortSignal> AbortSignal::any(ExecutionContext& context, const std::vector<RefPtr<AbortSignal>>& signals) {
+  auto s = create(context);
   s->dependent_ = true;
   for (auto& src : signals) {
     if (src->aborted()) {
       s->aborted_ = true;
       s->reason_ = src->reason_;
+      s->defaultReasonCode_ = src->defaultReasonCode_;
       return s;
     }
   }
@@ -48,18 +53,31 @@ RefPtr<AbortSignal> AbortSignal::any(Document& document, const std::vector<RefPt
   }
   return s;
 }
-void AbortSignal::throwIfAborted(ExceptionState& es) const {
-  if (aborted_) es.throwDOMException(DOMExceptionCode::AbortError, "signal is aborted without reason");
+AbortSignal::~AbortSignal() {
+  for (auto& src : sourceSignals_)
+    src->dependentSignals_.erase(std::remove(src->dependentSignals_.begin(), src->dependentSignals_.end(), this),
+                                 src->dependentSignals_.end());
 }
-void AbortSignal::signalAbort(void* reason) {
+void AbortSignal::throwIfAborted(ExceptionState& es) const {
+  if (!aborted_) return;
+  if (!reason_.isEmpty())
+    es.rethrowJSException();  // the bindings throw reason_
+  else
+    es.throwDOMException(defaultReasonCode_, defaultReasonCode_ == DOMExceptionCode::TimeoutError ? "signal timed out"
+                                                                                                    : "signal is aborted without reason");
+}
+void AbortSignal::signalAbort(JSValueSlot reason, DOMExceptionCode defaultReason) {
   if (aborted_) return;
+  RefPtr<AbortSignal> keep(this);
   aborted_ = true;
-  reason_ = reason;
+  reason_ = std::move(reason);
+  defaultReasonCode_ = defaultReason;
   auto algorithms = std::move(algorithms_);
   algorithms_.clear();
   for (auto& [h, alg] : algorithms) alg();
   dispatchSimpleEvent(AtomicString("abort"));
-  for (AbortSignal* dep : dependentSignals_) dep->signalAbort(reason);
+  std::vector<RefPtr<AbortSignal>> dependents(dependentSignals_.begin(), dependentSignals_.end());
+  for (auto& dep : dependents) dep->signalAbort(reason_, defaultReasonCode_);
 }
 size_t AbortSignal::addAlgorithm(Algorithm algorithm) {
   if (aborted_) return 0;
@@ -72,9 +90,10 @@ void AbortSignal::removeAlgorithm(size_t handle) {
 }
 void AbortSignal::traceJS(JSTracer& tracer) const {
   EventTarget::traceJS(tracer);
-  if (reason_) tracer.trace(reason_);
+  tracer.trace(reason_);
 }
-RefPtr<AbortController> AbortController::create(Document& document) { return adoptRef(new AbortController(AbortSignal::create(document))); }
-void AbortController::traceJS(JSTracer& tracer) const { tracer.traceWrapper(*signal_); }
+RefPtr<AbortController> AbortController::create(ExecutionContext& context) {
+  return adoptRef(new AbortController(AbortSignal::create(context)));
+}
 
 }  // namespace web::dom

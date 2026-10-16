@@ -148,7 +148,7 @@ void enqueueElement(Element& element) {
   backupQueue().push_back(&element);
   if (!g_backupQueueScheduled) {
     g_backupQueueScheduled = true;
-    element.document().eventLoop()->queueMicrotask([] { CustomElementReactionQueue::processBackupQueue(); });
+    element.document().eventLoop().queueMicrotask([] { CustomElementReactionQueue::processBackupQueue(); });
   }
 }
 }  // namespace
@@ -211,7 +211,7 @@ void upgradeElement(Element& element, CustomElementDefinition& definition) {
   }
   element.setCustomElementState(Element::kCustom);
   if (element.isConnected() && definition.hasConnectedCallback) definition.constructor->invokeCallback("connectedCallback", element, {});
-  if (element.document().renderingHost()) element.document().renderingHost()->pseudoStateChanged(element, "defined");
+  if (element.document().renderingHost()) element.document().renderingHost()->pseudoStateChanged(element, PseudoState::Defined);
 }
 
 }  // namespace web::dom

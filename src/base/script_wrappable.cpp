@@ -13,13 +13,16 @@ namespace internal {
 
 const char* wrapperTypeNameFromSignature(const char* prettyFunction) {
   // clang/gcc: "static const char *web::dom::Text::wrapperTypeCppName_()".
+  // The qualified class name sits between the return type ("const char *")
+  // and the function name; it may itself contain spaces ("(anonymous
+  // namespace)::Foo"), so cut after the return type's '*'.
   std::string s(prettyFunction ? prettyFunction : "");
   const std::string marker = "::wrapperTypeCppName_";
   size_t end = s.find(marker);
   if (end == std::string::npos) end = s.size();
-  size_t begin = s.rfind(' ', end);
-  begin = begin == std::string::npos ? 0 : begin + 1;
-  while (begin < end && (s[begin] == '*' || s[begin] == '&')) ++begin;
+  size_t star = s.find('*');
+  size_t begin = star == std::string::npos || star > end ? 0 : star + 1;
+  while (begin < end && s[begin] == ' ') ++begin;
   std::string name = s.substr(begin, end - begin);
   if (name.rfind("web::", 0) == 0) name.erase(0, 5);
   // Interned for the life of the process (static initialisation may run on

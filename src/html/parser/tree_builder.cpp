@@ -175,7 +175,7 @@ TreeBuilder::Result TreeBuilder::processToken(Token& token) {
           bool headContent = name == html_names::kTitle || name == html_names::kMeta || name == html_names::kLink || name == html_names::kStyle ||
                              name == html_names::kScript || name == html_names::kBase || name == html_names::kNoscript || name == html_names::kTemplate;
           if (!headContent) {
-            openElements_.pop_back();
+            if (!openElements_.empty() && openElements_.back() == headElement_) openElements_.pop_back();
             mode_ = InsertionMode::AfterHead;
           }
         }
@@ -289,6 +289,13 @@ TreeBuilder::Result TreeBuilder::processToken(Token& token) {
           scriptToProcess_ = el;
           return Result::PausedForScript;
         }
+        break;
+      }
+      // HTML §13.2.6.4.4 "in head": an end tag whose tag name is "head" pops
+      // the head element and switches to "after head".
+      if (name == html_names::kHead && mode_ == InsertionMode::InHead) {
+        if (!openElements_.empty() && openElements_.back() == headElement_) openElements_.pop_back();
+        mode_ = InsertionMode::AfterHead;
         break;
       }
       if (name == html_names::kBody || name == html_names::kHtml) {

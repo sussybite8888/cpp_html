@@ -48,7 +48,11 @@ void CharacterData::parserAppendData(StringView data) {
   sb.append(data);
   data_ = sb.releaseString();
   document().incrementTreeVersion();
-  if (document().renderingHost()) document().renderingHost()->textChanged(*this);
+  if (RenderingHost* rendering = document().renderingHost()) {
+    rendering->textChanged(*this);
+    if (ContainerNode* p = parentNode())
+      rendering->childrenChanged(*p, ChildChange{ChildChange::Type::TextChanged, previousSibling(), nextSibling(), this});
+  }
 }
 
 void CharacterData::replaceDataInternal(unsigned offset, unsigned count, const String& data) {
@@ -68,7 +72,11 @@ void CharacterData::replaceDataInternal(unsigned offset, unsigned count, const S
     Node::ChildrenChange change{Node::ChildrenChange::Type::TextChanged, this, previousSibling(), nextSibling(), false};
     p->childrenChanged(change);
   }
-  if (document().renderingHost()) document().renderingHost()->textChanged(*this);
+  if (RenderingHost* rendering = document().renderingHost()) {
+    rendering->textChanged(*this);
+    if (ContainerNode* p = parentNode())
+      rendering->childrenChanged(*p, ChildChange{ChildChange::Type::TextChanged, previousSibling(), nextSibling(), this});
+  }
   setNeedsStyleRecalc(StyleChangeType::LocalChange);
 }
 

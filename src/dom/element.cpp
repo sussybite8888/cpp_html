@@ -25,8 +25,14 @@ class ElementRareData {
   bool classNamesDirty = true;
   RefPtr<CustomElementDefinition> definition;
   AtomicString isValue;
-  std::shared_ptr<const style::ComputedStyle> pseudoStyles[static_cast<size_t>(Element::PseudoId::Count)];
-  layout::LayoutObject* pseudoLayout[static_cast<size_t>(Element::PseudoId::Count)] = {};
+  // Pseudo-element data keyed by PseudoKey, stored as the canonical chain
+  // (outermost pseudo first) so stored keys never borrow caller memory.
+  struct PseudoEntry {
+    std::vector<std::pair<PseudoId, AtomicString>> chain;
+    std::shared_ptr<const style::ComputedStyle> style;
+    layout::LayoutObject* layoutObject = nullptr;
+  };
+  std::vector<PseudoEntry> pseudoEntries;
   RefPtr<RefCountedBase> animationData, inlineStyle;
 };
 
@@ -347,7 +353,10 @@ void Element::didModifyAttribute(const QualifiedName& name, const AtomicString& 
         if (!oldValue.isEmpty()) treeScope().removeElementById(oldValue, *this);
         if (!newValue.isEmpty()) treeScope().addElementById(newValue, *this);
       }
+      AtomicString oldId = id_;
       id_ = newValue;
+      if (oldId != id_)
+        if (RenderingHost* rendering = document().renderingHost()) rendering->idChanged(*this, oldId, id_);
     } else if (name.localName() == attr_names::kClass) {
       std::vector<AtomicString> oldClasses = classNames();
       if (rareData_) rareData_->classNamesDirty = true;
@@ -519,17 +528,92 @@ bool Element::isDefined() const { return customElementState() == kUncustomized |
 
 // --- style data ------------------------------------------------------------------------------
 
-const std::shared_ptr<const style::ComputedStyle>& Element::pseudoElementStyle(PseudoId id) const {
+bool PseudoKey::operator==(const PseudoKey& other) const {
+  const PseudoKey* a = this;
+  const PseudoKey* b = &other;
+  while (a && b) {
+    if (a->id != b->id || a->argument != b->argument) return false;
+    a = a->parent;
+    b = b->parent;
+  }
+  return a == b;  // both chains ended
+}
+
+namespace {
+using PseudoChain = std::vector<std::pair<PseudoId, AtomicString>>;
+PseudoChain canonicalPseudoChain(const PseudoKey& key) {
+  PseudoChain chain;
+  for (const PseudoKey* k = &key; k; k = k->parent) chain.emplace_back(k->id, k->argument);
+  std::reverse(chain.begin(), chain.end());
+  return chain;
+}
+template <typename Entries>
+auto findPseudoEntry(Entries& entries, const PseudoKey& key) -> decltype(&entries[0]) {
+  PseudoChain chain = canonicalPseudoChain(key);
+  for (auto& e : entries)
+    if (e.chain == chain) return &e;
+  return nullptr;
+}
+}  // namespace
+
+const std::shared_ptr<const style::ComputedStyle>& Element::pseudoElementStyle(const PseudoKey& key) const {
   static const std::shared_ptr<const style::ComputedStyle> none;
-  return rareData_ ? rareData_->pseudoStyles[static_cast<size_t>(id)] : none;
+  if (!rareData_) return none;
+  const auto* entry = findPseudoEntry(rareData_->pseudoEntries, key);
+  return entry ? entry->style : none;
 }
-void Element::setPseudoElementStyle(PseudoId id, std::shared_ptr<const style::ComputedStyle> style) {
-  ensureRareData().pseudoStyles[static_cast<size_t>(id)] = std::move(style);
+
+void Element::setPseudoElementStyle(const PseudoKey& key, std::shared_ptr<const style::ComputedStyle> style) {
+  if (!style && !rareData_) return;
+  auto& entries = ensureRareData().pseudoEntries;
+  auto* entry = findPseudoEntry(entries, key);
+  if (!entry) {
+    if (!style) return;
+    entries.push_back({canonicalPseudoChain(key), nullptr, nullptr});
+    entry = &entries.back();
+  }
+  entry->style = std::move(style);
+  if (!entry->style && !entry->layoutObject) entries.erase(entries.begin() + (entry - entries.data()));
 }
-layout::LayoutObject* Element::pseudoElementLayoutObject(PseudoId id) const {
-  return rareData_ ? rareData_->pseudoLayout[static_cast<size_t>(id)] : nullptr;
+
+layout::LayoutObject* Element::pseudoElementLayoutObject(const PseudoKey& key) const {
+  if (!rareData_) return nullptr;
+  const auto* entry = findPseudoEntry(rareData_->pseudoEntries, key);
+  return entry ? entry->layoutObject : nullptr;
 }
-void Element::setPseudoElementLayoutObject(PseudoId id, layout::LayoutObject* o) { ensureRareData().pseudoLayout[static_cast<size_t>(id)] = o; }
+
+void Element::setPseudoElementLayoutObject(const PseudoKey& key, layout::LayoutObject* o) {
+  if (!o && !rareData_) return;
+  auto& entries = ensureRareData().pseudoEntries;
+  auto* entry = findPseudoEntry(entries, key);
+  if (!entry) {
+    if (!o) return;
+    entries.push_back({canonicalPseudoChain(key), nullptr, nullptr});
+    entry = &entries.back();
+  }
+  entry->layoutObject = o;
+  if (!entry->style && !entry->layoutObject) entries.erase(entries.begin() + (entry - entries.data()));
+}
+
+void Element::forEachPseudoElementData(
+    const std::function<void(const PseudoKey&, const std::shared_ptr<const style::ComputedStyle>&, layout::LayoutObject*)>& fn) const {
+  if (!rareData_ || !fn) return;
+  // Copy: the callback may modify the map.
+  auto entries = rareData_->pseudoEntries;
+  for (const auto& e : entries) {
+    std::vector<PseudoKey> keys(e.chain.size());
+    for (size_t i = 0; i < e.chain.size(); ++i) {
+      keys[i].id = e.chain[i].first;
+      keys[i].argument = e.chain[i].second;
+      keys[i].parent = i ? &keys[i - 1] : nullptr;
+    }
+    if (!keys.empty()) fn(keys.back(), e.style, e.layoutObject);
+  }
+}
+
+void Element::clearPseudoElementData() {
+  if (rareData_) rareData_->pseudoEntries.clear();
+}
 RefCountedBase* Element::animationData() const { return rareData_ ? rareData_->animationData.get() : nullptr; }
 void Element::setAnimationData(RefPtr<RefCountedBase> data) { ensureRareData().animationData = std::move(data); }
 RefCountedBase* Element::inlineStyleData() const { return rareData_ ? rareData_->inlineStyle.get() : nullptr; }
@@ -545,27 +629,27 @@ AtomicString Element::computeInheritedLanguage() const {
   return AtomicString::null();
 }
 
-Element::TextDirection Element::directionality() const {
+gfx::TextDirection Element::directionality() const {
   // HTML "the directionality": dir=ltr/rtl explicit, dir=auto handled by
   // html elements; inherit from parent otherwise.
   for (const Element* e = this; e; e = e->parentElement()) {
     const AtomicString& dir = e->getAttribute(QualifiedName::attribute(attr_names::kDir));
-    if (dir.equalsIgnoringASCIICase(u"rtl")) return TextDirection::Rtl;
-    if (dir.equalsIgnoringASCIICase(u"ltr")) return TextDirection::Ltr;
+    if (dir.equalsIgnoringASCIICase(u"rtl")) return gfx::TextDirection::Rtl;
+    if (dir.equalsIgnoringASCIICase(u"ltr")) return gfx::TextDirection::Ltr;
     if (dir.equalsIgnoringASCIICase(u"auto")) return e->directionalityForContent();
   }
-  return TextDirection::Ltr;
+  return gfx::TextDirection::Ltr;
 }
 
-Element::TextDirection Element::directionalityForContent() const {
+gfx::TextDirection Element::directionalityForContent() const {
   // First strong character in the text content (simplified dir=auto).
   String text = textContent();
   for (size_t i = 0; i < text.length();) {
     uint32_t cp = decodeUtf16(text.view(), i);
-    if ((cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFF)) return TextDirection::Rtl;
-    if (isASCIIAlpha(cp) || (cp >= 0x00C0 && cp < 0x0590)) return TextDirection::Ltr;
+    if ((cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFF)) return gfx::TextDirection::Rtl;
+    if (isASCIIAlpha(cp) || (cp >= 0x00C0 && cp < 0x0590)) return gfx::TextDirection::Ltr;
   }
-  return TextDirection::Ltr;
+  return gfx::TextDirection::Ltr;
 }
 
 bool Element::isFocusable() const { return supportsFocus() && isConnected() && !isInert(); }

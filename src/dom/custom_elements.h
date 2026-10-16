@@ -50,6 +50,8 @@ class CustomElementDefinition : public RefCounted<CustomElementDefinition> {
 };
 
 class CustomElementRegistry final : public RefCounted<CustomElementRegistry>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   struct DefineOptions {
     AtomicString extends;  // customized built-in

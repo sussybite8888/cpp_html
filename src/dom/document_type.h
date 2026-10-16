@@ -8,6 +8,8 @@ namespace web::dom {
 class Document;
 
 class DocumentType final : public Node {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<DocumentType> create(Document& document, const String& name, const String& publicId, const String& systemId);
   const String& name() const { return name_; }
@@ -23,6 +25,8 @@ class DocumentType final : public Node {
 };
 
 class DOMImplementation : public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   explicit DOMImplementation(Document& document) : document_(&document) {}
   RefPtr<DocumentType> createDocumentType(const String& qualifiedName, const String& publicId, const String& systemId, ExceptionState& es);

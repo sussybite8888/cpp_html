@@ -22,6 +22,8 @@ struct EventInit {
 };
 
 class Event : public RefCounted<Event>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   enum Phase : uint16_t { kNone = 0, kCapturingPhase = 1, kAtTarget = 2, kBubblingPhase = 3 };
 
@@ -114,17 +116,20 @@ class Event : public RefCounted<Event>, public ScriptWrappable {
 };
 
 class CustomEvent : public Event {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   CustomEvent(const AtomicString& type, const EventInit& init) : Event(type, init) {}
   bool isCustomEvent() const override { return true; }
   const char* interfaceName() const override { return "CustomEvent"; }
-  // `detail` is an arbitrary JS value held by the js module (opaque handle).
-  void* detailHandle() const { return detail_; }
-  void setDetailHandle(void* h) { detail_ = h; }
+  // `detail` is an arbitrary JS value (reported by traceJS).
+  const JSValueSlot& detail() const { return detail_; }
+  void setDetail(JSValueSlot detail) { detail_ = std::move(detail); }
+  void initCustomEvent(const AtomicString& type, bool bubbles, bool cancelable, JSValueSlot detail);
   void traceJS(JSTracer& tracer) const override;
 
  private:
-  void* detail_ = nullptr;
+  JSValueSlot detail_;
 };
 
 }  // namespace web::dom

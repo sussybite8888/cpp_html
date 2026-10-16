@@ -91,7 +91,7 @@ void MutationObserver::enqueueRecord(RefPtr<MutationRecord> record) {
   auto& pending = pendingObservers();
   if (std::find(pending.begin(), pending.end(), this) == pending.end()) {
     pending.push_back(this);
-    if (!nodes_.empty()) nodes_.front()->document().eventLoop()->queueMicrotask([] { MutationObserver::deliverAll(); });
+    if (!nodes_.empty()) nodes_.front()->document().eventLoop().queueMicrotask([] { MutationObserver::deliverAll(); });
   }
 }
 

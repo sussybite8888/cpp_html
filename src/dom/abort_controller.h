@@ -8,34 +8,43 @@
 
 namespace web::dom {
 
-class Document;
+class ExecutionContext;
 
+// The reason is an arbitrary JS value held in a JSValueSlot. When a signal is
+// aborted from C++ without a JS value (AbortSignal.timeout, abort() with no
+// argument), the slot stays empty and defaultReasonCode() names the
+// DOMException the bindings materialize (AbortError or TimeoutError).
 class AbortSignal final : public EventTarget {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
-  static RefPtr<AbortSignal> create(Document& document);
-  static RefPtr<AbortSignal> abort(Document& document, void* reasonHandle);
-  static RefPtr<AbortSignal> timeout(Document& document, double milliseconds);
-  static RefPtr<AbortSignal> any(Document& document, const std::vector<RefPtr<AbortSignal>>& signals);
+  static RefPtr<AbortSignal> create(ExecutionContext& context);
+  static RefPtr<AbortSignal> abort(ExecutionContext& context, JSValueSlot reason);
+  static RefPtr<AbortSignal> timeout(ExecutionContext& context, double milliseconds);
+  static RefPtr<AbortSignal> any(ExecutionContext& context, const std::vector<RefPtr<AbortSignal>>& signals);
+  ~AbortSignal() override;
   bool aborted() const { return aborted_; }
-  // The reason is an arbitrary JS value (opaque handle owned via traceJS).
-  void* reasonHandle() const { return reason_; }
+  const JSValueSlot& reason() const { return reason_; }
+  DOMExceptionCode defaultReasonCode() const { return defaultReasonCode_; }
   void throwIfAborted(ExceptionState& es) const;
   // "signal abort": sets the flag, runs algorithms, fires abort, then
   // propagates to dependent signals.
-  void signalAbort(void* reasonHandle);
+  void signalAbort(JSValueSlot reason, DOMExceptionCode defaultReason = DOMExceptionCode::AbortError);
   // Abort algorithms (used by fetch, addEventListener's signal option...).
   using Algorithm = std::function<void()>;
   size_t addAlgorithm(Algorithm algorithm);
   void removeAlgorithm(size_t handle);
-  Document& document() const { return *document_; }
+  ExecutionContext& executionContext() const { return *context_; }
+  bool mayHavePendingActivity() const override { return true; }
   bool hasPendingActivity() const override { return !aborted_ && (hasEventListeners(AtomicString("abort")) || !algorithms_.empty()); }
   void traceJS(JSTracer& tracer) const override;
 
  private:
-  explicit AbortSignal(Document& document) : document_(&document) {}
-  Document* document_;
+  explicit AbortSignal(ExecutionContext& context) : context_(&context) {}
+  ExecutionContext* context_;
   bool aborted_ = false;
-  void* reason_ = nullptr;
+  JSValueSlot reason_;
+  DOMExceptionCode defaultReasonCode_ = DOMExceptionCode::AbortError;
   std::vector<std::pair<size_t, Algorithm>> algorithms_;
   size_t nextHandle_ = 1;
   std::vector<RefPtr<AbortSignal>> sourceSignals_;
@@ -44,14 +53,16 @@ class AbortSignal final : public EventTarget {
 };
 
 class AbortController final : public RefCounted<AbortController>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
-  static RefPtr<AbortController> create(Document& document);
+  static RefPtr<AbortController> create(ExecutionContext& context);
   AbortSignal& signal() const { return *signal_; }
-  void abort(void* reasonHandle) { signal_->signalAbort(reasonHandle); }
-  void traceJS(JSTracer& tracer) const override;
+  void abort(JSValueSlot reason) { signal_->signalAbort(std::move(reason)); }
 
  private:
   explicit AbortController(RefPtr<AbortSignal> signal) : signal_(std::move(signal)) {}
+  // [SameObject] signal: the binding caches its wrapper, so no WrapperRef.
   RefPtr<AbortSignal> signal_;
 };
 

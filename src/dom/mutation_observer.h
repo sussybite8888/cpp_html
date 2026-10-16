@@ -24,6 +24,8 @@ struct MutationObserverInit {
 };
 
 class MutationRecord final : public RefCounted<MutationRecord>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   enum class Type : uint8_t { Attributes, CharacterData, ChildList };
   Type type;
@@ -43,6 +45,8 @@ class MutationCallback : public RefCounted<MutationCallback> {
 };
 
 class MutationObserver final : public RefCounted<MutationObserver>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   explicit MutationObserver(RefPtr<MutationCallback> callback);
   ~MutationObserver() override;

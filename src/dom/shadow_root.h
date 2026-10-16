@@ -14,6 +14,8 @@
 namespace web::dom {
 
 class DocumentFragment : public ContainerNode {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<DocumentFragment> create(Document& document);
   String nodeName() const override { return "#document-fragment"; }
@@ -30,6 +32,8 @@ class DocumentFragment : public ContainerNode {
 };
 
 class ShadowRoot final : public DocumentFragment, public TreeScope {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<ShadowRoot> create(Document& document, Element& host, const ShadowRootInit& init, bool userAgent);
   ~ShadowRoot() override;

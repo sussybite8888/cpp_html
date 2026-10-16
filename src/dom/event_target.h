@@ -80,6 +80,8 @@ struct RegisteredListener {
 };
 
 class EventTarget : public RefCounted<EventTarget>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   ~EventTarget() override;
 

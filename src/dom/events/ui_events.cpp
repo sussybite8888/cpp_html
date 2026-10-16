@@ -91,14 +91,55 @@ void KeyboardEvent::initKeyboardEvent(const AtomicString& type, bool bubbles, bo
   init_.metaKey = meta;
 }
 
+void InputEvent::traceJS(JSTracer& tracer) const {
+  UIEvent::traceJS(tracer);
+  tracer.trace(init_.dataTransfer);
+}
+
 void ErrorEvent::traceJS(JSTracer& tracer) const {
   Event::traceJS(tracer);
-  if (init_.errorHandle) tracer.trace(init_.errorHandle);
+  tracer.trace(init_.error);
 }
 
 void PopStateEvent::traceJS(JSTracer& tracer) const {
   Event::traceJS(tracer);
-  if (state_) tracer.trace(state_);
+  tracer.trace(state_);
+}
+
+MessageEvent::MessageEvent(const AtomicString& type, const Init& init)
+    : Event(type, init), data_(init.data), origin_(init.origin), lastEventId_(init.lastEventId), source_(init.source) {
+  for (const auto& port : init.ports) ports_.emplace_back(port);
+}
+
+std::vector<EventTarget*> MessageEvent::ports() const {
+  std::vector<EventTarget*> out;
+  for (const auto& port : ports_) out.push_back(port.get());
+  return out;
+}
+
+void MessageEvent::initMessageEvent(const AtomicString& type, bool bubbles, bool cancelable, JSValueSlot data, const String& origin,
+                                    const String& lastEventId, EventTarget* source, std::vector<RefPtr<EventTarget>> ports) {
+  if (dispatchFlag()) return;
+  initEvent(type, bubbles, cancelable);
+  data_ = std::move(data);
+  origin_ = origin;
+  lastEventId_ = lastEventId;
+  source_ = source;
+  ports_.clear();
+  for (auto& port : ports) ports_.emplace_back(std::move(port));
+}
+
+void MessageEvent::traceJS(JSTracer& tracer) const {
+  Event::traceJS(tracer);
+  tracer.trace(data_);
+  tracer.trace(source_);
+  for (const auto& port : ports_) tracer.trace(port);
+}
+
+void PromiseRejectionEvent::traceJS(JSTracer& tracer) const {
+  Event::traceJS(tracer);
+  tracer.trace(promise_);
+  tracer.trace(reason_);
 }
 
 }  // namespace web::dom

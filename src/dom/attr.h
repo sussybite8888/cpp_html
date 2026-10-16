@@ -11,6 +11,8 @@
 namespace web::dom {
 
 class Attr final : public Node {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<Attr> create(Document& document, const QualifiedName& name, const AtomicString& value);
   static RefPtr<Attr> createForElement(Element& element, const QualifiedName& name);
@@ -40,6 +42,8 @@ class Attr final : public Node {
 };
 
 class NamedNodeMap final : public RefCounted<NamedNodeMap>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   explicit NamedNodeMap(Element& element) : element_(&element) {}
   Element& element() const { return *element_; }

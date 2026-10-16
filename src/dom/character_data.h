@@ -6,6 +6,8 @@
 namespace web::dom {
 
 class CharacterData : public Node {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   const String& data() const { return data_; }
   void setData(const String& data);  // DOM "replace data" with offset 0, count length
@@ -31,6 +33,8 @@ class CharacterData : public Node {
 };
 
 class Text : public CharacterData {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<Text> create(Document& document, const String& data);
   String nodeName() const override { return "#text"; }
@@ -45,6 +49,8 @@ class Text : public CharacterData {
 };
 
 class CDATASection final : public Text {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<CDATASection> create(Document& document, const String& data);
   String nodeName() const override { return "#cdata-section"; }
@@ -55,6 +61,8 @@ class CDATASection final : public Text {
 };
 
 class Comment final : public CharacterData {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<Comment> create(Document& document, const String& data);
   String nodeName() const override { return "#comment"; }
@@ -65,6 +73,8 @@ class Comment final : public CharacterData {
 };
 
 class ProcessingInstruction final : public CharacterData {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<ProcessingInstruction> create(Document& document, const String& target, const String& data);
   const String& target() const { return target_; }

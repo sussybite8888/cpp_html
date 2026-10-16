@@ -20,6 +20,8 @@ class NodeFilter : public RefCounted<NodeFilter> {
 };
 
 class NodeIterator final : public RefCounted<NodeIterator>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   NodeIterator(Node& root, unsigned whatToShow, RefPtr<NodeFilter> filter);
   ~NodeIterator() override;
@@ -46,6 +48,8 @@ class NodeIterator final : public RefCounted<NodeIterator>, public ScriptWrappab
 };
 
 class TreeWalker final : public RefCounted<TreeWalker>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   TreeWalker(Node& root, unsigned whatToShow, RefPtr<NodeFilter> filter);
   Node& root() const { return *root_; }

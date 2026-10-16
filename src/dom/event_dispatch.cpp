@@ -52,9 +52,16 @@ void Event::resetAfterDispatch() {
 }
 
 void Event::traceJS(JSTracer&) const {}
+void CustomEvent::initCustomEvent(const AtomicString& type, bool bubbles, bool cancelable, JSValueSlot detail) {
+  // DOM §2.4: no-op while dispatching.
+  if (dispatchFlag()) return;
+  initEvent(type, bubbles, cancelable);
+  detail_ = std::move(detail);
+}
+
 void CustomEvent::traceJS(JSTracer& tracer) const {
   Event::traceJS(tracer);
-  if (detail_) tracer.trace(detail_);
+  tracer.trace(detail_);
 }
 
 // --- EventTarget ----------------------------------------------------------------------------

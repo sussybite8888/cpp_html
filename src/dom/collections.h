@@ -16,6 +16,8 @@
 namespace web::dom {
 
 class NodeList : public RefCounted<NodeList>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   ~NodeList() override = default;
   virtual unsigned length() const = 0;
@@ -26,6 +28,8 @@ class NodeList : public RefCounted<NodeList>, public ScriptWrappable {
 
 // Snapshot (querySelectorAll, getElementsByName of removed nodes...).
 class StaticNodeList final : public NodeList {
+  DEFINE_WRAPPERTYPEINFO_AS(NodeList);
+
  public:
   static RefPtr<StaticNodeList> create(std::vector<RefPtr<Node>> nodes) { return adoptRef(new StaticNodeList(std::move(nodes))); }
   unsigned length() const override { return static_cast<unsigned>(nodes_.size()); }
@@ -39,6 +43,8 @@ class StaticNodeList final : public NodeList {
 
 // node.childNodes
 class ChildNodeList final : public NodeList {
+  DEFINE_WRAPPERTYPEINFO_AS(NodeList);
+
  public:
   explicit ChildNodeList(ContainerNode& owner) : owner_(&owner) {}
   unsigned length() const override;
@@ -60,6 +66,8 @@ enum class CollectionType : uint8_t {
 };
 
 class HTMLCollection : public RefCounted<HTMLCollection>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   using Filter = std::function<bool(const Element&)>;
   HTMLCollection(ContainerNode& root, CollectionType type, Filter filter, bool subtree = true);
@@ -86,6 +94,8 @@ class HTMLCollection : public RefCounted<HTMLCollection>, public ScriptWrappable
 
 // classList, relList, part, sandbox, htmlFor... backed by an attribute.
 class DOMTokenList final : public RefCounted<DOMTokenList>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   DOMTokenList(Element& element, const QualifiedName& attribute, std::function<bool(const String&)> supportedTokens = nullptr);
   unsigned length() const;
@@ -111,6 +121,8 @@ class DOMTokenList final : public RefCounted<DOMTokenList>, public ScriptWrappab
 
 // element.dataset: data-* attributes as properties.
 class DOMStringMap final : public RefCounted<DOMStringMap>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   explicit DOMStringMap(Element& element) : element_(&element) {}
   std::vector<String> names() const;  // camelCased property names

@@ -28,6 +28,8 @@ unsigned nodeLength(const Node& node);  // DOM "length" of a node
 unsigned nodeIndex(const Node& node);   // index in parent
 
 class AbstractRange : public RefCounted<AbstractRange>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   ~AbstractRange() override = default;
   Node* startContainer() const { return start_.node.get(); }
@@ -44,12 +46,16 @@ class AbstractRange : public RefCounted<AbstractRange>, public ScriptWrappable {
 };
 
 class StaticRange final : public AbstractRange {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<StaticRange> create(const BoundaryPoint& start, const BoundaryPoint& end, ExceptionState& es);
   bool valid() const;  // StaticRange.valid (DOM §5.4)
 };
 
 class Range final : public AbstractRange {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   static RefPtr<Range> create(Document& document);  // collapsed at (document, 0)
   ~Range() override;
@@ -100,6 +106,8 @@ class Range final : public AbstractRange {
 
 // Selection API. One per Document (document.getSelection()).
 class Selection final : public RefCounted<Selection>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   explicit Selection(Document& document);
   Node* anchorNode() const;

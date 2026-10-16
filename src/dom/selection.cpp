@@ -127,10 +127,9 @@ bool Selection::containsNode(const Node& node, bool allowPartial) const {
 }
 String Selection::toString() const { return range_ ? range_->toString() : String::emptyString(); }
 void Selection::didChange() {
-  if (EventLoop* loop = document_->eventLoop()) {
-    RefPtr<Document> doc(document_);
-    loop->postTask(TaskSource::UserInteraction, [doc] { doc->dispatchSimpleEvent(AtomicString("selectionchange")); });
-  }
+  RefPtr<Document> doc(document_);
+  document_->eventLoop().postTask(TaskSource::UserInteraction, [doc] { doc->dispatchSimpleEvent(AtomicString("selectionchange")); },
+                                  &document_->taskGroup());
 }
 const ScriptWrappable* Selection::wrapperOwner() const { return document_; }
 

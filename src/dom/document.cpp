@@ -16,6 +16,7 @@
 #include "dom/node_traversal.h"
 #include "dom/range.h"
 #include "dom/shadow_root.h"
+#include "dom/timers.h"
 #include "dom/traversal_api.h"
 #include "generated/dom/attribute_names.h"
 #include "loader/cookie_jar.h"
@@ -31,10 +32,38 @@ std::unordered_map<AtomicString, ElementFactoryFn>& factories() {
 
 // Generic Element used for namespaces without a registered factory.
 class GenericElement final : public Element {
+  DEFINE_WRAPPERTYPEINFO_AS(Element);
+
  public:
   GenericElement(Document& document, const QualifiedName& name) : Element(document, name) {}
 };
 }  // namespace
+
+// Implemented by dom-event-interfaces in events/create_event.cpp.
+RefPtr<Event> createEventForInterface(StringView interfaceName);
+
+// --- ExecutionContext -----------------------------------------------------------------------
+
+ExecutionContext::~ExecutionContext() = default;
+
+void ExecutionContext::addContextDestroyedObserver(ContextDestroyedObserver* observer) {
+  if (!observer || destroyed_) return;
+  if (std::find(observers_.begin(), observers_.end(), observer) == observers_.end()) observers_.push_back(observer);
+}
+
+void ExecutionContext::removeContextDestroyedObserver(ContextDestroyedObserver* observer) {
+  observers_.erase(std::remove(observers_.begin(), observers_.end(), observer), observers_.end());
+}
+
+void ExecutionContext::notifyContextDestroyed() {
+  if (destroyed_) return;
+  destroyed_ = true;
+  taskGroup().cancelAll();
+  timers().clearAll();
+  std::vector<ContextDestroyedObserver*> observers;
+  observers.swap(observers_);
+  for (ContextDestroyedObserver* o : observers) o->contextDestroyed(*this);
+}
 
 void registerElementFactory(const AtomicString& namespaceURI, ElementFactoryFn factory) { factories()[namespaceURI] = std::move(factory); }
 
@@ -47,11 +76,18 @@ Document::Document(const Init& init)
       host_(init.host),
       inertScripting_(init.inertScripting) {
   if (!url_.isValid()) url_ = url::URL::parse(std::string_view("about:blank"));
+  updateOriginAndStorageKey();
 }
 
 Document::~Document() {
+  notifyContextDestroyed();
   removeAllChildren();
+  supplements_.clear();
   if (scriptHost_) scriptHost_->documentDetached(*this);
+  // Timers and the fallback fetcher post to the fallback loop: drop them
+  // first.
+  timers_.reset();
+  fallbackFetcher_.reset();
 }
 
 RefPtr<Document> Document::create(const Init& init) {
@@ -81,7 +117,61 @@ const url::URL& Document::baseURL() const {
   return url_;
 }
 
-void Document::setURL(const url::URL& url) { url_ = url; }
+void Document::setURL(const url::URL& url) {
+  url_ = url;
+  updateOriginAndStorageKey();
+}
+
+void Document::setOrigin(std::string origin) {
+  origin_ = std::move(origin);
+  if (url_.scheme() != "file") storageKey_ = origin_;
+}
+
+void Document::updateOriginAndStorageKey() {
+  origin_ = url_.origin();
+  // ARCHITECTURE.md §12: every file: document shares the storage key
+  // "file://" (Chrome's behaviour for localStorage on file URLs).
+  storageKey_ = url_.scheme() == "file" ? std::string("file://") : origin_;
+}
+
+bool Document::isSecureContext() const {
+  // Secure Contexts §3.1 "potentially trustworthy URL" for a top-level
+  // document: https/wss/file (Chrome treats file: as secure), about: (the
+  // creator's context is inherited and assumed secure here), loopback hosts.
+  const std::string& scheme = url_.scheme();
+  if (scheme == "https" || scheme == "wss" || scheme == "file" || scheme == "about" || scheme == "chrome") return true;
+  const std::string host = url_.hostname();
+  if (host == "localhost" || host == "127.0.0.1" || host == "[::1]") return true;
+  if (host.size() > 10 && host.compare(host.size() - 10, 10, ".localhost") == 0) return true;
+  return false;
+}
+
+RefCountedBase* Document::supplement(const void* key) const {
+  for (const auto& [k, data] : supplements_)
+    if (k == key) return data.get();
+  return nullptr;
+}
+
+void Document::setSupplement(const void* key, RefPtr<RefCountedBase> data) {
+  for (auto it = supplements_.begin(); it != supplements_.end(); ++it)
+    if (it->first == key) {
+      if (data)
+        it->second = std::move(data);
+      else
+        supplements_.erase(it);
+      return;
+    }
+  if (data) supplements_.emplace_back(key, std::move(data));
+}
+
+DOMTimerManager& Document::timers() {
+  if (!timers_) timers_ = std::make_unique<DOMTimerManager>(*this);
+  return *timers_;
+}
+
+void Document::reportException(const String& message, const url::URL& url, int line, int column) {
+  if (scriptHost_) scriptHost_->reportException(*this, message, url, line, column);
+}
 void Document::setBaseElementURL(const url::URL& url) { baseElementURL_ = url; }
 
 bool Document::isSVGDocument() const {
@@ -96,11 +186,12 @@ void Document::setReadyState(DocumentReadyState s) {
 }
 
 String Document::cookie(ExceptionState&) const {
-  if (loader::ResourceFetcher* f = fetcher()) return String::fromUtf8(f->cookieJar().documentCookie(url_));
-  return String();
+  // Cookie-averse documents (no browsing context) have no cookies (HTML §3.1.3).
+  if (host_) return String::fromUtf8(host_->fetcher().cookieJar().documentCookie(url_));
+  return String::emptyString();
 }
 void Document::setCookie(const String& value, ExceptionState&) {
-  if (loader::ResourceFetcher* f = fetcher()) f->cookieJar().setDocumentCookie(url_, value.toUtf8());
+  if (host_) host_->fetcher().cookieJar().setDocumentCookie(url_, value.toUtf8());
 }
 String Document::lastModified() const { return String("01/01/1970 00:00:00"); }
 
@@ -257,9 +348,9 @@ void Document::setActiveHoverElement(RefPtr<Element> element) {
 
 void Document::setCSSTarget(RefPtr<Element> element) {
   if (cssTarget_ == element) return;
-  if (cssTarget_ && renderingHost_) renderingHost_->pseudoStateChanged(*cssTarget_, "target");
+  if (cssTarget_ && renderingHost_) renderingHost_->pseudoStateChanged(*cssTarget_, PseudoState::Target);
   cssTarget_ = std::move(element);
-  if (cssTarget_ && renderingHost_) renderingHost_->pseudoStateChanged(*cssTarget_, "target");
+  if (cssTarget_ && renderingHost_) renderingHost_->pseudoStateChanged(*cssTarget_, PseudoState::Target);
 }
 
 void Document::addToTopLayer(Element& element) {
@@ -458,15 +549,8 @@ void Document::adoptNodeInternal(Node& node) {
 }
 
 RefPtr<Event> Document::createEvent(const String& interfaceName, ExceptionState& es) {
-  String name = interfaceName.toLowerASCII();
-  AtomicString empty;
-  if (name == "event" || name == "events" || name == "htmlevents" || name == "svgevents") return makeRef<Event>(empty);
-  if (name == "customevent") return makeRef<CustomEvent>(empty, EventInit{});
-  if (name == "uievent" || name == "uievents") return makeRef<UIEvent>(empty, UIEvent::Init{});
-  if (name == "mouseevent" || name == "mouseevents") return makeRef<MouseEvent>(empty, MouseEvent::Init{});
-  if (name == "keyboardevent") return makeRef<KeyboardEvent>(empty, KeyboardEvent::Init{});
-  if (name == "focusevent") return makeRef<FocusEvent>(empty, FocusEvent::Init{});
-  if (name == "hashchangeevent") return makeRef<HashChangeEvent>(empty, String(), String());
+  // DOM §4.5 createEvent: the interface table lives in events/create_event.cpp.
+  if (RefPtr<Event> event = createEventForInterface(interfaceName.view())) return event;
   es.throwDOMException(DOMExceptionCode::NotSupportedError, "The provided event type ('" + interfaceName + "') is invalid.");
   return nullptr;
 }
@@ -516,13 +600,17 @@ RefPtr<HTMLCollection> Document::all() { return makeRef<HTMLCollection>(*this, C
 
 // --- hosts --------------------------------------------------------------------------------------
 
-EventLoop* Document::eventLoop() const {
-  if (host_) return &host_->eventLoop();
-  if (!fallbackLoop_) const_cast<Document*>(this)->fallbackLoop_ = std::make_unique<EventLoop>();
-  return fallbackLoop_.get();
+EventLoop& Document::eventLoop() {
+  if (host_) return host_->eventLoop();
+  if (!fallbackLoop_) fallbackLoop_ = std::make_unique<EventLoop>();
+  return *fallbackLoop_;
 }
 
-loader::ResourceFetcher* Document::fetcher() const { return host_ ? &host_->fetcher() : nullptr; }
+loader::ResourceFetcher& Document::fetcher() {
+  if (host_) return host_->fetcher();
+  if (!fallbackFetcher_) fallbackFetcher_ = std::make_unique<loader::ResourceFetcher>(eventLoop());
+  return *fallbackFetcher_;
+}
 
 void Document::setCustomElementRegistry(RefPtr<CustomElementRegistry> r) { customElements_ = std::move(r); }
 
@@ -553,8 +641,28 @@ void Document::updateStyleAndLayoutIfNeeded() {
   if (host_) host_->updateStyleAndLayout();
 }
 
-void Document::removePendingStylesheet() {
-  if (pendingStylesheets_ > 0) --pendingStylesheets_;
+void Document::removeScriptBlockingStyleSheet() {
+  if (scriptBlockingStyleSheets_ > 0) --scriptBlockingStyleSheets_;
+  if (scriptBlockingStyleSheets_ == 0 && !scriptBlockingSheetCallbacks_.empty()) {
+    std::vector<std::function<void()>> callbacks;
+    callbacks.swap(scriptBlockingSheetCallbacks_);
+    for (auto& cb : callbacks)
+      if (cb) cb();
+  }
+}
+
+void Document::whenScriptBlockingStyleSheetsLoaded(std::function<void()> callback) {
+  if (!callback) return;
+  if (scriptBlockingStyleSheets_ == 0) {
+    callback();
+    return;
+  }
+  scriptBlockingSheetCallbacks_.push_back(std::move(callback));
+}
+
+void Document::removeRenderBlockingResource() {
+  if (renderBlockingResources_ > 0) --renderBlockingResources_;
+  if (renderBlockingResources_ == 0 && host_) host_->scheduleRenderingUpdate();
 }
 
 void Document::decrementLoadEventDelayCount() {

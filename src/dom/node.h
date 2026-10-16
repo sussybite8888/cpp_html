@@ -83,6 +83,8 @@ struct GetRootNodeOptions {
 };
 
 class Node : public EventTarget {
+  DEFINE_WRAPPERTYPEINFO();
+
  public:
   ~Node() override;
 
