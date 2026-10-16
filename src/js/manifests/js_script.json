@@ -1,0 +1,13 @@
+{
+  "partials": {
+    "WindowOrWorkerGlobalScope": {
+      "idl": ["html.idl"],
+      "header": "js/script/script_host.h",
+      "freeFunctions": "web::js",
+      "members": {
+        "queueMicrotask": {"impl": "web::js::queueMicrotask"},
+        "reportError": {"impl": "web::js::reportError"}
+      }
+    }
+  }
+}

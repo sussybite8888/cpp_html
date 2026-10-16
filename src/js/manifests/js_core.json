@@ -1,0 +1,20 @@
+{
+  "interfaces": {
+    "DOMException": {
+      "idl": ["webidl.idl"],
+      "header": "js/exceptions.h",
+      "class": "web::js::DOMException",
+      "constructorContext": "context"
+    }
+  },
+  "partials": {
+    "WindowOrWorkerGlobalScope": {
+      "idl": ["html.idl"],
+      "header": "js/structured_clone.h",
+      "freeFunctions": "web::js",
+      "members": {
+        "structuredClone": {"impl": "web::js::structuredClone"}
+      }
+    }
+  }
+}
