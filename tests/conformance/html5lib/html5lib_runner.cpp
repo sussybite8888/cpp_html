@@ -1,14 +1,17 @@
 // html5lib-tests conformance runner.
 //
-//   html5lib_runner tokenizer <dir> [--min-pass N] [--verbose] [--filter substr]
-//   html5lib_runner tree <dir>      [--min-pass N] [--verbose] [--filter substr]
+//   html5lib_runner tokenizer <dir> [--min-pass N] [--min-pass-file F] [--verbose] [--filter substr]
+//   html5lib_runner tree <dir>      [--min-pass N] [--min-pass-file F] [--verbose] [--filter substr]
 //
 // Tokenizer tests (JSON): runs the tokenizer from each initialState with the
 // given lastStartTag, coalesces adjacent Character tokens, and compares the
 // token list (with doubleEscaped decoding). Tree-construction tests (.dat):
 // parses #data (optionally as a fragment with #document-fragment context,
 // honouring #script-on/#script-off) and compares dumpTreeForTests output.
-// Prints "<suite>: <pass>/<total> (<pct>%)" and exits 1 if below --min-pass.
+// Prints "<suite>: <pass>/<total> (<pct>%)" and exits 1 if below --min-pass or
+// below the entry for the mode ("tokenizer" / "tree") in --min-pass-file
+// (tests/conformance/html5lib/threshold.txt; format in framework/threshold.h).
+// Exit 2: usage error (including a threshold file without the mode's key).
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -20,6 +23,7 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/shadow_root.h"
+#include "framework/threshold.h"
 #include "html/elements/html_element.h"
 #include "html/parser/html_parser.h"
 #include "html/parser/tokenizer.h"
@@ -33,6 +37,7 @@ namespace {
 struct Options {
   std::string mode, dir, filter;
   double minPass = -1;
+  std::string minPassFile;
   bool verbose = false;
 };
 
@@ -177,7 +182,7 @@ int runTokenizer(const Options& opts) {
   }
   double pct = total ? 100.0 * pass / total : 0;
   std::printf("html5lib-tokenizer: %d/%d (%.2f%%)\n", pass, total, pct);
-  return opts.minPass >= 0 && pct < opts.minPass ? 1 : 0;
+  return testing::meetsThreshold(pct, opts.minPass) ? 0 : 1;
 }
 
 struct TreeTest {
@@ -317,14 +322,14 @@ int runTree(const Options& opts) {
   }
   double pct = total ? 100.0 * pass / total : 0;
   std::printf("html5lib-tree-construction: %d/%d (%.2f%%)\n", pass, total, pct);
-  return opts.minPass >= 0 && pct < opts.minPass ? 1 : 0;
+  return testing::meetsThreshold(pct, opts.minPass) ? 0 : 1;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 3) {
-    std::fprintf(stderr, "usage: html5lib_runner tokenizer|tree <dir> [--min-pass N] [--verbose] [--filter substr]\n");
+    std::fprintf(stderr, "usage: html5lib_runner tokenizer|tree <dir> [--min-pass N] [--min-pass-file F] [--verbose] [--filter substr]\n");
     return 2;
   }
   Options opts;
@@ -332,11 +337,26 @@ int main(int argc, char** argv) {
   opts.dir = argv[2];
   for (int i = 3; i < argc; ++i) {
     if (!std::strcmp(argv[i], "--min-pass") && i + 1 < argc) opts.minPass = std::atof(argv[++i]);
+    else if (!std::strcmp(argv[i], "--min-pass-file") && i + 1 < argc) opts.minPassFile = argv[++i];
     else if (!std::strcmp(argv[i], "--verbose")) opts.verbose = true;
     else if (!std::strcmp(argv[i], "--filter") && i + 1 < argc) opts.filter = argv[++i];
+    else {
+      std::fprintf(stderr, "unknown option %s\n", argv[i]);
+      return 2;
+    }
   }
-  if (opts.mode == "tokenizer") return runTokenizer(opts);
-  if (opts.mode == "tree") return runTree(opts);
-  std::fprintf(stderr, "unknown mode %s\n", opts.mode.c_str());
-  return 2;
+  if (opts.mode != "tokenizer" && opts.mode != "tree") {
+    std::fprintf(stderr, "unknown mode %s\n", opts.mode.c_str());
+    return 2;
+  }
+  if (!opts.minPassFile.empty()) {
+    // The threshold file sets the floor; an explicit --min-pass can only raise it.
+    auto floor = testing::readThreshold(opts.minPassFile, opts.mode);
+    if (!floor) {
+      std::fprintf(stderr, "%s: no \"%s >= N\" line\n", opts.minPassFile.c_str(), opts.mode.c_str());
+      return 2;
+    }
+    if (*floor > opts.minPass) opts.minPass = *floor;
+  }
+  return opts.mode == "tokenizer" ? runTokenizer(opts) : runTree(opts);
 }

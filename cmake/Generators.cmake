@@ -7,7 +7,13 @@
 # To add a generator, call cpp_html_add_generator with the script, its
 # inputs and its outputs. Packages that add a generator put the script in
 # tools/gen/ and register it here only if it is shared; a module-private
-# generator may be registered from the module's own CMakeLists.txt.
+# generator is registered from the module's own CMakeLists.txt:
+#   gen_style_fields  -> src/style/CMakeLists.txt     (w0-style)
+#   gen_bindings      -> src/bindings/CMakeLists.txt  (w0-js-bindings; the
+#                        skeleton registration below disappears once that file
+#                        exists)
+# so main builds after every wave-0 merge. Inputs that packages contribute are
+# globbed (CONFIGURE_DEPENDS), so adding a fragment file needs no CMake edit.
 
 set(CPP_HTML_GEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen")
 set(CPP_HTML_GENERATED_OUTPUTS "" CACHE INTERNAL "all generated files")
@@ -42,15 +48,21 @@ endfunction()
 add_custom_target(cpp_html_generated)
 
 # --- CSS property registry (webref css/*.json) -----------------------------
+# src/css/properties/chrome_properties.json (Chrome probe, optional) decides PropertyMeta::enabled.
 file(GLOB _webref_css CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/webref/css/*.json")
+file(GLOB _chrome_props CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/css/properties/chrome_properties.json")
 cpp_html_add_generator(gen_css_properties gen_css_properties.py
-  INPUTS ${_webref_css} "${CPP_HTML_GEN_DIR}/css_property_overrides.json"
-  OUTPUTS css/property_ids.h css/property_table.inc css/keyword_ids.h css/keyword_table.inc)
+  INPUTS ${_webref_css} "${CPP_HTML_GEN_DIR}/css_property_overrides.json" ${_chrome_props}
+  OUTPUTS css/property_ids.h css/property_table.inc css/keyword_ids.h css/keyword_table.inc
+          css/value_productions.inc)
 
 # --- HTML/SVG/MathML element and attribute name tables ---------------------
+# Packages add well-known attribute names in src/<module>/<dir>/attribute_names_<area>.txt.
+file(GLOB _attr_fragments CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*/*/attribute_names_*.txt")
 cpp_html_add_generator(gen_element_tables gen_element_tables.py
   INPUTS third_party/webref/elements/html.json third_party/webref/elements/SVG2.json
          third_party/webref/elements/mathml-core.json "${CPP_HTML_GEN_DIR}/attribute_names.txt"
+         ${_attr_fragments}
   OUTPUTS dom/element_names.h dom/element_names.inc dom/attribute_names.h dom/attribute_names.inc)
 
 # --- Named character references ---------------------------------------------
@@ -70,17 +82,23 @@ cpp_html_add_generator(gen_unicode gen_unicode.py
   OUTPUTS unicode/ucd_tables.h unicode/ucd_tables.inc unicode/idna_table.inc)
 
 # --- Blink UA stylesheets embedded as string literals -----------------------
-file(GLOB _ua_css CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/chromium-ua/*.css")
+# In-tree fragments: src/<module>/ua/*.css (and src/<module>/<dir>/ua/*.css) are embedded
+# as <module>_<file>; blink_features.json (optional, from the css package) feeds blink-feature().
+file(GLOB _ua_css CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/chromium-ua/*.css"
+     "${CMAKE_SOURCE_DIR}/src/*/ua/*.css" "${CMAKE_SOURCE_DIR}/src/*/*/ua/*.css")
+file(GLOB _blink_features CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/chromium-ua/blink_features.json")
 cpp_html_add_generator(gen_ua_stylesheets gen_ua_stylesheets.py
-  INPUTS ${_ua_css}
-  OUTPUTS style/ua_stylesheets.inc)
+  INPUTS ${_ua_css} ${_blink_features}
+  OUTPUTS style/ua_stylesheets.inc css/blink_features.inc)
 
 # --- WebIDL -> QuickJS bindings ---------------------------------------------
 # The generator reads every src/*/manifests/*.json (interfaces a module
 # implements) plus the webref IDL and emits one .cpp per interface under
 # generated/bindings/. Until the generator package lands it emits only the
-# registry stub; see tools/gen/gen_bindings.py.
-if(CPP_HTML_ENABLE_JS)
+# registry stub; see tools/gen/gen_bindings.py. This skeleton registration
+# disappears when w0-js-bindings adds src/bindings/CMakeLists.txt, which
+# registers the real gen_bindings outputs itself.
+if(CPP_HTML_ENABLE_JS AND NOT EXISTS "${CMAKE_SOURCE_DIR}/src/bindings/CMakeLists.txt")
   file(GLOB _idl CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/webref/idl/*.idl")
   file(GLOB _manifests CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*/manifests/*.json")
   cpp_html_add_generator(gen_bindings gen_bindings.py

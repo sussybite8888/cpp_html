@@ -85,6 +85,11 @@ target_compile_options(cpp_html_options INTERFACE
 if(CPP_HTML_WARNINGS_AS_ERRORS)
   target_compile_options(cpp_html_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-Werror>)
 endif()
+# Apple's linker: drop unreferenced functions and data from every executable
+# (the static module libraries are large and most binaries use a slice).
+if(APPLE)
+  target_link_options(cpp_html_options INTERFACE "LINKER:-dead_strip")
+endif()
 target_compile_definitions(cpp_html_options INTERFACE
   $<$<BOOL:${CPP_HTML_ENABLE_JS}>:CPP_HTML_ENABLE_JS=1>
   $<$<BOOL:${CPP_HTML_ENABLE_CURL}>:CPP_HTML_ENABLE_CURL=1>
@@ -93,33 +98,49 @@ if(EMSCRIPTEN)
   target_compile_definitions(cpp_html_options INTERFACE CPP_HTML_WEB=1)
 endif()
 
+# enable_testing() must run BEFORE the module loop: cpp_html_add_module calls
+# add_test, and tests added before enable_testing() in the same directory tree
+# are not registered (every <module>_unit would silently not exist).
+if(CPP_HTML_BUILD_TESTS)
+  enable_testing()
+endif()
+
 include(CppHtmlModule)
 include(Generators)
 
 add_subdirectory(third_party/cmake)
 
-# Modules, lowest layer first. Each directory's CMakeLists.txt is a one-liner
-# naming its dependencies; sources are globbed so packages add files freely.
+# Modules, lowest layer first (html depends on css). Each directory's
+# CMakeLists.txt is a one-liner naming its dependencies; sources are globbed so
+# packages add files freely, and a module without sources gets an empty TU.
 set(CPP_HTML_MODULES
   base unicode encoding url gfx codec fonts loader
-  dom html css style layout paint
+  dom css html style layout paint
   js webapi canvas2d svg browser)
 foreach(mod ${CPP_HTML_MODULES})
   add_subdirectory(src/${mod})
 endforeach()
 
-if(CPP_HTML_BUILD_TESTS)
-  enable_testing()
-  add_subdirectory(tests)
+# src/bindings (generated + hand-written QuickJS bindings) exists once
+# w0-js-bindings has merged; before that the tree builds without it.
+if(CPP_HTML_ENABLE_JS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/bindings/CMakeLists.txt")
+  add_subdirectory(src/bindings)
 endif()
 
+# Apps before tests: tests/CMakeLists.txt checks `if(TARGET html_render)`.
 if(CPP_HTML_BUILD_APPS)
   add_subdirectory(apps)
 endif()
 
-# Line-count guard: `cmake --build build --target loc` reports lines of code
-# against the 1,000,000 budget (see tools/loc.py).
+if(CPP_HTML_BUILD_TESTS)
+  add_subdirectory(tests)
+endif()
+
+# Line-count guard: `cmake --build build --target loc` prints the engine,
+# vendored and generated line counts against the 1,000,000 budget and exits
+# non-zero when the budget is exceeded (see tools/loc.py, ARCHITECTURE.md 18).
 add_custom_target(loc
-  COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/loc.py" "${CMAKE_CURRENT_SOURCE_DIR}" "${CPP_HTML_GENERATED_DIR}"
+  COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/loc.py"
+          --root "${CMAKE_CURRENT_SOURCE_DIR}" --generated "${CPP_HTML_GENERATED_DIR}"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
   USES_TERMINAL)

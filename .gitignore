@@ -17,11 +17,12 @@ compile_commands.json
 *.swp
 
 # Scratch outputs from tools
-/tests/pages/**/*.actual.png
-/tests/pages/**/*.actual.json
+/tests/pages/**/*.actual.*
 /tests/pages/**/*.diff.png
 /tools/chrome/profile/
 
 # Orchestrator step 0 (WORKPLAN.md §2)
 /tools/gen/__pycache__/
+__pycache__/
+*.pyc
 src/*/_w0_shim.cpp

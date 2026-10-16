@@ -1,7 +1,11 @@
 """Generates well-known element and attribute name tables.
 
 Inputs: webref elements/html.json, SVG2.json, mathml-core.json (tag name ->
-IDL interface) and tools/gen/attribute_names.txt (curated attribute names).
+IDL interface), tools/gen/attribute_names.txt (curated attribute names) and
+every src/*/*/attribute_names_*.txt (one per package, globbed: a package that
+needs more well-known attribute names adds its own file, e.g.
+src/html/elements/attribute_names_forms.txt). All files hold one name per line,
+`#` starts a comment; the union is sorted and deduplicated.
 
 Outputs (under <out>/dom/):
   element_names.h     namespaces web::html_names / svg_names / mathml_names with
@@ -15,8 +19,7 @@ The X-macro .inc files let the dom module define the storage and let the
 html/svg modules build their element factories from the same list.
 """
 
-import os
-
+import glob
 import os
 import sys
 
@@ -70,15 +73,20 @@ def main():
     svg.sort()
     mathml.sort()
 
+    attr_files = [os.path.join(args.source_dir, "tools", "gen", "attribute_names.txt")]
+    attr_files += sorted(glob.glob(os.path.join(args.source_dir, "src", "*", "*", "attribute_names_*.txt")))
     attrs = []
-    with open(os.path.join(args.source_dir, "tools", "gen", "attribute_names.txt"), encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and line not in attrs:
-                attrs.append(line)
+    seen_attrs = set()
+    for path in attr_files:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if line and line not in seen_attrs:
+                    seen_attrs.add(line)
+                    attrs.append(line)
     attrs.sort()
 
-    src = "third_party/webref/elements/*.json, tools/gen/attribute_names.txt"
+    src = "third_party/webref/elements/*.json, tools/gen/attribute_names.txt, src/*/*/attribute_names_*.txt"
 
     # element_names.inc
     out = [header("gen_element_tables.py", src),

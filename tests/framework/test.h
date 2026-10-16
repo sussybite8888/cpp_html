@@ -8,11 +8,22 @@
 //
 // One binary per module (test_<module>) is produced by cpp_html_add_module;
 // each binary links tests/framework/test_main.cpp, which supports
-//   --list                 print test names
+//   --list                 print test names (Suite.Name, one per line) and exit 0
 //   --filter=<glob>        run matching Suite.Name (supports * and ?)
 //   --repeat=N             run N times (flushes out order dependence)
+//   --run-skipped          run TEST_SKIP_UNTIL tests instead of skipping them
 //   --no-color
 // and exits non-zero on any failure. CTest runs every binary.
+//
+// A test whose fix belongs to a later work package starts with
+//   TEST(FontData, LoadsTimesAndMeasures) {
+//     TEST_SKIP_UNTIL("fonts-database");
+//     ...
+//   }
+// The runner reports it as SKIP with the owning package, counts it as a pass,
+// and prints the list of skipped tests (with owners) at the end. The owner
+// deletes the line when the fix lands; `--run-skipped` shows which skips
+// already pass. Tests are never deleted to make a build green.
 //
 // EXPECT_* records a failure and continues; ASSERT_* returns from the test.
 // Values are printed with operator<< when available (web::String prints as
@@ -20,6 +31,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <ostream>
 #include <sstream>
@@ -41,6 +53,9 @@ void registerTest(TestCase test);
 void reportFailure(const char* file, int line, const std::string& message, bool fatal);
 // Returns true if the current test has recorded a failure.
 bool currentTestFailed();
+// Marks the current test as skipped until the named work package lands. Returns
+// true when the test body must return now (always, unless --run-skipped).
+bool skipUntil(const char* ownerPackage, const char* file, int line);
 int runAllTests(int argc, char** argv);
 
 // Printing helpers ---------------------------------------------------------
@@ -184,6 +199,12 @@ BinaryResult binaryResult(const A& a, const B& b, Op op) {
                               ::web::testing::toPrintable(a) + " vs " + ::web::testing::toPrintable(b))
 #define EXPECT_NEAR(a, b, eps) WEB_TEST_NEAR_(false, a, b, eps)
 #define ASSERT_NEAR(a, b, eps) WEB_TEST_NEAR_(true, a, b, eps)
+
+// First statement of a test body: `TEST_SKIP_UNTIL("<package id>");`
+#define TEST_SKIP_UNTIL(owner)                                      \
+  do {                                                              \
+    if (::web::testing::skipUntil((owner), __FILE__, __LINE__)) return; \
+  } while (0)
 
 #define EXPECT_STREQ(a, b) EXPECT_EQ(std::string(a), std::string(b))
 #define ADD_FAILURE() WEB_TEST_FAIL_(false, "Failure")

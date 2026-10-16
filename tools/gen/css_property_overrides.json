@@ -1,8 +1,7 @@
 {
-  "_comment": "Corrections and additions to the webref CSS property data. 'add' entries create or patch properties; 'aliases' map legacy/prefixed names onto canonical ids; 'shorthands' force a longhand list where the grammar does not use <'longhand'>; 'inherited' forces inheritance; 'remove' drops bogus entries; 'keywords' adds identifiers not present in any grammar.",
+  "_comment": "Corrections and additions to the webref CSS property data. 'add' entries create or patch properties; 'aliases' map legacy/prefixed names onto canonical ids; 'shorthands' force a longhand list where the grammar does not use <'longhand'>; 'inherited' forces inheritance; 'disabled' lists webref properties Chrome does not ship (used only while src/css/properties/chrome_properties.json is absent); 'remove' drops bogus entries; 'keywords' adds identifiers not present in any grammar.",
   "remove": [],
   "add": [
-    {"name": "-webkit-appearance", "value": "<'appearance'>", "initial": "none", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "compat"},
     {"name": "-webkit-text-fill-color", "value": "<color>", "initial": "currentcolor", "inherited": "yes", "appliesTo": "all elements", "animationType": "by computed value", "spec": "compat"},
     {"name": "-webkit-text-stroke", "value": "<line-width> || <color>", "initial": "see individual properties", "inherited": "yes", "appliesTo": "all elements", "spec": "compat"},
     {"name": "-webkit-text-stroke-color", "value": "<color>", "initial": "currentcolor", "inherited": "yes", "appliesTo": "all elements", "animationType": "by computed value", "spec": "compat"},
@@ -24,7 +23,21 @@
     {"name": "-internal-forced-color", "value": "<color>", "initial": "currentcolor", "inherited": "yes", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink-internal"},
     {"name": "-internal-overflow-block", "value": "<'overflow-block'>", "initial": "visible", "inherited": "no", "appliesTo": "block containers", "animationType": "discrete", "spec": "blink-internal"},
     {"name": "-internal-overflow-inline", "value": "<'overflow-inline'>", "initial": "visible", "inherited": "no", "appliesTo": "block containers", "animationType": "discrete", "spec": "blink-internal"},
-    {"name": "-internal-empty-line-height", "value": "none | fabricated", "initial": "none", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink-internal"}
+    {"name": "-internal-empty-line-height", "value": "none | fabricated", "initial": "none", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink-internal"},
+    {"name": "-webkit-box-reflect", "value": "[ above | below | left | right ]? <length-percentage>? <'-webkit-mask-box-image'>?", "initial": "none", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-box-align", "value": "start | center | end | baseline | stretch", "initial": "stretch", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-box-pack", "value": "start | center | end | justify", "initial": "start", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-box-flex", "value": "<number>", "initial": "0", "inherited": "no", "appliesTo": "all elements", "animationType": "by computed value type", "spec": "blink"},
+    {"name": "-webkit-box-ordinal-group", "value": "<integer [1,∞]>", "initial": "1", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-box-direction", "value": "normal | reverse", "initial": "normal", "inherited": "yes", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-box-lines", "value": "single | multiple", "initial": "single", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-mask-box-image", "value": "<'-webkit-mask-box-image-source'> || <'-webkit-mask-box-image-slice'> [ / <'-webkit-mask-box-image-width'>? [ / <'-webkit-mask-box-image-outset'> ]? ]? || <'-webkit-mask-box-image-repeat'>", "initial": "see individual properties", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-mask-box-image-source", "value": "none | <image>", "initial": "none", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-mask-box-image-slice", "value": "[ <number> | <percentage> ]{1,4} fill?", "initial": "0 fill", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-mask-box-image-width", "value": "[ <length-percentage> | <number> | auto ]{1,4}", "initial": "auto", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-mask-box-image-outset", "value": "[ <length> | <number> ]{1,4}", "initial": "0", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-mask-box-image-repeat", "value": "[ stretch | repeat | round | space ]{1,2}", "initial": "stretch", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"},
+    {"name": "-webkit-text-decorations-in-effect", "value": "none | [ underline || overline || line-through || blink ]", "initial": "none", "inherited": "yes", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink"}
   ],
   "aliases": {
     "-webkit-align-content": "align-content",
@@ -65,9 +78,6 @@
     "-webkit-border-top-right-radius": "border-top-right-radius",
     "-webkit-border-radius": "border-radius",
     "-webkit-border-image": "border-image",
-    "-webkit-box-align": "align-items",
-    "-webkit-box-flex": "flex-grow",
-    "-webkit-box-pack": "justify-content",
     "-webkit-box-shadow": "box-shadow",
     "-webkit-box-sizing": "box-sizing",
     "-webkit-clip-path": "clip-path",
@@ -137,7 +147,6 @@
     "-webkit-user-select": "user-select",
     "-webkit-writing-mode": "writing-mode",
     "-webkit-line-break": "line-break",
-    "-webkit-text-decorations-in-effect": "text-decoration-line",
     "-epub-text-orientation": "text-orientation",
     "-epub-writing-mode": "writing-mode",
     "word-wrap": "overflow-wrap",
@@ -207,6 +216,7 @@
     "white-space": ["white-space-collapse", "text-wrap-mode", "white-space-trim"],
     "text-wrap": ["text-wrap-mode", "text-wrap-style"],
     "container": ["container-name", "container-type"],
+    "-webkit-mask-box-image": ["-webkit-mask-box-image-source", "-webkit-mask-box-image-slice", "-webkit-mask-box-image-width", "-webkit-mask-box-image-outset", "-webkit-mask-box-image-repeat"],
     "-webkit-text-stroke": ["-webkit-text-stroke-width", "-webkit-text-stroke-color"]
   },
   "inherited": [
@@ -292,5 +302,6 @@
     "extends", "fallback", "prefix", "suffix", "pad", "negative", "nearest", "root", "self", "x",
     "inline-axis", "block-axis", "horizontal", "vertical", "reset", "fabricated", "ellipsis",
     "clip", "no-clip", "snap", "auto-same", "buttons", "no-buttons"
-  ]
+  ],
+  "disabled": ["block-step", "block-step-align", "block-step-insert", "block-step-round", "block-step-size", "bookmark-label", "bookmark-level", "bookmark-state", "box-snap", "copy-into", "float-defer", "float-offset", "float-reference", "footnote-display", "footnote-policy", "line-grid", "line-snap", "string-set"]
 }

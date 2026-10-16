@@ -1,0 +1,5 @@
+# html5lib-tests floors in percent passing (framework/threshold.h), rounded down. Measured on
+# the wave-0 baseline: tokenizer 6135/7053; tree 558/1604 with empty element-registration
+# stubs. The owners (w0-existing, html-parser) raise them to their achieved floor.
+tokenizer >= 86.98
+tree >= 34.78
