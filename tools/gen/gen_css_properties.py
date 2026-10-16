@@ -383,9 +383,11 @@ def main():
     out = [header("gen_css_properties.py", src_desc), "#pragma once", "",
            "#include <cstddef>", "#include <cstdint>", "#include <string_view>", "", "namespace web::css {", "",
            "// Every identifier that appears in a property value grammar or named production.",
-           "// Keyword values in ComputedStyle and parsed values use this enum; unknown idents are None.",
-           "enum class Keyword : uint16_t {", "  None = 0,"]
-    kw_names = {}
+           "// Keyword values in ComputedStyle and parsed values use this enum. Unknown idents are Invalid,",
+           "// like PropertyId::Invalid and Blink's CSSValueID::kInvalid; the `none` keyword is Keyword::None.",
+           "enum class Keyword : uint16_t {", "  Invalid = 0,"]
+    # Seeded with the reserved enumerators so no keyword can collide with them.
+    kw_names = {"Invalid": None, "kLast": None}
     for i, kw in enumerate(keywords):
         p = to_pascal(kw)
         if p in kw_names:  # two spellings collapse to one identifier (e.g. "a-b" and "ab"): disambiguate
@@ -463,6 +465,16 @@ def self_test(out_dir, props, added, aliases, productions):
     vp = read_text(os.path.join(out_dir, "css", "value_productions.inc"))
     if '{"<line-style>"' not in vp:
         failures.append("<line-style> missing from value_productions.inc")
+    # 8. Keyword enumerators are unique, the sentinel is Invalid = 0, and `none` is Keyword::None.
+    kw_h = read_text(os.path.join(out_dir, "css", "keyword_ids.h"))
+    kw_enumerators = re.findall(r"^  (\w+) = \d+,", kw_h, re.M)
+    dupes = sorted({n for n in kw_enumerators if kw_enumerators.count(n) > 1})
+    if dupes:
+        failures.append("duplicate Keyword enumerators: %s" % ", ".join(dupes))
+    if not re.search(r"^  Invalid = 0,", kw_h, re.M):
+        failures.append("Keyword::Invalid = 0 sentinel missing")
+    if not re.search(r"^  None = \d+,  // none$", kw_h, re.M):
+        failures.append("the `none` keyword is not Keyword::None")
     # 7. every shorthand longhand list refers to existing ids.
     for m in re.finditer(r"kLonghands_(\w+)\[\] = \{([^}]*)\}", table):
         for ref in re.findall(r"PropertyId::(\w+)", m.group(2)):
