@@ -8,6 +8,11 @@
 //        [--fonts] [--real-time] [--user-agent UA] [--probe probe.js --out result.json] [--input events.json]
 //        [--deterministic] [--log-level error|warn|info] [--batch <dir>]
 //
+// --fonts: per element that has its own text entries, CSS.getPlatformFontsForNode. In Chrome 155 this counts the glyphs of
+//   the element's whole flat subtree: descendant elements' text and pseudo-element text (::marker, ::before) are
+//   included, so an element with <b> children lists the bold face too. Elements with only descendant or pseudo text
+//   get no entry. (ARCHITECTURE 14.2 says "fonts used by the element's text fragments"; contract change requested.)
+//
 // Exit codes: 0 ok, 1 load failure or other error, 2 usage, 3 timeout (outputs are still written).
 //
 // --batch <dir> writes <name>.ref.png and <name>.ref.json next to every <name>.html under <dir>.
@@ -22,7 +27,8 @@
 // Emulation.setVirtualTimePolicy({policy: "pauseIfNetworkFetchesPending"}) (timers due inside the window fire, virtual
 // time stands still while fetches are pending); then no in-flight request (Network.* events); then fonts ready and
 // two requestAnimationFrame round-trips. --real-time sleeps in wall-clock time instead of using virtual time.
-// Known limits: virtual time starts at the load event (time before it is real time); out-of-process (cross-site)
+// Virtual time is enabled before the navigation (1 s budgets, re-granted until the load event), so timers due before
+// the load event run in virtual time as in the engine. Known limits: out-of-process (cross-site)
 // iframes are not dumped; the text-offset rules are recorded in layout_dump.js.
 
 import { execFileSync } from 'node:child_process';
@@ -225,6 +231,14 @@ async function renderPage(chrome, o, src, outPng, outLayout, probeBody, outProbe
     const url = src ? toUrl(src) : 'about:blank';
     let mainFrame = null;
     if (src) {
+      // Virtual time runs from document creation (ARCHITECTURE.md 8.5): timers due before the load event fire in
+      // virtual time too. Virtual time stands still while fetches are pending; the budget is only a safety net.
+      if (!o.realTime) {
+        const grantLoad = () => page.send('Emulation.setVirtualTimePolicy',
+          { policy: 'pauseIfNetworkFetchesPending', budget: 1000 }).catch(() => {});
+        page.on('Emulation.virtualTimeBudgetExpired', () => { if (!st.loaded.size) grantLoad(); });
+        await grantLoad();
+      }
       const nav = await page.send('Page.navigate', { url });
       if (nav.errorText) throw new Error(`cannot load ${url}: ${nav.errorText}`);
       mainFrame = nav.frameId;
@@ -279,12 +293,26 @@ async function renderPage(chrome, o, src, outPng, outLayout, probeBody, outProbe
     }
 
     if (probeBody !== null) {
-      // Let promises that wait for timers resolve, then freeze time again.
-      if (!o.realTime) await page.send('Emulation.setVirtualTimePolicy', { policy: 'pauseIfNetworkFetchesPending' });
-      const r = await page.send('Runtime.evaluate', {
-        expression: `(async function () {\n${probeBody}\n})()`, awaitPromise: true, returnByValue: true,
-      }, left() + 30000);
-      if (!o.realTime) await page.send('Emulation.setVirtualTimePolicy', { policy: 'pause' }).catch(() => {});
+      // Probes may await timers: while the evaluation is pending, virtual time is granted in 1 s budgets (re-granted on
+      // every expiry) so setTimeout/transition/animation promises resolve; it is paused again afterwards.
+      let probing = true;
+      let offBudget = () => {};
+      if (!o.realTime) {
+        const grant = () => page.send('Emulation.setVirtualTimePolicy',
+          { policy: 'pauseIfNetworkFetchesPending', budget: 1000 }).catch(() => {});
+        offBudget = page.on('Emulation.virtualTimeBudgetExpired', () => { if (probing) grant(); });
+        await grant();
+      }
+      let r;
+      try {
+        r = await page.send('Runtime.evaluate', {
+          expression: `(async function () {\n${probeBody}\n})()`, awaitPromise: true, returnByValue: true,
+        }, left() + 30000);
+      } finally {
+        probing = false;
+        offBudget();
+        if (!o.realTime) await page.send('Emulation.setVirtualTimePolicy', { policy: 'pause' }).catch(() => {});
+      }
       if (r.exceptionDetails) {
         throw new Error('probe failed: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
       }
@@ -356,58 +384,36 @@ function indexSnapshot(snap, doc) {
   };
 }
 
-// DOMSnapshot flags every node of a shadow tree with the root's type (and does not emit the root itself): a
-// shadow-tree top node is flagged while its parent (the host) is not.
-const isShadowTop = (ix, c) => ix.shadowType.has(c) && !ix.shadowType.has(ix.parentOf[c]);
-const isPseudo = (ix, c) => ix.type[c] === 1 && ix.pseudo.has(c);
-// Light children of an element: neither shadow-tree nodes nor pseudo-elements (DOM childNodes order).
-const lightChildren = (ix, e) => ix.children[e].filter((c) => !isShadowTop(ix, c) && !isPseudo(ix, c) && ix.type[c] !== 11);
-
-// Elements in the order of layout_dump.js: document order; with --shadow, open shadow trees follow light children.
-function elementOrder(ix, shadow) {
-  const out = [];
-  const root = ix.children[0].find((c) => ix.type[c] === 1);
-  if (root === undefined) return out;
-  const stack = [root];
-  while (stack.length) {
-    const e = stack.pop();
-    out.push(e);
-    const kids = lightChildren(ix, e).filter((c) => ix.type[c] === 1);
-    if (shadow) {
-      for (const c of ix.children[e]) {
-        if (isShadowTop(ix, c) && ix.shadowType.get(c) === 'open' && ix.type[c] === 1 && !isPseudo(ix, c)) kids.push(c);
-      }
-    }
-    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
-  }
-  return out;
-}
+// DOMSnapshot flags every node of a shadow tree with the root's type. It parents slotted (assigned) light nodes under
+// their <slot>, not under their DOM parent, so the snapshot tree shape is NOT the DOM tree. The snapshot is therefore
+// never aligned by shape: every node that matters is resolved from its backendNodeId to the live DOM node
+// (DOM.resolveNode) and mapped to the layout_dump.js element index and childNodes position by layout_dump.js locate().
+const isPseudoEl = (ix, c) => ix.type[c] === 1 && ix.pseudo.has(c);
+const SKIPPED_PSEUDO = /^(scrollbar|scroll-corner|resizer)/;
 
 async function dumpLayout(page, st, o, version, url, mainFrameId, warn) {
   let snap = null;
-  if (!o.noText || o.fonts) {
-    try {
-      snap = await page.send('DOMSnapshot.captureSnapshot', { computedStyles: [], includeDOMRects: true }, 60000);
-    } catch (e) {
-      warn(`DOMSnapshot failed (${e.message}); using the per-grapheme Range fallback`);
-    }
+  try {
+    snap = await page.send('DOMSnapshot.captureSnapshot', { computedStyles: [], includeDOMRects: true }, 60000);
+  } catch (e) {
+    warn(`DOMSnapshot failed (${e.message}); using the per-grapheme Range fallback`);
   }
   let generator = `chrome ${version}`;
   const useRange = !o.noText && !snap;
   if (useRange) generator += ' (range-text fallback)';
 
-  const optsFor = (rangeText) => ({ styleProps: o.styleProps, noStyle: o.noStyle, shadow: o.shadow, rangeText, withChildCount: true });
+  const optsFor = (rangeText) => ({ styleProps: o.styleProps, noStyle: o.noStyle, shadow: o.shadow, rangeText });
   const topSx = await page.send('Runtime.evaluate', { expression: '[scrollX, scrollY]', returnByValue: true });
   const [topScrollX, topScrollY] = topSx.result.value;
   const ixs = snap ? snap.documents.map((d) => indexSnapshot(snap, d)) : [];
 
   // Fonts need DOM node ids: establish the DOM first.
-  let pushBackend = null;
+  let fontsReady = false;
   if (o.fonts) {
     try {
       await page.send('CSS.enable');
       await page.send('DOM.getDocument', { depth: 0 });
-      pushBackend = async (ids) => (await page.send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: ids })).nodeIds;
+      fontsReady = true;
     } catch (e) { warn(`fonts: ${e.message}`); }
   }
 
@@ -417,90 +423,137 @@ async function dumpLayout(page, st, o, version, url, mainFrameId, warn) {
     const holder = await page.send('Runtime.evaluate', { expression: LAYOUT_DUMP_SRC, contextId: ctx });
     if (holder.exceptionDetails) throw new Error('layout_dump.js: ' + holder.exceptionDetails.text);
     const objectId = holder.result.objectId;
-    const call = async (fn, args) => {
+    const callWith = async (fn, args) => {
       const r = await page.send('Runtime.callFunctionOn', { objectId, functionDeclaration: fn,
-        arguments: args.map((value) => ({ value })), returnByValue: true }, 60000);
+        arguments: args, returnByValue: true }, 60000);
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
       return r.result.value;
     };
-    let js = await call('function (o) { return this.dump(o); }', [optsFor(useRange)]);
-    const order = ix ? elementOrder(ix, o.shadow) : [];
-    let aligned = !!ix && order.length === js.nodes.length &&
-      order.every((si, k) => ix.name[si].toLowerCase() === js.nodes[k].tag.toLowerCase());
-    if (ix && !aligned) {
-      warn(`DOMSnapshot and DOM disagree about the element list (${order.length} vs ${js.nodes.length}); using the Range fallback`);
-      js = await call('function (o) { return this.dump(o); }', [optsFor(true)]);
-      generator = generator.includes('fallback') ? generator : generator + ' (range-text fallback)';
-    }
+    const call = (fn, args) => callWith(fn, args.map((value) => ({ value })));
+    const js = await call('function (o) { return this.dump(o); }', [optsFor(useRange)]);
     const frames = [];
     const probes = [];
     const fontWork = [];
     const nodes = js.nodes;
 
-    if (aligned && !o.noText) {
-      for (let k = 0; k < order.length; k++) {
-        const si = order[k];
-        const node = nodes[k];
-        // Child index of every non-pseudo, non-shadow-root child of the element.
-        const kids = lightChildren(ix, si);
-        if (node._cn !== undefined && node._cn !== kids.length) {
-          warn(`${node.path}: child count differs between DOM (${node._cn}) and DOMSnapshot (${kids.length})`);
-        }
-        const text = [];
-        const pseudoList = [];
-        // First-letter pseudo elements belong to the next Text sibling.
-        const firstLetter = new Map(); // text node snapshot index -> prefix boxes
-        const all = ix.children[si];
+    if (ix) {
+      // 1. Candidates: text nodes with boxes, elements with pseudo-elements that have boxes, iframe owners.
+      const firstLetter = new Map(); // text snapshot index -> boxes of the preceding ::first-letter pseudo
+      const pseudoOwners = [];
+      const frameOwners = [];
+      for (let e = 0; e < ix.count; e++) {
+        if (ix.type[e] !== 1 || ix.pseudo.has(e)) continue;
+        const all = ix.children[e];
+        let emits = false;
         all.forEach((c, pos) => {
-          if (ix.pseudo.get(c) === 'first-letter') {
+          if (!isPseudoEl(ix, c)) return;
+          const kind = ix.pseudo.get(c);
+          if (kind === 'first-letter') {
             const nextText = all.slice(pos + 1).find((d) => ix.type[d] === 3);
             if (nextText !== undefined) firstLetter.set(nextText, ix.boxes.get(c) || []);
           }
+          if (!SKIPPED_PSEUDO.test(kind) && ix.layoutBounds(c)) emits = true;
         });
-        kids.forEach((c, childIndex) => {
-          if (ix.type[c] !== 3) return;
-          const own = ix.boxes.get(c) || [];
-          const prefix = firstLetter.get(c) || [];
-          if (!own.length && !prefix.length) return;
-          const data = ix.value[c] || '';
-          const lt = ix.layoutText(c);
-          let shift = 0;
-          if (lt !== null && lt !== data) shift = data.endsWith(lt) ? data.length - lt.length : (lt.length === data.length ? 0 : null);
-          const frags = [];
-          const make = (b, s) => [r64(b.bounds[0] + ox), r64(b.bounds[1] + oy), r64(b.bounds[2]), r64(b.bounds[3]), s, s + b.length];
-          for (const b of prefix) frags.push(make(b, b.start));
-          const needProbe = [];
-          own.forEach((b) => {
-            if (shift === null) { frags.push(make(b, b.start)); needProbe.push(frags.length - 1); }
-            else frags.push(make(b, b.start + shift));
-          });
-          const entry = { child: childIndex, length: data.length, fragments: frags };
-          text.push(entry);
-          if (needProbe.length) probes.push({ k, childIndex, entry, idx: needProbe });
+        if (emits && !o.noText) pseudoOwners.push(e);
+        if (ix.contentDoc.has(e)) frameOwners.push(e);
+      }
+      const textCands = [];
+      if (!o.noText) {
+        for (let c = 0; c < ix.count; c++) {
+          if (ix.type[c] === 3 && !isPseudoEl(ix, ix.parentOf[c]) && ((ix.boxes.get(c) || []).length || firstLetter.has(c))) textCands.push(c);
+        }
+      }
+      const cands = [...textCands, ...pseudoOwners, ...frameOwners];
+
+      // 2. Resolve every candidate to its live DOM node and locate it in the layout_dump.js element list.
+      const located = new Map(); // snapshot index -> [elementIndex, childIndex, dataLength]
+      const CHUNK = 256;
+      for (let from = 0; from < cands.length; from += CHUNK) {
+        const part = cands.slice(from, from + CHUNK);
+        const refs = await Promise.all(part.map((si) => page.send('DOM.resolveNode',
+          { backendNodeId: ix.backend[si], objectGroup: 'cref-locate' }).then((r) => r.object, () => null)));
+        const live = part.map((si, i) => ({ si, ref: refs[i] })).filter((x) => x.ref && x.ref.objectId);
+        if (!live.length) continue;
+        try {
+          const res = await callWith('function (...n) { return this.locate(n); }', live.map((x) => ({ objectId: x.ref.objectId })));
+          live.forEach((x, i) => { if (res[i]) located.set(x.si, res[i]); });
+        } catch (e) { warn(`locating DOM nodes: ${e.message}`); }
+      }
+      await page.send('Runtime.releaseObjectGroup', { objectGroup: 'cref-locate' }).catch(() => {});
+
+      // 3. Text fragments.
+      const textByK = new Map();
+      for (const c of textCands) {
+        const loc = located.get(c);
+        if (!loc || loc[1] < 0) continue; // the parent element is not part of this dump (shadow tree without --shadow)
+        const [k, childIndex, domLength] = loc;
+        const data = ix.value[c] || '';
+        if (domLength !== data.length) { warn(`${nodes[k].path}: text length differs between DOM and DOMSnapshot`); continue; }
+        const own = ix.boxes.get(c) || [];
+        const prefix = firstLetter.get(c) || [];
+        const lt = ix.layoutText(c);
+        let shift = 0;
+        if (lt !== null && lt !== data) shift = data.endsWith(lt) ? data.length - lt.length : (lt.length === data.length ? 0 : null);
+        const frags = [];
+        const make = (b, s) => [r64(b.bounds[0] + ox), r64(b.bounds[1] + oy), r64(b.bounds[2]), r64(b.bounds[3]), s, s + b.length];
+        for (const b of prefix) frags.push(make(b, b.start));
+        const needProbe = [];
+        own.forEach((b) => {
+          if (shift === null) { frags.push(make(b, b.start)); needProbe.push(frags.length - 1); }
+          else frags.push(make(b, b.start + shift));
         });
-        if (text.length) node.text = text;
-        // Pseudo-elements that have a box.
-        for (const c of all) {
-          if (ix.type[c] !== 1 || !ix.pseudo.has(c)) continue;
+        const entry = { child: childIndex, length: data.length, fragments: frags };
+        if (!textByK.has(k)) textByK.set(k, []);
+        textByK.get(k).push(entry);
+        if (needProbe.length) probes.push({ k, childIndex, entry, idx: needProbe });
+      }
+      for (const [k, list] of textByK) {
+        list.sort((a, b) => a.child - b.child);
+        nodes[k].text = list;
+        if (o.fonts) fontWork.push(k);
+      }
+
+      // 4. Pseudo-elements that have a box.
+      for (const e of pseudoOwners) {
+        const loc = located.get(e);
+        if (!loc || loc[1] !== -1) continue;
+        const list = [];
+        for (const c of ix.children[e]) {
+          if (!isPseudoEl(ix, c)) continue;
           const kind = ix.pseudo.get(c);
-          if (/^(scrollbar|scroll-corner|resizer)/.test(kind)) continue;
+          if (SKIPPED_PSEUDO.test(kind)) continue;
           const b = ix.layoutBounds(c);
           if (!b) continue;
           const id = ix.pseudoId.get(c);
           const p = { type: `::${kind}${id ? `(${id})` : ''}`, box: [r64(b[0] + ox), r64(b[1] + oy), r64(b[2]), r64(b[3])] };
           p.text = kind === 'first-letter' ? [] : (ix.boxes.get(c) || []).map((t) =>
             [r64(t.bounds[0] + ox), r64(t.bounds[1] + oy), r64(t.bounds[2]), r64(t.bounds[3])]);
-          pseudoList.push(p);
+          list.push(p);
         }
-        if (pseudoList.length) node.pseudo = pseudoList;
-        if (o.fonts && text.length) fontWork.push({ k, backend: ix.backend[si] });
+        if (list.length) nodes[loc[0]].pseudo = (nodes[loc[0]].pseudo || []).concat(list);
       }
+
       // Resolve transformed-text offsets with Range probes.
       for (const p of probes) {
         const boxes = p.idx.map((i) => { const f = p.entry.fragments[i]; return [f[0] - ox, f[1] - oy, f[2], f[3]]; });
         const res = await call('function (a, b, c) { return this.probeOffsets(a, b, c); }', [p.k, p.childIndex, boxes]).catch(() => null);
         if (res) p.idx.forEach((fi, j) => { if (res[j]) { p.entry.fragments[fi][4] = res[j][0]; p.entry.fragments[fi][5] = res[j][1]; } });
       }
+
+      // 5. Child frames (same-process iframes).
+      for (const e of frameOwners) {
+        const loc = located.get(e);
+        const childIx = ixs[ix.contentDoc.get(e)];
+        if (!loc || loc[1] !== -1 || !childIx) continue;
+        const k = loc[0];
+        try {
+          const quad = (await page.send('DOM.getBoxModel', { backendNodeId: ix.backend[e] })).model.content;
+          const cox = quad[0] + topScrollX, coy = quad[1] + topScrollY;
+          const child = await buildDoc(childIx.frameId, childIx, cox, coy);
+          frames.push({ ownerIndex: k, document: child.document, nodes: child.nodes, frames: child.frames });
+        } catch (e2) { warn(`frame at ${nodes[k].path}: ${e2.message}`); }
+      }
+      frames.sort((a, b) => a.ownerIndex - b.ownerIndex);
     }
 
     // Offsets of this document into the top document (frames).
@@ -508,41 +561,31 @@ async function dumpLayout(page, st, o, version, url, mainFrameId, warn) {
       for (const node of nodes) {
         if (node.box) node.box = shiftBox(node.box, ox, oy);
         if (node.rects) node.rects = node.rects.map((r) => shiftBox(r, ox, oy));
-        if (useRange || !aligned) {
+        if (useRange) {
           for (const t of node.text || []) t.fragments = t.fragments.map((f) => [...shiftBox(f, ox, oy), f[4], f[5]]);
         }
       }
     }
-    for (const node of nodes) delete node._cn;
 
-    if (o.fonts && pushBackend && fontWork.length) {
+    // Fonts (CSS.getPlatformFontsForNode, which in Chrome also counts descendant and pseudo-element text).
+    if (fontsReady && fontWork.length) {
       try {
-        const ids = await pushBackend(fontWork.map((f) => f.backend));
-        for (let i = 0; i < fontWork.length; i++) {
-          if (!ids[i]) continue;
-          const r = await page.send('CSS.getPlatformFontsForNode', { nodeId: ids[i] }).catch(() => null);
+        for (const k of fontWork) {
+          const el = await page.send('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function (i) { return this.element(i); }',
+            arguments: [{ value: k }] });
+          if (!el.result || !el.result.objectId) continue;
+          const { nodeId } = await page.send('DOM.requestNode', { objectId: el.result.objectId }).catch(() => ({}));
+          await page.send('Runtime.releaseObject', { objectId: el.result.objectId }).catch(() => {});
+          if (!nodeId) continue;
+          const r = await page.send('CSS.getPlatformFontsForNode', { nodeId }).catch(() => null);
           if (!r || !r.fonts.length) continue;
-          nodes[fontWork[i].k].fonts = r.fonts
+          nodes[k].fonts = r.fonts
             .map((f) => ({ family: f.familyName, postScriptName: f.postScriptName, glyphs: f.glyphCount }))
             .sort((a, b) => b.glyphs - a.glyphs || a.postScriptName.localeCompare(b.postScriptName));
         }
       } catch (e) { warn(`fonts: ${e.message}`); }
     }
 
-    // Child frames.
-    if (aligned) {
-      for (let k = 0; k < order.length; k++) {
-        const di = ix.contentDoc.get(order[k]);
-        if (di === undefined || !ixs[di]) continue;
-        const childIx = ixs[di];
-        try {
-          const quad = (await page.send('DOM.getBoxModel', { backendNodeId: ix.backend[order[k]] })).model.content;
-          const cox = quad[0] + topScrollX, coy = quad[1] + topScrollY;
-          const child = await buildDoc(childIx.frameId, childIx, cox, coy);
-          frames.push({ ownerIndex: k, document: child.document, nodes: child.nodes, frames: child.frames });
-        } catch (e) { warn(`frame at ${nodes[k].path}: ${e.message}`); }
-      }
-    }
     await page.send('Runtime.releaseObject', { objectId }).catch(() => {});
     return { document: js.document, styleProperties: js.styleProperties, nodes, frames };
   }

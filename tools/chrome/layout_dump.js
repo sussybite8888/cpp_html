@@ -6,8 +6,14 @@
 //   dump(opts)                         -> {document, styleProperties, nodes}   (one entry per element)
 //   probeOffsets(index, child, boxes)  -> [[start, end] | null, ...]           (Range probe, see "Text offsets")
 //   rangeText(index)                   -> [{child, length, fragments}]         (per-grapheme Range fallback)
+//   element(index)                     -> the Element (as a CDP object reference)
+//   locate(nodes)                      -> [[elementIndex, childIndex, dataLength] | null, ...]
+//                                         maps DOM nodes (given as CDP object references, resolved from DOMSnapshot
+//                                         backendNodeIds) to the dump: an Element gives [its index, -1, 0]; a Text node
+//                                         gives [index of its parent element, position in parent.childNodes, data.length];
+//                                         null when the (parent) element is not part of the last dump().
 //
-// `opts`: {styleProps: string[], noStyle: bool, shadow: bool, rangeText: bool, withChildCount: bool}.
+// `opts`: {styleProps: string[], noStyle: bool, shadow: bool, rangeText: bool}.
 //
 // Everything geometric is document coordinates (client rects + scroll), rounded to the nearest 1/64 px with
 // Math.round (ties toward +infinity) and serialised by JSON.stringify, i.e. Number.prototype.toString.
@@ -72,6 +78,7 @@
   }
 
   let elements = []; // index -> Element of the last dump()
+  let elementIndex = new Map(); // Element -> index
 
   function graphemeRects(node) {
     const data = node.data;
@@ -143,6 +150,23 @@
     });
   }
 
+  function locate(nodes) {
+    return nodes.map((node) => {
+      if (!node) return null;
+      if (node.nodeType === 1) {
+        const i = elementIndex.get(node);
+        return i === undefined ? null : [i, -1, 0];
+      }
+      if (node.nodeType !== 3) return null;
+      const parent = node.parentNode;
+      const i = parent ? elementIndex.get(parent) : undefined;
+      if (i === undefined) return null;
+      let pos = 0;
+      for (let c = parent.firstChild; c && c !== node; c = c.nextSibling) pos++;
+      return [i, pos, node.data.length];
+    });
+  }
+
   function dump(opts) {
     const props = opts.styleProps || [];
     const withStyle = !opts.noStyle && props.length > 0;
@@ -158,6 +182,7 @@
       nodes: [],
     };
     elements = [];
+    elementIndex = new Map();
     if (!root) return result;
 
     const stack = [{ el: root, parent: -1, path: '/' + nsKey(root) + root.localName + '[1]' }];
@@ -165,6 +190,7 @@
       const { el, parent, path } = stack.pop();
       const index = result.nodes.length;
       elements.push(el);
+      elementIndex.set(el, index);
       const cs = getComputedStyle(el);
       const node = { index, parent, path, tag: el.localName };
       const ns = nsName(el);
@@ -197,7 +223,6 @@
         const text = rangeText(index);
         if (text.length) node.text = text;
       }
-      if (opts.withChildCount) node._cn = el.childNodes.length;
       result.nodes.push(node);
 
       let kids = elementChildren(path, el.children);
@@ -209,5 +234,5 @@
     return result;
   }
 
-  return { dump, probeOffsets, rangeText };
+  return { dump, probeOffsets, rangeText, locate, element: (i) => elements[i] };
 })()

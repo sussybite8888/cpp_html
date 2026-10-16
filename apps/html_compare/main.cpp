@@ -11,6 +11,7 @@
 // `layout` passes when nodePassRate == 1 && textPassRate == 1 && documentPass. `image` passes when the differing
 // pixel fraction is at most --threshold. `page` passes when its layout comparison passes; the image result is
 // reported (and included in --json) but thresholded separately by tools/run_pages.py.
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -54,7 +55,7 @@ std::string parseOptions(int argc, char** argv, int first, Options& o) {
     if (i + 1 >= argc) return std::string(name) + " needs a value";
     char* end = nullptr;
     out = std::strtod(argv[i + 1], &end);
-    if (end == argv[i + 1] || *end != '\0' || out < 0) return std::string(name) + " needs a non-negative number";
+    if (end == argv[i + 1] || *end != '\0' || !std::isfinite(out) || out < 0) return std::string(name) + " needs a non-negative number";
     ++i;
     return "";
   };
@@ -63,9 +64,9 @@ std::string parseOptions(int argc, char** argv, int first, Options& o) {
     std::string err;
     double v = 0;
     if (a == "--tolerance") err = number(i, "--tolerance", o.tolerance);
-    else if (a == "--channel-tolerance") { err = number(i, "--channel-tolerance", v); o.channelTolerance = static_cast<int>(v); }
+    else if (a == "--channel-tolerance") { err = number(i, "--channel-tolerance", v); if (err.empty()) { if (v > 255) err = "--channel-tolerance must be at most 255"; else o.channelTolerance = static_cast<int>(v); } }
     else if (a == "--threshold") err = number(i, "--threshold", o.threshold);
-    else if (a == "--max-report") { err = number(i, "--max-report", v); o.maxReport = static_cast<size_t>(v); }
+    else if (a == "--max-report") { err = number(i, "--max-report", v); if (err.empty()) { if (v > 1e9) err = "--max-report is too large"; else o.maxReport = static_cast<size_t>(v); } }
     else if (a == "--diff") {
       if (i + 1 >= argc) return "--diff needs a path";
       o.diffPath = argv[++i];

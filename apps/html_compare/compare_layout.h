@@ -81,6 +81,16 @@ inline double numberAt(const JsonValue& a, size_t i, const char* what) {
   if (!a.isArray() || i >= a.size() || !a[i].isNumber()) throw CompareError(std::string("expected a number in ") + what);
   return a[i].asNumber();
 }
+// A JSON number that must be a finite integer within int range; otherwise a CompareError (never an out-of-range cast).
+inline int checkedInt(double v, const char* what) {
+  if (!std::isfinite(v) || v != std::floor(v) || v < -2147483648.0 || v > 2147483647.0) {
+    throw CompareError(std::string(what) + " is not a 32-bit integer");
+  }
+  return static_cast<int>(v);
+}
+inline int intField(const JsonValue& v, int fallback, const char* what) {
+  return v.isNumber() ? checkedInt(v.asNumber(), what) : fallback;
+}
 inline Rect rectOf(const JsonValue& a, const char* what) {
   if (!a.isArray() || a.size() != 4) throw CompareError(std::string(what) + " must be an array of 4 numbers");
   return {numberAt(a, 0, what), numberAt(a, 1, what), numberAt(a, 2, what), numberAt(a, 3, what)};
@@ -127,15 +137,15 @@ inline LayoutDoc parseDoc(const JsonValue& root, int depth) {
     if (n["text"].isArray()) {
       for (const auto& t : n["text"].asArray()) {
         TextEntry e;
-        e.child = t["child"].asInt(-1);
-        e.length = t["length"].asInt(0);
+        e.child = detail::intField(t["child"], -1, "text child");
+        e.length = detail::intField(t["length"], 0, "text length");
         if (!t["fragments"].isArray()) throw CompareError(out.path + ": text entry without fragments");
         for (const auto& f : t["fragments"].asArray()) {
           if (!f.isArray() || f.size() != 6) throw CompareError(out.path + ": a fragment must have 6 numbers");
           Fragment fr;
           fr.rect = {numberAt(f, 0, "fragment"), numberAt(f, 1, "fragment"), numberAt(f, 2, "fragment"), numberAt(f, 3, "fragment")};
-          fr.start = static_cast<int>(numberAt(f, 4, "fragment"));
-          fr.end = static_cast<int>(numberAt(f, 5, "fragment"));
+          fr.start = checkedInt(numberAt(f, 4, "fragment"), "fragment offset");
+          fr.end = checkedInt(numberAt(f, 5, "fragment"), "fragment offset");
           e.fragments.push_back(fr);
         }
         out.text.push_back(std::move(e));
@@ -155,7 +165,7 @@ inline LayoutDoc parseDoc(const JsonValue& root, int depth) {
   if (root["frames"].isArray()) {
     for (const auto& f : root["frames"].asArray()) {
       LayoutFrame fr;
-      int owner = f["ownerIndex"].asInt(-1);
+      int owner = detail::intField(f["ownerIndex"], -1, "frame ownerIndex");
       if (owner < 0 || static_cast<size_t>(owner) >= doc.nodes.size()) throw CompareError("frame ownerIndex out of range");
       fr.ownerPath = doc.nodes[static_cast<size_t>(owner)].path;
       fr.doc = parseDoc(f, depth + 1);
@@ -172,8 +182,8 @@ inline LayoutFile parseLayout(std::string_view text) {
   auto json = JsonValue::parse(text, &error);
   if (!json) throw CompareError("invalid JSON: " + error);
   if (json->get("format").asString("") != "cpp_html-layout") throw CompareError("not a cpp_html-layout file (bad \"format\")");
-  if (json->get("version").asInt(0) != 1) {
-    throw CompareError("unsupported layout version " + std::to_string(json->get("version").asInt(0)) + " (expected 1)");
+  if (detail::intField(json->get("version"), 0, "version") != 1) {
+    throw CompareError("unsupported layout version " + std::to_string(detail::intField(json->get("version"), 0, "version")) + " (expected 1)");
   }
   LayoutFile f;
   f.generator = json->get("generator").asString("");
