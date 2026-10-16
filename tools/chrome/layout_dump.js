@@ -11,6 +11,7 @@
 //                                         maps DOM nodes (given as CDP object references, resolved from DOMSnapshot
 //                                         backendNodeIds) to the dump: an Element gives [its index, -1, 0]; a Text node
 //                                         gives [index of its parent element, position in parent.childNodes, data.length];
+//                                         a Text node directly under a ShadowRoot gives [host index, -2, length];
 //                                         null when the (parent) element is not part of the last dump().
 //
 // `opts`: {styleProps: string[], noStyle: bool, shadow: bool, rangeText: bool}.
@@ -159,6 +160,10 @@
       }
       if (node.nodeType !== 3) return null;
       const parent = node.parentNode;
+      if (parent && parent.nodeType === 11 && parent.host) { // direct child of a shadow root: no owner in the format
+        const h = elementIndex.get(parent.host);
+        return h === undefined ? null : [h, -2, node.data.length];
+      }
       const i = parent ? elementIndex.get(parent) : undefined;
       if (i === undefined) return null;
       let pos = 0;

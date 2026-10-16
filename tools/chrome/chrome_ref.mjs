@@ -232,11 +232,12 @@ async function renderPage(chrome, o, src, outPng, outLayout, probeBody, outProbe
     let mainFrame = null;
     if (src) {
       // Virtual time runs from document creation (ARCHITECTURE.md 8.5): timers due before the load event fire in
-      // virtual time too. Virtual time stands still while fetches are pending; the budget is only a safety net.
+      // virtual time too. Virtual time stands still while fetches are pending. The budget is small (50 ms, re-granted on
+      // expiry until the load event) so virtual time can never run far ahead of the document.
       if (!o.realTime) {
         const grantLoad = () => page.send('Emulation.setVirtualTimePolicy',
-          { policy: 'pauseIfNetworkFetchesPending', budget: 1000 }).catch(() => {});
-        page.on('Emulation.virtualTimeBudgetExpired', () => { if (!st.loaded.size) grantLoad(); });
+          { policy: 'pauseIfNetworkFetchesPending', budget: 50 }).catch(() => {});
+        page.on('Emulation.virtualTimeBudgetExpired', () => { if (!(mainFrame && st.loaded.has(mainFrame))) grantLoad(); });
         await grantLoad();
       }
       const nav = await page.send('Page.navigate', { url });
@@ -246,6 +247,12 @@ async function renderPage(chrome, o, src, outPng, outLayout, probeBody, outProbe
     } else {
       const tree = await page.send('Page.getFrameTree');
       mainFrame = tree.frameTree.frame.id;
+    }
+    if (src && !o.realTime) {
+      // Stop the pre-load budget and let a budget-expired event that was already in flight arrive, so it cannot be
+      // mistaken for the end of the settle window below.
+      await page.send('Emulation.setVirtualTimePolicy', { policy: 'pause' }).catch(() => {});
+      await sleep(30);
     }
     if (o.freeze) await page.send('Animation.setPlaybackRate', { playbackRate: 0 }).catch(() => {});
 
@@ -260,9 +267,18 @@ async function renderPage(chrome, o, src, outPng, outLayout, probeBody, outProbe
         if (o.realTime) {
           await sleep(ms);
         } else {
-          const expired = page.waitFor('Emulation.virtualTimeBudgetExpired', null, left());
+          // Virtual time is paused here, so performance.now() is the virtual clock. A budget-expired event that does not
+          // come with the full window elapsed is a stale one: wait for the next.
+          const now = async () => (await evalIn('performance.now()').catch(() => null)) ?? 0;
+          const t0 = await now();
+          let expired = page.waitFor('Emulation.virtualTimeBudgetExpired', null, left());
           await page.send('Emulation.setVirtualTimePolicy', { policy: 'pauseIfNetworkFetchesPending', budget: ms });
-          await expired;
+          for (;;) {
+            await expired;
+            if ((await now()) >= t0 + ms - 1) break;
+            expired = page.waitFor('Emulation.virtualTimeBudgetExpired', null, left());
+            await page.send('Emulation.setVirtualTimePolicy', { policy: 'pauseIfNetworkFetchesPending', budget: ms });
+          }
         }
         await waitUntil(() => st.inflight.size === 0, left());
         await evalIn(`(async () => { try { await document.fonts.ready; } catch (e) {}
@@ -293,29 +309,44 @@ async function renderPage(chrome, o, src, outPng, outLayout, probeBody, outProbe
     }
 
     if (probeBody !== null) {
-      // Probes may await timers: while the evaluation is pending, virtual time is granted in 1 s budgets (re-granted on
-      // every expiry) so setTimeout/transition/animation promises resolve; it is paused again afterwards.
+      // The probe sees the page exactly as the --layout dump does (ARCHITECTURE.md 14.3): virtual time is NOT advanced
+      // for a probe that finishes synchronously. Only when the probe's promise is still pending after a few microtask
+      // turns is virtual time granted, in small budgets (re-granted on every expiry) so setTimeout/transition/animation
+      // promises resolve; it is paused again afterwards.
+      const fail = (d) => new Error('probe failed: ' + (d.exception?.description || d.text));
+      const started = await page.send('Runtime.evaluate', {
+        expression: `(async function () {\n${probeBody}\n})()`, returnByValue: false,
+      }, 60000);
+      if (started.exceptionDetails) throw fail(started.exceptionDetails);
+      const promiseObjectId = started.result.objectId;
       let probing = true;
       let offBudget = () => {};
-      if (!o.realTime) {
-        const grant = () => page.send('Emulation.setVirtualTimePolicy',
-          { policy: 'pauseIfNetworkFetchesPending', budget: 1000 }).catch(() => {});
-        offBudget = page.on('Emulation.virtualTimeBudgetExpired', () => { if (probing) grant(); });
-        await grant();
-      }
       let r;
       try {
-        r = await page.send('Runtime.evaluate', {
-          expression: `(async function () {\n${probeBody}\n})()`, awaitPromise: true, returnByValue: true,
-        }, left() + 30000);
+        let state = 'pending';
+        if (!o.realTime) {
+          const s = await page.send('Runtime.callFunctionOn', {
+            objectId: promiseObjectId, returnByValue: true, awaitPromise: true,
+            functionDeclaration: `function () { let s = 'pending'; this.then(() => { s = 'done'; }, () => { s = 'done'; });
+              let p = Promise.resolve(); for (let i = 0; i < 8; i++) p = p.then(() => 0); return p.then(() => s); }`,
+          }, 60000);
+          if (s.exceptionDetails) throw fail(s.exceptionDetails);
+          state = s.result.value;
+        }
+        if (!o.realTime && state === 'pending') {
+          const grant = () => page.send('Emulation.setVirtualTimePolicy',
+            { policy: 'pauseIfNetworkFetchesPending', budget: 50 }).catch(() => {});
+          offBudget = page.on('Emulation.virtualTimeBudgetExpired', () => { if (probing) grant(); });
+          await grant();
+        }
+        r = await page.send('Runtime.awaitPromise', { promiseObjectId, returnByValue: true }, left() + 30000);
       } finally {
         probing = false;
         offBudget();
         if (!o.realTime) await page.send('Emulation.setVirtualTimePolicy', { policy: 'pause' }).catch(() => {});
+        await page.send('Runtime.releaseObject', { objectId: promiseObjectId }).catch(() => {});
       }
-      if (r.exceptionDetails) {
-        throw new Error('probe failed: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
-      }
+      if (r.exceptionDetails) throw fail(r.exceptionDetails);
       ensureDir(outProbe);
       writeFileSync(outProbe, JSON.stringify(r.result.value === undefined ? null : r.result.value, null, 2) + '\n');
     }
@@ -485,6 +516,7 @@ async function dumpLayout(page, st, o, version, url, mainFrameId, warn) {
       const textByK = new Map();
       for (const c of textCands) {
         const loc = located.get(c);
+        if (loc && loc[1] === -2 && o.shadow) warn(`${nodes[loc[0]].path}: text directly inside the shadow root is not dumped (known gap)`);
         if (!loc || loc[1] < 0) continue; // the parent element is not part of this dump (shadow tree without --shadow)
         const [k, childIndex, domLength] = loc;
         const data = ix.value[c] || '';

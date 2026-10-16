@@ -3,16 +3,20 @@
 //   node tools/chrome/selfcheck.mjs
 // Checks: (1) slotted light children inside an open shadow root keep DOMSnapshot text fragments, with and without
 // --shadow; (2) a --probe that awaits a timer resolves on a loaded page; (3) pseudo-elements and same-process iframes
-// are dumped; (4) timers due before the load event run in virtual time (two runs give identical output).
+// are dumped; (4) timers due before the load event run in virtual time (two runs give identical output); (5) a
+// synchronous --probe sees the same timer state as the --layout dump (no virtual time is granted to it); (6) on an
+// animated page the load event happens within ~100 ms of virtual time; (7) text directly inside a shadow root warns.
 
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const REF = join(dirname(fileURLToPath(import.meta.url)), 'chrome_ref.mjs');
-const dir = mkdtempSync(join(tmpdir(), 'cref-selfcheck-'));
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REF = join(HERE, 'chrome_ref.mjs');
+const OUT = join(HERE, '..', '..', 'build-w0c', 'out', 'selfcheck');
+mkdirSync(OUT, { recursive: true });
+const dir = mkdtempSync(join(OUT, 'run-'));
 let failures = 0;
 const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || !detail ? '' : ': ' + detail}`);
@@ -59,6 +63,32 @@ this.attachShadow({mode: 'open'}).innerHTML = '<div>shadow <slot></slot></div>';
 setInterval(() => { document.getElementById('a').textContent = ++n; }, 16);</script></body>`);
   const outs = [1, 2].map((i) => { const p = join(dir, `pre${i}.json`); run(pre, '--layout', p); return readFileSync(p, 'utf8'); });
   check('pre-load timers are deterministic', outs[0] === outs[1]);
+
+  const timers = write('timers.html', `<!doctype html><body><div id=t>start</div><script>
+for (const ms of [100, 300, 450, 700, 1200, 3000]) setTimeout(() => { document.getElementById('t').textContent += ' ' + ms; }, ms);</script></body>`);
+  const syncProbe = write('sync.js', "return document.getElementById('t').textContent + '|' + Math.round(performance.now());");
+  const timersLayout = join(dir, 'timers.json'), syncOut = join(dir, 'sync.json');
+  run(timers, '--layout', timersLayout, '--probe', syncProbe, '--out', syncOut);
+  const seen = JSON.parse(readFileSync(syncOut, 'utf8')).split('|')[0];
+  const dumped = all(JSON.parse(readFileSync(timersLayout, 'utf8'))).find((n) => n.path.endsWith('/div[1]'));
+  const outsB = join(dir, 'sync2.json');
+  run(timers, '--probe', write('sync2.js', "return document.getElementById('t').textContent;"), '--out', outsB);
+  check('a synchronous probe sees the post-settle timer state (stable, nothing after 450 ms)',
+    seen === JSON.parse(readFileSync(outsB, 'utf8')) && seen === 'start 100 300 450' && !!dumped, seen);
+
+  const anim = write('anim.html', `<!doctype html><style>div{width:50px;height:20px;position:relative;animation:m 10s linear forwards}
+@keyframes m{from{margin-left:0}to{margin-left:1000px}}</style><div></div><script>
+addEventListener('load', () => { window.__loadAt = performance.now(); });</script>`);
+  const loadAt = write('loadat.js', 'return window.__loadAt;');
+  const animOut = join(dir, 'anim.json');
+  run(anim, '--probe', loadAt, '--out', animOut);
+  const at = JSON.parse(readFileSync(animOut, 'utf8'));
+  check('animated page: load event within ~100 ms of virtual time', typeof at === 'number' && at < 100, String(at));
+
+  const sh = write('shadowtext.html', `<!doctype html><body><div id=h></div><script>
+document.getElementById('h').attachShadow({mode: 'open'}).innerHTML = 'direct text <slot></slot>';</script></body>`);
+  const cp = spawnSync('node', [REF, sh, '--layout', join(dir, 'sh.json'), '--shadow'], { encoding: 'utf8', timeout: 90000 });
+  check('text directly inside a shadow root is reported as a known gap', /shadow root is not dumped/.test(cp.stderr), cp.stderr.trim());
 } catch (e) {
   check('selfcheck ran', false, e.message);
 } finally {
