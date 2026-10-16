@@ -88,6 +88,7 @@ Page::Page(const PageSettings& settings, PageClient* client)
 Page::~Page() {
   teardown();
   // Step 5: destroy the frames (Windows, realms, retired documents), then the runtime and the loop.
+  retiredFrames_.clear();
   mainFrame_.reset();
   scheduler_.reset();
   scroll_.reset();
@@ -122,6 +123,13 @@ void Page::teardown() {
 }
 
 webapi::StorageNamespace& Page::storage() { return *storage_; }
+
+void Page::retireFrame(std::unique_ptr<Frame> frame) {
+  if (!frame) return;
+  retiredFrames_.push_back(std::move(frame));
+  if (tornDown_) return;
+  loop_->postTask(TaskSource::DOMManipulation, [this] { retiredFrames_.clear(); }, &tasks_);
+}
 
 void Page::load(const url::URL& u) {
   NavigationRequest request;

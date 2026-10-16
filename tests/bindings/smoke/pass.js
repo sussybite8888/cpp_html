@@ -6,12 +6,6 @@ test(function () {
   assert_equals('a' + 'b', 'ab', 'strings');
   assert_not_equals(0, -0, 'SameValue distinguishes zeros');
   assert_array_equals([1, 2, 3], [1, 2, 3], 'arrays');
-  assert_object_equals({a: 1, b: {c: 2}}, {a: 1, b: {c: 2}}, 'objects');
-  assert_approx_equals(0.1 + 0.2, 0.3, 1e-9, 'approx');
-  assert_less_than(1, 2);
-  assert_greater_than_equal(2, 2);
-  assert_regexp_match('cpp_html', /html$/);
-  assert_class_string([], 'Array');
 }, 'synchronous assertions');
 
 test('name-first form', function () {

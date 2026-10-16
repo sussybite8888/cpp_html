@@ -1,6 +1,5 @@
 // File API: Blob, File, FileList, FileReader (File API §3-§7). Owner after wave 0: webapi-url-encoding-file.
-// Wave 0: Blob/File/FileList hold their bytes (parts are flattened at construction) and slice() is real; the
-// promise readers (text/arrayBuffer/bytes) settle immediately; stream() and FileReader are stubs.
+// Wave 0: stubs that hold the bytes (blob.cpp).
 #pragma once
 
 #include "webapi/webapi_types.h"
@@ -103,6 +102,7 @@ class FileReader final : public dom::EventTarget {
   // `result` is a string, an ArrayBuffer or null: the binding converts it.
   const std::variant<std::monostate, String, Bytes>& result() const { return result_; }
   dom::Event* error() const { return nullptr; }  // DOMException in IDL; the owner stores it
+  dom::ExecutionContext& context() const { return *context_; }
 
   // ActiveScriptWrappable (ARCHITECTURE.md §6.5): observable while reading.
   bool mayHavePendingActivity() const override { return true; }

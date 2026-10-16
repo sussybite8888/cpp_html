@@ -1,8 +1,7 @@
 // XMLHttpRequest Standard: XMLHttpRequestEventTarget, XMLHttpRequestUpload, XMLHttpRequest (states, open/send/abort,
 // synchronous mode through ResourceFetcher::fetchSync, responseType "", text, json, arraybuffer, blob, document,
 // overrideMimeType, timeout, withCredentials, upload and progress events, responseURL, getAllResponseHeaders).
-// Owner after wave 0: webapi-fetch-xhr. Wave 0: state checks of open()/send()/setRequestHeader() are real; send()
-// completes as a network error (readyState DONE, status 0) delivered as a task.
+// Owner after wave 0: webapi-fetch-xhr. Wave 0: send() completes as a network error in a task.
 #pragma once
 
 #include "loader/resource_loader.h"

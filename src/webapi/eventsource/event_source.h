@@ -1,6 +1,6 @@
 // Server-sent events (HTML §9.2): EventSource with the streaming text/event-stream parser, reconnection with
-// retry and lastEventId. Owner after wave 0: webapi-websocket-eventsource. Wave 0: the event-stream parser is
-// real (HTML §9.2.6, fed by tests); the connection fails as a task (error event, readyState CLOSED).
+// retry and lastEventId. Owner after wave 0: webapi-websocket-eventsource. Wave 0: the connection fails as a
+// task (error event, readyState CLOSED).
 #pragma once
 
 #include "url/url.h"

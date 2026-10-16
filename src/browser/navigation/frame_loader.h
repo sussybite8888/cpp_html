@@ -3,9 +3,8 @@
 // Owner after wave 0: browser-navigation.
 //
 // Wave 0 (w0-webapi-browser, minimal and real): file:, data:, blob: and about:blank/about:srcdoc through the
-// ResourceFetcher into html::HTMLDocumentParser (HTML), html::XMLDocumentParser (XML/XHTML/SVG), a synthesized
-// <pre> document (text/plain) or a synthesized <img> document (images); fragment navigations update the URL,
-// :target and fire hashchange; javascript: URLs run through the ScriptHost. Session history, form submission,
+// ResourceFetcher into html::HTMLDocumentParser (or html::XMLDocumentParser for XML types), the load event, and
+// fragment navigations (URL, :target, hashchange). Text and image documents, javascript: URLs, session history,
 // meta refresh, unload events and cross-origin checks are browser-navigation's.
 #pragma once
 
@@ -72,7 +71,7 @@ class FrameLoader final : public loader::ResourceClient {
   void loadFailed(loader::Resource&, loader::LoadError) override;
 
  private:
-  enum class DocumentKind : uint8_t { HTML, XML, Text, Image };
+  enum class DocumentKind : uint8_t { HTML, XML };
   void beginNavigation(NavigationRequest);
   void navigateToFragment(const url::URL&);
   // HTML §7.5.1 "create and initialize a Document object" + the parser for `kind`.
@@ -86,8 +85,6 @@ class FrameLoader final : public loader::ResourceClient {
   Frame& frame_;
   TaskGroup tasks_;  // navigation and load-event tasks; destroyed (cancelled) with the loader
   RefPtr<loader::Resource> resource_;
-  Bytes textBuffer_;  // DocumentKind::Text bodies
-  std::string charset_;
   std::unique_ptr<html::HTMLDocumentParser> htmlParser_;
   std::unique_ptr<html::XMLDocumentParser> xmlParser_;
   DocumentKind kind_ = DocumentKind::HTML;

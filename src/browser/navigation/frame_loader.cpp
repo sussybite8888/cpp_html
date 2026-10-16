@@ -24,28 +24,6 @@ bool isXMLMimeType(const std::string& m) {
   return m == "text/xml" || m == "application/xml" || m == "application/xhtml+xml" || m == "image/svg+xml" ||
          (m.size() > 4 && m.compare(m.size() - 4, 4, "+xml") == 0);
 }
-bool isTextMimeType(const std::string& m) {
-  return m == "text/plain" || m == "text/css" || m == "text/javascript" || m == "application/javascript" ||
-         m == "application/json" || m == "text/csv" || m == "text/markdown" || m == "text/vtt";
-}
-
-String escapeHTML(const String& text) {
-  StringBuilder sb;
-  for (char16_t c : text.view()) {
-    if (c == u'&')
-      sb.append(StringView(u"&amp;"));
-    else if (c == u'<')
-      sb.append(StringView(u"&lt;"));
-    else if (c == u'>')
-      sb.append(StringView(u"&gt;"));
-    else if (c == u'"')
-      sb.append(StringView(u"&quot;"));
-    else
-      sb.append(StringView(&c, 1));
-  }
-  return sb.releaseString();
-}
-
 }  // namespace
 
 FrameLoader::FrameLoader(Frame& frame) : frame_(frame) {}
@@ -72,22 +50,8 @@ void FrameLoader::navigate(NavigationRequest request) {
     return;
   }
   if (!request.url.isValid()) return;
-  // HTML §7.4.2 step 15: javascript: URLs evaluate in the current document (as a task).
-  if (request.url.scheme() == "javascript") {
-    if (!doc || !doc->scriptHost()) return;
-    std::string encoded = request.url.serialize().substr(11);
-    frame_.page().eventLoop().postTask(
-        TaskSource::Navigation,
-        [this, encoded] {
-          dom::Document* current = frame_.document();
-          if (!current || !current->scriptHost()) return;
-          String source = url::percentDecodeToString(encoded);
-          std::optional<String> result = current->scriptHost()->runJavascriptUrl(*current, source);
-          if (result) loadHTMLString(*result, current->url());
-        },
-        &tasks_);
-    return;
-  }
+  // javascript: URLs (HTML §7.4.2 step 15) are browser-navigation's; wave 0 ignores them.
+  if (request.url.scheme() == "javascript") return;
   // HTML §7.4.2 step 14: same document except for the fragment -> navigate to a fragment (synchronously).
   if (doc && request.kind != NavigationRequest::Kind::Reload && request.url.fragment() &&
       request.url.serialize(true) == doc->url().serialize(true)) {
@@ -198,20 +162,9 @@ void FrameLoader::submitForm(html::FormSubmission submission) {
 void FrameLoader::responseReceived(loader::Resource&, const loader::ResourceResponse& response) {
   const std::string& mime = response.mimeType;
   url::URL u = response.url.isValid() ? response.url : pendingURL_;
-  DocumentKind kind;
-  if (mime.empty() || mime == "text/html")
-    kind = DocumentKind::HTML;
-  else if (isXMLMimeType(mime))
-    kind = DocumentKind::XML;
-  else if (isTextMimeType(mime))
-    kind = DocumentKind::Text;
-  else if (mime.rfind("image/", 0) == 0)
-    kind = DocumentKind::Image;
-  else {
-    fail("unsupported MIME type '" + mime + "' (the navigation is ignored)");
-    return;
-  }
-  charset_ = response.charset;
+  // Wave 0: XML types go to the XML parser, everything else to the HTML parser (browser-navigation adds the
+  // text/plain and image documents and ignores other types).
+  DocumentKind kind = isXMLMimeType(mime) ? DocumentKind::XML : DocumentKind::HTML;
   commitDocument(u, kind, mime.empty() ? std::string("text/html") : mime, response.charset);
 }
 
@@ -224,26 +177,12 @@ void FrameLoader::dataReceived(loader::Resource&, ByteSpan chunk) {
     case DocumentKind::XML:
       if (xmlParser_) xmlParser_->appendBytes(chunk);
       break;
-    case DocumentKind::Text:
-      textBuffer_.insert(textBuffer_.end(), chunk.begin(), chunk.end());
-      break;
-    case DocumentKind::Image:
-      break;
   }
 }
 
 void FrameLoader::loadFinished(loader::Resource&) {
   resource_ = nullptr;
   if (failed_ || !committed_) return;
-  if (kind_ == DocumentKind::Text && htmlParser_) {
-    // HTML §7.5.4 "page load processing model for text files": a <pre> holding the text (Chrome wraps lines).
-    std::optional<encoding::EncodingId> id = encoding::encodingForLabel(std::string_view(charset_));
-    String text = encoding::decode(textBuffer_, id ? *id : encoding::EncodingId::Utf8);
-    textBuffer_.clear();
-    htmlParser_->append(String("<html><head></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">").view());
-    htmlParser_->append(escapeHTML(text).view());
-    htmlParser_->append(u"</pre></body></html>");
-  }
   finishParsing();
   navigating_ = false;
 }
@@ -274,7 +213,7 @@ void FrameLoader::commitDocument(const url::URL& u, DocumentKind kind, const std
   dom::Document::Init init;
   init.url = u;
   init.type = kind == DocumentKind::XML ? dom::DocumentType_::XML : dom::DocumentType_::HTML;
-  init.contentType = kind == DocumentKind::HTML || kind == DocumentKind::XML ? mimeType : std::string("text/html");
+  init.contentType = mimeType;
   init.host = &frame_;
   RefPtr<dom::Document> doc = dom::Document::create(init);
   // HTML §7.5.1: about:blank and about:srcdoc documents inherit the creator's (parent's) origin.
@@ -298,17 +237,6 @@ void FrameLoader::commitDocument(const url::URL& u, DocumentKind kind, const std
   options.scriptingEnabled = scripting;
   if (!charset.empty()) options.transportEncoding = encoding::encodingForLabel(std::string_view(charset));
   htmlParser_ = std::make_unique<html::HTMLDocumentParser>(*doc, options);
-  if (kind == DocumentKind::Image) {
-    // Chrome's image document: the image centred on a dark background, at its natural size.
-    String src = escapeHTML(String::fromUtf8(u.serialize()));
-    htmlParser_->append(
-        (String("<html><head><meta name=\"viewport\" content=\"width=device-width, minimum-scale=0.1\"></head>"
-                "<body style=\"margin: 0px; height: 100%; background-color: rgb(14, 14, 14);\">"
-                "<img style=\"display: block; -webkit-user-select: none; margin: auto; background-color: "
-                "hsl(0, 0%, 90%); transition: background-color 300ms;\" src=\"") +
-         src + "\"></body></html>")
-            .view());
-  }
 }
 
 void FrameLoader::finishParsing() {

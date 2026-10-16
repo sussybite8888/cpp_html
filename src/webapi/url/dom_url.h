@@ -1,7 +1,5 @@
 // URL objects (URL Standard §6 "API", URLPattern Standard). Owner after wave 0: webapi-url-encoding-file.
-// Wave 0 (w0-webapi-browser): DOMURL and URLSearchParams are real over url::URL (the setters and the
-// application/x-www-form-urlencoded parser/serializer already exist there); URLPattern is a stub that matches
-// nothing.
+// Wave 0 (w0-webapi-browser): stubs over url::URL (dom_url.cpp lists what they do).
 #pragma once
 
 #include "url/url.h"

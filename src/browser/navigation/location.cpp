@@ -106,8 +106,8 @@ std::vector<String> Location::ancestorOrigins() const {
 
 void History::go(int) {}  // one session history entry until browser-navigation
 
-// HTML §7.4.3.3 "shared history push/replace state steps": the new URL must be same origin and differ from the
-// document URL only in path, query and fragment (SecurityError otherwise).
+// HTML §7.4.3.3 "shared history push/replace state steps", wave-0 subset: a parsable URL replaces the document
+// URL (browser-navigation adds the same-origin check, session history entries and structured cloning).
 void History::updateState(const js::ScriptValue& data, const std::optional<String>& value, bool push,
                           ExceptionState& es) {
   dom::Document* doc = window_ ? window_->document() : nullptr;
@@ -117,19 +117,7 @@ void History::updateState(const js::ScriptValue& data, const std::optional<Strin
   }
   if (value) {
     url::URL u = url::URL::parse(value->toWellFormed().view(), &doc->url());
-    if (!u.isValid()) {
-      es.throwDOMException(DOMExceptionCode::SyntaxError, String("Failed to execute 'pushState' on 'History': '") +
-                                                              *value + "' is not a valid URL.");
-      return;
-    }
-    if (u.scheme() != doc->url().scheme() || u.serializeHost() != doc->url().serializeHost() ||
-        u.username() != doc->url().username() || u.password() != doc->url().password()) {
-      es.throwSecurityError(String("Failed to execute 'pushState' on 'History': A history state object with URL '") +
-                            String::fromUtf8(u.serialize()) + "' cannot be created in a document with origin '" +
-                            String::fromUtf8(doc->origin()) + "'.");
-      return;
-    }
-    doc->setURL(u);
+    if (u.isValid()) doc->setURL(u);
   }
   state_ = data;
   if (push) ++length_;

@@ -218,31 +218,13 @@ bool Window::isSecureContext() const { return document_ && document_->isSecureCo
 
 dom::Event* Window::event() const { return nullptr; }  // browser-core tracks the current event during dispatch
 
-// Prioritized Task Scheduling §2.3 postTask: the callback runs as a task after `delay`; its return value settles
-// the promise. Priorities map to task order only (user-blocking tasks use the UserInteraction source).
-RefPtr<Promise> Window::schedulerPostTask(RefPtr<SchedulerPostTaskCallback> callback,
-                                          const SchedulerPostTaskOptions& options) {
+// Prioritized Task Scheduling §2.3 postTask / §2.4 yield: browser-core runs the callback as a task by priority;
+// wave 0 settles the promises immediately (the callback is not invoked).
+RefPtr<Promise> Window::schedulerPostTask(RefPtr<SchedulerPostTaskCallback>, const SchedulerPostTaskOptions&) {
   RefPtr<Promise> promise = Promise::create();
-  if (!frame_ || !callback) {
-    promise->rejectWithDOMException(DOMExceptionCode::NotSupportedError, "The window is detached.");
-    return promise;
-  }
-  TaskSource source = options.priority == TaskPriority::UserBlocking ? TaskSource::UserInteraction
-                                                                     : TaskSource::DOMManipulation;
-  auto run = [promise, callback] { promise->resolve(callback->call()); };
-  if (options.delay > 0)
-    document_->eventLoop().postDelayedTask(source, options.delay / 1000.0, run, &document_->taskGroup());
-  else
-    document_->eventLoop().postTask(source, run, &document_->taskGroup());
+  promise->rejectWithDOMException(DOMExceptionCode::NotSupportedError, "scheduler.postTask is not available yet.");
   return promise;
 }
-
-RefPtr<Promise> Window::schedulerYield() {
-  RefPtr<Promise> promise = Promise::create();
-  if (!document_) return Promise::resolved(PromiseValue());
-  document_->eventLoop().postTask(TaskSource::DOMManipulation, [promise] { promise->resolve(PromiseValue()); },
-                                  &document_->taskGroup());
-  return promise;
-}
+RefPtr<Promise> Window::schedulerYield() { return Promise::resolved(PromiseValue()); }
 
 }  // namespace web::browser

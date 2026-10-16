@@ -33,18 +33,11 @@ void IntersectionObserverEntry::traceJS(JSTracer& tracer) const {
   ScriptWrappable::traceJS(tracer);
 }
 
-// Intersection Observer §2.2 constructor: thresholds in [0, 1] (RangeError), sorted.
 RefPtr<IntersectionObserver> IntersectionObserver::create(dom::ExecutionContext& context,
                                                           RefPtr<IntersectionObserverCallback> callback,
-                                                          const IntersectionObserverInit& init, ExceptionState& es) {
+                                                          const IntersectionObserverInit& init, ExceptionState&) {
   RefPtr<IntersectionObserver> observer = adoptRef(new IntersectionObserver());
-  for (double t : init.threshold)
-    if (!(t >= 0 && t <= 1)) {
-      es.throwRangeError(String("Failed to construct 'IntersectionObserver': Threshold values must be numbers between 0 and 1"));
-      return nullptr;
-    }
-  observer->thresholds_ = init.threshold.empty() ? std::vector<double>{0} : init.threshold;
-  std::sort(observer->thresholds_.begin(), observer->thresholds_.end());
+  observer->thresholds_ = init.threshold;
   observer->callback_ = std::move(callback);
   observer->root_ = init.root;
   observer->document_ = context.responsibleDocument();

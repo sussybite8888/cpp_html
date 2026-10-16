@@ -1,6 +1,6 @@
 // FormData (XMLHttpRequest Standard §4.3) and the multipart/form-data and urlencoded encoders shared with form
 // submission. Owner after wave 0: webapi-url-encoding-file.
-// Wave 0: the entry list and its operations are real; the constructor from a form uses html::constructEntryList.
+// Wave 0: stubs (form_data.cpp).
 #pragma once
 
 #include "html/forms/entry_list.h"

@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "base/event_loop.h"
 #include "base/string.h"
@@ -96,6 +97,9 @@ class Page {
   // Loop time in ms (performance.now() origin of the page = the loop epoch).
   double nowMs() const;
 
+  // Keeps a detached frame (a removed iframe's navigable) until a later task destroys it: destruction frees JS
+  // objects, which DOM mutation algorithms (and EventLoop::clear) must never do (ARCHITECTURE.md §6.3).
+  void retireFrame(std::unique_ptr<Frame> frame);
   // Runs the teardown sequence (idempotent); ~Page calls it. Afterwards the page must not be used.
   void teardown();
   bool isTornDown() const { return tornDown_; }
@@ -113,6 +117,8 @@ class Page {
   std::unique_ptr<ScrollManager> scroll_;
   std::unique_ptr<RenderingScheduler> scheduler_;
   std::unique_ptr<Frame> mainFrame_;
+  std::vector<std::unique_ptr<Frame>> retiredFrames_;
+  TaskGroup tasks_;  // page-level tasks (retired frame destruction)
   bool tornDown_ = false;
 };
 

@@ -2,8 +2,7 @@
 // loader::ResourceFetcher. Includes the BodyBuffer contract of docs/design/webapi.md §1.1.
 // Owner after wave 0: webapi-fetch-xhr.
 //
-// Wave 0: Headers is real (guards, forbidden names, sorted-and-combined iteration); Request/Response hold their
-// state and bodies; fetch() rejects with a TypeError ("Failed to fetch") until webapi-fetch-xhr lands.
+// Wave 0: stubs; the objects hold their state and fetch() rejects with a TypeError ("Failed to fetch").
 #pragma once
 
 #include "dom/abort_controller.h"

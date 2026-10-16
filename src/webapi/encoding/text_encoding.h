@@ -1,6 +1,6 @@
 // Encoding Standard §7 API objects: TextEncoder and TextDecoder. The stream variants (TextEncoderStream,
 // TextDecoderStream) live in streams/text_streams.h. Owner after wave 0: webapi-url-encoding-file.
-// Wave 0: real over encoding::TextDecoder / utf8Encode.
+// Wave 0: stubs over encoding::utf8Encode / encoding::TextDecoder (text_encoding.cpp).
 #pragma once
 
 #include <memory>
@@ -52,8 +52,6 @@ class TextDecoder final : public RefCounted<TextDecoder>, public ScriptWrappable
   TextDecoder(encoding::EncodingId, bool fatal, bool ignoreBOM);
   encoding::EncodingId encoding_;
   bool fatal_, ignoreBOM_;
-  bool doNotFlush_ = false;
-  std::unique_ptr<encoding::TextDecoder> decoder_;
 };
 
 }  // namespace web::webapi

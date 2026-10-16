@@ -1,8 +1,7 @@
 // WebSockets Standard over an in-tree RFC 6455 client (HTTP/1.1 upgrade handshake, framing, masking, fragmentation,
 // ping/pong, close handshake, UTF-8 validation) on a raw connection (libcurl CONNECT_ONLY on the network thread,
 // or BSD sockets for ws: without libcurl). Dispatches dom::CloseEvent. Owner after wave 0:
-// webapi-websocket-eventsource. Wave 0: URL and protocol validation are real; the connection fails (error + close
-// events with code 1006) as a task.
+// webapi-websocket-eventsource. Wave 0: the connection fails (error + close events with code 1006) as a task.
 #pragma once
 
 #include "url/url.h"

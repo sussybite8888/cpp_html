@@ -105,7 +105,11 @@ void Frame::teardownDocument() {
   if (!document_) return;
   RefPtr<dom::Document> doc = document_;
   doc->setDocumentHasLoadEventPending(nullptr);
-  for (const auto& child : children_) child->detach();
+  for (auto& child : children_) {
+    child->detach();
+    child->owner_ = nullptr;
+    page_.retireFrame(std::move(child));
+  }
   children_.clear();
   html::setFrameOwnerHost(*doc, nullptr);
   page_.scriptHost().documentDetached(*doc);
@@ -324,11 +328,11 @@ void Frame::frameOwnerInserted(html::HTMLFrameOwnerElement& owner) {
 }
 
 // HTML §7.3.1 "destroy a child navigable". This runs inside a DOM removal, so the frame is only detached here and
-// destroyed by a later task (destruction frees JS objects, which mutation algorithms must never do, §6.3).
+// destroyed by a later task (Page::retireFrame).
 void Frame::frameOwnerRemoved(html::HTMLFrameOwnerElement& owner) {
   auto it = std::find_if(children_.begin(), children_.end(), [&](const auto& c) { return c->owner_ == &owner; });
   if (it == children_.end()) return;
-  std::shared_ptr<Frame> doomed(it->release());
+  std::unique_ptr<Frame> doomed = std::move(*it);
   children_.erase(it);
   if (doomed->delayingParentLoad_) {
     doomed->delayingParentLoad_ = false;
@@ -337,7 +341,7 @@ void Frame::frameOwnerRemoved(html::HTMLFrameOwnerElement& owner) {
   doomed->owner_ = nullptr;
   if (dom::Document* childDoc = doomed->document()) page_.scriptHost().documentDetached(*childDoc);
   doomed->detach();
-  page_.eventLoop().postTask(TaskSource::DOMManipulation, [doomed] {});
+  page_.retireFrame(std::move(doomed));
 }
 
 void Frame::navigateFrameOwner(html::HTMLFrameOwnerElement& owner, const html::FrameNavigation& navigation) {

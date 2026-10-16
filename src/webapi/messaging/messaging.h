@@ -2,8 +2,8 @@
 // used by browser::Window. Messages are structured-serialized (js/structured_clone.h) and delivered as
 // dom::MessageEvent tasks in the receiver's TaskGroup. Includes MessagePortChannel of docs/design/webapi.md §1.1,
 // which carries messages between runtimes (page <-> dedicated worker).
-// Owner after wave 0: webapi-messaging-workers. Wave 0: entanglement and the port message queues are real for
-// C++ payloads; JS payloads are serialized by the owner package.
+// Owner after wave 0: webapi-messaging-workers. Wave 0: entanglement and the port message queues are real;
+// payloads are not serialized yet.
 #pragma once
 
 #include <deque>

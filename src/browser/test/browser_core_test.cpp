@@ -146,19 +146,18 @@ TEST(Frame, LifecycleRunsStyleAndLayout) {
   EXPECT_TRUE(frame.displayList());
 }
 
-TEST(FrameLoader, FileTextAndMissingFiles) {
-  std::string text = tempFile("plain.txt", "a < b\nline 2\n");
+TEST(FrameLoader, FileDocumentsAndMissingFiles) {
+  std::string file = tempFile("doc.html", "<!doctype html><p id=p>from a file</p>");
   Page page(PageSettings(), nullptr);
-  page.load(url::URL::fromFilePath(text));
+  page.load(url::URL::fromFilePath(file));
   runUntil(page, [&] { return page.isLoadComplete(); });
   dom::Document* doc = page.mainFrame().document();
   ASSERT_TRUE(doc);
   EXPECT_TRUE(doc->url().isFileURL());
-  ASSERT_TRUE(doc->body());
-  dom::Element* pre = doc->body()->firstElementChild();
-  ASSERT_TRUE(pre);
-  EXPECT_EQ(pre->localName(), AtomicString("pre"));
-  EXPECT_EQ(pre->textContent(), String("a < b\nline 2\n"));
+  EXPECT_EQ(doc->storageKey(), std::string("file://"));
+  dom::Element* p = doc->getElementById(AtomicString("p"));
+  ASSERT_TRUE(p);
+  EXPECT_EQ(p->textContent(), String("from a file"));
 
   Page missing(PageSettings(), nullptr);
   missing.load(url::URL::fromFilePath("/nonexistent/cpp_html/missing.html"));
@@ -261,6 +260,14 @@ TEST(Page, TeardownLeavesNoLiveWrappers) {
   double until = loop.now() + 0.1;
   runUntil(*page, [&] { return loop.now() >= until; }, 10000);
   js::Runtime* runtime = page->jsRuntime();
+  if (jsAvailable(*page)) {
+    // The script really ran: its objects, closures and pending timers exist at teardown.
+    js::ClassicScriptResult r = js::evaluateClassicScript(*page->mainFrame().realm(),
+                                                          u"typeof cycle.later + ':' + (cycle.n > 0)",
+                                                          url::URL::parse(std::string_view("about:blank")), 1);
+    ASSERT_TRUE(r.ok);
+    EXPECT_EQ(r.value.asString().value_or(String()), String("function:true"));
+  }
   page->teardown();
   if (runtime) {
     EXPECT_TRUE(runtime->isShutdown());

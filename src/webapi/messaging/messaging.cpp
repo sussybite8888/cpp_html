@@ -79,11 +79,7 @@ MessagePort::~MessagePort() {
   if (channel_ && started_ && !closed_) channel_->setReceiver(side_, nullptr, nullptr);
 }
 
-void MessagePort::postMessage(const js::ScriptValue&, const std::vector<js::ScriptValue>& transfer, ExceptionState& es) {
-  if (!transfer.empty()) {
-    es.throwDOMException(DOMExceptionCode::DataCloneError, "Transferring objects is not supported yet.");
-    return;
-  }
+void MessagePort::postMessage(const js::ScriptValue&, const std::vector<js::ScriptValue>&, ExceptionState&) {
   if (closed_ || !channel_) return;
   channel_->postMessage(side_, nullptr, {});
 }
@@ -133,22 +129,13 @@ void BroadcastChannel::close() { closed_ = true; }
 
 // --- window.postMessage ------------------------------------------------------------------------------------------
 
+// HTML §9.3.3 "window post message steps", wave-0 subset: an unparsable targetOrigin is a SyntaxError; the message
+// (not yet serialized) arrives as a MessageEvent task in the target's TaskGroup.
 void postMessageToWindow(dom::EventTarget& targetWindow, dom::ExecutionContext& target, js::Realm*,
-                         const js::ScriptValue&, const String& targetOrigin, const std::vector<js::ScriptValue>& transfer,
+                         const js::ScriptValue&, const String& targetOrigin, const std::vector<js::ScriptValue>&,
                          dom::EventTarget* sourceWindow, ExceptionState& es) {
-  // HTML §9.3.3 steps 2-4: "*", "/" or a parsable URL.
-  if (targetOrigin != "*" && targetOrigin != "/") {
-    url::URL parsed = url::URL::parse(targetOrigin.view());
-    if (!parsed.isValid()) {
-      es.throwDOMException(DOMExceptionCode::SyntaxError,
-                           String("Failed to execute 'postMessage' on 'Window': Invalid target origin '") + targetOrigin +
-                               "' in a call to 'postMessage'.");
-      return;
-    }
-    if (parsed.origin() != target.origin()) return;  // origin mismatch: dropped silently
-  }
-  if (!transfer.empty()) {
-    es.throwDOMException(DOMExceptionCode::DataCloneError, "Transferring objects is not supported yet.");
+  if (targetOrigin != "*" && targetOrigin != "/" && !url::URL::parse(targetOrigin.view()).isValid()) {
+    es.throwDOMException(DOMExceptionCode::SyntaxError, "Failed to execute 'postMessage' on 'Window': Invalid target origin.");
     return;
   }
   RefPtr<dom::EventTarget> keepTarget(&targetWindow), keepSource(sourceWindow);

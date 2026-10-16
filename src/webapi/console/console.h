@@ -2,12 +2,10 @@
 // groupCollapsed/groupEnd/table/time/timeLog/timeEnd/dir/dirxml with %s %d %i %f %o %O %c format specifiers).
 // Output goes to a sink (stderr filtered by html_render --log-level, or PageClient::consoleMessage) and to a
 // capture buffer for tests. Replaces the wave-0 bootstrap console of src/js/bootstrap/ when its manifest lands.
-// Owner after wave 0: webapi-observers-perf. Wave 0: the C++ side (levels, counters, timers, groups, sink,
-// capture) is real; the arguments arrive pre-formatted as strings.
+// Owner after wave 0: webapi-observers-perf. Wave 0: stubs that print the joined arguments (see console.cpp).
 #pragma once
 
 #include <functional>
-#include <map>
 
 #include "webapi/webapi_types.h"
 
@@ -40,13 +38,12 @@ class Console {
   void timeLog(const String& label, const std::vector<String>& data);
   void timeEnd(const String& label);
   size_t groupDepth() const { return groupDepth_; }
+  dom::ExecutionContext& context() const { return *context_; }
 
  private:
   explicit Console(dom::ExecutionContext& context) : context_(&context) {}
   void emit(ConsoleLevel level, const String& text);
   dom::ExecutionContext* context_;
-  std::map<std::u16string, uint64_t> counters_;
-  std::map<std::u16string, double> timers_;
   size_t groupDepth_ = 0;
 };
 

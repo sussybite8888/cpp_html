@@ -1,8 +1,8 @@
 // High Resolution Time, Performance Timeline, User Timing, Navigation/Resource/Paint Timing (subset):
 // Performance, the PerformanceEntry family, PerformanceObserver and the per-context PerformanceTimeline of
 // docs/design/webapi.md §1.1. Times come from the EventLoop clock (virtual in headless mode).
-// Owner after wave 0: webapi-observers-perf. Wave 0: now()/timeOrigin, mark/measure and the entry buffer are real;
-// PerformanceObserver records its options but is never notified.
+// Owner after wave 0: webapi-observers-perf. Wave 0: now()/timeOrigin and the entry buffer are real, the rest
+// stubs (performance.cpp).
 #pragma once
 
 #include <map>
