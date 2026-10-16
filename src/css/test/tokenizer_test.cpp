@@ -9,12 +9,6 @@ namespace {
 
 RefPtr<const TokenizedText> tok(const char* s) { return TokenizedText::tokenize(String::fromUtf8(s).view()); }
 
-std::vector<TokenType> types(const TokenizedText& t) {
-  std::vector<TokenType> out;
-  for (const Token& k : t.tokens()) out.push_back(k.type);
-  return out;
-}
-
 }  // namespace
 
 TEST(CSSTokenizer, Preprocess) {

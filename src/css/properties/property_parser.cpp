@@ -8,6 +8,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "base/string_utils.h"
 #include "css/parser/tokenizer.h"
@@ -190,10 +191,36 @@ RefPtr<const CSSUnparsedValue> parseCustomPropertyValue(TokenRange value, const 
   return CSSUnparsedValue::create(TokenizedText::owning(r), r, containsSubstitutionFunction(r), ctx.baseURL);
 }
 
+// CSS Syntax 3 §8.2 <declaration-value> (also the value of a custom property, CSS Variables 1 §2). Chrome 155
+// rejects each excluded token even inside a block ("--x: [a)]", "--x: (a \"b\n)") but accepts ';' and '!' inside
+// one ("--x: (a;b)", "--x: {a!b}"): tests/probes/w0-css/declaration_value.chrome.json.
+bool isValidDeclarationValue(TokenRange r) {
+  for (TokenRange top = r; !top.atEnd();) {
+    const Token& t = top.peek();
+    if (t.type == TokenType::Semicolon || t.isDelim('!')) return false;
+    top.consumeComponentValue();
+  }
+  // A closing token is matched when an opener in the range pairs with it (Token::blockEnd); any other is stray.
+  const Token* b = r.begin();
+  std::vector<bool> matched(r.size(), false);
+  for (const Token* t = b; t < r.end(); ++t) {
+    if (t->type == TokenType::BadString || t->type == TokenType::BadUrl) return false;
+    if (!t->opensBlock()) continue;
+    const Token* close = r.base() + t->blockEnd;
+    if (close > t && close < r.end()) matched[static_cast<size_t>(close - b)] = true;
+  }
+  for (const Token* t = b; t < r.end(); ++t) {
+    bool closer = t->type == TokenType::RightParen || t->type == TokenType::RightBracket || t->type == TokenType::RightBrace;
+    if (closer && !matched[static_cast<size_t>(t - b)]) return false;
+  }
+  return true;
+}
+
 // css.md §6 shorthand expansion.
 bool parseDeclarationValue(PropertyId id, const AtomicString& customName, TokenRange value, bool important,
                            const ParserContext& ctx, std::vector<CSSPropertyValue>& out) {
   TokenRange r = value.trimmed();
+  if (!isValidDeclarationValue(r)) return false;
   if (id == PropertyId::Variable) {
     out.push_back({id, customName, parseCustomPropertyValue(r, ctx), important, false});
     return true;
@@ -242,11 +269,7 @@ bool supportsDeclaration(StringView property, StringView value) {
   if (id == PropertyId::Invalid) return false;
   RefPtr<const TokenizedText> text = TokenizedText::tokenize(value);
   TokenRange r = text->range();
-  // CSS Conditional 3 §6.1: the value must be a valid declaration value (no top-level ';', '!', '}').
-  for (const Token* t = r.begin(); t < r.end(); ++t)
-    if (t->type == TokenType::Semicolon || t->type == TokenType::RightBrace || t->type == TokenType::BadString ||
-        t->type == TokenType::BadUrl)
-      return false;
+  // CSS Conditional 3 §6.1: the value must be a valid <declaration-value> (parseDeclarationValue checks it).
   std::vector<CSSPropertyValue> out;
   return parseDeclarationValue(id, AtomicString(property), r, false, ParserContext{}, out);
 }

@@ -114,10 +114,15 @@ bool parseFeature(TokenRange r, Node& n) {
   return parseValue(r, n.value2, n.number2, n.unit2);
 }
 
-bool parseCondition(TokenRange r, Node& out, bool allowOr);
+// ARCHITECTURE.md §2.4: <media-in-parens> nests at most this deep (the CSS block-nesting cap); a deeper one is
+// kept as <general-enclosed> (false, serialized as written) instead of recursing. Deliberate deviation: Chrome 155
+// has no limit (tests/probes/w0-css/deep_nesting.chrome.json). Container queries share this parser.
+constexpr int kMaxConditionNesting = 256;
+
+bool parseCondition(TokenRange r, Node& out, bool allowOr, int depth);
 
 // <media-in-parens> = ( <media-condition> ) | <media-feature> | <general-enclosed>.
-bool parseInParens(TokenRange& r, Node& n) {
+bool parseInParens(TokenRange& r, Node& n, int depth) {
   const Token& t = r.peek();
   if (t.type == TokenType::Function) {   // <general-enclosed>
     TokenRange whole = r.consumeComponentValue();
@@ -129,8 +134,11 @@ bool parseInParens(TokenRange& r, Node& n) {
   TokenRange whole = r;
   TokenRange inside = r.consumeBlock();
   TokenRange probe = inside.trimmed();
-  if (probe.peek().type == TokenType::LeftParen || probe.peek().type == TokenType::Function || isIdent(probe.peek(), "not")) {
-    if (parseCondition(inside, n, true)) {
+  if (depth >= kMaxConditionNesting) {
+    // Too deep: <general-enclosed> (below).
+  } else if (probe.peek().type == TokenType::LeftParen || probe.peek().type == TokenType::Function ||
+             isIdent(probe.peek(), "not")) {
+    if (parseCondition(inside, n, true, depth + 1)) {
       return true;
     }
   } else if (parseFeature(inside, n)) {
@@ -143,19 +151,19 @@ bool parseInParens(TokenRange& r, Node& n) {
 }
 
 // <media-condition> (allowOr) or <media-condition-without-or>.
-bool parseCondition(TokenRange r, Node& out, bool allowOr) {
+bool parseCondition(TokenRange r, Node& out, bool allowOr, int depth) {
   r = r.trimmed();
   if (isIdent(r.peek(), "not")) {
     r.consumeIncludingWhitespace();
     out = Node();
     out.kind = Node::Kind::Not;
     out.children.emplace_back();
-    if (!parseInParens(r, out.children[0])) return false;
+    if (!parseInParens(r, out.children[0], depth)) return false;
     r.consumeWhitespace();
     return r.atEnd();
   }
   Node first;
-  if (!parseInParens(r, first)) return false;
+  if (!parseInParens(r, first, depth)) return false;
   r.consumeWhitespace();
   if (r.atEnd()) {
     out = std::move(first);
@@ -170,7 +178,7 @@ bool parseCondition(TokenRange r, Node& out, bool allowOr) {
     if (!isIdent(r.peek(), isOr ? "or" : "and")) return false;
     r.consumeIncludingWhitespace();
     out.children.emplace_back();
-    if (!parseInParens(r, out.children.back())) return false;
+    if (!parseInParens(r, out.children.back(), depth)) return false;
     r.consumeWhitespace();
   }
   return true;
@@ -183,7 +191,7 @@ MediaQuerySet::Query parseQuery(TokenRange r) {
   if (r.peek().type == TokenType::LeftParen || r.peek().type == TokenType::Function ||
       (isIdent(r.peek(), "not") && r.peek(1).type == TokenType::Whitespace && r.peek(2).type == TokenType::LeftParen)) {
     q.hasCondition = true;
-    q.invalid = !parseCondition(r, q.condition, true);
+    q.invalid = !parseCondition(r, q.condition, true, 0);
     return q;
   }
   if (isIdent(r.peek(), "not") || isIdent(r.peek(), "only")) {
@@ -200,7 +208,7 @@ MediaQuerySet::Query parseQuery(TokenRange r) {
   if (!isIdent(r.peek(), "and")) return q.invalid = true, q;
   r.consumeIncludingWhitespace();
   q.hasCondition = true;
-  q.invalid = !parseCondition(r, q.condition, false);
+  q.invalid = !parseCondition(r, q.condition, false, 0);
   return q;
 }
 
@@ -367,7 +375,7 @@ bool evalFeature(const Node& n, const Ctx& c) {
 
 }  // namespace
 
-bool parseMediaCondition(TokenRange r, Node& out, bool allowOr) { return parseCondition(r, out, allowOr); }
+bool parseMediaCondition(TokenRange r, Node& out, bool allowOr) { return parseCondition(r, out, allowOr, 0); }
 
 String serializeMediaCondition(const Node& n) {
   StringBuilder b;

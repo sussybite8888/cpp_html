@@ -5,6 +5,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <vector>
 
 #include "css/values/css_value.h"
@@ -50,6 +52,9 @@ class CSSColorValue final : public CSSValue {
 struct ColorResolveContext {
   gfx::Color currentColor = gfx::Color::black();
   bool darkColorScheme = false;     // used color scheme (light-dark(), system colors)
+  // css.md §5.5: the system colors (CSS Color 4 §6.2) for the used scheme, e.g. forced-colors palettes. Empty or
+  // returning nullopt: the built-in light palette (gfx::systemColor).
+  std::function<std::optional<gfx::Color>(Keyword systemColor, bool dark)> systemColor;
 };
 // Resolution to sRGB (gamut-mapped); called by style at computed-value time.
 gfx::Color resolveColor(const CSSColor&, const ColorResolveContext&);

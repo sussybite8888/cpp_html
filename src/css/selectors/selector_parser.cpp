@@ -11,6 +11,12 @@ namespace web::css {
 
 namespace {
 
+// ARCHITECTURE.md §2.4: selector arguments (:is(), :not(), :nth-child(of S), :host(), ::slotted(), ...) nest at
+// most this deep. Deliberate deviation: Chrome 155 has no limit (tests/probes/w0-css/deep_nesting.chrome.json keeps
+// a 10,000-deep :is() rule); past the cap the whole selector is invalid, even inside a forgiving list, so the rule
+// is dropped instead of overflowing the stack.
+constexpr int kMaxSelectorArgumentNesting = 64;
+
 struct Compound {
   std::vector<SimpleSelector> simples;   // written order
   Combinator leading = Combinator::Descendant;   // combinator to the compound on its left
@@ -19,7 +25,7 @@ struct Compound {
 
 class SelectorParser {
  public:
-  explicit SelectorParser(const SelectorParserContext& c) : ctx_(c) {}
+  explicit SelectorParser(const SelectorParserContext& c) : ctx_(c), tooDeep_(&ownTooDeep_) {}
 
   RefPtr<const SelectorList> parseList(TokenRange r) {
     std::vector<SimpleSelector> simples;
@@ -30,7 +36,7 @@ class SelectorParser {
       size_t mark = simples.size();
       starts.push_back(static_cast<uint32_t>(mark));
       if (!parseComplex(item, simples)) {
-        if (!ctx_.forgiving) return nullptr;
+        if (!ctx_.forgiving || *tooDeep_) return nullptr;
         simples.resize(mark);   // Selectors 4 §3.4 forgiving: drop the item
         starts.pop_back();
       }
@@ -38,7 +44,7 @@ class SelectorParser {
       if (r.atEnd()) break;
       r.consume();   // ','
     }
-    if (!any || (starts.empty() && !ctx_.forgiving)) return nullptr;
+    if (!any || (starts.empty() && !ctx_.forgiving) || *tooDeep_) return nullptr;
     return SelectorList::create(std::move(simples), std::move(starts));
   }
 
@@ -256,6 +262,14 @@ class SelectorParser {
     return r.atEnd();
   }
 
+  // A parser for a selector argument one level deeper; false (and the whole selector invalid) past the cap.
+  bool enterArgument(SelectorParser& child) {
+    child.depth_ = depth_ + 1;
+    child.tooDeep_ = tooDeep_;
+    if (child.depth_ > kMaxSelectorArgumentNesting) *tooDeep_ = true;
+    return !*tooDeep_;
+  }
+
   RefPtr<const SelectorList> nestedList(TokenRange r, bool forgiving, bool relative, bool allowPseudo) {
     SelectorParserContext c = ctx_;
     c.forgiving = forgiving;
@@ -263,6 +277,7 @@ class SelectorParser {
     c.nested = false;
     c.allowPseudoElements = allowPseudo;
     SelectorParser p(c);
+    if (!enterArgument(p)) return nullptr;
     p.insideHas_ = insideHas_ || relative;
     return p.parseList(r);
   }
@@ -272,6 +287,7 @@ class SelectorParser {
     r = r.trimmed();
     std::vector<SimpleSelector> simples;
     SelectorParser p(ctx_);
+    if (!enterArgument(p)) return nullptr;
     if (r.atEnd() || !p.parseCompound(r, simples) || !r.atEnd() || p.sawPseudoElement_) return nullptr;
     std::reverse(simples.begin(), simples.end());
     return SelectorList::create(std::move(simples), {0});
@@ -410,6 +426,9 @@ class SelectorParser {
   const SelectorParserContext& ctx_;
   bool sawPseudoElement_ = false, elementBackedPseudo_ = false;
   bool insideHas_ = false;
+  int depth_ = 0;              // selector-argument nesting depth of this parser
+  bool ownTooDeep_ = false;
+  bool* tooDeep_;              // shared by the whole selector: set once any argument passes the cap
 };
 
 }  // namespace

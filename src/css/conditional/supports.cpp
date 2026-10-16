@@ -56,10 +56,15 @@ bool listed(StringView v, std::initializer_list<std::string_view> names) {
   return false;
 }
 
-std::optional<bool> condition(TokenRange r, const ParserContext& ctx);
+// ARCHITECTURE.md §2.4: <supports-in-parens> nests at most this deep (the CSS block-nesting cap); a deeper one
+// is <general-enclosed> (false) instead of recursing. Deliberate deviation: Chrome 155 has no limit
+// (tests/probes/w0-css/deep_nesting.chrome.json).
+constexpr int kMaxConditionNesting = 256;
+
+std::optional<bool> condition(TokenRange r, const ParserContext& ctx, int depth);
 
 // <supports-in-parens> = ( <supports-condition> ) | <supports-feature> | <general-enclosed>.
-std::optional<bool> inParens(TokenRange& r, const ParserContext& ctx) {
+std::optional<bool> inParens(TokenRange& r, const ParserContext& ctx, int depth) {
   const Token& t = r.peek();
   if (t.type == TokenType::Function) {
     StringView name = t.value;
@@ -82,9 +87,10 @@ std::optional<bool> inParens(TokenRange& r, const ParserContext& ctx) {
   }
   if (t.type != TokenType::LeftParen) return std::nullopt;
   TokenRange inside = r.consumeBlock().trimmed();
+  if (depth >= kMaxConditionNesting) return false;   // too deep: <general-enclosed>
   const Token& first = inside.peek();
   if (first.type == TokenType::LeftParen || first.type == TokenType::Function || isIdent(first, "not")) {
-    if (auto v = condition(inside, ctx)) return v;
+    if (auto v = condition(inside, ctx, depth + 1)) return v;
     return false;
   }
   if (first.type == TokenType::Ident) {   // <supports-decl>
@@ -94,16 +100,16 @@ std::optional<bool> inParens(TokenRange& r, const ParserContext& ctx) {
   return false;   // <general-enclosed>
 }
 
-std::optional<bool> condition(TokenRange r, const ParserContext& ctx) {
+std::optional<bool> condition(TokenRange r, const ParserContext& ctx, int depth) {
   r = r.trimmed();
   if (isIdent(r.peek(), "not")) {
     r.consumeIncludingWhitespace();
-    auto v = inParens(r, ctx);
+    auto v = inParens(r, ctx, depth);
     r.consumeWhitespace();
     if (!v || !r.atEnd()) return std::nullopt;
     return !*v;
   }
-  auto v = inParens(r, ctx);
+  auto v = inParens(r, ctx, depth);
   if (!v) return std::nullopt;
   bool result = *v;
   r.consumeWhitespace();
@@ -114,7 +120,7 @@ std::optional<bool> condition(TokenRange r, const ParserContext& ctx) {
       return std::nullopt;
     isAnd = a;
     r.consumeIncludingWhitespace();
-    auto next = inParens(r, ctx);
+    auto next = inParens(r, ctx, depth);
     if (!next) return std::nullopt;
     result = a ? (result && *next) : (result || *next);
     r.consumeWhitespace();
@@ -124,21 +130,21 @@ std::optional<bool> condition(TokenRange r, const ParserContext& ctx) {
 
 }  // namespace
 
-std::optional<bool> parseSupportsCondition(TokenRange r, const ParserContext& ctx) { return condition(r, ctx); }
+std::optional<bool> parseSupportsCondition(TokenRange r, const ParserContext& ctx) { return condition(r, ctx, 0); }
 
-bool evaluateSupports(TokenRange r, const ParserContext& ctx) { return condition(r, ctx).value_or(false); }
+bool evaluateSupports(TokenRange r, const ParserContext& ctx) { return condition(r, ctx, 0).value_or(false); }
 
 bool supportsConditionText(StringView text) {
   RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(text);
   ParserContext ctx;
-  if (auto v = condition(tokens->range(), ctx)) return *v;
+  if (auto v = condition(tokens->range(), ctx, 0)) return *v;
   // CSSOM §9 CSS.supports(conditionText): retry as if wrapped in parentheses.
   StringBuilder b;
   b.append(u'(');
   b.append(text);
   b.append(u')');
   RefPtr<const TokenizedText> wrapped = TokenizedText::tokenize(b.view());
-  return condition(wrapped->range(), ctx).value_or(false);
+  return condition(wrapped->range(), ctx, 0).value_or(false);
 }
 
 }  // namespace web::css

@@ -66,9 +66,8 @@ bool CSSPropertyValueSet::setFromString(PropertyId id, const AtomicString& custo
                                         bool important, const ParserContext& ctx) {
   RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(value);
   TokenRange r = tokens->range();
-  // CSSOM §6.6.1 setProperty: the value must be a component-value list without a top-level ';' or '!important'.
-  for (const Token* t = r.begin(); t < r.end(); ++t)
-    if (t->type == TokenType::Semicolon || t->isDelim('!')) return false;
+  // CSSOM §6.6.1 setProperty: "parse a CSS value" — the value must be a <declaration-value> (no top-level ';'
+  // or '!important', no stray closer or bad token); parseDeclarationValue checks it (isValidDeclarationValue).
   std::vector<CSSPropertyValue> parsed;
   if (!parseDeclarationValue(id, customName, r, important, ctx, parsed)) return false;
   for (CSSPropertyValue& v : parsed) setValue(std::move(v));

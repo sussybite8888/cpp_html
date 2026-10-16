@@ -48,7 +48,10 @@ String CSSColor::serialize() const {
 gfx::Color resolveColor(const CSSColor& c, const ColorResolveContext& ctx) {
   switch (c.form) {
     case CSSColor::Form::CurrentColor: return ctx.currentColor;
-    case CSSColor::Form::System: {
+    case CSSColor::Form::System: {   // CSS Color 4 §6.2
+      if (ctx.systemColor) {
+        if (auto v = ctx.systemColor(c.systemKeyword, ctx.darkColorScheme)) return *v;
+      }
       auto v = gfx::systemColor(keywordName(c.systemKeyword));
       return v ? *v : gfx::Color::black();
     }

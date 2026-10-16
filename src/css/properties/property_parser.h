@@ -49,6 +49,9 @@ bool parseDeclarationValue(PropertyId, const AtomicString& customName, TokenRang
                            const ParserContext&, std::vector<CSSPropertyValue>& out);
 RefPtr<const CSSUnparsedValue> parseCustomPropertyValue(TokenRange, const ParserContext&);
 bool supportsDeclaration(StringView property, StringView value);   // CSS.supports(property, value)
+// CSS Syntax 3 §8.2 <declaration-value>: no bad-string/bad-url token or unmatched ')' ']' '}' anywhere, no
+// top-level ';' or '!'. parseDeclarationValue applies it to every value.
+bool isValidDeclarationValue(TokenRange);
 String serializeShorthandValue(PropertyId shorthand, const CSSPropertyValueSet&);
 
 // True when the range contains var(), env(), attr(), if() or a dashed (custom) function call anywhere.

@@ -20,6 +20,7 @@ class Parser {
   // §5.4.1 "consume a stylesheet's contents" (topLevel) / list of rules.
   void consumeRuleList(TokenRange& r, bool topLevel, bool nested) {
     while (true) {
+      const Token* start = r.begin();
       const Token& t = r.peek();
       switch (t.type) {
         case TokenType::EndOfFile: return;
@@ -31,15 +32,32 @@ class Parser {
             continue;
           }
           break;
-        case TokenType::AtKeyword: consumeAtRule(r, nested); continue;
+        case TokenType::AtKeyword: consumeAtRule(r); continue;
         default: break;
       }
       consumeQualifiedRule(r, false, nested);
+      ensureProgress(r, start);
     }
   }
 
+  // Every loop over untrusted tokens must advance (WORKPLAN rule 8): if an
+  // iteration consumed nothing, drop one component value as a parse error.
+  void ensureProgress(TokenRange& r, const Token* start) {
+    if (r.begin() != start || r.atEnd()) return;
+    h_.parseError(r.peek().offset, "invalid");
+    r.consumeComponentValue();
+  }
+
+  // Stray '}': the ranges this parser walks never contain the '}' that closes
+  // their own block (consumeBlock() excludes it), so a top-level '}' is always
+  // unmatched. §5.4.2-§5.4.7 stop at '}' only "if nested is true", i.e. when
+  // that '}' would close an enclosing block; here it never does, so it is an
+  // ordinary token, as for nested = false. Chrome 155 agrees: el.style.cssText =
+  // "color: red; } background: blue" keeps only color, and "color:red}" is an
+  // invalid declaration (tests/probes/w0-css/stray_brace.chrome.json).
+
   // §5.4.2 "consume an at-rule".
-  void consumeAtRule(TokenRange& r, bool nested) {
+  void consumeAtRule(TokenRange& r) {
     const Token& kw = r.consume();
     const Token* preludeBegin = r.begin();
     const Token* preludeEnd = nullptr;
@@ -52,10 +70,6 @@ class Parser {
         break;
       }
       if (t.type == TokenType::EndOfFile) {
-        preludeEnd = r.begin();
-        break;
-      }
-      if (t.type == TokenType::RightBrace && nested) {
         preludeEnd = r.begin();
         break;
       }
@@ -106,9 +120,8 @@ class Parser {
         h_.parseError(offset, "invalid");
         return false;
       }
-      if (t.type == TokenType::RightBrace) {
+      if (t.type == TokenType::RightBrace) {   // stray '}' (see above): part of the prelude
         h_.parseError(t.offset, "invalid");
-        if (nested) return false;
         r.consume();
         continue;
       }
@@ -158,19 +171,21 @@ class Parser {
 
   // §5.4.4 "consume a block's contents". allowRules = false is the
   // declaration-list form (@font-face, @page, style attributes): a token
-  // sequence that is not a declaration is skipped to the next ';'.
+  // sequence that is not a declaration is skipped to the next ';'. A stray '}'
+  // starts such a sequence (see above), so "a } b; c: d" drops "a } b".
   void consumeBlockContents(TokenRange& r, bool allowRules) {
     while (true) {
+      const Token* start = r.begin();
       const Token& t = r.peek();
       switch (t.type) {
         case TokenType::EndOfFile: return;
         case TokenType::Whitespace:
         case TokenType::Semicolon: r.consume(); continue;
-        case TokenType::AtKeyword: consumeAtRule(r, true); continue;
+        case TokenType::AtKeyword: consumeAtRule(r); continue;
         default: break;
       }
       TokenRange mark = r;
-      if (consumeDeclaration(r, true, true)) continue;
+      if (consumeDeclaration(r, true)) continue;
       r = mark;
       if (allowRules) {
         consumeQualifiedRule(r, true, true);
@@ -178,11 +193,12 @@ class Parser {
         h_.parseError(t.offset, "invalid");
         consumeBadDeclarationRemnants(r);
       }
+      ensureProgress(r, start);
     }
   }
 
   // §5.4.6 "consume a declaration". On success the declaration was delivered.
-  bool consumeDeclaration(TokenRange& r, bool stopAtSemicolon, bool nested) {
+  bool consumeDeclaration(TokenRange& r, bool stopAtSemicolon) {
     const Token& name = r.peek();
     if (name.type != TokenType::Ident) return false;
     r.consume();
@@ -195,7 +211,6 @@ class Parser {
       const Token& t = r.peek();
       if (t.type == TokenType::EndOfFile) break;
       if (stopAtSemicolon && t.type == TokenType::Semicolon) break;
-      if (nested && t.type == TokenType::RightBrace) break;
       r.consumeComponentValue();
     }
     const Token* valueEnd = r.begin();
@@ -233,7 +248,7 @@ class Parser {
     return true;
   }
 
-  // §5.4.7 "consume the remnants of a bad declaration".
+  // §5.4.7 "consume the remnants of a bad declaration" (a '}' here is stray, see above).
   void consumeBadDeclarationRemnants(TokenRange& r) {
     while (true) {
       const Token& t = r.peek();
@@ -242,7 +257,6 @@ class Parser {
         r.consume();
         return;
       }
-      if (t.type == TokenType::RightBrace) return;
       r.consumeComponentValue();
     }
   }
@@ -303,7 +317,7 @@ bool parseSingleRule(TokenRange r, ParserHandler& h) {
   Parser dry(null);
   bool produced = true;
   if (probe.peek().type == TokenType::AtKeyword) {
-    dry.consumeAtRule(probe, false);
+    dry.consumeAtRule(probe);
   } else {
     produced = dry.consumeQualifiedRule(probe, false, false);
   }
@@ -319,7 +333,7 @@ bool parseSingleRule(TokenRange r, ParserHandler& h) {
   TokenRange rule = r.until(probe.begin());
   Parser p(h);
   if (rule.peek().type == TokenType::AtKeyword) {
-    p.consumeAtRule(rule, false);
+    p.consumeAtRule(rule);
   } else {
     p.consumeQualifiedRule(rule, false, false);
   }
@@ -334,7 +348,7 @@ bool parseSingleDeclaration(TokenRange r, ParserHandler& h) {
     return false;
   }
   uint32_t offset = r.peek().offset;
-  if (!Parser(h).consumeDeclaration(r, false, false)) {
+  if (!Parser(h).consumeDeclaration(r, false)) {
     h.parseError(offset, "invalid");
     return false;
   }

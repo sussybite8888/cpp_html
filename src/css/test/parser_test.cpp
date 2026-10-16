@@ -224,3 +224,163 @@ TEST(CSSUserAgent, TruncatedAndCorruptSheetsNeverCrash) {
     (void)s->rules().size();
   }
 }
+
+// --- Robustness: stray closers, deep nesting, fuzzing of every entry point (WORKPLAN rule 8). ---
+
+namespace {
+
+String declarations(const char* text) {
+  return CSSPropertyValueSet::parseDeclarations(String::fromUtf8(text).view(), ParserContext())->cssText();
+}
+
+// Counts what the parser delivers; used to drive the raw entry points.
+class CountingHandler final : public ParserHandler {
+ public:
+  AtRuleBlock startAtRule(StringView, TokenRange, bool, bool) override { return AtRuleBlock::StyleBlock; }
+  void endAtRule() override {}
+  bool startQualifiedRule(TokenRange, bool) override { ++rules; return true; }
+  void endQualifiedRule() override {}
+  void declaration(StringView, TokenRange, bool, uint32_t) override { ++decls; }
+  int rules = 0, decls = 0;
+};
+
+void driveAllEntryPoints(const String& text) {
+  RefPtr<const TokenizedText> t = TokenizedText::tokenize(text.view());
+  CountingHandler h;
+  parseBlockContents(t->range(), h);
+  parseDeclarationList(t->range(), h);
+  parseRuleList(t->range(), h, true);
+  parseRuleList(t->range(), h, false);
+  parseSingleRule(t->range(), h);
+  parseSingleDeclaration(t->range(), h);
+  (void)CSSPropertyValueSet::parseDeclarations(text.view(), ParserContext())->cssText();
+  auto set = CSSPropertyValueSet::create(ParserMode::Standards);
+  set->setFromString(PropertyId::Color, AtomicString(), text.view(), false, ParserContext());
+  set->setFromString(PropertyId::Variable, AtomicString("--x"), text.view(), false, ParserContext());
+  (void)parseSelectorList(t->range(), {ParserMode::Standards, nullptr, true, false, true, true});
+  (void)MediaQuerySet::parse(text.view())->serialize();
+  (void)evaluateSupports(t->range(), ParserContext());
+  (void)supportsConditionText(text.view());
+}
+
+std::string repeat(const char* s, int n) {
+  std::string out;
+  for (int i = 0; i < n; ++i) out += s;
+  return out;
+}
+
+}  // namespace
+
+// CSS Syntax 3 §5.4.4 with a stray top-level '}' (it never closes an enclosing block here, so it is an ordinary
+// token). Expected values are Chrome 155's el.style.cssText (tests/probes/w0-css/stray_brace.chrome.json); before
+// the fix each of these looped forever.
+TEST(CSSParser, StrayBraceInDeclarationLists) {
+  EXPECT_EQ(declarations("}"), String(""));
+  EXPECT_EQ(declarations("color:red}"), String(""));
+  EXPECT_EQ(declarations("color:red} background:blue"), String(""));
+  EXPECT_EQ(declarations("color: red; } background: blue"), String("color: red;"));
+  EXPECT_EQ(declarations("} color: red"), String(""));
+  EXPECT_EQ(declarations("@media x } color: red"), String(""));
+  EXPECT_EQ(declarations("a } color: red"), String(""));
+  EXPECT_EQ(declarations("color: red; a } color: blue; width: 10px"), String("color: red; width: 10px;"));
+  EXPECT_EQ(declarations("color: red; ] width: 10px"), String("color: red;"));
+  EXPECT_EQ(declarations("color: red; ) width: 10px"), String("color: red;"));
+  for (const char* text : {"}", "a }", "a { } }", "@media x }", "} } }", "--x: { } }"}) {
+    RefPtr<const TokenizedText> t = TokenizedText::tokenize(String::fromUtf8(text).view());
+    CountingHandler h;
+    parseBlockContents(t->range(), h);
+    parseRuleList(t->range(), h, true);
+    parseDeclarationList(t->range(), h);
+  }
+}
+
+// CSS Syntax 3 §8.2 <declaration-value>, as Chrome 155 applies it to setProperty()
+// (tests/probes/w0-css/declaration_value.chrome.json).
+TEST(CSSProperties, DeclarationValueValidity) {
+  ParserContext ctx;
+  auto set = CSSPropertyValueSet::create(ParserMode::Standards);
+  auto custom = [&](const char* v) { return set->setFromString(PropertyId::Variable, AtomicString("--x"), String::fromUtf8(v).view(), false, ctx); };
+  auto color = [&](const char* v) { return set->setFromString(PropertyId::Color, AtomicString(), String::fromUtf8(v).view(), false, ctx); };
+  EXPECT_FALSE(color("red }"));
+  EXPECT_FALSE(color("red )"));
+  EXPECT_FALSE(color("red ]"));
+  EXPECT_FALSE(color("red !important"));
+  EXPECT_TRUE(color("red"));
+  EXPECT_TRUE(custom("{a;b}"));
+  EXPECT_TRUE(custom("{a!important}"));
+  EXPECT_TRUE(custom("(a;b)"));
+  EXPECT_TRUE(custom("[a!b]"));
+  EXPECT_FALSE(custom("a }"));
+  EXPECT_FALSE(custom("[a)]"));
+  EXPECT_FALSE(custom("{a)b}"));
+  EXPECT_FALSE(custom("(a \"b\n)"));
+  EXPECT_FALSE(custom("url(a b)"));
+  EXPECT_FALSE(custom("a;b"));
+  EXPECT_FALSE(custom("a ! b"));
+  EXPECT_EQ(declarations("--x: a!b; --y: {a!b}; --z: (a;b)"), String("--y: {a!b}; --z: (a;b);"));
+  EXPECT_TRUE(supportsDeclaration(u"--x", u"{a}"));
+  EXPECT_FALSE(supportsDeclaration(u"color", u"red }"));
+}
+
+// ARCHITECTURE.md §2.4 recursion caps: selector arguments 64, media/supports/container conditions 256. Each of
+// these overflowed the stack before the caps.
+TEST(CSSParser, DeepNestingNeverOverflows) {
+  auto rulesOf = [](const std::string& text) { return sheet(text.c_str())->rules().size(); };
+  for (const char* fn : {":is(", ":not(", ":where(", ":host(", ":nth-child(1 of ", "::slotted("}) {
+    EXPECT_EQ(rulesOf(repeat(fn, 10000) + "a" + repeat(")", 10000) + " {}"), 0u) << fn;
+  }
+  EXPECT_EQ(rulesOf(repeat(":is(", 64) + "a" + repeat(")", 64) + " {}"), 1u);
+  EXPECT_EQ(rulesOf(repeat(":is(", 65) + "a" + repeat(")", 65) + " {}"), 0u);   // dropped, not forgiven
+  EXPECT_EQ(rulesOf(":is(a, " + repeat(":is(", 65) + "a" + repeat(")", 65) + ") {}"), 0u);
+  {
+    std::string deep = repeat(":not(", 100000);
+    RefPtr<const TokenizedText> t = TokenizedText::tokenize(String::fromUtf8(deep.c_str()).view());
+    EXPECT_TRUE(parseSelectorList(t->range(), {ParserMode::Standards, nullptr, false, false, false, true}) == nullptr);
+  }
+  const int d = 30000;
+  EXPECT_EQ(rulesOf("@media " + repeat("(", d) + "width" + repeat(")", d) + " { a {} }"), 1u);
+  EXPECT_EQ(rulesOf("@media " + repeat("(not ", d) + "(width)" + repeat(")", d) + " { a {} }"), 1u);
+  EXPECT_EQ(rulesOf("@supports " + repeat("(", d) + "color: red" + repeat(")", d) + " { a {} }"), 1u);
+  EXPECT_EQ(rulesOf("@supports " + repeat("not (", d) + "color: red" + repeat(")", d) + " { a {} }"), 1u);
+  EXPECT_EQ(rulesOf("@container " + repeat("(", d) + "width > 0px" + repeat(")", d) + " { a {} }"), 1u);
+  EXPECT_EQ(rulesOf("@import \"a\" " + repeat("(", d) + ";"), 1u);
+  EXPECT_EQ(rulesOf("@media " + repeat("(", d)), 0u);   // @media needs a block
+  // Shallow conditions still evaluate; at the cap the innermost level becomes <general-enclosed>.
+  MediaEnvironment env;
+  EXPECT_TRUE(MediaQuerySet::parse(String::fromUtf8((repeat("(", 200) + "min-width: 1px" + repeat(")", 200)).c_str()).view())->evaluate(env));
+  EXPECT_FALSE(MediaQuerySet::parse(String::fromUtf8((repeat("(", 300) + "min-width: 1px" + repeat(")", 300)).c_str()).view())->evaluate(env));
+  EXPECT_TRUE(supportsConditionText(String::fromUtf8((repeat("(", 200) + "color: red" + repeat(")", 200)).c_str()).view()));
+  // Deep {} nesting (kMaxBlockNesting) and deep blocks inside values.
+  EXPECT_EQ(rulesOf(repeat("a{", 100000)), 1u);
+  EXPECT_EQ(rulesOf("a { --x: " + repeat("(", 100000) + "}"), 1u);
+  driveAllEntryPoints(String::fromUtf8((repeat("(", 100000) + repeat("[", 1000) + repeat("{", 1000)).c_str()));
+}
+
+// Truncation and corruption sweeps over every parser entry point, not only buildStyleSheet.
+TEST(CSSParser, FuzzedInputsNeverHang) {
+  const std::string seeds[] = {
+      "color: red; background: url(a.png) no-repeat; --x: {a;b}; margin: 1px 2px !important; @media (x) { a {} }",
+      "a:is(.b, #c > d)::before { color: red; & .e { width: calc(1px + 2%) } } @supports not (x: y) { b {} }",
+      "screen and (min-width: 100px), print and (400px <= width <= 700px), not all and (monochrome)",
+      "@import \"x.css\" layer(a) supports(display: grid) (width > 0); @namespace svg url(http://x); svg|a {}",
+  };
+  const char inserts[] = "}{)(][;:!@\"'\\/*,<>=&|~^$ \n";
+  uint32_t rng = 12345;
+  auto next = [&]() { return rng = rng * 1664525u + 1013904223u; };
+  for (const std::string& seed : seeds) {
+    for (size_t cut = 0; cut <= seed.size(); ++cut) driveAllEntryPoints(String::fromUtf8(seed.substr(0, cut).c_str()));
+    for (int i = 0; i < 600; ++i) {
+      std::string s = seed;
+      int edits = 1 + next() % 4;
+      for (int e = 0; e < edits; ++e) {
+        size_t at = next() % (s.size() + 1);
+        switch (next() % 3) {
+          case 0: s.insert(at, 1, inserts[next() % (sizeof(inserts) - 1)]); break;
+          case 1: if (at < s.size()) s.erase(at, 1); break;
+          default: if (at < s.size()) s[at] = inserts[next() % (sizeof(inserts) - 1)]; break;
+        }
+      }
+      driveAllEntryPoints(String::fromUtf8(s.c_str()));
+    }
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "cssText": {
+    "color:red} background:blue": "",
+    "color: red; } background: blue": "color: red;",
+    "}": "",
+    "} color: red": "",
+    "color:red}": "",
+    "@media x } color: red": "",
+    "a } color: red": "",
+    "color: red; a } color: blue; width: 10px": "color: red; width: 10px;",
+    "color: red; ] width: 10px": "color: red;",
+    "color: red; ) width: 10px": "color: red;"
+  },
+  "attr": {
+    "color:red} background:blue": "",
+    "color: red; } background: blue": "color: red;",
+    "}": "",
+    "} color: red": "",
+    "color:red}": "",
+    "@media x } color: red": "",
+    "a } color: red": "",
+    "color: red; a } color: blue; width: 10px": "color: red; width: 10px;",
+    "color: red; ] width: 10px": "color: red;",
+    "color: red; ) width: 10px": "color: red;"
+  },
+  "setProperty": [
+    [
+      "color",
+      "red }",
+      ""
+    ],
+    [
+      "color",
+      "red )",
+      ""
+    ],
+    [
+      "color",
+      "red ]",
+      ""
+    ],
+    [
+      "--x",
+      "{a;b}",
+      "{a;b}"
+    ],
+    [
+      "--x",
+      "{a!important}",
+      "{a!important}"
+    ],
+    [
+      "--x",
+      "a }",
+      ""
+    ],
+    [
+      "--x",
+      "(a;b)",
+      "(a;b)"
+    ],
+    [
+      "--x",
+      "[a!b]",
+      "[a!b]"
+    ],
+    [
+      "--x",
+      "a;b",
+      ""
+    ],
+    [
+      "--x",
+      "a ! b",
+      ""
+    ]
+  ]
+}
