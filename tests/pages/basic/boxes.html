@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Boxes</title>
+<style>
+  body { margin: 0; background: #f4f4f4; }
+  .row { height: 40px; }
+  #a { width: 200px; height: 60px; margin: 10px 20px; padding: 5px; border: 3px solid #336; background: #9cf; }
+  #b { width: 50%; height: 30px; margin: 0 auto; background: #fc9; box-sizing: border-box; border: 2px dashed #630; }
+  #c { padding: 12px 24px 12px 6px; background: #cfc; }
+  #c .inner { margin: 4px 0 8px 16px; height: 20px; background: #6a6; }
+  #d { overflow: hidden; width: 120px; height: 50px; background: #eee; }
+  #d .tall { height: 200px; background: linear-gradient(#fff, #888); }
+  #e { position: relative; height: 80px; margin-top: 16px; background: #ddf; }
+  #e .abs { position: absolute; top: 10px; right: 20px; width: 100px; height: 40px; background: #f66; }
+  #f { float: left; width: 90px; height: 90px; margin: 0 12px 12px 0; background: #fe8; }
+  #g { overflow: auto; width: 160px; height: 60px; margin-left: 200px; border: 1px solid #000; }
+  #g div { width: 300px; height: 120px; background: #def; }
+</style>
+</head>
+<body>
+<div id="a"></div>
+<div id="b"></div>
+<div id="c"><div class="inner"></div><div class="inner"></div></div>
+<div id="d"><div class="tall"></div></div>
+<div id="e"><div class="abs"></div></div>
+<div id="f"></div>
+<div id="g"><div></div></div>
+</body>
+</html>

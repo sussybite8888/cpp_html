@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inline</title>
+<style>
+  body { margin: 8px; font: 16px/1.4 Helvetica, Arial, sans-serif; }
+  #wrap { width: 320px; }
+  .lead::first-letter { font-size: 2em; color: #a33; }
+  .tag::before { content: "["; color: #888; }
+  .tag::after { content: "]"; color: #888; }
+  #up { text-transform: uppercase; }
+  #pre { white-space: pre; font-family: Courier, monospace; font-size: 13px; }
+  #ctr { text-align: center; }
+  #rt { text-align: right; }
+  ul { margin: 8px 0; padding-left: 28px; }
+  em { font-style: italic; }
+  .pad { padding: 2px 6px; border: 1px solid #36c; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <p class="lead">Inline layout wraps this long paragraph of ordinary text across several lines, with <em>emphasis</em>, <b>bold words</b> and a <span class="pad">padded span that may break</span> in the middle.</p>
+  <p id="up">straße, ǆ and ordinary words</p>
+  <p><span class="tag">tag</span> and <a href="#x">a link</a><br>after a break</p>
+  <pre id="pre">  preformatted	text
+second line</pre>
+  <p id="ctr">centered</p>
+  <p id="rt">right aligned</p>
+  <ul><li>first item</li><li>second item with more words to wrap around the edge</li></ul>
+</div>
+</body>
+</html>
