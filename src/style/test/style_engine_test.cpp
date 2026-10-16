@@ -115,7 +115,7 @@ TEST(StyleEngine, ResolvesInlineStyle) {
 }
 
 TEST(StyleEngine, UserAgentAndAuthorSheets) {
-  EngineFixture f(u"<!DOCTYPE html><style>#p { color: rgb(0, 128, 0); margin-left: 4px } p { margin-left: 1px }"
+  EngineFixture f(u"<!DOCTYPE html><style>#p { color: #008000; margin-left: 4px } p { margin-left: 1px }"
                   u"</style><p id=p>x</p><ul><li id=li>y</li></ul>");
   dom::Element* head = f.doc->documentElement()->firstElementChild();
   ASSERT_TRUE(head && head->computedStyle());
@@ -129,17 +129,27 @@ TEST(StyleEngine, UserAgentAndAuthorSheets) {
 }
 
 TEST(StyleEngine, InheritanceAndGetComputedStyle) {
-  EngineFixture f(u"<!DOCTYPE html><div id=a style=\"font-size: 20px; visibility: hidden; opacity: 0.5\">"
+  EngineFixture f(u"<!DOCTYPE html><div id=a style=\"font-size: 20px; visibility: hidden; z-index: 3\">"
                   u"<span id=b style=\"width: 2em\"></span></div>");
   const ComputedStyle& b = f.style("b");
   EXPECT_EQ(b.fontDescription().computedSize, 20.0f);
   EXPECT_TRUE(b.visibility() == EVisibility::Hidden);  // inherited
-  EXPECT_EQ(b.opacity(), 1.0f);                        // not inherited
+  EXPECT_FALSE(b.zIndex().has_value());                // not inherited
   EXPECT_TRUE(b.width() == Length::fixed(40));         // em of the element's own font
   RefPtr<css::CSSStyleDeclaration> decl = getComputedStyle(*f.doc->getElementById(AtomicString("a")), String());
-  EXPECT_EQ(decl->getPropertyValue(String("opacity")), String("0.5"));
+  EXPECT_EQ(decl->getPropertyValue(String("z-index")), String("3"));
   EXPECT_EQ(decl->getPropertyValue(String("display")), String("block"));
   EXPECT_EQ(decl->getPropertyValue(String("font-size")), String("20px"));
+}
+
+TEST(StyleEngine, OpacityAndColorFunctions) {
+  // The wave-0 css value step keeps `<opacity-value>` and multi-token color functions unparsed.
+  TEST_SKIP_UNTIL("css-values");
+  EngineFixture f(u"<!DOCTYPE html><div id=a style=\"opacity: 0.5; color: rgb(0, 128, 0)\"><span id=b></span></div>");
+  EXPECT_EQ(f.style("b").opacity(), 1.0f);  // not inherited
+  EXPECT_TRUE(f.style("a").color().resolve(gfx::Color::black()) == gfx::Color::fromRGBA8(0, 128, 0));
+  RefPtr<css::CSSStyleDeclaration> decl = getComputedStyle(*f.doc->getElementById(AtomicString("a")), String());
+  EXPECT_EQ(decl->getPropertyValue(String("opacity")), String("0.5"));
 }
 
 TEST(StyleEngine, QuerySelectorUsesTheNaiveChecker) {

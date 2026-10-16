@@ -50,7 +50,7 @@ bool StyleSheetCollection::update(const css::MediaEnvironment& env) {
 
 css::StyleSheetList& StyleSheetCollection::styleSheetList() {
   if (!list_) {
-    list_ = css::StyleSheetList::create();
+    list_ = makeRef<css::StyleSheetList>();
     list_->setSheets(active_);
   }
   return *list_;
