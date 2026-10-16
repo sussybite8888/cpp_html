@@ -120,7 +120,9 @@ bool HeadlessRenderer::waitUntilSettled() {
       continue;
     }
     double elapsed = loop.now() - windowStart;
-    if (elapsed >= windowSeconds) break;
+    // A nanosecond of slack: advancing by a `remaining` below one ulp of the clock leaves it unchanged, which
+    // would spin here until the deadline (and exit 3) whenever the window end rounds just short.
+    if (elapsed >= windowSeconds - 1e-9) break;
     double remaining = windowSeconds - elapsed;
     if (loop.virtualTimeEnabled()) {
       std::optional<double> next = loop.nextTimerDeadline();
