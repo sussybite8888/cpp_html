@@ -1,0 +1,24 @@
+{
+  "group": "backgrounds",
+  "inherited": false,
+  "rare": false,
+  "includes": ["style/style_types.h"],
+  "enums": {
+    "EBorderStyle": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"]
+  },
+  "fields": [
+    {"name": "backgroundColor", "property": "background-color", "type": "StyleColor", "initial": "StyleColor::absolute(gfx::Color::transparent())", "converter": "color", "diff": "paint"},
+    {"name": "borderTopWidth", "property": "border-top-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
+    {"name": "borderRightWidth", "property": "border-right-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
+    {"name": "borderBottomWidth", "property": "border-bottom-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
+    {"name": "borderLeftWidth", "property": "border-left-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
+    {"name": "borderTopStyle", "property": "border-top-style", "type": "EBorderStyle", "initial": "EBorderStyle::None", "converter": "keyword", "diff": "layout"},
+    {"name": "borderRightStyle", "property": "border-right-style", "type": "EBorderStyle", "initial": "EBorderStyle::None", "converter": "keyword", "diff": "layout"},
+    {"name": "borderBottomStyle", "property": "border-bottom-style", "type": "EBorderStyle", "initial": "EBorderStyle::None", "converter": "keyword", "diff": "layout"},
+    {"name": "borderLeftStyle", "property": "border-left-style", "type": "EBorderStyle", "initial": "EBorderStyle::None", "converter": "keyword", "diff": "layout"},
+    {"name": "borderTopColor", "property": "border-top-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"},
+    {"name": "borderRightColor", "property": "border-right-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"},
+    {"name": "borderBottomColor", "property": "border-bottom-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"},
+    {"name": "borderLeftColor", "property": "border-left-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "group": "effects",
+  "inherited": false,
+  "rare": false,
+  "includes": ["style/style_types.h"],
+  "fields": [
+    {"name": "opacity", "property": "opacity", "type": "float", "initial": "1", "converter": "number", "range": [0, 1], "diff": "composite"},
+    {"name": "transform", "property": "transform", "type": "StyleValueRef", "initial": "StyleValueRef::keyword(css::Keyword::None)", "converter": "value", "diff": "layout"}
+  ]
+}

@@ -1,0 +1,60 @@
+{"groups": [
+ {
+   "group": "box",
+   "inherited": false,
+   "rare": false,
+   "includes": ["style/style_types.h"],
+   "enums": {
+     "EDisplay": ["inline", "block", "list-item", "inline-block", "table", "inline-table", "table-row-group", "table-header-group", "table-footer-group", "table-row", "table-column-group", "table-column", "table-cell", "table-caption", "-webkit-box", "-webkit-inline-box", "flex", "inline-flex", "grid", "inline-grid", "contents", "flow-root", "none", "math", "ruby", "ruby-text"],
+     "EPosition": ["static", "relative", "absolute", "fixed", "sticky"],
+     "EFloat": ["none", "left", "right", "inline-start", "inline-end"],
+     "EClear": ["none", "left", "right", "both", "inline-start", "inline-end"],
+     "EBoxSizing": ["content-box", "border-box"],
+     "EOverflow": ["visible", "hidden", "clip", "scroll", "auto"]
+   },
+   "fields": [
+     {"name": "display", "property": "display", "type": "EDisplay", "initial": "EDisplay::Inline", "converter": "custom", "computed": "custom", "diff": "reattach"},
+     {"name": "position", "property": "position", "type": "EPosition", "initial": "EPosition::Static", "converter": "keyword", "diff": "layout"},
+     {"name": "floating", "property": "float", "type": "EFloat", "initial": "EFloat::None", "converter": "keyword", "diff": "layout"},
+     {"name": "clear", "property": "clear", "type": "EClear", "initial": "EClear::None", "converter": "keyword", "diff": "layout"},
+     {"name": "boxSizing", "property": "box-sizing", "type": "EBoxSizing", "initial": "EBoxSizing::ContentBox", "converter": "keyword", "diff": "layout"},
+     {"name": "width", "property": "width", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthSizing", "diff": "layout"},
+     {"name": "height", "property": "height", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthSizing", "diff": "layout"},
+     {"name": "minWidth", "property": "min-width", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthSizing", "diff": "layout"},
+     {"name": "minHeight", "property": "min-height", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthSizing", "diff": "layout"},
+     {"name": "maxWidth", "property": "max-width", "type": "Length", "initial": "Length::keyword(Length::Type::None)", "converter": "lengthMaxSizing", "diff": "layout"},
+     {"name": "maxHeight", "property": "max-height", "type": "Length", "initial": "Length::keyword(Length::Type::None)", "converter": "lengthMaxSizing", "diff": "layout"},
+     {"name": "marginTop", "property": "margin-top", "type": "Length", "initial": "Length::fixed(0)", "converter": "lengthOrAuto", "diff": "layout"},
+     {"name": "marginRight", "property": "margin-right", "type": "Length", "initial": "Length::fixed(0)", "converter": "lengthOrAuto", "diff": "layout"},
+     {"name": "marginBottom", "property": "margin-bottom", "type": "Length", "initial": "Length::fixed(0)", "converter": "lengthOrAuto", "diff": "layout"},
+     {"name": "marginLeft", "property": "margin-left", "type": "Length", "initial": "Length::fixed(0)", "converter": "lengthOrAuto", "diff": "layout"},
+     {"name": "paddingTop", "property": "padding-top", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "layout"},
+     {"name": "paddingRight", "property": "padding-right", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "layout"},
+     {"name": "paddingBottom", "property": "padding-bottom", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "layout"},
+     {"name": "paddingLeft", "property": "padding-left", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "layout"},
+     {"name": "top", "property": "top", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthOrAuto", "diff": "positioned"},
+     {"name": "right", "property": "right", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthOrAuto", "diff": "positioned"},
+     {"name": "bottom", "property": "bottom", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthOrAuto", "diff": "positioned"},
+     {"name": "left", "property": "left", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthOrAuto", "diff": "positioned"},
+     {"name": "overflowX", "property": "overflow-x", "type": "EOverflow", "initial": "EOverflow::Visible", "converter": "keyword", "diff": "layout"},
+     {"name": "overflowY", "property": "overflow-y", "type": "EOverflow", "initial": "EOverflow::Visible", "converter": "keyword", "diff": "layout"},
+     {"name": "zIndex", "property": "z-index", "type": "std::optional<int>", "initial": "std::nullopt", "converter": "integerOrAuto", "diff": "zindex"}
+   ]
+ },
+ {
+   "group": "boxInherited",
+   "inherited": true,
+   "rare": false,
+   "includes": ["gfx/writing_mode.h"],
+   "enums": {
+     "EVisibility": ["visible", "hidden", "collapse"],
+     "EWritingMode": {"externalType": "gfx::WritingMode", "values": ["horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr"]},
+     "ETextDirection": {"externalType": "gfx::TextDirection", "values": ["ltr", "rtl"]}
+   },
+   "fields": [
+     {"name": "visibility", "property": "visibility", "type": "EVisibility", "initial": "EVisibility::Visible", "converter": "keyword", "diff": "paint"},
+     {"name": "writingMode", "property": "writing-mode", "type": "EWritingMode", "initial": "gfx::WritingMode::HorizontalTb", "converter": "keyword", "diff": "reattach"},
+     {"name": "direction", "property": "direction", "type": "ETextDirection", "initial": "gfx::TextDirection::Ltr", "converter": "keyword", "diff": "layout"}
+   ]
+ }
+]}

@@ -1,0 +1,20 @@
+{"groups": [
+ {
+   "group": "layout",
+   "inherited": false,
+   "rare": false,
+   "includes": ["style/style_types.h"],
+   "fields": [
+     {"name": "content", "property": "content", "type": "StyleValueRef", "initial": "StyleValueRef::keyword(css::Keyword::Normal)", "converter": "value", "diff": "reattach"}
+   ]
+ },
+ {
+   "group": "inheritedLayout",
+   "inherited": true,
+   "rare": false,
+   "includes": ["style/types/layout.h"],
+   "fields": [
+     {"name": "listStyleType", "property": "list-style-type", "type": "ListStyleType", "initial": "ListStyleType::counterStyle(\"disc\")", "converter": "custom", "computed": "custom", "diff": "layout"}
+   ]
+ }
+]}

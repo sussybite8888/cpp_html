@@ -1,0 +1,50 @@
+{"groups": [
+ {
+   "group": "font",
+   "inherited": true,
+   "rare": false,
+   "includes": ["fonts/font.h", "fonts/font_database.h", "style/types/font.h"],
+   "fields": [
+     {"name": "fontDescription", "type": "fonts::FontDescription", "initial": "initialFontDescription()", "internal": true, "diff": "layout"},
+     {"name": "fontGeneration", "type": "uint32_t", "initial": "0", "internal": true, "diff": "layout"},
+     {"name": "fontListCache", "type": "RefPtr<fonts::FontList>", "initial": "nullptr", "internal": true, "equality": false, "diff": "none"},
+     {"name": "webFontProvider", "type": "fonts::WebFontProvider*", "initial": "nullptr", "internal": true, "equality": false, "diff": "none"},
+     {"name": "fontFamily", "property": "font-family", "virtual": true, "customInherit": true, "computed": "custom"},
+     {"name": "fontSize", "property": "font-size", "virtual": true, "customInherit": true, "computed": "custom"},
+     {"name": "fontWeight", "property": "font-weight", "virtual": true, "customInherit": true, "computed": "custom"},
+     {"name": "fontStyle", "property": "font-style", "virtual": true, "customInherit": true, "computed": "custom"},
+     {"name": "fontWidth", "property": "font-width", "virtual": true, "customInherit": true, "computed": "custom"}
+   ]
+ },
+ {
+   "group": "inheritedText",
+   "inherited": true,
+   "rare": false,
+   "includes": ["style/style_types.h"],
+   "enums": {
+     "EWhiteSpaceCollapse": ["collapse", "discard", "preserve", "preserve-breaks", "preserve-spaces", "break-spaces"],
+     "ETextWrapMode": ["wrap", "nowrap"],
+     "ETextAlign": ["start", "end", "left", "right", "center", "justify", "match-parent", "-webkit-left", "-webkit-right", "-webkit-center"]
+   },
+   "fields": [
+     {"name": "color", "property": "color", "type": "StyleColor", "initial": "StyleColor::absolute(gfx::Color::black())", "converter": "custom", "computed": "custom", "diff": "text"},
+     {"name": "lineHeight", "property": "line-height", "type": "Length", "initial": "Length::keyword(Length::Type::Normal)", "converter": "custom", "computed": "custom", "diff": "layout"},
+     {"name": "whiteSpaceCollapse", "property": "white-space-collapse", "type": "EWhiteSpaceCollapse", "initial": "EWhiteSpaceCollapse::Collapse", "converter": "keyword", "diff": "layout"},
+     {"name": "textWrapMode", "property": "text-wrap-mode", "type": "ETextWrapMode", "initial": "ETextWrapMode::Wrap", "converter": "keyword", "diff": "layout"},
+     {"name": "textAlign", "property": "text-align-all", "type": "ETextAlign", "initial": "ETextAlign::Start", "converter": "keyword", "diff": "layout"}
+   ]
+ },
+ {
+   "group": "text",
+   "inherited": false,
+   "rare": false,
+   "includes": ["style/style_types.h"],
+   "enums": {
+     "EAlignmentBaseline": ["baseline", "text-bottom", "alphabetic", "ideographic", "middle", "central", "mathematical", "text-top"]
+   },
+   "fields": [
+     {"name": "alignmentBaseline", "property": "alignment-baseline", "type": "EAlignmentBaseline", "initial": "EAlignmentBaseline::Baseline", "converter": "keyword", "diff": "layout"},
+     {"name": "baselineShift", "property": "baseline-shift", "type": "StyleValueRef", "initial": "StyleValueRef::px(0)", "converter": "value", "diff": "layout"}
+   ]
+ }
+]}

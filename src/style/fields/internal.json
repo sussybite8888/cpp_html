@@ -1,0 +1,24 @@
+{
+  "group": "internal",
+  "inherited": false,
+  "rare": false,
+  "fields": [
+    {"name": "affectedByHover", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "affectedByActive", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "affectedByFocus", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "affectedByFocusWithin", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "affectedByFocusVisible", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "affectedByDrag", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "childrenAffectedByFirstChild", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "childrenAffectedByLastChild", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "childrenAffectedByNth", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "affectedByEmpty", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "childrenAffectedByDirectAdjacent", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "childrenAffectedByIndirectAdjacent", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "hasViewportUnits", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "hasRemUnits", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "hasContainerUnits", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "isLink", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "insideLink", "type": "bool", "initial": "false", "internal": true, "diff": "none"}
+  ]
+}
