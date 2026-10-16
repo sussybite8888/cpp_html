@@ -1,0 +1,88 @@
+// Media Queries 5: MediaQuerySet parsing, serialization and evaluation
+// against a MediaEnvironment (css.md §8). Owned later by css-cssom-conditional.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+#include "base/atomic_string.h"
+#include "base/ref_counted.h"
+#include "base/string.h"
+#include "css/parser/parser_context.h"
+#include "css/parser/token_range.h"
+#include "css/values/units.h"
+
+namespace web::css {
+
+struct MediaEnvironment {     // filled by style from browser settings (ARCHITECTURE.md §15 defaults)
+  double viewportWidth = 1280, viewportHeight = 720, deviceWidth = 1280, deviceHeight = 720;
+  double devicePixelRatio = 1; double initialFontSizePx = 16;   // em in media queries
+  // small, large and dynamic viewport sizes are all viewportWidth/Height (no browser UI in this engine)
+  bool print = false; enum class ColorScheme : uint8_t { Light, Dark } colorScheme = ColorScheme::Light;
+  bool reducedMotion = false, reducedTransparency = false, invertedColors = false, reducedData = false;
+  enum class Scan : uint8_t { Progressive, Interlace } scan = Scan::Progressive;
+  enum class Contrast : uint8_t { NoPreference, More, Less, Custom } contrast = Contrast::NoPreference;
+  enum class Hover : uint8_t { None, Hover } hover = Hover::Hover, anyHover = Hover::Hover;
+  enum class Pointer : uint8_t { None, Coarse, Fine } pointer = Pointer::Fine, anyPointer = Pointer::Fine;
+  bool scripting = true; bool forcedColors = false; int colorBits = 8, monochromeBits = 0;
+  enum class Gamut : uint8_t { Srgb, P3, Rec2020 } gamut = Gamut::Srgb; bool highDynamicRange = false;
+  enum class DisplayMode : uint8_t { Browser, Standalone, MinimalUi, Fullscreen, PictureInPicture } displayMode{};
+};
+
+// Which environment inputs an evaluation read (style uses it to know when a
+// viewport or preference change invalidates a result).
+struct MediaQueryResultFlags {
+  bool viewport = false;       // width, height, aspect-ratio, orientation (and em-based values)
+  bool device = false;         // device-*, resolution, color capabilities
+  bool preferences = false;    // prefers-*, forced-colors, scripting, display-mode, ...
+};
+
+class MediaQuerySet final : public RefCounted<MediaQuerySet> {
+ public:
+  // One parsed <media-condition> node (Media Queries 4 §3).
+  struct Node {
+    enum class Kind : uint8_t { And, Or, Not, Feature, Unknown /* <general-enclosed>: false */ };
+    enum class Op : uint8_t { Boolean, Colon, Lt, Le, Gt, Ge, Eq };
+    Kind kind = Kind::Unknown;
+    std::vector<Node> children;
+    AtomicString feature;            // lowercase, with any min-/max- prefix
+    Op op = Op::Boolean, op2 = Op::Boolean;
+    String value, value2;            // serialized operands ("100px", "16 / 9", "dark")
+    double number = 0, number2 = 0;  // numeric operands (a ratio is stored as its quotient)
+    Unit unit = Unit::Number, unit2 = Unit::Number;
+    bool valueFirst = false;         // "(400px < width)" and the two-sided range form
+    String text;                     // Unknown: the original tokens
+  };
+  struct Query {
+    bool negated = false, only = false;
+    AtomicString mediaType;          // lowercase; null when the query is only a condition
+    bool hasCondition = false;
+    Node condition;
+    bool invalid = false;            // "not all"
+  };
+
+  static RefPtr<const MediaQuerySet> parse(TokenRange, const ParserContext&);   // never null ("not all" on error)
+  static RefPtr<const MediaQuerySet> parse(StringView);
+  bool evaluate(const MediaEnvironment&, MediaQueryResultFlags* usedFeatures = nullptr) const;
+  String serialize() const;
+  bool empty() const { return queries_.empty(); }
+  const std::vector<Query>& queries() const { return queries_; }
+  static RefPtr<const MediaQuerySet> create(std::vector<Query> q);
+
+ private:
+  MediaQuerySet() = default;
+  std::vector<Query> queries_;
+};
+
+// The <media-condition> grammar and evaluation, shared with container queries
+// (CSS Conditional 5 §6.2 <container-condition> reuses <media-in-parens>).
+bool parseMediaCondition(TokenRange, MediaQuerySet::Node& out, bool allowOr);
+String serializeMediaCondition(const MediaQuerySet::Node&);
+// And/Or/Not over the tree; `feature` decides Feature nodes; <general-enclosed> is false.
+bool evaluateMediaCondition(const MediaQuerySet::Node&, const std::function<bool(const MediaQuerySet::Node&)>& feature);
+// A plain (min-/max-) or range feature node against the current value (px, a plain number or dppx);
+// font-relative and viewport units resolve through `env`.
+bool matchRangeFeature(const MediaQuerySet::Node&, double actual, UnitCategory, const MediaEnvironment& env);
+
+}  // namespace web::css

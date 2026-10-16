@@ -1,0 +1,29 @@
+# css-parsing-tests floors in percent passing (framework/threshold.h), measured by w0-css and rounded
+# down. stylesheet_bytes misses only the two UTF-16 cases (UTF-16 decoding: encoding-legacy); color_*
+# suites reflect the wave-0 named/hex color stub (css-color raises them). Owners raise, never lower.
+component_value_list >= 100.00   # 50/50
+one_component_value >= 100.00   # 10/10
+declaration_list >= 100.00   # 10/10
+blocks_contents >= 100.00   # 13/13
+one_declaration >= 100.00   # 21/21
+one_rule >= 100.00   # 14/14
+rule_list >= 100.00   # 15/15
+stylesheet >= 100.00   # 16/16
+stylesheet_bytes >= 92.85   # 26/28
+An+B >= 100.00   # 128/128
+color_keywords_3 >= 100.00   # 160/160
+color_keywords_4 >= 100.00   # 1/1
+color_hexadecimal_3 >= 100.00   # 81/81
+color_hexadecimal_4 >= 75.00   # 243/324
+color_hsl_3 >= 0.00   # 0/256
+color_hsl_4 >= 0.00   # 0/500
+color_hwb_4 >= 0.00   # 0/500
+color_function_4 >= 15.52   # 34/219
+color_functions_5 >= 15.00   # 3/20
+color_lab_4 >= 0.00   # 0/1500
+color_lch_4 >= 0.00   # 0/1500
+color_oklab_4 >= 0.00   # 0/1500
+color_oklch_4 >= 0.00   # 0/1500
+syntax >= 99.34   # 303/305
+color >= 6.47   # 522/8061
+overall >= 9.86   # 825/8366

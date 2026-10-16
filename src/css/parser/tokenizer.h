@@ -40,6 +40,10 @@ class TokenizedText final : public RefCounted<TokenizedText> {
   TokenRange range() const;                                       // all tokens except the final EOF
   StringView sourceText(const Token& first, const Token& last) const;  // original text spanning tokens
   StringView sourceText(const Token& t) const { return sourceText(t, t); }
+  // The live TokenizedText whose token vector `range` points into (null for other storage), so values
+  // that keep a token span (CSSUnparsedValue) can keep their tokens alive. Main thread only.
+  static RefPtr<const TokenizedText> owning(const TokenRange& range);
+  ~TokenizedText() override;
 
  private:
   friend class Tokenizer;

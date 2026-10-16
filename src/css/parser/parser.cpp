@@ -215,9 +215,10 @@ class Parser {
     }
     TokenRange value = TokenRange(r.base(), valueBegin, valueEnd).trimmed();
     // A top-level {} block mixed with other values cannot be a declaration
-    // (it is a nested rule such as "a:hover {...}").
+    // (it is a nested rule such as "a:hover {...}"); custom properties are exempt.
+    bool custom = name.value.size() >= 2 && name.value[0] == '-' && name.value[1] == '-';
     bool hasBraceBlock = false, hasOther = false;
-    for (TokenRange v = value; !v.atEnd();) {
+    for (TokenRange v = value; !custom && !v.atEnd();) {
       bool brace = v.peek().type == TokenType::LeftBrace;
       bool ws = v.peek().type == TokenType::Whitespace;
       v.consumeComponentValue();

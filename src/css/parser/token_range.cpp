@@ -98,10 +98,8 @@ void appendNumber(const Token& t, StringBuilder& out) {
   double v = t.number;
   if (t.hasSign && v >= 0 && !std::signbit(v)) out.append(u'+');
   if (t.numericKind == NumericKind::Integer && std::fabs(v) < 9007199254740992.0) {
+    if (v == 0 && std::signbit(v)) out.append(u'-');   // "-0" keeps its sign as written
     out.appendNumber(static_cast<int64_t>(v));
-    if (v == 0 && std::signbit(v)) {
-      // "-0" keeps its sign as written.
-    }
   } else {
     out.appendLatin1(ecmaScriptNumberToString(v));
   }
@@ -130,11 +128,22 @@ void serializeToken(const Token& t, StringBuilder& out) {
       break;
     case TokenType::String: serializeString(t.value, out); break;
     case TokenType::BadString: out.append("\"\n"); break;
-    case TokenType::Url:
+    case TokenType::Url: {
+      // CSS Syntax §4.3.6: only whitespace, quotes, parens, backslash and non-printables need escaping.
       out.append("url(");
-      serializeName(t.value, out);
+      size_t i = 0;
+      while (i < t.value.size()) {
+        CodePoint c = decodeUtf16(t.value, i);
+        if (c <= 0x20 || c == 0x7F || (c >= 0x0E && c <= 0x1F)) {
+          appendEscapedCodePoint(c, out);
+        } else {
+          if (c == '"' || c == '\'' || c == '(' || c == ')' || c == '\\') out.append(u'\\');
+          out.appendCodePoint(c);
+        }
+      }
       out.append(u')');
       break;
+    }
     case TokenType::BadUrl: out.append("url(\\)"); break;
     case TokenType::Delim: out.appendCodePoint(t.delim); break;
     case TokenType::Number: appendNumber(t, out); break;

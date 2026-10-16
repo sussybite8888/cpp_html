@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <unordered_map>
 
 #include "base/string_utils.h"
 #include "base/utf.h"
@@ -368,6 +369,20 @@ class Tokenizer {
   bool escaped_ = false;
 };
 
+namespace {
+std::unordered_map<const Token*, const TokenizedText*>& liveTexts() {
+  static auto* map = new std::unordered_map<const Token*, const TokenizedText*>();
+  return *map;
+}
+}  // namespace
+
+TokenizedText::~TokenizedText() { liveTexts().erase(tokens_.data()); }
+
+RefPtr<const TokenizedText> TokenizedText::owning(const TokenRange& range) {
+  auto it = liveTexts().find(range.base());
+  return it == liveTexts().end() ? nullptr : RefPtr<const TokenizedText>(it->second);
+}
+
 RefPtr<const TokenizedText> TokenizedText::tokenize(StringView raw) { return tokenize(raw, TokenizerOptions{}); }
 
 RefPtr<const TokenizedText> TokenizedText::tokenize(StringView raw, TokenizerOptions options) {
@@ -375,6 +390,7 @@ RefPtr<const TokenizedText> TokenizedText::tokenize(StringView raw, TokenizerOpt
   text->source_ = preprocessInput(raw);
   text->tokens_.reserve(text->source_.length() / 3 + 2);
   Tokenizer(*text, options.unicodeRanges).run();
+  liveTexts()[text->tokens_.data()] = text.get();
   return text;
 }
 

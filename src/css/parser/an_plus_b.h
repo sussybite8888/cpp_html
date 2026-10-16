@@ -10,7 +10,7 @@ namespace web::css {
 
 class SelectorList;
 
-// :nth-child(An+B [of S]) and friends.
+// :nth-child(An+B [of S]) and friends. Users include css/selectors/selector.h (SelectorList must be complete).
 struct NthData {
   int a = 0, b = 0;
   RefPtr<const SelectorList> of;
