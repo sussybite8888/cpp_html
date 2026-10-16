@@ -85,6 +85,36 @@ void ExceptionState::throwSecurityError(String message) {
   message_ = std::move(message);
 }
 
+void ExceptionState::throwSyntaxError(String message) {
+  kind_ = Kind::SyntaxError;
+  code_ = DOMExceptionCode::None;
+  message_ = std::move(message);
+}
+
+void ExceptionState::throwReferenceError(String message) {
+  kind_ = Kind::ReferenceError;
+  code_ = DOMExceptionCode::None;
+  message_ = std::move(message);
+}
+
+void ExceptionState::throwEvalError(String message) {
+  kind_ = Kind::EvalError;
+  code_ = DOMExceptionCode::None;
+  message_ = std::move(message);
+}
+
+void ExceptionState::throwURIError(String message) {
+  kind_ = Kind::URIError;
+  code_ = DOMExceptionCode::None;
+  message_ = std::move(message);
+}
+
+void ExceptionState::rethrowJSException() {
+  kind_ = Kind::JSException;
+  code_ = DOMExceptionCode::None;
+  message_ = String();
+}
+
 void ExceptionState::takeFrom(ExceptionState& other) {
   kind_ = other.kind_;
   code_ = other.code_;

@@ -8,6 +8,14 @@
 // a JavaScript throw. Callers inside the engine check hadException().
 //
 // DOMException names follow https://webidl.spec.whatwg.org/#idl-DOMException-error-names.
+//
+// Kinds (frozen after wave 0): DOMException, the simple JS errors of WebIDL
+// §2.8.1 (TypeError, RangeError, SyntaxError, ReferenceError, EvalError,
+// URIError), SecurityError (a DOMException the bindings may turn into a
+// cross-origin TypeError) and JSException: a JS exception that is already
+// pending in the QuickJS context (a callback threw); the bindings leave it
+// pending instead of creating a new error, and C++ callers stop and
+// propagate (rethrowJSException).
 #pragma once
 
 #include <cstdint>
@@ -61,7 +69,18 @@ const char* domExceptionDefaultMessage(DOMExceptionCode code);
 
 class ExceptionState {
  public:
-  enum class Kind : uint8_t { None, DOMException, TypeError, RangeError, SecurityError };
+  enum class Kind : uint8_t {
+    None,
+    DOMException,
+    TypeError,
+    RangeError,
+    SecurityError,
+    JSException,     // pending exception stays in the QuickJS context
+    SyntaxError,     // JS SyntaxError (not the DOMException of that name)
+    ReferenceError,
+    EvalError,
+    URIError,
+  };
 
   ExceptionState() = default;
   ExceptionState(const ExceptionState&) = delete;
@@ -76,6 +95,15 @@ class ExceptionState {
   void throwTypeError(String message);
   void throwRangeError(String message);
   void throwSecurityError(String message);
+  // Simple JS errors (WebIDL §2.8.1).
+  void throwSyntaxError(String message);
+  void throwReferenceError(String message);
+  void throwEvalError(String message);
+  void throwURIError(String message);
+  // Records that a JS exception is pending in the script context (a JS
+  // callback threw); the binding layer rethrows it unchanged.
+  void rethrowJSException();
+  bool isJSException() const { return kind_ == Kind::JSException; }
   void clear() {
     kind_ = Kind::None;
     code_ = DOMExceptionCode::None;
