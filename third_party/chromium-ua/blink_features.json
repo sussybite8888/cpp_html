@@ -1,0 +1,21 @@
+{
+  "_comment": "Every blink-feature() name used by third_party/chromium-ua/*.css, with its status in third_party/blink/renderer/platform/runtime_enabled_features.json5 at chromium/src branch-heads/8059 (commit 24e0acc177bdc8bdb971c04157c6f167d669f472). stable = enabled (css::blinkFeatureEnabled).",
+  "branch": "branch-heads/8059",
+  "commit": "24e0acc177bdc8bdb971c04157c6f167d669f472",
+  "features": {
+    "AppearanceBase": "experimental",
+    "AutofillPreviewGenericFontFamily": "stable",
+    "AutofillPreviewIgnoreAuthorFont": "stable",
+    "CustomizableCombobox": "experimental",
+    "CustomizableSelectMultiplePopup": "experimental",
+    "FilterableSelect": "experimental",
+    "HTMLAreaElementDisplayNone": "stable",
+    "HTMLInputElementDropWebkitClearButton": "stable",
+    "InputMultipleFieldsUIWithPointerChecks": "stable",
+    "MenuElements": "experimental",
+    "OverlayGlobalRuleRemoval": "stable",
+    "OverlayProperty": "stable",
+    "TableDefaultBorderColorCurrentColor": "stable",
+    "UnboundedElement": "stable"
+  }
+}

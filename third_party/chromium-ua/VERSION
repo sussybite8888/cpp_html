@@ -1,1 +1,6 @@
-Blink html/resources at chromium/src main, directory tree fdda7086351a96cbec310b1c3dc4f5b477a29ad3; files fetched via ?format=TEXT; LICENSE from chromium/src main
+Blink html/resources (third_party/blink/renderer/core/html/resources/*.css) at chromium/src
+branch-heads/8059 (Chrome 155.0.8059.x release branch; installed Chrome 155.0.8059.80),
+commit 24e0acc177bdc8bdb971c04157c6f167d669f472, directory tree c531d8d3bae9686faa659049498897541483e203.
+Files fetched via ?format=TEXT on 2026-10-15. blink_features.json: statuses from
+third_party/blink/renderer/platform/runtime_enabled_features.json5 at the same commit.
+LICENSE from chromium/src main (unchanged BSD-3-Clause).
