@@ -1,0 +1,77 @@
+{
+  "spec": {
+    "title": "CSSOM View Module Level 1",
+    "url": "https://drafts.csswg.org/cssom-view-1/"
+  },
+  "events": [
+    {
+      "href": "https://drafts.csswg.org/cssom-view-1/#eventdef-mediaquerylist-change",
+      "src": {
+        "format": "summary table",
+        "href": "https://drafts.csswg.org/cssom-view-1/#eventdef-mediaquerylist-change"
+      },
+      "type": "change",
+      "targets": [
+        "MediaQueryList"
+      ],
+      "interface": "MediaQueryListEvent"
+    },
+    {
+      "href": "https://drafts.csswg.org/cssom-view-1/#eventdef-window-resize",
+      "src": {
+        "format": "summary table",
+        "href": "https://drafts.csswg.org/cssom-view-1/#eventdef-window-resize"
+      },
+      "type": "resize",
+      "targets": [
+        "Window",
+        "VisualViewport"
+      ],
+      "interface": "Event"
+    },
+    {
+      "href": "https://drafts.csswg.org/cssom-view-1/#eventdef-document-scroll",
+      "src": {
+        "format": "summary table",
+        "href": "https://drafts.csswg.org/cssom-view-1/#eventdef-document-scroll"
+      },
+      "type": "scroll",
+      "targets": [
+        "VisualViewport",
+        "Element"
+      ],
+      "interface": "Event",
+      "bubbles": false
+    },
+    {
+      "href": "https://drafts.csswg.org/cssom-view-1/#eventdef-document-scrollend",
+      "src": {
+        "format": "summary table",
+        "href": "https://drafts.csswg.org/cssom-view-1/#eventdef-document-scrollend"
+      },
+      "type": "scrollend",
+      "targets": [
+        "VisualViewport",
+        "Element"
+      ],
+      "interface": "Event",
+      "bubbles": false
+    },
+    {
+      "type": "scroll",
+      "interface": "Event",
+      "bubbles": true,
+      "targets": [
+        "Document"
+      ]
+    },
+    {
+      "type": "scrollend",
+      "interface": "Event",
+      "bubbles": true,
+      "targets": [
+        "Document"
+      ]
+    }
+  ]
+}

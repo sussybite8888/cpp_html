@@ -1,0 +1,200 @@
+// ExtCanvas: everything the engine paints with, layered on cpp_canvas.
+//
+// cpp_canvas (read-only dependency at ../cpp_canvas) provides an affine 2D
+// context with solid fills/strokes, coverage-mask clipping, virtual canvases,
+// drawCanvas (source-over, honours globalAlpha and clip), getImageData and
+// putImageData. Its native backend has NO gradients, patterns, shadows
+// (setShadow is a no-op), blend modes, filters, image smoothing control,
+// 3D transforms, or text shaping (fillText uses its own glyf-only loader).
+// See docs/cpp_canvas_capabilities.md for the verified behaviour matrix.
+//
+// ExtCanvas supplies the missing pieces using only cpp_canvas's public API,
+// so the same code runs natively and under emscripten:
+//
+//  * Paint sources: solid, gradient, image/pattern. For a non-solid paint the
+//    shape is filled white-on-transparent into a scratch virtual canvas (giving
+//    the anti-aliased coverage mask), the paint is evaluated per pixel into a
+//    Bitmap masked by that coverage, written into a virtual canvas with
+//    putImageData, and composited with drawCanvas (which applies the current
+//    clip and alpha).
+//  * Images: drawBitmap resamples into a scratch bitmap in device space
+//    (nearest or bilinear per image-rendering) and composites the same way.
+//  * Blur/shadows: box-blur x3 (Gaussian approximation, radius from CSS
+//    blur sigma) of the shape mask tinted with the shadow color.
+//  * Blend modes and backdrop access: destination pixels read with
+//    getImageData, blended in software, written back via clearRect +
+//    drawCanvas (putImageData on the native backend blends rather than
+//    replaces, so it is never used on the destination directly).
+//  * Layers: beginLayer renders subsequent drawing into a fresh virtual canvas
+//    of the layer's device bounds; endLayer composites it with opacity, blend
+//    mode, filter chain, clip path/mask, and either an affine transform
+//    (drawCanvas) or a projective warp for 3D transforms with perspective.
+//  * Glyphs: drawGlyphs fills outlines supplied by the fonts module as a
+//    single batched path per run (one scanline pass per run).
+//
+// Coordinates are device pixels; the painter applies the device scale factor
+// and scroll offsets before calling. State is a stack like Canvas 2D.
+//
+// Threading: main thread only. ExtCanvas owns scratch surfaces and reuses
+// them; one ExtCanvas per output surface.
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "gfx/bitmap.h"
+#include "gfx/color.h"
+#include "gfx/geometry.h"
+#include "gfx/gradient.h"
+#include "gfx/matrix.h"
+#include "gfx/path.h"
+
+class Canvas;  // cpp_canvas
+
+namespace web::gfx {
+
+enum class BlendMode : uint8_t {
+  Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight,
+  Difference, Exclusion, Hue, Saturation, Color, Luminosity, PlusLighter,
+  // Porter-Duff operators used by canvas globalCompositeOperation and masks
+  SourceOver, SourceIn, SourceOut, SourceAtop, DestinationOver, DestinationIn, DestinationOut,
+  DestinationAtop, Lighter, Copy, Xor
+};
+
+// A filter function with resolved values (CSS Filter Effects §9 / canvas filter).
+struct FilterOp {
+  enum class Kind : uint8_t { Blur, Brightness, Contrast, DropShadow, Grayscale, HueRotate, Invert, Opacity, Saturate, Sepia };
+  Kind kind;
+  float amount = 0;       // number or radians for hue-rotate, sigma px for blur
+  Point offset;           // drop-shadow
+  Color color;            // drop-shadow
+};
+using FilterChain = std::vector<FilterOp>;
+
+// A paint source for fills and strokes.
+struct Paint {
+  enum class Kind : uint8_t { Solid, Gradient, Image };
+  Kind kind = Kind::Solid;
+  Color color = Color::black();
+  std::shared_ptr<const Gradient> gradient;
+  RefPtr<Bitmap> image;            // pattern tile
+  AffineTransform imageTransform;  // tile space -> device
+  bool repeatX = true, repeatY = true;
+  bool smooth = true;
+  static Paint solid(Color c) {
+    Paint p;
+    p.color = c;
+    return p;
+  }
+};
+
+struct Shadow {
+  Color color;
+  Point offset;
+  float blurSigma = 0;  // CSS blur radius / 2
+  float spread = 0;
+  bool inset = false;
+};
+
+struct LayerOptions {
+  float opacity = 1;
+  BlendMode blend = BlendMode::Normal;
+  FilterChain filters;
+  FilterChain backdropFilters;
+  std::optional<Path> clipPath;      // device space
+  FillRule clipRule = FillRule::NonZero;
+  RefPtr<Bitmap> mask;               // luminance/alpha mask already rasterized to layer bounds
+  bool maskIsLuminance = false;
+  std::optional<Transform> transform;  // applied when compositing (3D allowed)
+  IntRect bounds;                    // device bounds of the layer content
+  bool isolate = false;
+};
+
+class ExtCanvas {
+ public:
+  // Wraps a cpp_canvas Canvas the caller owns (window surface or offscreen).
+  explicit ExtCanvas(::Canvas& target);
+  ~ExtCanvas();
+  ExtCanvas(const ExtCanvas&) = delete;
+  ExtCanvas& operator=(const ExtCanvas&) = delete;
+
+  ::Canvas& target() { return *target_; }
+  int width() const;
+  int height() const;
+
+  // --- state ---------------------------------------------------------------------
+  void save();
+  void restore();
+  void setTransform(const AffineTransform& t);  // absolute, device space
+  void concatTransform(const AffineTransform& t);
+  const AffineTransform& transform() const;
+  void clipRect(const Rect& r);                   // in current user space
+  void clipPath(const Path& p, FillRule rule = FillRule::NonZero);
+  void clipRoundedRect(const RoundedRect& r);
+  void clipOutRoundedRect(const RoundedRect& r);  // inverse clip (for outlines/shadows)
+  IntRect clipBounds() const;                     // device-space bounds of the current clip
+  void setGlobalAlpha(float a);
+  float globalAlpha() const;
+
+  // --- drawing -------------------------------------------------------------------
+  void clear(Color c);
+  void fillRect(const Rect& r, const Paint& paint);
+  void fillRect(const Rect& r, Color c) { fillRect(r, Paint::solid(c)); }
+  void fillRoundedRect(const RoundedRect& r, const Paint& paint);
+  void fillPath(const Path& p, const Paint& paint, FillRule rule = FillRule::NonZero);
+  void strokePath(const Path& p, const Paint& paint, const StrokeStyle& style);
+  void strokeRect(const Rect& r, Color c, float width);
+  // Draws `src` sub-rectangle of the bitmap into `dest` (user space).
+  void drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& src, bool smooth = true, float opacity = 1,
+                  BlendMode blend = BlendMode::Normal);
+  void drawBitmap(const Bitmap& bitmap, Point at) {
+    drawBitmap(bitmap, Rect(at, Size(static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height()))),
+               Rect(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())));
+  }
+  // Projective warp of a bitmap by a 4x4 transform (3D transforms with
+  // perspective); `transform` maps bitmap pixel space to device space.
+  void drawBitmapProjective(const Bitmap& bitmap, const Transform& transform, float opacity = 1, bool smooth = true);
+  // Glyph outlines already positioned in user space (fonts module supplies
+  // paths per glyph; positions are pen positions). Batched into one fill.
+  struct GlyphDraw {
+    const Path* outline;  // in font units scaled to px, origin at baseline
+    Point position;
+  };
+  void drawGlyphs(const std::vector<GlyphDraw>& glyphs, const Paint& paint);
+  void strokeGlyphs(const std::vector<GlyphDraw>& glyphs, const Paint& paint, const StrokeStyle& style);
+  // Color glyphs (sbix/COLR bitmaps) are drawn with drawBitmap.
+
+  // --- effects -------------------------------------------------------------------
+  // Box shadow for a rounded rect (CSS Backgrounds §7). Handles inset.
+  void drawBoxShadow(const RoundedRect& box, const Shadow& shadow);
+  // Shadow of an arbitrary path (text-shadow, drop-shadow()).
+  void drawPathShadow(const Path& p, const Shadow& shadow, FillRule rule = FillRule::NonZero);
+  // Blurs a bitmap in place (Gaussian approximation; sigma in px).
+  static void blur(Bitmap& bitmap, float sigma);
+  static void applyFilters(Bitmap& bitmap, const FilterChain& filters);
+  // Software blend of src onto dst (both straight alpha); used by layers and tests.
+  static Color blendPixel(Color src, Color dst, BlendMode mode);
+
+  // --- layers --------------------------------------------------------------------
+  // Begins an offscreen layer covering `options.bounds` (device px). Drawing
+  // until the matching endLayer goes to the layer; endLayer composites it.
+  void beginLayer(const LayerOptions& options);
+  void endLayer();
+  int layerDepth() const;
+
+  // --- pixels --------------------------------------------------------------------
+  RefPtr<Bitmap> readPixels(const IntRect& r) const;
+  // Replaces pixels (no blending), respecting nothing but bounds.
+  void writePixels(const Bitmap& bitmap, IntPoint at);
+  // Scratch surfaces, reused across calls.
+  ::Canvas& scratchCanvas(int width, int height);
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+  ::Canvas* target_;
+};
+
+}  // namespace web::gfx

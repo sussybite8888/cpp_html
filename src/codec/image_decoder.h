@@ -1,0 +1,39 @@
+// Image decoding entry point: sniffs the format (MIME Sniffing §6.1 image
+// type patterns) and dispatches to the matching decoder. Every decoder is
+// written in-tree: PNG/APNG (png.h), JPEG baseline + progressive (jpeg.h),
+// GIF with animation (gif.h), WebP lossy/lossless/animated (webp.h), BMP and
+// ICO (bmp.h). SVG is handled by the svg module, not here.
+//
+// Decoders are tolerant: truncated or corrupt data yields the frames that
+// could be decoded, or nullptr if nothing usable was found. They never
+// throw and never read out of bounds.
+#pragma once
+
+#include <optional>
+#include <string>
+
+#include "base/bytes.h"
+#include "gfx/image.h"
+
+namespace web::codec {
+
+enum class ImageFormat { Unknown, Png, Jpeg, Gif, WebP, Bmp, Ico, Svg };
+
+// Byte-pattern sniffing only (no MIME type consulted).
+ImageFormat sniffImageFormat(ByteSpan data);
+const char* mimeTypeFor(ImageFormat format);
+
+struct ImageHeader {
+  ImageFormat format = ImageFormat::Unknown;
+  int width = 0, height = 0;
+  bool animated = false;
+  bool hasAlpha = false;
+};
+// Reads dimensions without decoding pixels (for intrinsic size before load
+// completes and for srcset selection).
+std::optional<ImageHeader> readImageHeader(ByteSpan data);
+
+// Full decode; `densityHint` is applied to BitmapImage::density.
+RefPtr<gfx::BitmapImage> decodeImage(ByteSpan data, float densityHint = 1);
+
+}  // namespace web::codec

@@ -1,0 +1,32 @@
+{
+  "spec": {
+    "title": "CSS Spatial Navigation Module Level 1",
+    "url": "https://drafts.csswg.org/css-spatial-nav-1/"
+  },
+  "events": [
+    {
+      "type": "navbeforefocus",
+      "interface": "NavigationEvent",
+      "bubbles": true,
+      "cancelable": true,
+      "src": {
+        "format": "css definition table"
+      },
+      "targets": [
+        "HTMLElement"
+      ]
+    },
+    {
+      "type": "navnotarget",
+      "interface": "NavigationEvent",
+      "bubbles": true,
+      "cancelable": true,
+      "src": {
+        "format": "css definition table"
+      },
+      "targets": [
+        "HTMLElement"
+      ]
+    }
+  ]
+}

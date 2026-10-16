@@ -1,0 +1,44 @@
+{
+  "spec": {
+    "title": "WebHID API",
+    "url": "https://hid.spec.whatwg.org/"
+  },
+  "events": [
+    {
+      "src": {
+        "format": "fire an event phrasing",
+        "href": "https://hid.spec.whatwg.org/#hid-interface"
+      },
+      "href": "https://hid.spec.whatwg.org/#dfn-connect",
+      "type": "connect",
+      "targets": [
+        "HID"
+      ],
+      "interface": "HIDConnectionEvent"
+    },
+    {
+      "src": {
+        "format": "fire an event phrasing",
+        "href": "https://hid.spec.whatwg.org/#hid-interface"
+      },
+      "href": "https://hid.spec.whatwg.org/#dfn-disconnect",
+      "type": "disconnect",
+      "targets": [
+        "HID"
+      ],
+      "interface": "HIDConnectionEvent"
+    },
+    {
+      "src": {
+        "format": "fire an event phrasing",
+        "href": "https://hid.spec.whatwg.org/#hiddevice-interface"
+      },
+      "href": "https://hid.spec.whatwg.org/#dfn-inputreport",
+      "type": "inputreport",
+      "targets": [
+        "HIDDevice"
+      ],
+      "interface": "HIDInputReportEvent"
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+cmake_minimum_required(VERSION 3.20)
+project(cpp_html LANGUAGES C CXX)
+
+# ---------------------------------------------------------------------------
+# cpp_html: a from-scratch HTML5 rendering engine that paints through the
+# cpp_canvas Canvas-2D-style library. See ARCHITECTURE.md for the design and
+# WORKPLAN.md for the implementation packages.
+#
+# Layout of this build:
+#   third_party/      vendored QuickJS-ng, brotli (glue in third_party/cmake)
+#   cmake/            module helper + build-time code generators
+#   src/<module>/     one static library per module (sources are globbed)
+#   apps/             html_render, html_compare, html_web (emscripten)
+#   tests/            unit-test framework, conformance runners, reference pages
+# ---------------------------------------------------------------------------
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# The machine this is developed on has little RAM and disk and several
+# agents build at once: never emit debug info by default.
+option(CPP_HTML_DEBUG_INFO "Emit debug info (-g)" OFF)
+if(NOT CPP_HTML_DEBUG_INFO)
+  foreach(lang C CXX)
+    foreach(cfg "" _DEBUG _RELEASE _RELWITHDEBINFO _MINSIZEREL)
+      string(REGEX REPLACE "-g[0-9]?( |$)" "" CMAKE_${lang}_FLAGS${cfg} "${CMAKE_${lang}_FLAGS${cfg}}")
+    endforeach()
+    set(CMAKE_${lang}_FLAGS "${CMAKE_${lang}_FLAGS} -g0")
+  endforeach()
+endif()
+
+option(CPP_HTML_ENABLE_JS "Build the QuickJS JavaScript engine and DOM bindings" ON)
+option(CPP_HTML_BUILD_TESTS "Build unit tests and conformance runners" ON)
+option(CPP_HTML_BUILD_APPS "Build html_render / html_compare" ON)
+option(CPP_HTML_WARNINGS_AS_ERRORS "Treat selected warnings as errors" OFF)
+
+# libcurl: default ON when found (and never on emscripten).
+if(EMSCRIPTEN)
+  set(_curl_default OFF)
+else()
+  find_package(CURL QUIET)
+  if(CURL_FOUND)
+    set(_curl_default ON)
+  else()
+    set(_curl_default OFF)
+  endif()
+endif()
+option(CPP_HTML_ENABLE_CURL "Enable http(s) loading through system libcurl" ${_curl_default})
+if(CPP_HTML_ENABLE_CURL AND NOT CURL_FOUND)
+  find_package(CURL REQUIRED)
+endif()
+
+# Location of the read-only cpp_canvas checkout. Nothing is ever written there;
+# its sources are compiled into this build tree.
+set(CPP_CANVAS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cpp_canvas" CACHE PATH "Path to the cpp_canvas sources")
+get_filename_component(CPP_CANVAS_DIR "${CPP_CANVAS_DIR}" ABSOLUTE)
+if(NOT EXISTS "${CPP_CANVAS_DIR}/canvas.h")
+  message(FATAL_ERROR "cpp_canvas not found at ${CPP_CANVAS_DIR} (set -DCPP_CANVAS_DIR=...)")
+endif()
+
+find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+
+# Generated sources live in the build tree, never in the source tree.
+set(CPP_HTML_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
+file(MAKE_DIRECTORY "${CPP_HTML_GENERATED_DIR}")
+
+# Global compile options shared by every module.
+add_library(cpp_html_options INTERFACE)
+target_compile_features(cpp_html_options INTERFACE cxx_std_20)
+target_include_directories(cpp_html_options INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  "${CPP_HTML_GENERATED_DIR}")
+target_compile_options(cpp_html_options INTERFACE
+  $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror=return-type -Werror=switch>)
+if(CPP_HTML_WARNINGS_AS_ERRORS)
+  target_compile_options(cpp_html_options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-Werror>)
+endif()
+target_compile_definitions(cpp_html_options INTERFACE
+  $<$<BOOL:${CPP_HTML_ENABLE_JS}>:CPP_HTML_ENABLE_JS=1>
+  $<$<BOOL:${CPP_HTML_ENABLE_CURL}>:CPP_HTML_ENABLE_CURL=1>
+  CPP_HTML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(EMSCRIPTEN)
+  target_compile_definitions(cpp_html_options INTERFACE CPP_HTML_WEB=1)
+endif()
+
+include(CppHtmlModule)
+include(Generators)
+
+add_subdirectory(third_party/cmake)
+
+# Modules, lowest layer first. Each directory's CMakeLists.txt is a one-liner
+# naming its dependencies; sources are globbed so packages add files freely.
+set(CPP_HTML_MODULES
+  base unicode encoding url gfx codec fonts loader
+  dom html css style layout paint
+  js webapi canvas2d svg browser)
+foreach(mod ${CPP_HTML_MODULES})
+  add_subdirectory(src/${mod})
+endforeach()
+
+if(CPP_HTML_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
+
+if(CPP_HTML_BUILD_APPS)
+  add_subdirectory(apps)
+endif()
+
+# Line-count guard: `cmake --build build --target loc` reports lines of code
+# against the 1,000,000 budget (see tools/loc.py).
+add_custom_target(loc
+  COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/loc.py" "${CMAKE_CURRENT_SOURCE_DIR}" "${CPP_HTML_GENERATED_DIR}"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  USES_TERMINAL)

@@ -1,0 +1,6 @@
+if(EMSCRIPTEN)
+  add_subdirectory(html_web)
+else()
+  add_subdirectory(html_render)
+  add_subdirectory(html_compare)
+endif()

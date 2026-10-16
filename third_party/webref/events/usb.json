@@ -1,0 +1,32 @@
+{
+  "spec": {
+    "title": "WebUSB API",
+    "url": "https://usb.spec.whatwg.org/"
+  },
+  "events": [
+    {
+      "src": {
+        "format": "fire an event phrasing",
+        "href": "https://usb.spec.whatwg.org/#ref-for-concept-event-fire"
+      },
+      "href": "https://usb.spec.whatwg.org/#connect",
+      "type": "connect",
+      "targets": [
+        "USB"
+      ],
+      "interface": "USBConnectionEvent"
+    },
+    {
+      "src": {
+        "format": "fire an event phrasing",
+        "href": "https://usb.spec.whatwg.org/#ref-for-concept-event-fire%E2%91%A0"
+      },
+      "href": "https://usb.spec.whatwg.org/#disconnect",
+      "type": "disconnect",
+      "targets": [
+        "USB"
+      ],
+      "interface": "USBConnectionEvent"
+    }
+  ]
+}

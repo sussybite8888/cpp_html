@@ -1,0 +1,314 @@
+{
+  "spec": {
+    "title": "UI Events",
+    "url": "https://w3c.github.io/uievents/"
+  },
+  "events": [
+    {
+      "href": "https://w3c.github.io/uievents/#abort",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-abort"
+      },
+      "type": "abort",
+      "targets": [
+        "Element",
+        "Window"
+      ],
+      "bubbles": false,
+      "cancelable": false,
+      "interface": "Event"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#beforeinput",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-beforeinput"
+      },
+      "type": "beforeinput",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": true,
+      "interface": "InputEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#blur",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-blur"
+      },
+      "type": "blur",
+      "targets": [
+        "Element",
+        "Window"
+      ],
+      "bubbles": false,
+      "cancelable": false,
+      "interface": "FocusEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#compositionstart",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-compositionstart"
+      },
+      "type": "compositionstart",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": true,
+      "interface": "CompositionEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#compositionupdate",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-compositionupdate"
+      },
+      "type": "compositionupdate",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": false,
+      "interface": "CompositionEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#compositionend",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-compositionend"
+      },
+      "type": "compositionend",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": false,
+      "interface": "CompositionEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#error",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-error"
+      },
+      "type": "error",
+      "targets": [
+        "Element",
+        "Window"
+      ],
+      "bubbles": false,
+      "cancelable": false,
+      "interface": "Event"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#focus",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-focus"
+      },
+      "type": "focus",
+      "targets": [
+        "Element",
+        "Window"
+      ],
+      "bubbles": false,
+      "cancelable": false,
+      "interface": "FocusEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#focusin",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-focusin"
+      },
+      "type": "focusin",
+      "targets": [
+        "Element",
+        "Window"
+      ],
+      "bubbles": true,
+      "cancelable": false,
+      "interface": "FocusEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#focusout",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-focusout"
+      },
+      "type": "focusout",
+      "targets": [
+        "Element",
+        "Window"
+      ],
+      "bubbles": true,
+      "cancelable": false,
+      "interface": "FocusEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#input",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-input"
+      },
+      "type": "input",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": false,
+      "interface": "InputEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#keydown",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-keydown"
+      },
+      "type": "keydown",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": true,
+      "interface": "KeyboardEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#keyup",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-keyup"
+      },
+      "type": "keyup",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": true,
+      "interface": "KeyboardEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#load",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-load"
+      },
+      "type": "load",
+      "targets": [
+        "Document",
+        "Element",
+        "Window"
+      ],
+      "bubbles": false,
+      "cancelable": false,
+      "interface": "Event"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#select",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-select"
+      },
+      "type": "select",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": false,
+      "interface": "Event"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#unload",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-unload"
+      },
+      "type": "unload",
+      "targets": [
+        "Document",
+        "Element",
+        "Window"
+      ],
+      "bubbles": false,
+      "cancelable": false,
+      "interface": "Event"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#domactivate",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-domactivate%E2%91%A0"
+      },
+      "type": "DOMActivate",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": true,
+      "interface": "UIEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#domfocusin",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-domfocusin"
+      },
+      "type": "DOMFocusIn",
+      "targets": [
+        "Element",
+        "Window"
+      ],
+      "bubbles": true,
+      "cancelable": false,
+      "interface": "FocusEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#domfocusout",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-domfocusout"
+      },
+      "type": "DOMFocusOut",
+      "targets": [
+        "Element",
+        "Window"
+      ],
+      "bubbles": true,
+      "cancelable": false,
+      "interface": "FocusEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#keypress",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-keypress%E2%91%A8"
+      },
+      "type": "keypress",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": true,
+      "interface": "KeyboardEvent"
+    },
+    {
+      "href": "https://w3c.github.io/uievents/#textinput",
+      "src": {
+        "format": "summary table",
+        "href": "https://w3c.github.io/uievents/#ref-for-textinput"
+      },
+      "type": "textInput",
+      "targets": [
+        "Element"
+      ],
+      "bubbles": true,
+      "cancelable": true,
+      "interface": "TextEvent"
+    }
+  ]
+}

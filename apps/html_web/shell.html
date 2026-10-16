@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>cpp_html web</title>
+<style>
+  body { margin: 0; background: #202124; color: #e8eaed; font: 13px system-ui, sans-serif; }
+  #bar { display: flex; gap: 8px; padding: 8px; }
+  #bar textarea { flex: 1; height: 80px; font: 12px monospace; }
+  #canvas { display: block; background: #fff; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <textarea id="src">&lt;!doctype html&gt;&lt;h1 style="color:#1a73e8"&gt;cpp_html&lt;/h1&gt;&lt;p&gt;Rendered by the engine running in WebAssembly.&lt;/p&gt;</textarea>
+  <button id="go">Render</button>
+</div>
+<canvas id="canvas" width="1024" height="640"></canvas>
+<script>
+  var Module = {
+    canvas: document.getElementById('canvas'),
+    onRuntimeInitialized: function () {
+      document.getElementById('go').onclick = function () {
+        Module.ccall('cpp_html_load_html', null, ['string'], [document.getElementById('src').value]);
+      };
+    }
+  };
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

@@ -1,0 +1,27 @@
+# Build directories (native, web, and any agent-local variants)
+/build/
+/build-*/
+/out/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+
+# Generated at build time (never checked in)
+/generated/
+
+# Editor and OS noise
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Scratch outputs from tools
+/tests/pages/**/*.actual.png
+/tests/pages/**/*.actual.json
+/tests/pages/**/*.diff.png
+/tools/chrome/profile/
+
+# Orchestrator step 0 (WORKPLAN.md §2)
+/tools/gen/__pycache__/
+src/*/_w0_shim.cpp

@@ -1,0 +1,20 @@
+{
+  "spec": {
+    "title": "Resource Timing",
+    "url": "https://w3c.github.io/resource-timing/"
+  },
+  "events": [
+    {
+      "src": {
+        "format": "fire an event phrasing",
+        "href": "https://w3c.github.io/resource-timing/#ref-for-concept-event-fire"
+      },
+      "href": "https://w3c.github.io/resource-timing/#ref-for-concept-event-fire",
+      "type": "resourcetimingbufferfull",
+      "targets": [
+        "Performance"
+      ],
+      "interface": "Event"
+    }
+  ]
+}
