@@ -61,9 +61,17 @@ RefPtr<Bitmap> BitmapImage::frameAt(double time) const {
 
 bool BitmapImage::isOpaque() const { return frames_.size() == 1 && firstFrame().isOpaque(); }
 
+void Image::drawSampled(ExtCanvas& canvas, const Rect& dest, const Rect& src, ImageSampling sampling, double time) const {
+  draw(canvas, dest, src, sampling != ImageSampling::Nearest, time);
+}
+
 void BitmapImage::draw(ExtCanvas& canvas, const Rect& dest, const Rect& src, bool smooth, double time) const {
+  drawSampled(canvas, dest, src, smooth ? ImageSampling::HighQuality : ImageSampling::Nearest, time);
+}
+
+void BitmapImage::drawSampled(ExtCanvas& canvas, const Rect& dest, const Rect& src, ImageSampling sampling, double time) const {
   RefPtr<Bitmap> frame = frameAt(time);
-  if (frame) canvas.drawBitmap(*frame, dest, src, smooth);
+  if (frame) canvas.drawBitmap(*frame, dest, src, sampling);
 }
 
 }  // namespace web::gfx

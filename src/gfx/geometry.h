@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <ostream>
 
@@ -147,6 +148,8 @@ using IntPoint = PointT<int>;
 using IntSize = SizeT<int>;
 using IntRect = RectT<int>;
 using DoublePoint = PointT<double>;
+using DoubleSize = SizeT<double>;
+using DoubleRect = RectT<double>;
 using LayoutPoint = PointT<LayoutUnit>;
 using LayoutSize = SizeT<LayoutUnit>;
 using LayoutRect = RectT<LayoutUnit>;
@@ -190,10 +193,38 @@ using BoxEdges = BoxEdgesT<float>;
 using LayoutBoxEdges = BoxEdgesT<LayoutUnit>;
 using IntBoxEdges = BoxEdgesT<int>;
 
+// Four double-precision points in order (p1 top-left, p2 top-right, p3
+// bottom-right, p4 bottom-left of the source rect before transformation): the
+// result of mapping a rect through a transform, as DOMQuad (Geometry
+// Interfaces §4) and the geometry mapper need. Added by w0-lower-modules
+// (ARCHITECTURE.md §3.5).
+struct DoubleQuad {
+  DoublePoint p1, p2, p3, p4;
+  DoubleQuad() = default;
+  DoubleQuad(DoublePoint a, DoublePoint b, DoublePoint c, DoublePoint d) : p1(a), p2(b), p3(c), p4(d) {}
+  static DoubleQuad fromRect(const DoubleRect& r) {
+    return {{r.x, r.y}, {r.right(), r.y}, {r.right(), r.bottom()}, {r.x, r.bottom()}};
+  }
+  // Smallest axis-aligned rect containing the four points.
+  DoubleRect boundingBox() const {
+    double l = std::min({p1.x, p2.x, p3.x, p4.x}), r = std::max({p1.x, p2.x, p3.x, p4.x});
+    double t = std::min({p1.y, p2.y, p3.y, p4.y}), b = std::max({p1.y, p2.y, p3.y, p4.y});
+    return DoubleRect::fromEdges(l, t, r, b);
+  }
+  bool operator==(const DoubleQuad&) const = default;
+};
+
+class Path;
+
 // Elliptical corner radii for border-radius (x and y radius per corner).
 struct RoundedRect {
   Rect rect;
   Size topLeft, topRight, bottomRight, bottomLeft;
+  // CSS Borders 4 `corner-shape` as the `superellipse(K)` parameter per corner
+  // in the order top-left, top-right, bottom-right, bottom-left: 1 = round
+  // (default), 0 = bevel, 2 = squircle, +infinity = square, -1 = scoop,
+  // -infinity = notch.
+  std::array<float, 4> cornerShape{1, 1, 1, 1};
   bool isRounded() const {
     return !topLeft.isZero() || !topRight.isZero() || !bottomRight.isZero() || !bottomLeft.isZero();
   }
@@ -202,6 +233,11 @@ struct RoundedRect {
   // Rect inset by the given edges with radii reduced accordingly (for padding
   // and content edge rounding, and for inset box-shadows).
   RoundedRect inset(const BoxEdges& edges) const;
+  // Outline path of the shape after the CSS Backgrounds 3 §5.5 radius
+  // adjustment (a copy is constrained; `*this` is unchanged). Wave-0 stub
+  // honours round corners only (cornerShape is carried but not yet applied);
+  // paint-box-decorations / gfx-raster-core implement the superellipse shapes.
+  Path toPath() const;
   bool operator==(const RoundedRect&) const = default;
 };
 

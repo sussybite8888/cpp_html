@@ -18,13 +18,15 @@
 //    putImageData, and composited with drawCanvas (which applies the current
 //    clip and alpha).
 //  * Images: drawBitmap resamples into a scratch bitmap in device space
-//    (nearest or bilinear per image-rendering) and composites the same way.
+//    (ImageSampling: nearest, bilinear or high quality per image-rendering)
+//    and composites the same way.
 //  * Blur/shadows: box-blur x3 (Gaussian approximation, radius from CSS
 //    blur sigma) of the shape mask tinted with the shadow color.
 //  * Blend modes and backdrop access: destination pixels read with
-//    getImageData, blended in software, written back via clearRect +
-//    drawCanvas (putImageData on the native backend blends rather than
-//    replaces, so it is never used on the destination directly).
+//    getImageData, blended in software, written back as a replace: clearRect
+//    with no clip active (and an identity transform) followed by putImageData
+//    into the cleared area (capabilities §4.10; putImageData on the native
+//    backend source-over blends, so it only replaces over cleared pixels).
 //  * Layers: beginLayer renders subsequent drawing into a fresh virtual canvas
 //    of the layer's device bounds; endLayer composites it with opacity, blend
 //    mode, filter chain, clip path/mask, and either an affine transform
@@ -63,13 +65,36 @@ enum class BlendMode : uint8_t {
   DestinationAtop, Lighter, Copy, Xor
 };
 
+// How a blur treats pixels beyond the bitmap edge. `filter: blur()` reads
+// transparent black (None); `backdrop-filter: blur()` mirrors the edge pixels
+// as Chrome does (Mirror); Duplicate and Wrap serve SVG feGaussianBlur.
+enum class EdgeMode : uint8_t { None, Duplicate, Mirror, Wrap };
+
+// A filter implemented outside gfx: svg implements it for a `<filter>`
+// element so CSS `filter: blur(2px) url(#f) sepia(1)` is one chain and gfx
+// never depends on svg.
+class BitmapFilter {
+ public:
+  virtual ~BitmapFilter() = default;
+  // `referenceBoxDevice` is the element's reference box in device pixels, `dsf`
+  // the device scale factor. Returns the filtered bitmap (same size as `source`
+  // unless the filter region says otherwise), or null to leave the source
+  // unchanged.
+  virtual RefPtr<Bitmap> apply(const Bitmap& source, const Rect& referenceBoxDevice, float dsf) const = 0;
+};
+
 // A filter function with resolved values (CSS Filter Effects §9 / canvas filter).
 struct FilterOp {
-  enum class Kind : uint8_t { Blur, Brightness, Contrast, DropShadow, Grayscale, HueRotate, Invert, Opacity, Saturate, Sepia };
+  enum class Kind : uint8_t {
+    Blur, Brightness, Contrast, DropShadow, Grayscale, HueRotate, Invert, Opacity, Saturate, Sepia,
+    Reference  // `url(#id)`: calls `reference->apply`
+  };
   Kind kind;
   float amount = 0;       // number or radians for hue-rotate, sigma px for blur
   Point offset;           // drop-shadow
   Color color;            // drop-shadow
+  EdgeMode edge = EdgeMode::None;                     // blur
+  std::shared_ptr<const BitmapFilter> reference;      // Kind::Reference
 };
 using FilterChain = std::vector<FilterOp>;
 
@@ -147,7 +172,8 @@ class ExtCanvas {
   void strokePath(const Path& p, const Paint& paint, const StrokeStyle& style);
   void strokeRect(const Rect& r, Color c, float width);
   // Draws `src` sub-rectangle of the bitmap into `dest` (user space).
-  void drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& src, bool smooth = true, float opacity = 1,
+  void drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& src,
+                  ImageSampling sampling = ImageSampling::HighQuality, float opacity = 1,
                   BlendMode blend = BlendMode::Normal);
   void drawBitmap(const Bitmap& bitmap, Point at) {
     drawBitmap(bitmap, Rect(at, Size(static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height()))),
@@ -155,7 +181,8 @@ class ExtCanvas {
   }
   // Projective warp of a bitmap by a 4x4 transform (3D transforms with
   // perspective); `transform` maps bitmap pixel space to device space.
-  void drawBitmapProjective(const Bitmap& bitmap, const Transform& transform, float opacity = 1, bool smooth = true);
+  void drawBitmapProjective(const Bitmap& bitmap, const Transform& transform, float opacity = 1,
+                            ImageSampling sampling = ImageSampling::HighQuality);
   // Glyph outlines already positioned in user space (fonts module supplies
   // paths per glyph; positions are pen positions). Batched into one fill.
   struct GlyphDraw {
@@ -172,7 +199,7 @@ class ExtCanvas {
   // Shadow of an arbitrary path (text-shadow, drop-shadow()).
   void drawPathShadow(const Path& p, const Shadow& shadow, FillRule rule = FillRule::NonZero);
   // Blurs a bitmap in place (Gaussian approximation; sigma in px).
-  static void blur(Bitmap& bitmap, float sigma);
+  static void blur(Bitmap& bitmap, float sigma, EdgeMode edge = EdgeMode::None);
   static void applyFilters(Bitmap& bitmap, const FilterChain& filters);
   // Software blend of src onto dst (both straight alpha); used by layers and tests.
   static Color blendPixel(Color src, Color dst, BlendMode mode);
@@ -186,7 +213,8 @@ class ExtCanvas {
 
   // --- pixels --------------------------------------------------------------------
   RefPtr<Bitmap> readPixels(const IntRect& r) const;
-  // Replaces pixels (no blending), respecting nothing but bounds.
+  // Replaces pixels (no blending), respecting nothing but bounds: clearRect
+  // with no clip active + putImageData (capabilities §4.10).
   void writePixels(const Bitmap& bitmap, IntPoint at);
   // Scratch surfaces, reused across calls.
   ::Canvas& scratchCanvas(int width, int height);

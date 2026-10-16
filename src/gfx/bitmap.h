@@ -17,6 +17,11 @@
 
 namespace web::gfx {
 
+// Image resampling quality (CSS `image-rendering`): pixelated and crisp-edges
+// map to Nearest, auto to HighQuality (box/mip reduction, bicubic or
+// bilinear enlargement), smooth/low-quality to Bilinear.
+enum class ImageSampling : uint8_t { Nearest, Bilinear, HighQuality };
+
 class Bitmap : public RefCounted<Bitmap> {
  public:
   Bitmap() = default;

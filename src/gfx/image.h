@@ -42,6 +42,9 @@ class Image : public RefCounted<Image> {
   // Draws the image scaled to `dest`, sampling the `src` sub-rectangle in
   // image pixel space. Vector images rasterize at the destination size.
   virtual void draw(ExtCanvas& canvas, const Rect& dest, const Rect& src, bool smooth, double time) const = 0;
+  // Same with the full sampling quality (`image-rendering`). The default maps
+  // Nearest to draw(smooth = false) and everything else to smooth = true.
+  virtual void drawSampled(ExtCanvas& canvas, const Rect& dest, const Rect& src, ImageSampling sampling, double time) const;
 };
 
 class BitmapImage : public Image {
@@ -60,6 +63,7 @@ class BitmapImage : public Image {
   size_t frameCount() const override { return frames_.size(); }
   bool isOpaque() const override;
   void draw(ExtCanvas& canvas, const Rect& dest, const Rect& src, bool smooth, double time) const override;
+  void drawSampled(ExtCanvas& canvas, const Rect& dest, const Rect& src, ImageSampling sampling, double time) const override;
   const Bitmap& firstFrame() const { return *frames_.front().bitmap; }
   // Device pixel ratio the image was decoded for (srcset 2x, image-set()).
   float density = 1;

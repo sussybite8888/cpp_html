@@ -1,5 +1,7 @@
 #include "gfx/geometry.h"
 
+#include "gfx/path.h"
+
 namespace web::gfx {
 
 IntRect pixelSnappedIntRect(const LayoutRect& r) {
@@ -41,6 +43,15 @@ RoundedRect RoundedRect::inset(const BoxEdges& edges) const {
   if (out.rect.width < 0) out.rect.width = 0;
   if (out.rect.height < 0) out.rect.height = 0;
   return out;
+}
+
+Path RoundedRect::toPath() const {
+  // CSS Backgrounds 3 §5.5: scale radii down so adjacent corners never overlap.
+  RoundedRect adjusted = *this;
+  adjusted.constrainRadii();
+  Path path;
+  path.addRoundedRect(adjusted);
+  return path;
 }
 
 }  // namespace web::gfx

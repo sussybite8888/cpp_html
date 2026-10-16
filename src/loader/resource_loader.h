@@ -149,6 +149,10 @@ class Resource : public RefCounted<Resource> {
   std::unique_ptr<Impl> impl_;
 };
 
+// file:, data:, about: and blob: loading (local_schemes.cpp); other schemes go
+// to LoaderBackend::loadHttp (http/curl_backend.h). Used by ResourceFetcher.
+void loadLocalResource(Resource& resource);
+
 class CookieJar;
 class MemoryCache;
 
@@ -175,9 +179,13 @@ class ResourceFetcher {
   MemoryCache& cache();
   void setPolicy(std::unique_ptr<FetchPolicy> policy);
   FetchPolicy& policy();
-  size_t inflightCount() const;
+  // Loads started and not yet finished, failed or cancelled. browser::Page's
+  // virtual-time pauser (ARCHITECTURE.md §8.3) reads it: virtual time does not
+  // advance while it is non-zero.
+  size_t inFlightCount() const;
+  size_t inflightCount() const { return inFlightCount(); }  // older spelling
   // Idle when no loads are pending (used by headless "wait for load").
-  bool isIdle() const { return inflightCount() == 0; }
+  bool isIdle() const { return inFlightCount() == 0; }
   EventLoop& eventLoop() { return loop_; }
 
  private:

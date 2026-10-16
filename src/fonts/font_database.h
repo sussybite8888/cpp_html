@@ -3,22 +3,27 @@
 // FontDatabase enumerates installed fonts (macOS: /System/Library/Fonts,
 // /System/Library/Fonts/Supplemental, /Library/Fonts, ~/Library/Fonts; TTC
 // collections expand to faces) and records family/style metadata from the
-// name/OS/2 tables without keeping files open. Matching follows CSS Fonts 4
-// §5 (font-style, then font-width, then font-weight with the 400/500
-// special case), after the family name has been resolved through:
+// name/OS/2 tables without keeping files open. Installed fonts are matched
+// the Blink-on-macOS way (family, then PostScript name, then full name, then
+// AppKit traits); web fonts (@font-face, style/FontFaceSet) use CSS Fonts 4
+// §5.2 (font-style, font-width, then font-weight with the 400/500 special
+// case). The family name is resolved through:
 //   1. @font-face families registered for the document (FontFaceSet in style/)
 //   2. installed family names (case-insensitive, NFC)
-//   3. generic families mapped to Chrome's macOS defaults:
-//        serif/standard -> Times, sans-serif -> Helvetica, monospace ->
-//        Courier, cursive -> Apple Chancery, fantasy -> Papyrus,
-//        system-ui -> the system UI font (.AppleSystemUIFont / SF Pro via
-//        "SFNS"), ui-monospace -> Menlo, math -> STIX Two Math, emoji ->
-//        Apple Color Emoji, fangsong -> STSong.
-// Fallback for characters a font lacks: fallbackFor() consults a per-script
-// preference list (Hiragino Sans for Japanese, PingFang SC/TC for Chinese,
-// Apple SD Gothic Neo for Korean, Geeza Pro for Arabic, Devanagari Sangam MN,
-// Apple Color Emoji for emoji, ...) then scans all faces for coverage, caching
-// results per (script, style).
+//   3. generic families mapped to Chrome's macOS defaults. ARCHITECTURE.md §15
+//      is the single source for this table; this comment repeats it:
+//        standard and serif: Times; sans-serif: Helvetica; monospace: Courier;
+//        cursive: Apple Chancery; fantasy: Papyrus;
+//        system-ui and ui-sans-serif: SF Pro (.AppleSystemUIFont, SFNS.ttf);
+//        ui-serif: New York; ui-monospace: SF Mono, then Menlo;
+//        ui-rounded: SF Pro Rounded; math: STIX Two Math;
+//        emoji: Apple Color Emoji; fangsong: STFangsong.
+//      Per-script defaults (Japanese, Chinese, Korean, Arabic, ...) follow
+//      Chrome's macOS font preference resources. fonts-database verifies every
+//      generic name against CSS.getPlatformFontsForNode output from Chrome.
+// Fallback for characters a font lacks: fallbackFor() uses system fallback
+// data measured from Chrome (src/fonts/mac/chrome_fallback.json), then a
+// coverage scan of all faces, caching results per (script, style).
 //
 // Thread safety: built once on the main thread at startup (fast: only
 // table directories and name/OS/2 are read); read-only afterwards.
@@ -39,18 +44,109 @@ namespace web::fonts {
 
 enum class FontStyle : uint8_t { Normal, Italic, Oblique };
 
-// A resolved request for one family.
+// An OpenType feature setting (tag, value), as in CSS `font-feature-settings`.
+struct Feature {
+  uint32_t tag;
+  uint32_t value;
+  bool operator==(const Feature&) const = default;
+};
+
+// `font-kerning`.
+enum class FontKerning : uint8_t { Auto, Normal, None };
+// `font-optical-sizing`.
+enum class FontOpticalSizing : uint8_t { Auto, None };
+// `text-rendering`.
+enum class TextRendering : uint8_t { Auto, OptimizeSpeed, OptimizeLegibility, GeometricPrecision };
+// Orientation of the text in the font's coordinate system, derived from
+// `writing-mode` and `text-orientation`: horizontal, vertical-mixed (upright
+// CJK/sideways Latin), upright (all upright) and sideways (all rotated).
+enum class FontOrientation : uint8_t { Horizontal, VerticalMixed, VerticalUpright, VerticalSideways };
+
+// `font-variant-emoji`.
+enum class FontVariantEmoji : uint8_t { Normal, Text, Emoji, Unicode };
+// `font-variant-caps`.
+enum class FontVariantCaps : uint8_t { Normal, SmallCaps, AllSmallCaps, PetiteCaps, AllPetiteCaps, Unicase, TitlingCaps };
+// `font-variant-position`.
+enum class FontVariantPosition : uint8_t { Normal, Sub, Super };
+
+// `font-variant-ligatures`: each class is unspecified (Normal: the font's
+// default), enabled or disabled. `none` disables all four.
+struct FontVariantLigatures {
+  enum class State : uint8_t { Normal, Enabled, Disabled };
+  State common = State::Normal;         // liga, clig
+  State discretionary = State::Normal;  // dlig
+  State historical = State::Normal;     // hlig
+  State contextual = State::Normal;     // calt
+  bool operator==(const FontVariantLigatures&) const = default;
+};
+
+// `font-variant-numeric`.
+struct FontVariantNumeric {
+  enum class Figure : uint8_t { Normal, Lining, Oldstyle };
+  enum class Spacing : uint8_t { Normal, Proportional, Tabular };
+  enum class Fraction : uint8_t { Normal, Diagonal, Stacked };
+  Figure figure = Figure::Normal;      // lnum, onum
+  Spacing spacing = Spacing::Normal;   // pnum, tnum
+  Fraction fraction = Fraction::Normal;  // frac, afrc
+  bool ordinal = false;                // ordn
+  bool slashedZero = false;            // zero
+  bool operator==(const FontVariantNumeric&) const = default;
+};
+
+// `font-variant-east-asian`.
+struct FontVariantEastAsian {
+  enum class Variant : uint8_t { Normal, Jis78, Jis83, Jis90, Jis04, Simplified, Traditional };
+  enum class Width : uint8_t { Normal, FullWidth, ProportionalWidth };
+  Variant variant = Variant::Normal;  // jp78, jp83, jp90, jp04, smpl, trad
+  Width width = Width::Normal;        // fwid, pwid
+  bool ruby = false;                  // ruby
+  bool operator==(const FontVariantEastAsian&) const = default;
+};
+
+// `font-variant-alternates` with the @font-feature-values names already
+// resolved to numbers by style (the fonts module never sees names).
+struct FontVariantAlternates {
+  bool historicalForms = false;               // hist
+  std::optional<uint32_t> stylistic;          // salt = n
+  std::optional<uint32_t> swash;              // swsh, cswh = n
+  std::optional<uint32_t> ornaments;          // ornm = n
+  std::optional<uint32_t> annotation;         // nalt = n
+  std::vector<uint32_t> styleset;             // ss01..ss20
+  std::vector<uint32_t> characterVariant;     // cv01..cv99
+  bool operator==(const FontVariantAlternates&) const = default;
+};
+
+// A resolved request for one family list. It is the FontCache key and the
+// only input to shaping (`shapeOptionsFor`, shaper.h).
 struct FontDescription {
   std::vector<String> families;    // in order, including generic keywords
-  float size = 16;                 // px
+  float specifiedSize = 16;        // px, the author-specified `font-size` (before keyword/zoom/min-size adjustments)
+  float computedSize = 16;         // px, the used size every other module renders and measures with
   int weight = 400;                // 1..1000
   float width = 100;               // percentage (font-width/font-stretch)
   FontStyle style = FontStyle::Normal;
   float obliqueAngle = 14;         // degrees for oblique
-  String language;                 // BCP 47 from lang attribute
+  String locale;                   // BCP 47 from lang / -webkit-locale (selects `locl` and CJK fallback)
   std::vector<std::pair<uint32_t, float>> variations;  // font-variation-settings
-  bool synthesizeBold = true;      // font-synthesis
-  bool synthesizeItalic = true;
+  std::vector<Feature> featureSettings;                // font-feature-settings, in order
+  FontVariantLigatures variantLigatures;
+  FontVariantCaps variantCaps = FontVariantCaps::Normal;
+  FontVariantNumeric variantNumeric;
+  FontVariantEastAsian variantEastAsian;
+  FontVariantAlternates variantAlternates;
+  FontVariantPosition variantPosition = FontVariantPosition::Normal;
+  FontVariantEmoji variantEmoji = FontVariantEmoji::Normal;
+  FontKerning kerning = FontKerning::Auto;
+  FontOpticalSizing opticalSizing = FontOpticalSizing::Auto;
+  String paletteName;              // font-palette: empty = normal; "light", "dark" or a custom ident
+  float sizeAdjust = 1;            // @font-face `size-adjust` descriptor as a factor (1 = none)
+  std::optional<float> fontSizeAdjust;  // `font-size-adjust` property (unset = none)
+  bool synthesizeBold = true;      // font-synthesis: weight
+  bool synthesizeItalic = true;    // font-synthesis: style
+  bool synthesisSmallCaps = true;  // font-synthesis: small-caps
+  bool synthesisPosition = true;   // font-synthesis: position
+  TextRendering textRendering = TextRendering::Auto;
+  FontOrientation orientation = FontOrientation::Horizontal;
   bool operator==(const FontDescription&) const = default;
 };
 

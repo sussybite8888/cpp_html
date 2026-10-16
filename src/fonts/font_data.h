@@ -49,6 +49,8 @@ struct FontMetrics {
   int xHeight = 0;
   int underlinePosition = 0, underlineThickness = 0;  // post table
   int strikeoutPosition = 0, strikeoutThickness = 0;  // OS/2
+  int avgCharWidth = 0;  // OS/2 xAvgCharWidth (0 when absent)
+  int maxCharWidth = 0;  // hhea advanceWidthMax
   // Default ideographic/alphabetic baselines for vertical text and
   // vertical-align; computed from tables or heuristics (CSS Inline 3 §4.1).
   int ideographicBaselineOffset = 0;
