@@ -7,11 +7,6 @@
 using namespace web;
 using namespace web::fonts;
 
-// Provided by tests/framework (w0-build); this fallback only matters before that package is merged.
-#ifndef TEST_SKIP_UNTIL
-#define TEST_SKIP_UNTIL(owner) return
-#endif
-
 TEST(FontDatabase, FindsChromeDefaults) {
   FontDatabase& db = FontDatabase::instance();
   db.ensureScanned();
