@@ -1,0 +1,49 @@
+{
+  "globals": {
+    "Window": {"header": "browser/window.h", "class": "web::browser::Window"}
+  },
+  "interfaces": {
+    "Window": {
+      "idl": ["html.idl"],
+      "header": "browser/window.h",
+      "class": "web::browser::Window",
+      "members": {
+        "window": {"get": "window"},
+        "self": {"get": "self"},
+        "document": {"get": "document"},
+        "location": {"get": "location"},
+        "top": {"get": "top"},
+        "parent": {"get": "parent"},
+        "frames": {"get": "window"},
+        "requestAnimationFrame": {"impl": "requestAnimationFrame"},
+        "cancelAnimationFrame": {"impl": "cancelAnimationFrame"}
+      }
+    }
+  },
+  "partials": {
+    "Window": {
+      "idl": ["cssom.idl"],
+      "header": "browser/window.h",
+      "members": {
+        "getComputedStyle": {"impl": "getComputedStyle"}
+      }
+    },
+    "WindowOrWorkerGlobalScope": {
+      "idl": ["html.idl"],
+      "header": "browser/window.h",
+      "class": "web::browser::Window",
+      "members": {
+        "setTimeout": {"impl": "setTimeout"},
+        "setInterval": {"impl": "setInterval"},
+        "clearTimeout": {"impl": "clearTimeout"},
+        "clearInterval": {"impl": "clearInterval"}
+      }
+    }
+  },
+  "callbacks": {
+    "FrameRequestCallback": {"header": "browser/animation_frame.h", "class": "web::browser::FrameRequestCallback",
+                             "method": "call"},
+    "IdleRequestCallback": {"header": "browser/animation_frame.h", "class": "web::browser::IdleRequestCallback",
+                            "method": "call"}
+  }
+}

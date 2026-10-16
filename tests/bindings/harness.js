@@ -1,0 +1,388 @@
+// tests/bindings/harness.js: the testharness.js-compatible subset of docs/design/js.md §10, injected by
+// `html_render --script-test <file.js>` (src/browser/script_test.cpp) before the test file runs after the load
+// event. Seeded by w0-webapi-browser; completed by bindings-generator.
+//
+// API: test(fn, name) / test(name, fn), promise_test(fn, name), async_test(fn?, name?) returning a Test with
+// step/step_func/step_func_done/step_timeout/unreached_func/add_cleanup/done; assert_true, assert_false,
+// assert_equals, assert_not_equals, assert_array_equals, assert_object_equals, assert_in_array,
+// assert_approx_equals, assert_less_than(_equal), assert_greater_than(_equal), assert_regexp_match,
+// assert_own_property, assert_class_string, assert_throws_dom, assert_throws_js, assert_unreached,
+// promise_rejects_js, promise_rejects_dom, setup, done.
+// Results: html_render reads __cppHtmlHarness.report() and prints one "PASS <name>" or "FAIL <name>: <message>"
+// line per test; it exits 1 on any FAIL or when no test ran.
+(function (global) {
+  'use strict';
+
+  var TEST_TIMEOUT_MS = 10000;  // per async/promise test, in (virtual) loop time
+  var tests = [];
+  var promiseQueue = [];
+  var promiseRunning = false;
+  var fileLoaded = false;
+  var harnessErrors = [];
+
+  function AssertionError(message) {
+    this.message = message;
+  }
+  AssertionError.prototype = Object.create(Error.prototype);
+  AssertionError.prototype.name = 'AssertionError';
+  AssertionError.prototype.constructor = AssertionError;
+
+  function format(value) {
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
+    if (typeof value === 'string') return JSON.stringify(value);
+    if (typeof value === 'number') return Object.is(value, -0) ? '-0' : String(value);
+    if (typeof value === 'bigint') return String(value) + 'n';
+    if (typeof value === 'symbol') return value.toString();
+    if (Array.isArray(value)) return '[' + value.map(format).join(', ') + ']';
+    try {
+      return Object.prototype.toString.call(value) === '[object Object]' ? JSON.stringify(value) : String(value);
+    } catch (e) {
+      return Object.prototype.toString.call(value);
+    }
+  }
+
+  function fail(description, message) {
+    throw new AssertionError((description ? description + ': ' : '') + message);
+  }
+  function check(condition, description, message) {
+    if (!condition) fail(description, message);
+  }
+  // testharness.js same_value: SameValue, so NaN equals NaN and +0 differs from -0.
+  function sameValue(a, b) {
+    return Object.is(a, b);
+  }
+
+  // --- tests -------------------------------------------------------------------------------------------------
+
+  function Test(name, kind) {
+    this.name = String(name);
+    this.kind = kind;
+    this.status = 'pending';
+    this.message = '';
+    this.cleanups = [];
+    this.timer = null;
+    tests.push(this);
+  }
+  Test.prototype.finish = function (status, message) {
+    if (this.status !== 'pending') return;
+    this.status = status;
+    this.message = message || '';
+    if (this.timer !== null && typeof clearTimeout === 'function') clearTimeout(this.timer);
+    this.timer = null;
+    for (var i = 0; i < this.cleanups.length; i++) {
+      try {
+        this.cleanups[i]();
+      } catch (e) {
+        harnessErrors.push('cleanup of "' + this.name + '" threw: ' + describe(e));
+      }
+    }
+    this.cleanups = [];
+  };
+  Test.prototype.fail = function (e) {
+    this.finish('fail', describe(e));
+  };
+  Test.prototype.done = function () {
+    this.finish('pass');
+  };
+  Test.prototype.step = function (fn, thisObj) {
+    if (this.status !== 'pending') return undefined;
+    var args = Array.prototype.slice.call(arguments, 2);
+    try {
+      return fn.apply(thisObj === undefined ? this : thisObj, args);
+    } catch (e) {
+      this.fail(e);
+      return undefined;
+    }
+  };
+  Test.prototype.step_func = function (fn, thisObj) {
+    var t = this;
+    return function () {
+      return t.step.apply(t, [fn, thisObj === undefined ? this : thisObj].concat(Array.prototype.slice.call(arguments)));
+    };
+  };
+  Test.prototype.step_func_done = function (fn, thisObj) {
+    var t = this;
+    return function () {
+      if (fn) t.step.apply(t, [fn, thisObj === undefined ? this : thisObj].concat(Array.prototype.slice.call(arguments)));
+      t.done();
+    };
+  };
+  Test.prototype.unreached_func = function (description) {
+    var t = this;
+    return function () {
+      t.step(function () {
+        fail(description, 'reached unreachable code');
+      });
+    };
+  };
+  Test.prototype.step_timeout = function (fn, ms) {
+    var t = this;
+    var args = Array.prototype.slice.call(arguments, 2);
+    return setTimeout(function () {
+      t.step.apply(t, [fn, t].concat(args));
+    }, ms);
+  };
+  Test.prototype.add_cleanup = function (fn) {
+    this.cleanups.push(fn);
+  };
+  Test.prototype.armTimeout = function () {
+    var t = this;
+    if (typeof setTimeout === 'function')
+      this.timer = setTimeout(function () {
+        t.timer = null;
+        t.finish('fail', 'TIMEOUT');
+      }, TEST_TIMEOUT_MS);
+  };
+
+  function describe(e) {
+    if (e instanceof AssertionError) return e.message;
+    if (e && typeof e === 'object' && 'name' in e && 'message' in e) return e.name + ': ' + e.message;
+    return 'threw ' + format(e);
+  }
+
+  function nameAndFn(a, b, fallback) {
+    if (typeof a === 'function') return {fn: a, name: b === undefined ? fallback : b};
+    return {fn: b, name: a === undefined ? fallback : a};
+  }
+
+  global.test = function (a, b) {
+    var p = nameAndFn(a, b, 'test ' + (tests.length + 1));
+    var t = new Test(p.name, 'sync');
+    t.step(p.fn, t, t);
+    if (t.status === 'pending') t.done();
+    return t;
+  };
+
+  global.async_test = function (a, b) {
+    var p = typeof a === 'string' || (a === undefined && b === undefined) ? {fn: null, name: a} : nameAndFn(a, b);
+    var t = new Test(p.name === undefined ? 'async test ' + (tests.length + 1) : p.name, 'async');
+    t.armTimeout();
+    if (p.fn) t.step(p.fn, t, t);
+    return t;
+  };
+
+  // Promise tests run one after another, in registration order (testharness.js).
+  function runNextPromiseTest() {
+    if (promiseRunning || promiseQueue.length === 0) return;
+    promiseRunning = true;
+    var entry = promiseQueue.shift();
+    var t = entry.test;
+    t.armTimeout();
+    var settled = false;
+    function next() {
+      if (settled) return;
+      settled = true;
+      promiseRunning = false;
+      runNextPromiseTest();
+    }
+    var result;
+    try {
+      result = entry.fn.call(t, t);
+    } catch (e) {
+      t.fail(e);
+      next();
+      return;
+    }
+    if (!result || typeof result.then !== 'function') {
+      t.finish('fail', 'promise_test: test body must return a promise (got ' + format(result) + ')');
+      next();
+      return;
+    }
+    result.then(function () {
+      t.done();
+      next();
+    }, function (e) {
+      t.fail(e);
+      next();
+    });
+  }
+
+  global.promise_test = function (a, b) {
+    var p = nameAndFn(a, b, 'promise test ' + (tests.length + 1));
+    promiseQueue.push({test: new Test(p.name, 'promise'), fn: p.fn});
+    Promise.resolve().then(runNextPromiseTest);
+  };
+
+  global.setup = function () {};
+  global.done = function () {};
+
+  // --- assertions --------------------------------------------------------------------------------------------
+
+  global.assert_true = function (actual, description) {
+    check(actual === true, description, 'expected true got ' + format(actual));
+  };
+  global.assert_false = function (actual, description) {
+    check(actual === false, description, 'expected false got ' + format(actual));
+  };
+  global.assert_equals = function (actual, expected, description) {
+    check(typeof actual === typeof expected, description,
+          'expected (' + typeof expected + ') ' + format(expected) + ' but got (' + typeof actual + ') ' + format(actual));
+    check(sameValue(actual, expected), description, 'expected ' + format(expected) + ' but got ' + format(actual));
+  };
+  global.assert_not_equals = function (actual, expected, description) {
+    check(!sameValue(actual, expected), description, 'got disallowed value ' + format(actual));
+  };
+  global.assert_array_equals = function (actual, expected, description) {
+    check(actual !== null && typeof actual === 'object' && 'length' in actual, description,
+          'value is ' + format(actual) + ', expected array');
+    check(actual.length === expected.length, description,
+          'lengths differ, expected array ' + format(expected) + ' length ' + expected.length + ', got ' +
+              format(actual) + ' length ' + actual.length);
+    for (var i = 0; i < expected.length; i++)
+      check(sameValue(actual[i], expected[i]), description,
+            'expected property ' + i + ' to be ' + format(expected[i]) + ' but got ' + format(actual[i]) +
+                ' (expected array ' + format(expected) + ' got ' + format(actual) + ')');
+  };
+  global.assert_object_equals = function (actual, expected, description) {
+    function compare(a, e, path) {
+      if (typeof e !== 'object' || e === null) {
+        check(sameValue(a, e), description, 'property ' + path + ' expected ' + format(e) + ' got ' + format(a));
+        return;
+      }
+      check(typeof a === 'object' && a !== null, description, 'property ' + path + ' expected object got ' + format(a));
+      for (var k in e) {
+        check(k in a, description, 'property ' + path + '.' + k + ' missing');
+        compare(a[k], e[k], path + '.' + k);
+      }
+      for (var k2 in a) check(k2 in e, description, 'unexpected property ' + path + '.' + k2);
+    }
+    compare(actual, expected, '');
+  };
+  global.assert_in_array = function (actual, expected, description) {
+    check(expected.indexOf(actual) !== -1, description, 'value ' + format(actual) + ' not in array ' + format(expected));
+  };
+  global.assert_approx_equals = function (actual, expected, epsilon, description) {
+    check(typeof actual === 'number', description, 'expected a number but got a ' + typeof actual);
+    check(Math.abs(actual - expected) <= epsilon, description,
+          'expected ' + format(expected) + ' +/- ' + epsilon + ' but got ' + format(actual));
+  };
+  function numeric(op, test) {
+    return function (actual, expected, description) {
+      check(typeof actual === 'number', description, 'expected a number but got a ' + typeof actual);
+      check(test(actual, expected), description, 'expected a number ' + op + ' ' + format(expected) + ' but got ' + format(actual));
+    };
+  }
+  global.assert_less_than = numeric('less than', function (a, e) { return a < e; });
+  global.assert_less_than_equal = numeric('less than or equal to', function (a, e) { return a <= e; });
+  global.assert_greater_than = numeric('greater than', function (a, e) { return a > e; });
+  global.assert_greater_than_equal = numeric('greater than or equal to', function (a, e) { return a >= e; });
+  global.assert_regexp_match = function (actual, expected, description) {
+    check(expected.test(actual), description, 'expected ' + format(actual) + ' to match ' + expected);
+  };
+  global.assert_own_property = function (object, name, description) {
+    check(Object.prototype.hasOwnProperty.call(object, name), description, 'expected property ' + format(name) + ' missing');
+  };
+  global.assert_class_string = function (object, className, description) {
+    var actual = Object.prototype.toString.call(object);
+    check(actual === '[object ' + className + ']', description,
+          'expected ' + format('[object ' + className + ']') + ' but got ' + format(actual));
+  };
+  global.assert_unreached = function (description) {
+    fail(description, 'reached unreachable code');
+  };
+
+  // WebIDL legacy codes of the DOMException names (testharness.js assert_throws_dom accepts either).
+  var DOM_CODES = {
+    IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5,
+    NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InUseAttributeError: 10,
+    InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14,
+    InvalidAccessError: 15, TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20,
+    URLMismatchError: 21, QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25
+  };
+  function checkDOMException(e, type, description) {
+    var name = typeof type === 'number' ? null : String(type);
+    if (typeof type === 'number') {
+      for (var k in DOM_CODES) if (DOM_CODES[k] === type) name = k;
+    }
+    check(e !== null && typeof e === 'object', description, 'threw ' + format(e) + ' instead of a DOMException');
+    if (typeof DOMException === 'function')
+      check(e instanceof DOMException, description, 'threw ' + describe(e) + ' instead of a DOMException');
+    check(e.name === name, description, 'threw ' + describe(e) + ', expected ' + name);
+    if (name in DOM_CODES) check(e.code === DOM_CODES[name], description, 'DOMException code ' + e.code + ', expected ' + DOM_CODES[name]);
+  }
+  global.assert_throws_dom = function (type, fn, description) {
+    if (typeof fn !== 'function' && typeof description === 'function') {  // (type, constructor, fn, description)
+      var f = description;
+      description = arguments[3];
+      fn = f;
+    }
+    try {
+      fn();
+    } catch (e) {
+      checkDOMException(e, type, description);
+      return;
+    }
+    fail(description, 'did not throw (expected ' + type + ')');
+  };
+  global.assert_throws_js = function (constructor, fn, description) {
+    try {
+      fn();
+    } catch (e) {
+      check(e instanceof constructor, description,
+            'threw ' + describe(e) + ' instead of ' + (constructor && constructor.name));
+      return;
+    }
+    fail(description, 'did not throw (expected ' + (constructor && constructor.name) + ')');
+  };
+  global.promise_rejects_js = function (t, constructor, promise, description) {
+    return promise.then(function () {
+      fail(description, 'promise resolved, expected rejection with ' + (constructor && constructor.name));
+    }, function (e) {
+      check(e instanceof constructor, description,
+            'rejected with ' + describe(e) + ' instead of ' + (constructor && constructor.name));
+    });
+  };
+  global.promise_rejects_dom = function (t, type, promise, description) {
+    return promise.then(function () {
+      fail(description, 'promise resolved, expected rejection with ' + type);
+    }, function (e) {
+      checkDOMException(e, type, description);
+    });
+  };
+
+  // Uncaught errors in callbacks (window `error` events) are harness errors, as in testharness.js.
+  if (typeof global.addEventListener === 'function') {
+    global.addEventListener('error', function (event) {
+      harnessErrors.push('uncaught ' + (event && event.message ? event.message : 'error'));
+    });
+  }
+
+  // --- the html_render side ----------------------------------------------------------------------------------
+
+  global.__cppHtmlHarness = {
+    fileLoaded: function () {
+      fileLoaded = true;
+    },
+    uncaughtException: function (message) {
+      harnessErrors.push(message);
+    },
+    isComplete: function () {
+      if (!fileLoaded || promiseRunning || promiseQueue.length) return false;
+      for (var i = 0; i < tests.length; i++) if (tests[i].status === 'pending') return false;
+      return true;
+    },
+    timeoutRemaining: function () {
+      for (var i = 0; i < tests.length; i++) if (tests[i].status === 'pending') tests[i].finish('fail', 'TIMEOUT');
+      promiseQueue = [];
+    },
+    report: function () {
+      var lines = [], passed = 0, failed = 0;
+      for (var i = 0; i < tests.length; i++) {
+        var t = tests[i];
+        if (t.status === 'pass') {
+          passed++;
+          lines.push('PASS ' + t.name);
+        } else {
+          failed++;
+          lines.push('FAIL ' + t.name + ': ' + (t.status === 'pending' ? 'NOTRUN' : t.message));
+        }
+      }
+      for (var j = 0; j < harnessErrors.length; j++) {
+        failed++;
+        lines.push('FAIL (harness) ' + harnessErrors[j]);
+      }
+      return {lines: lines, passed: passed, failed: failed};
+    }
+  };
+})(globalThis);

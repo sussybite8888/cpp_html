@@ -1,0 +1,263 @@
+// HeadlessRenderer (docs/design/browser.md §6, ARCHITECTURE.md §8.5 and §14). Owner after wave 0: browser-core.
+#include "browser/headless.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "base/event_loop.h"
+#include "base/file.h"
+#include "base/time.h"
+#include "browser/frame.h"
+#include "browser/navigation/frame_loader.h"
+#include "browser/rendering.h"
+#include "canvas.h"
+#include "codec/png.h"
+#include "dom/document.h"
+#include "gfx/bitmap.h"
+#include "gfx/canvas_ext.h"
+#include "html/serializer.h"
+#include "js/realm.h"
+#include "js/script/script_host.h"
+#include "layout/layout_view.h"
+#include "paint/display_list.h"
+#include "paint/raster.h"
+
+namespace web::browser {
+
+HeadlessRenderer::HeadlessRenderer(const HeadlessOptions& options) : options_(options) {
+  options_.headless = true;
+  page_ = std::make_unique<Page>(options_, this);
+  deadline_ = monotonicNow() + options_.timeoutSeconds;
+}
+
+HeadlessRenderer::~HeadlessRenderer() { page_.reset(); }
+
+void HeadlessRenderer::consoleMessage(int, const String& text) { std::fprintf(stderr, "%s\n", text.toUtf8().c_str()); }
+
+std::optional<url::URL> HeadlessRenderer::resolveURLOrPath(const std::string& input) {
+  // A scheme of two or more characters (so "C:" style paths never count), as chrome_ref.mjs's toUrl.
+  size_t colon = input.find(':');
+  bool hasScheme = colon != std::string::npos && colon >= 2 &&
+                   std::all_of(input.begin(), input.begin() + static_cast<long>(colon), [](char c) {
+                     return std::isalnum(static_cast<unsigned char>(c)) || c == '+' || c == '-' || c == '.';
+                   }) &&
+                   std::isalpha(static_cast<unsigned char>(input[0]));
+  url::URL u = hasScheme ? url::URL::parse(std::string_view(input)) : url::URL::fromFilePath(absolutePath(input));
+  if (!u.isValid()) return std::nullopt;
+  return u;
+}
+
+// The settle driver: run one task (or one idle task) at a time; when nothing is runnable, either the loop is
+// quiescent (no timers, nothing in flight) or wait for work (virtual time jumps to the next timer).
+bool HeadlessRenderer::runUntil(const std::function<bool()>& done) {
+  EventLoop& loop = page_->eventLoop();
+  while (!done()) {
+    if (monotonicNow() > deadline_) {
+      timedOut_ = true;
+      return false;
+    }
+    if (loop.runOneTask()) continue;
+    if (!loop.hasPendingWork() && page_->isNetworkIdle()) return done();
+    loop.waitForWork(0.05);
+  }
+  return true;
+}
+
+bool HeadlessRenderer::load(const std::string& urlOrPath, std::string* error) {
+  std::optional<url::URL> u = resolveURLOrPath(urlOrPath);
+  if (!u) {
+    if (error) *error = "invalid URL or path: " + urlOrPath;
+    return false;
+  }
+  if (u->isFileURL()) {
+    std::optional<std::string> path = u->toFilePath();
+    if (!path || !fileExists(*path)) {
+      if (error) *error = "cannot load " + u->serialize() + ": no such file";
+      return false;
+    }
+  }
+  deadline_ = monotonicNow() + options_.timeoutSeconds;
+  settled_ = false;
+  page_->load(*u);
+  runUntil([&] { return page_->isLoadComplete(); });
+  loaded_ = true;
+  if (page_->loadFailed()) {
+    if (error) *error = page_->mainFrame().loader().lastError();
+    return false;
+  }
+  return true;
+}
+
+// ARCHITECTURE.md §8.5: (1) the load event; (2) the fetcher idle for settleMs of loop time (timers due inside the
+// window fire); (3) two more rendering opportunities.
+bool HeadlessRenderer::waitUntilSettled() {
+  if (!loaded_) {
+    std::string ignored;
+    load("about:blank", &ignored);
+  }
+  EventLoop& loop = page_->eventLoop();
+  if (!runUntil([&] { return page_->isLoadComplete(); })) return false;
+  double windowSeconds = options_.settleMs / 1000.0;
+  double windowStart = loop.now();
+  while (true) {
+    if (monotonicNow() > deadline_) {
+      timedOut_ = true;
+      return false;
+    }
+    if (loop.runOneTask()) {
+      if (!page_->isNetworkIdle()) windowStart = loop.now();
+      continue;
+    }
+    if (!page_->isNetworkIdle()) {
+      windowStart = loop.now();
+      loop.waitForWork(0.05);
+      continue;
+    }
+    double elapsed = loop.now() - windowStart;
+    if (elapsed >= windowSeconds) break;
+    double remaining = windowSeconds - elapsed;
+    if (loop.virtualTimeEnabled()) {
+      std::optional<double> next = loop.nextTimerDeadline();
+      if (next && *next <= loop.now() + remaining)
+        loop.waitForWork(remaining);  // jumps to the timer
+      else
+        loop.advanceVirtualTime(remaining);
+    } else {
+      loop.waitForWork(remaining);
+    }
+  }
+  RenderingScheduler& scheduler = page_->renderingScheduler();
+  for (int i = 0; i < 2; ++i) {
+    if (loop.virtualTimeEnabled()) {
+      double target = scheduler.lastFrameTimeSeconds() + RenderingScheduler::kFrameIntervalSeconds;
+      if (target > loop.now()) loop.advanceVirtualTime(target - loop.now());
+    }
+    scheduler.runFrame();
+    for (int n = 0; n < 100000 && loop.hasReadyTasks() && monotonicNow() <= deadline_; ++n) loop.runOneTask();
+  }
+  settled_ = true;
+  return true;
+}
+
+RefPtr<gfx::Bitmap> HeadlessRenderer::renderBitmap() {
+  Frame& frame = page_->mainFrame();
+  if (!frame.hasLayoutView()) return nullptr;
+  // Full-page mode resizes the viewport height to the document height and lays out again (Chrome's
+  // captureBeyondViewport).
+  if (options_.fullPage) {
+    frame.updateLifecycle(LifecycleTarget::Layout);
+    int docHeight = frame.layoutView().documentRect().height.ceil();
+    int height = std::max(options_.viewportHeight, docHeight);
+    page_->setViewportSize(options_.viewportWidth, height);
+  }
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  float dsf = page_->settings().deviceScaleFactor;
+  int width = std::max(1, static_cast<int>(std::lround(page_->settings().viewportWidth * dsf)));
+  int height = std::max(1, static_cast<int>(std::lround(page_->settings().viewportHeight * dsf)));
+  ::Canvas canvas = ::Canvas::createVirtual(width, height);
+  gfx::ExtCanvas ext(canvas);
+  if (RefPtr<const paint::DisplayList> list = frame.displayList()) {
+    paint::RasterOptions raster;
+    raster.deviceScaleFactor = dsf;
+    paint::rasterize(*list, ext, raster);
+  } else {
+    ext.clear(gfx::Color::white());
+  }
+  return ext.readPixels(gfx::IntRect(0, 0, width, height));
+}
+
+bool HeadlessRenderer::writePNG(const std::string& path) {
+  RefPtr<gfx::Bitmap> bitmap = renderBitmap();
+  if (!bitmap) return false;
+  Bytes png = codec::encodePng(*bitmap);
+  return writeFile(path, png);
+}
+
+JsonValue HeadlessRenderer::dumpFrame(Frame& frame) {
+  if (!frame.document() || !frame.hasLayoutView()) return JsonValue();
+  frame.updateLifecycle(LifecycleTarget::Layout);
+  layout::LayoutJsonPageInfo info;
+  info.url = frame.document()->url().toString();
+  gfx::IntSize size = frame.frameViewportSize();
+  info.viewportWidth = size.width;
+  info.viewportHeight = size.height;
+  info.deviceScaleFactor = page_->settings().deviceScaleFactor;
+  info.generator = "html_render 0.1";
+  layout::LayoutJsonOptions options = options_.layoutJson;
+  // Child frames (ARCHITECTURE.md §14.2 "Frames"). Wave 0 does not offset them into top-document space.
+  options.dumpChildFrame = [this, &frame](const dom::Element& owner) -> JsonValue {
+    for (const auto& child : frame.children())
+      if (child->owner() == &owner) return dumpFrame(*child);
+    return JsonValue();
+  };
+  return layout::dumpLayoutJson(*frame.document(), frame.layoutView(), info, options);
+}
+
+JsonValue HeadlessRenderer::layoutJson() { return dumpFrame(page_->mainFrame()); }
+
+std::string HeadlessRenderer::dumpDOM() {
+  dom::Document* doc = page_->mainFrame().document();
+  return doc ? html::serializeFragment(*doc).toUtf8() : std::string();
+}
+
+std::optional<String> HeadlessRenderer::evaluate(const String& source, const std::string& name) {
+  js::Realm* realm = page_->mainFrame().realm();
+  if (!realm || !realm->isAlive()) return std::nullopt;
+  js::ClassicScriptResult result = js::evaluateClassicScript(*realm, source, url::URL::parse(std::string_view(name)), 1);
+  if (!result.ok) return std::nullopt;
+  std::optional<String> s = result.value.asString();
+  return s ? *s : String();
+}
+
+// --probe (ARCHITECTURE.md §14.3): the body runs as an async function, like chrome_ref.mjs's Runtime.evaluate of
+// `(async function () {BODY})()` with awaitPromise and returnByValue.
+std::optional<JsonValue> HeadlessRenderer::runProbe(const std::string& jsPath, std::string* error) {
+  std::optional<std::string> body = readTextFile(jsPath);
+  if (!body) {
+    if (error) *error = "cannot read " + jsPath;
+    return std::nullopt;
+  }
+  if (!settled_) waitUntilSettled();
+  deadline_ = monotonicNow() + options_.timeoutSeconds + 30;
+  StringBuilder sb;
+  sb.append(StringView(u"globalThis.__cppHtmlProbe = {state: 'pending'};\n(async function () {\n"));
+  sb.append(String::fromUtf8(*body));
+  sb.append(StringView(
+      u"\n})().then(function (v) {\n"
+      u"  try { globalThis.__cppHtmlProbe = {state: 'done', json: JSON.stringify(v === undefined ? null : v)}; }\n"
+      u"  catch (e) { globalThis.__cppHtmlProbe = {state: 'error', message: String(e)}; }\n"
+      u"}, function (e) {\n"
+      u"  globalThis.__cppHtmlProbe = {state: 'error', message: String(e) + (e && e.stack ? '\\n' + e.stack : '')};\n"
+      u"});\nundefined;\n"));
+  std::string probeURL = url::URL::fromFilePath(absolutePath(jsPath)).serialize();
+  if (!evaluate(sb.releaseString(), probeURL)) {
+    if (error) *error = "probe failed: the script did not compile or threw (JavaScript disabled?)";
+    return std::nullopt;
+  }
+  auto state = [&] { return evaluate(u"globalThis.__cppHtmlProbe.state", "about:blank").value_or(String("error")); };
+  runUntil([&] { return state() != "pending"; });
+  std::optional<String> resultJson = evaluate(u"JSON.stringify(globalThis.__cppHtmlProbe)", "about:blank");
+  std::optional<JsonValue> result = resultJson ? JsonValue::parse(resultJson->toUtf8()) : std::nullopt;
+  if (!result || !result->isObject()) {
+    if (error) *error = "probe failed: no result";
+    return std::nullopt;
+  }
+  const std::string& st = (*result)["state"].asString();
+  if (st == "pending") {
+    if (error) *error = "probe timed out";
+    return std::nullopt;
+  }
+  if (st != "done") {
+    if (error) *error = "probe failed: " + (*result)["message"].asString(std::string("error"));
+    return std::nullopt;
+  }
+  std::optional<JsonValue> value = JsonValue::parse((*result)["json"].asString());
+  if (!value) {
+    if (error) *error = "probe failed: the result is not JSON-serialisable";
+    return std::nullopt;
+  }
+  return value;
+}
+
+}  // namespace web::browser
