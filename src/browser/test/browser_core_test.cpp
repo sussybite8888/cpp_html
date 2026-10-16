@@ -25,6 +25,7 @@
 #include "js/runtime.h"
 #include "js/script/script_host.h"
 #include "paint/display_list.h"
+#include "webapi/crypto/crypto.h"
 
 using namespace web;
 using namespace web::browser;
@@ -239,6 +240,50 @@ TEST(HeadlessRenderer, ProbeReturnsJson) {
   std::string broken = tempFile("broken.js", "throw new Error('boom');\n");
   EXPECT_FALSE(r.runProbe(broken, &error));
   EXPECT_TRUE(error.find("boom") != std::string::npos) << error;
+}
+
+// ARCHITECTURE.md §14.3: a probe whose promise never settles is a timeout (html_render exits 3), not an error.
+TEST(HeadlessRenderer, UnsettledProbeTimesOut) {
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load("about:blank", nullptr));
+  if (!jsAvailable(r.page())) return;
+  ASSERT_TRUE(r.waitUntilSettled());
+  EXPECT_FALSE(r.timedOut());
+  std::string probe = tempFile("never.js", "await new Promise(function () {});\nreturn 1;\n");
+  std::string error;
+  EXPECT_FALSE(r.runProbe(probe, &error));
+  EXPECT_TRUE(r.timedOut()) << error;
+}
+
+// Oversize outputs are refused rather than allocated (16384 device pixels per side).
+TEST(HeadlessRenderer, OversizeBitmapIsRefused) {
+  HeadlessOptions options;
+  options.viewportWidth = 1000;
+  options.viewportHeight = 100;
+  options.deviceScaleFactor = 20;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load("about:blank", nullptr));
+  r.waitUntilSettled();
+  EXPECT_FALSE(r.renderBitmap());
+}
+
+// --deterministic's seeded crypto source is process-global; the Page that installed it restores the default.
+TEST(Page, DeterministicCryptoSourceIsRestored) {
+  auto seededUUID = [] {
+    webapi::Crypto::setRandomSource(webapi::Crypto::deterministicSource(0x5EED));
+    String uuid = makeRef<webapi::Crypto>()->randomUUID();
+    webapi::Crypto::setRandomSource(nullptr);
+    return uuid;
+  };
+  String seeded = seededUUID();
+  {
+    PageSettings settings;
+    settings.deterministic = true;
+    Page page(settings, nullptr);
+    EXPECT_EQ(makeRef<webapi::Crypto>()->randomUUID(), seeded);
+  }
+  EXPECT_NE(makeRef<webapi::Crypto>()->randomUUID(), seeded);
 }
 
 // ARCHITECTURE.md §6.9: a page with pending timers and closures over JS objects tears down to zero live wrappers

@@ -35,7 +35,12 @@ RefPtr<IDBKeyRange> IDBKeyRange::bound(const js::ScriptValue&, const js::ScriptV
   return makeRef<IDBKeyRange>();
 }
 
-RefPtr<IDBRequest> IDBObjectStore::notFound(ExceptionState&) { return nullptr; }
+// IndexedDB 3 §4.5 (put/add/delete/clear/get/getAll/count/openCursor) step "if transaction's state is not active,
+// throw a TransactionInactiveError": wave 0 never has an active transaction, so every request throws.
+RefPtr<IDBRequest> IDBObjectStore::notFound(ExceptionState& es) {
+  es.throwDOMException(DOMExceptionCode::TransactionInactiveError, "The transaction is not active.");
+  return nullptr;
+}
 RefPtr<IDBRequest> IDBObjectStore::put(const js::ScriptValue&, const js::ScriptValue&, ExceptionState& es) { return notFound(es); }
 RefPtr<IDBRequest> IDBObjectStore::add(const js::ScriptValue&, const js::ScriptValue&, ExceptionState& es) { return notFound(es); }
 RefPtr<IDBRequest> IDBObjectStore::remove(const js::ScriptValue&, ExceptionState& es) { return notFound(es); }

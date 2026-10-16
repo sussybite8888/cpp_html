@@ -25,6 +25,11 @@
 
 namespace web::browser {
 
+namespace {
+constexpr double kMaxBitmapSide = 16384;
+constexpr double kMaxBitmapPixels = 268435456;  // 2^28, Chrome's canvas area cap
+}  // namespace
+
 HeadlessRenderer::HeadlessRenderer(const HeadlessOptions& options) : options_(options) {
   options_.headless = true;
   page_ = std::make_unique<Page>(options_, this);
@@ -153,8 +158,14 @@ RefPtr<gfx::Bitmap> HeadlessRenderer::renderBitmap() {
   }
   frame.updateLifecycle(LifecycleTarget::Paint);
   float dsf = page_->settings().deviceScaleFactor;
-  int width = std::max(1, static_cast<int>(std::lround(page_->settings().viewportWidth * dsf)));
-  int height = std::max(1, static_cast<int>(std::lround(page_->settings().viewportHeight * dsf)));
+  double deviceWidth = std::max(1.0, std::round(page_->settings().viewportWidth * static_cast<double>(dsf)));
+  double deviceHeight = std::max(1.0, std::round(page_->settings().viewportHeight * static_cast<double>(dsf)));
+  // Refuse outputs beyond Chrome's limits (16384 device pixels per side, 2^28 pixels in all) instead of letting
+  // an untrusted --width/--dpr or a huge --full-page document exhaust memory; writePNG then fails (exit 1).
+  if (deviceWidth > kMaxBitmapSide || deviceHeight > kMaxBitmapSide || deviceWidth * deviceHeight > kMaxBitmapPixels)
+    return nullptr;
+  int width = static_cast<int>(deviceWidth);
+  int height = static_cast<int>(deviceHeight);
   ::Canvas canvas = ::Canvas::createVirtual(width, height);
   gfx::ExtCanvas ext(canvas);
   if (RefPtr<const paint::DisplayList> list = frame.displayList()) {
@@ -231,7 +242,15 @@ std::optional<JsonValue> HeadlessRenderer::runProbe(const std::string& jsPath, s
       u"  globalThis.__cppHtmlProbe = {state: 'error', message: String(e) + (e && e.stack ? '\\n' + e.stack : '')};\n"
       u"});\nundefined;\n"));
   std::string probeURL = url::URL::fromFilePath(absolutePath(jsPath)).serialize();
+  double evaluateStart = monotonicNow();
   if (!evaluate(sb.releaseString(), probeURL)) {
+    // A synchronous body that ran into the per-task script time limit (ARCHITECTURE.md §6.8) was interrupted:
+    // that is a timeout (exit 3), not a script error.
+    if (options_.scriptingEnabled && monotonicNow() - evaluateStart >= options_.scriptTimeLimitSeconds) {
+      timedOut_ = true;
+      if (error) *error = "probe timed out (script time limit)";
+      return std::nullopt;
+    }
     if (error) *error = "probe failed: the script did not compile or threw (JavaScript disabled?)";
     return std::nullopt;
   }
@@ -245,6 +264,7 @@ std::optional<JsonValue> HeadlessRenderer::runProbe(const std::string& jsPath, s
   }
   const std::string& st = (*result)["state"].asString();
   if (st == "pending") {
+    timedOut_ = true;
     if (error) *error = "probe timed out";
     return std::nullopt;
   }

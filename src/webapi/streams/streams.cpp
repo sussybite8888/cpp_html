@@ -103,15 +103,20 @@ RefPtr<WritableStreamDefaultWriter> WritableStreamDefaultWriter::create(dom::Exe
     es.throwTypeError("Cannot create writer when WritableStream is locked");
     return nullptr;
   }
+  // Streams §5.2.4 "acquire a writable stream default writer": the writer locks its stream.
   auto writer = makeRef<WritableStreamDefaultWriter>();
   writer->stream_ = &stream;
+  stream.setLocked(true);
   return writer;
 }
 RefPtr<Promise> WritableStreamDefaultWriter::closed() { return resolvedUndefined(); }
 RefPtr<Promise> WritableStreamDefaultWriter::ready() { return resolvedUndefined(); }
 RefPtr<Promise> WritableStreamDefaultWriter::abort(const js::ScriptValue&) { return resolvedUndefined(); }
 RefPtr<Promise> WritableStreamDefaultWriter::close() { return resolvedUndefined(); }
-void WritableStreamDefaultWriter::releaseLock() { stream_ = nullptr; }
+void WritableStreamDefaultWriter::releaseLock() {
+  if (stream_) stream_->setLocked(false);
+  stream_ = nullptr;
+}
 RefPtr<Promise> WritableStreamDefaultWriter::write(const js::ScriptValue&) { return resolvedUndefined(); }
 
 RefPtr<TransformStream> TransformStream::create(dom::ExecutionContext& context, const js::ScriptValue&,

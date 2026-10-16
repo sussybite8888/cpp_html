@@ -10,12 +10,16 @@
 // Exit codes: 0 ok, 1 load failure or failing script test, 2 usage (unknown or unimplemented option), 3 timeout
 // (outputs still written). The engine runs on a thread with a 64 MB stack (ARCHITECTURE.md §2.4).
 #include <pthread.h>
+#include <unistd.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "base/file.h"
@@ -53,6 +57,9 @@ struct Options {
   std::vector<std::string> styleProps;
   int logLevel = 1;  // 0 info, 1 warn, 2 error (chrome_ref.mjs default: warn)
 };
+
+constexpr int kMaxViewportSide = 16384;
+constexpr double kMaxDpr = 16;
 
 struct UsageError {
   std::string message;
@@ -123,10 +130,18 @@ Options parseArgs(int argc, char** argv) {
     else if (o.src) throw UsageError{"unexpected extra argument " + a};
     else o.src = a;
   }
+  // browser.md §6: an option is never silently ignored. --script-test prints PASS/FAIL lines and nothing else.
+  if (o.scriptTest && (o.probe || o.out || o.png || o.layout || o.dumpDom || o.input))
+    throw UsageError{"--script-test cannot be combined with --probe, --out, -o, --layout, --dump-dom or --input"};
   if (o.probe && !o.out) throw UsageError{"--probe needs --out <result.json>"};
   if (o.out && !o.probe) throw UsageError{"--out is only used with --probe"};
   if (!o.src && !o.probe && !o.scriptTest) throw UsageError{"missing <url|path>"};
   if (o.dpr <= 0) o.dpr = 1;
+  // Output bounds (Chrome's headless screenshot limit is 16384 device pixels per side); larger values would only
+  // exhaust memory.
+  if (o.width > kMaxViewportSide || o.height > kMaxViewportSide)
+    throw UsageError{"--width and --height are at most " + std::to_string(kMaxViewportSide)};
+  if (o.dpr > kMaxDpr) throw UsageError{"--dpr is at most " + std::to_string(static_cast<int>(kMaxDpr))};
   return o;
 }
 
@@ -165,6 +180,9 @@ int run(int argc, char** argv) {
   h.deviceScaleFactor = static_cast<float>(o.dpr);
   h.scriptingEnabled = !o.noJs;
   h.timeoutSeconds = o.timeout;
+  // ARCHITECTURE.md §6.8: the per-task script limit is 10 s headless, but never longer than --timeout (0 would
+  // mean "unlimited" to js::Runtime).
+  h.scriptTimeLimitSeconds = std::clamp(o.timeout, 0.1, 10.0);
   h.settleMs = o.settleMs;
   h.freezeAnimations = o.freeze;
   h.colorScheme = o.dark ? web::css::MediaEnvironment::ColorScheme::Dark : web::css::MediaEnvironment::ColorScheme::Light;
@@ -238,10 +256,11 @@ int run(int argc, char** argv) {
 
   int code = renderer.timedOut() ? 3 : 0;
   if (o.probe) {
+    bool timedOutBefore = renderer.timedOut();
     std::optional<web::JsonValue> result = renderer.runProbe(*o.probe, &error);
     if (!result) {
       std::fprintf(stderr, "html_render: %s\n", error.c_str());
-      code = 1;
+      code = renderer.timedOut() && !timedOutBefore ? 3 : 1;  // a probe that never settles is a timeout
     } else if (!web::writeTextFile(*o.out, result->serialize(2) + "\n")) {
       std::fprintf(stderr, "html_render: cannot write %s\n", o.out->c_str());
       code = 1;
@@ -282,7 +301,34 @@ void* threadMain(void* p) {
 
 }  // namespace
 
+// The hard bound behind --timeout (ARCHITECTURE.md §14.3: a timeout exits 3). The loop checks its deadline
+// between tasks, but a single task that never yields (an endless microtask chain, a layout that does not finish)
+// would hang forever, so a watchdog ends the process once every phase's budget plus a grace period has passed.
+// The budget is one --timeout per phase (load and settle; --input; --script-test; --probe, which gets 30 s
+// extra like chrome_ref.mjs) and the grace max(30 s, --timeout) leaves room to write outputs after a timeout.
+void startWatchdog(int argc, char** argv) {
+  double timeout = 10;
+  int phases = 1;
+  double extra = 0;
+  for (int i = 1; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "--timeout" && i + 1 < argc) timeout = std::strtod(argv[i + 1], nullptr);
+    else if (a == "--input" || a == "--script-test") ++phases;
+    else if (a == "--probe") ++phases, extra = 30;
+  }
+  if (!(timeout >= 0) || timeout > 1e9) return;  // parseArgs reports the usage error
+  double seconds = phases * timeout + extra + std::max(30.0, timeout);
+  std::thread([seconds] {
+    std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+    const char message[] = "html_render: timeout: the engine did not return (watchdog)\n";
+    ssize_t ignored = write(2, message, sizeof message - 1);
+    (void)ignored;
+    _exit(3);
+  }).detach();
+}
+
 int main(int argc, char** argv) {
+  startWatchdog(argc, argv);
   // ARCHITECTURE.md §2.4 / §6.8: the engine thread has a 64 MB stack (js::Runtime allows 32 MB of JS stack).
   ThreadArgs args{argc, argv, 1};
   pthread_attr_t attr;

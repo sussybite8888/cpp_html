@@ -12,6 +12,7 @@
 #include "webapi/observers/observers.h"
 #include "webapi/performance/performance.h"
 #include "webapi/storage/storage.h"
+#include "webapi/streams/streams.h"
 
 using namespace web;
 using namespace web::webapi;
@@ -126,4 +127,23 @@ TEST(ObserverControllers, NeutralWithoutGeometry) {
   EXPECT_TRUE(observer->takeRecords().empty());
   observer->disconnect();
   EXPECT_FALSE(io.needsUpdate());
+}
+
+// Streams §5.2.4 "acquire a writable stream default writer": a second writer throws until the first releases.
+TEST(WritableStream, WriterLocksTheStream) {
+  RefPtr<dom::Document> doc = makeDocument();
+  IgnoredExceptionState ignored;
+  RefPtr<WritableStream> stream = WritableStream::create(*doc, js::ScriptValue(), QueuingStrategy(), ignored);
+  ExceptionState first;
+  RefPtr<WritableStreamDefaultWriter> writer = stream->getWriter(first);
+  ASSERT_TRUE(writer);
+  EXPECT_TRUE(stream->locked());
+  ExceptionState second;
+  EXPECT_FALSE(stream->getWriter(second));
+  EXPECT_TRUE(second.hadException());
+  writer->releaseLock();
+  EXPECT_FALSE(stream->locked());
+  ExceptionState third;
+  EXPECT_TRUE(stream->getWriter(third));
+  EXPECT_FALSE(third.hadException());
 }

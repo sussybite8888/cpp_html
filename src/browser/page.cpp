@@ -99,6 +99,8 @@ Page::~Page() {
   fetcher_.reset();
   if (EventLoop::current() == loop_.get()) EventLoop::setCurrent(nullptr);
   loop_.reset();
+  // The seeded crypto source is process-global; a later non-deterministic Page must get real randomness again.
+  if (settings_.deterministic) webapi::Crypto::setRandomSource(nullptr);
 }
 
 // ARCHITECTURE.md §6.9 teardown order.

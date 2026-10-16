@@ -174,6 +174,7 @@ class WritableStream final : public RefCounted<WritableStream>, public ScriptWra
   RefPtr<Promise> abort(const js::ScriptValue& reason);
   RefPtr<Promise> close();
   RefPtr<WritableStreamDefaultWriter> getWriter(ExceptionState&);
+  void setLocked(bool locked) { locked_ = locked; }
 
  private:
   explicit WritableStream(dom::ExecutionContext& context) : context_(&context) {}

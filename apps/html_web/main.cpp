@@ -40,7 +40,7 @@ int main() {
 #if CPP_HTML_ENABLE_JS && __has_include("bindings/bindings.h")
   web::bindings::initialize();
 #endif
-  g_canvas = std::make_unique<Canvas>(kWidth, kHeight, "canvas");
+  g_canvas = std::make_unique<Canvas>(kWidth, kHeight, std::string("canvas"));
   g_host = std::make_unique<web::browser::WebHost>(kWidth, kHeight, 1.0f);
   g_host->loadHTML(web::String::fromUtf8(
       "<!doctype html><h1 style=\"color:#1a73e8\">cpp_html</h1><p>Rendered by the engine running in WebAssembly.</p>"));
