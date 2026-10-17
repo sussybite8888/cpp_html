@@ -1,0 +1,204 @@
+# Sample of BidiTest.txt (Unicode 18): every 1500th data line with the @Levels/@Reorder context.
+@Levels:	x
+@Reorder:	
+LRE; 7
+@Levels:	0 x 0
+@Reorder:	0 2
+ET RLE LRI; 3
+@Levels:	1 x x x
+@Reorder:	0
+R BN PDF BN; 7
+@Levels:	x 1 1
+@Reorder:	2 1
+PDF ES ON; 4
+@Levels:	x x 0 x
+@Reorder:	2
+PDF LRO FSI LRO; 3
+@Levels:	x x x 1
+@Reorder:	3
+LRO RLO BN PDI; 4
+@Levels:	0 0 x x
+@Reorder:	0 1
+L PDI RLE BN; 3
+@Levels:	0 2 x x
+@Reorder:	0 1
+L AN LRE RLO; 3
+@Levels:	0 x 2 x
+@Reorder:	0 2
+S LRE ES LRO; 3
+@Levels:	0 x x 2
+@Reorder:	0 3
+WS RLO LRE EN; 3
+@Levels:	1 1 x x
+@Reorder:	1 0
+AL LRI LRO RLO; 5
+@Levels:	1 3 1
+@Reorder:	2 1 0
+FSI AL LRI; 4
+@Levels:	1 x 3 x
+@Reorder:	2 0
+AL RLO ES RLO; 5
+@Levels:	1 x x 2
+@Reorder:	3 0
+CS LRE BN L; 4
+@Levels:	2 2 x x
+@Reorder:	0 1
+ET EN LRE PDF; 4
+@Levels:	x 0 0 x
+@Reorder:	1 2
+BN ON ES PDF; 3
+@Levels:	x 1 1 x
+@Reorder:	2 1
+RLE PDI FSI RLE; 4
+@Levels:	x 1 x 1
+@Reorder:	3 1
+PDF ON RLO RLI; 4
+@Levels:	x 2 2 x
+@Reorder:	1 2
+BN EN EN RLO; 4
+@Levels:	x 3 4 x
+@Reorder:	2 1
+RLE FSI EN LRO; 4
+@Levels:	x x 0 4
+@Reorder:	2 3
+LRE LRE S EN; 3
+@Levels:	x x 2 2
+@Reorder:	2 3
+BN LRE NSM ET; 7
+@Levels:	x x 5 7
+@Reorder:	3 2
+RLO RLE RLI ON; 4
+@Levels:	0 0 0 x
+@Reorder:	0 1 2
+WS WS ET LRE; 3
+@Levels:	0 0 x 0
+@Reorder:	0 1 3
+L NSM LRO FSI; 3
+PDI NSM PDF FSI; 3
+@Levels:	0 0 x 4
+@Reorder:	0 1 3
+PDI LRI LRO L; 3
+@Levels:	0 2 0 x
+@Reorder:	0 1 2
+WS AN RLI LRE; 3
+@Levels:	0 x 0 0
+@Reorder:	0 2 3
+EN RLE RLI S; 3
+@Levels:	0 x 0 4
+@Reorder:	0 2 3
+FSI LRO S ES; 3
+@Levels:	0 x 2 0
+@Reorder:	0 2 3
+PDI PDF AN WS; 3
+@Levels:	1 0 0 x
+@Reorder:	0 1 2
+R WS ET RLE; 2
+@Levels:	1 1 1 x
+@Reorder:	2 1 0
+ET ON RLI LRE; 4
+@Levels:	1 1 2 x
+@Reorder:	2 1 0
+ES LRI ES PDF; 4
+@Levels:	1 1 x 1
+@Reorder:	3 1 0
+CS ON RLE B; 4
+@Levels:	1 1 x 2
+@Reorder:	3 1 0
+PDI CS LRE ET; 4
+@Levels:	1 2 1 x
+@Reorder:	2 1 0
+PDI AN PDI LRE; 4
+@Levels:	1 2 x 5
+@Reorder:	1 3 0
+FSI FSI RLO NSM; 4
+@Levels:	1 x 1 1
+@Reorder:	3 2 0
+ES PDF WS CS; 4
+@Levels:	1 x 2 1
+@Reorder:	3 2 0
+R LRO NSM LRI; 5
+@Levels:	1 x 3 1
+@Reorder:	3 2 0
+FSI RLO CS PDI; 4
+@Levels:	2 0 0 x
+@Reorder:	0 1 2
+AN S NSM RLE; 3
+@Levels:	2 1 x 1
+@Reorder:	3 1 0
+AN FSI LRE LRI; 4
+@Levels:	2 x 1 1
+@Reorder:	3 2 0
+AN RLO CS AL; 2
+@Levels:	x 0 0 0
+@Reorder:	1 2 3
+PDF PDI WS WS; 3
+@Levels:	x 1 0 0
+@Reorder:	1 2 3
+RLO ET S PDI; 3
+@Levels:	x 1 1 1
+@Reorder:	3 2 1
+PDF LRI FSI PDI; 4
+@Levels:	x 1 2 2
+@Reorder:	2 3 1
+BN LRI NSM ES; 4
+@Levels:	x 2 2 0
+@Reorder:	1 2 3
+LRO ES R B; 2
+@Levels:	x 2 4 1
+@Reorder:	3 1 2
+LRE FSI EN PDI; 4
+@Levels:	x 3 4 1
+@Reorder:	3 2 1
+RLE FSI ET RLI; 4
+@Levels:	0 0 0 0
+@Reorder:	0 1 2 3
+ES CS WS L; 3
+S CS NSM L; 3
+PDI ON EN S; 3
+@Levels:	0 0 0 4
+@Reorder:	0 1 2 3
+CS S LRI AN; 3
+@Levels:	0 0 2 0
+@Reorder:	0 1 2 3
+CS S AN ET; 3
+@Levels:	0 1 0 0
+@Reorder:	0 1 2 3
+S AL L ES; 2
+@Levels:	0 1 2 2
+@Reorder:	0 2 3 1
+PDI AL AN EN; 2
+@Levels:	0 2 2 4
+@Reorder:	0 1 2 3
+LRI L LRI ES; 3
+@Levels:	1 0 1 2
+@Reorder:	0 1 3 2
+R S PDI AN; 2
+@Levels:	1 1 1 1
+@Reorder:	3 2 1 0
+ES NSM NSM AL; 5
+S NSM ET AL; 5
+PDI ON PDI WS; 4
+@Levels:	1 1 2 0
+@Reorder:	2 1 0 3
+R ES EN WS; 2
+@Levels:	1 1 2 2
+@Reorder:	2 3 1 0
+WS CS AN L; 4
+@Levels:	1 2 1 1
+@Reorder:	3 2 1 0
+AL AN WS FSI; 5
+@Levels:	1 2 2 1
+@Reorder:	3 1 2 0
+WS L EN WS; 4
+@Levels:	1 3 3 1
+@Reorder:	3 2 1 0
+FSI AL ES FSI; 4
+@Levels:	2 1 0 0
+@Reorder:	1 0 2 3
+AN R L ET; 2
+@Levels:	2 1 2 1
+@Reorder:	3 2 1 0
+L WS AN ON; 4
+@Levels:	2 2 2 2
+@Reorder:	0 1 2 3
+L L AN L; 4

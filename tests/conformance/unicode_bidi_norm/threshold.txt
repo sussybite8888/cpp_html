@@ -1,0 +1,4 @@
+# UAX #9 / UAX #15 conformance floors in percent passing (framework/threshold.h).
+bidi_character >= 100
+bidi >= 100
+normalization >= 100

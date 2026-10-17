@@ -90,9 +90,14 @@ uint32_t bidiPairedBracket(uint32_t cp, bool& isOpen);
 // locale-independent rules; used by text-transform and String::toLowerUnicode.
 String toLower(const String& s);
 String toUpper(const String& s);
+// Language-sensitive variants: `lang` is a BCP 47 tag (only the primary subtag matters). tr / az get dotted and
+// dotless i; lt keeps the dot above in lowercase i and removes it after soft-dotted letters in upper / titlecase.
+String toLower(const String& s, StringView lang);
+String toUpper(const String& s, StringView lang);
 // text-transform: capitalize (first letter of each word per CSS Text 3 §2.1.1,
 // typographic letter units), full-width, full-size-kana.
 String toTitleCaseWords(const String& s);
+String toTitleCaseWords(const String& s, StringView lang);
 String toFullWidth(const String& s);
 String toFullSizeKana(const String& s);
 
