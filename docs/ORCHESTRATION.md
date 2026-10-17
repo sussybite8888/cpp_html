@@ -14,7 +14,7 @@ Paused 2026-10-16 after wave 0 + wave 1 (`w1-gate`), at the user's request (to s
 1. **Line budget counts code only** (user decision, 2026-10-16). Engine code plus vendored *source* (QuickJS, brotli) must stay under 1,000,000. Data files (`third_party/unicode`, `third_party/webref`, `third_party/whatwg`, `third_party/chromium-ua` sheets) and test corpora (`tests/data`) are reported separately and don't count. Before wave 2, update `tools/loc.py` (split vendored into code and data) and WORKPLAN rule 7 and its cumulative gate to match. Today about 176k lines count; about 700k are projected at the end of the plan.
 2. **Batch merges from wave 2 on** (user decision): merge several file-disjoint packages, then run one merge gate. If a batch gate fails, bisect within the batch.
 3. **Models** (user's standing instruction): pick the right model per job, as WORKPLAN assigns (opus / sonnet / haiku only; no fable). The session model is Opus 5.5.
-4. **Git identity:** `sussybite8888 <sussybite88@gmail.com>`, set in the repo config. History was rewritten to it on 2026-10-16.
+4. **Git identity:** `sussybite8888 <sussybite88@gmail.com>`, set in the repo config. History was rewritten to it on 2026-10-16 (`git filter-branch`, trees unchanged). Commit hashes quoted in `docs/STATUS.md` and `_tools/wave0_results.json` predate the rewrite: map them by commit subject (`git log --oneline main`). The old objects stay reachable through the reflog for about 90 days.
 5. **Chrome auto-update was NOT disabled.** That needs the user's consent. Chrome is 155.0.8059.80; re-check the version at every status update.
 
 ## Infrastructure
