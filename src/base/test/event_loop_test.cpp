@@ -201,13 +201,18 @@ TEST(EventLoop, CurrentLoop) {
   EXPECT_EQ(EventLoop::current(), outer);
 }
 
-TEST(WorkerPool, StubRepliesThroughCrossThread) {
+// The contract: work runs (on a worker thread, or inline in a single-threaded build) and the reply
+// runs later on the reply loop, never inside post(). Do not assume when the work itself runs.
+TEST(WorkerPool, RepliesThroughCrossThread) {
   EventLoop loop;
-  int value = 0;
+  std::atomic<int> value{0};
   bool replied = false;
   WorkerPool::shared().post([&] { value = 42; }, loop, [&] { replied = true; });
-  EXPECT_EQ(value, 42);
   EXPECT_FALSE(replied);
-  loop.runReadyTasks();
+  for (int i = 0; i < 5000 && !replied; ++i) {
+    loop.runReadyTasks();
+    if (!replied) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
   EXPECT_TRUE(replied);
+  EXPECT_EQ(value.load(), 42);
 }
