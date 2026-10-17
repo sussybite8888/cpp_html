@@ -1,0 +1,61 @@
+# Orchestration state and how to resume
+
+Paused 2026-10-16 after wave 0 + wave 1 (`w1-gate`), at the user's request (to save usage). Nothing is running. Resume from here.
+
+## Where things stand
+
+- **Waves 0 and 1 are done and verified.** All 11 wave-0 packages and `w1-gate` are merged on `main`. Every package has an Opus verifier pass. The `w1-gate` verifier reproduced the gate from a clean worktree: JS-on and JS-off builds are clean, ctest passes 27/27 (JS on) and 26/26 (JS off), html_render writes a valid PNG and a schema-valid layout JSON for all 4 `tests/pages/basic` pages, `reference_pages` passes, and emscripten `html_web` builds. Real numbers are in `docs/STATUS.md`.
+- **What exists:** public headers and stubs for every module, plus a naive end-to-end pipeline (DOM → style → layout → paint → PNG and layout JSON). Real algorithms arrive in waves 2-5.
+- **Next:** wave 2, 34 packages; see `WORKPLAN.md` sections 1 and 5. Waves 3-7 follow.
+- **Lines of code** (`python3 tools/loc.py`): engine 77,982; vendored 409,049, of which code is only about 98k (QuickJS 82.9k, brotli 15.2k) and the rest is data and test corpora.
+
+## Decisions taken (apply them when resuming)
+
+1. **Line budget counts code only** (user decision, 2026-10-16). Engine code plus vendored *source* (QuickJS, brotli) must stay under 1,000,000. Data files (`third_party/unicode`, `third_party/webref`, `third_party/whatwg`, `third_party/chromium-ua` sheets) and test corpora (`tests/data`) are reported separately and don't count. Before wave 2, update `tools/loc.py` (split vendored into code and data) and WORKPLAN rule 7 and its cumulative gate to match. Today about 176k lines count; about 700k are projected at the end of the plan.
+2. **Batch merges from wave 2 on** (user decision): merge several file-disjoint packages, then run one merge gate. If a batch gate fails, bisect within the batch.
+3. **Models** (user's standing instruction): pick the right model per job, as WORKPLAN assigns (opus / sonnet / haiku only; no fable). The session model is Opus 5.5.
+4. **Git identity:** `sussybite8888 <sussybite88@gmail.com>`, set in the repo config. History was rewritten to it on 2026-10-16.
+5. **Chrome auto-update was NOT disabled.** That needs the user's consent. Chrome is 155.0.8059.80; re-check the version at every status update.
+
+## Infrastructure
+
+| Path | What |
+|---|---|
+| `/Users/darren/cpp_html` | main worktree, local branch `main`, no remote |
+| `/Users/darren/cpp_html-wt/<id>` | one worktree per package on branch `pkg/<id>`, created from `main` by the orchestrator |
+| `/Users/darren/cpp_html-wt/_tools/buildslot.sh` | local build wrapper: at most 4 concurrent builds, 9-minute cap per call (exit 124 means rerun), waits while under 3 GB of disk is free, and prints orchestrator notes |
+| `/Users/darren/cpp_html-wt/_tools/remotebuild.sh` | the same commands on `ubuntu@p1g4.local` (16 cores, 31 GB, Ubuntu 22.04, g++ 16, key-based SSH). Full-tree build in under a minute. For compile and unit-test iteration only; final acceptance and merge gates run locally |
+| `/Users/darren/cpp_html-wt/_tools/notes/` | one-way notes to agents (`_all.txt`, `<id>.txt`), printed by both wrappers |
+| `/Users/darren/cpp_html-wt/_tools/wave0_results.json` | full wave-0 record: implementer, merge, verify and fix reports, contract change requests |
+| `/Users/darren/cpp_html/build-gate` | shared, incremental merge-gate build directory (gitignored) |
+
+On Linux, `fonts_unit` needs macOS fonts and segfaults instead of failing (a real robustness bug, for fonts-database), and `html_unit` compares a clang-specific type name. Those two failures are expected there.
+
+## Lessons (orchestration pitfalls already paid for)
+
+- **Never SendMessage a running workflow subagent.** It spawns a duplicate from the transcript that writes the same worktree, and later messages go to whichever instance makes the next tool call. Talk to agents through prompts, or through the `_tools/notes` channel.
+- **Workflow resume caching is prefix-based.** After the first in-flight call, everything re-runs live. To restart a partially done workflow, pass the completed results in through `args`, so finished work is never called again.
+- **Subagents must never background a build and end their turn**, because that returns their report. The wrappers enforce foreground builds with a per-call cap.
+- **The session scratchpad under `/private/tmp` is wiped on restart.** Keep orchestration state in `_tools/`.
+- **Merge criteria:** failures in targets owned by packages that haven't merged yet don't block a merge. What must pass is the package's own acceptance criteria plus the merge gate (`web_base` and the package's targets on `build-gate`).
+
+## Open items carried into wave 2
+
+- **w0-chrome-tools** (major, unfixed): a pending async probe is re-granted 50 ms of virtual time on every `virtualTimeBudgetExpired`, so a probe that never settles spins until the overall timeout. It affects Chrome probes only, not page references. Give it to the first wave-2 package touching `tools/chrome`, or to status-w3.
+- **js contract requests:** `Runtime::performMicrotaskCheckpoint` should bound the whole checkpoint, not just each job, and `ClassicScriptResult` should expose an `interrupted` flag (js-runtime-gc / js-script-execution).
+- **Estimates run high:** wave 0 came in at 126% of est_loc (w0-css 221%, w0-svg-canvas2d 168%, w0-webapi-browser about 137%). Expect overruns, and re-check the projection with code-only counting.
+- All other contract change requests are listed per package in `_tools/wave0_results.json`, and the ones w1-gate applied are in `docs/STATUS.md` under "Contract changes".
+
+## How to resume
+
+1. Read this file, `docs/STATUS.md` and `WORKPLAN.md` sections 0-2 and 5.
+2. Apply decision 1 (loc.py and rule 7), commit.
+3. Create the wave-2 worktrees: `git worktree add /Users/darren/cpp_html-wt/<id> -b pkg/<id> main` for each wave-2 package.
+4. Launch the wave-2 workflow on the same pattern as `wave0-finish`:
+   - implementers at most 4 at a time, at the model and effort WORKPLAN assigns;
+   - dev builds through `remotebuild.sh`, final checks through `buildslot.sh`;
+   - batched merge gates;
+   - an independent verifier per package, then a fix round;
+   - then status-w3.
+   Put the merge procedure, the build rules and the Keyword naming (`Keyword::Invalid = 0` is the sentinel, `Keyword::None` is the `none` keyword) into every prompt.
+5. Keep the Claude session open while workflows run: they stop when the session ends.
