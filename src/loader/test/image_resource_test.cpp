@@ -145,7 +145,9 @@ TEST(ImageResource, CancelStopsDelivery) {
   Recorder rec;
   image->addObserver(&rec);
   image->cancel();
+  EXPECT_EQ(fetcher.inFlightCount(), 0u);  // a cancelled load never holds virtual time (browser::Page's pauser)
   loop.runUntilIdle(1);
+  EXPECT_EQ(fetcher.inFlightCount(), 0u);
   EXPECT_TRUE(image->hasFailed());
   EXPECT_EQ(static_cast<int>(image->error()), static_cast<int>(LoadError::Cancelled));
   EXPECT_EQ(rec.finished, 0);

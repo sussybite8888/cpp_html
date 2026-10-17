@@ -236,7 +236,9 @@ def run_page(args, area, html_path):
         res.text = as_rate(find_key(data, "textPassRate"))
         res.style = as_rate(find_key(data, "styleMatchRate"))
         doc = find_key(data, "documentPass")
-        res.document_pass = as_bool(doc, default=True if doc is None else False)
+        res.document_pass = as_bool(doc)  # a missing key never counts as a pass
+        if doc is None:
+            res.error = "html_compare output lacks documentPass"
         res.layout_pass = res.node >= 1.0 and res.text >= 1.0 and res.document_pass
 
     if os.path.exists(ref_png):

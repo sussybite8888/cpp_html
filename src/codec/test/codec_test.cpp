@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <random>
 
 #include "codec/brotli.h"
@@ -37,6 +38,88 @@ TEST(Inflate, RoundTripAllLevels) {
   }
   Bytes empty;
   EXPECT_TRUE(inflateZlib(deflateZlib(empty)).has_value());
+}
+
+namespace {
+// Kraft sums (in units of 2^-15) of the three prefix codes in the first dynamic block of a raw deflate stream.
+// zlib rejects any code that is not complete (sum == 2^15), so our encoder must never write one.
+bool dynamicBlockKrafts(const Bytes& raw, uint32_t out[3]) {
+  size_t bit = 0;
+  auto get = [&](int n) {
+    uint32_t v = 0;
+    for (int i = 0; i < n; ++i, ++bit)
+      if (bit / 8 < raw.size()) v |= static_cast<uint32_t>((raw[bit / 8] >> (bit % 8)) & 1) << i;
+    return v;
+  };
+  get(1);
+  if (get(2) != 2) return false;
+  int hlit = static_cast<int>(get(5)) + 257, hdist = static_cast<int>(get(5)) + 1, hclen = static_cast<int>(get(4)) + 4;
+  static const int kOrder[] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+  uint8_t cl[19] = {};
+  for (int i = 0; i < hclen; ++i) cl[kOrder[i]] = static_cast<uint8_t>(get(3));
+  auto kraft = [](const uint8_t* len, int n) {
+    uint32_t k = 0;
+    for (int i = 0; i < n; ++i)
+      if (len[i]) k += 32768u >> len[i];
+    return k;
+  };
+  out[0] = kraft(cl, 19);
+  // Canonical codes of the code length alphabet (RFC 1951 §3.2.2), then decode the length sequence (§3.2.7).
+  int codes[19] = {};
+  for (int l = 1, next = 0; l <= 7; ++l, next <<= 1)
+    for (int s = 0; s < 19; ++s)
+      if (cl[s] == l) codes[s] = next++;
+  std::vector<uint8_t> lens;
+  while (static_cast<int>(lens.size()) < hlit + hdist) {
+    int code = 0, sym = -1;
+    for (int len = 1; len <= 7 && sym < 0; ++len) {
+      code = (code << 1) | static_cast<int>(get(1));
+      for (int s = 0; s < 19; ++s)
+        if (cl[s] == len && codes[s] == code) sym = s;
+    }
+    if (sym < 0) return false;
+    if (sym < 16) {
+      lens.push_back(static_cast<uint8_t>(sym));
+    } else {
+      int rep = sym == 16 ? 3 + static_cast<int>(get(2)) : sym == 17 ? 3 + static_cast<int>(get(3)) : 11 + static_cast<int>(get(7));
+      uint8_t v = sym == 16 && !lens.empty() ? lens.back() : 0;
+      lens.insert(lens.end(), static_cast<size_t>(rep), v);
+    }
+  }
+  out[1] = kraft(lens.data(), hlit);
+  out[2] = kraft(lens.data() + hlit, hdist);
+  return true;
+}
+}  // namespace
+
+TEST(Inflate, DynamicBlocksUseCompletePrefixCodes) {
+  // Skewed (Fibonacci) symbol frequencies push Huffman depths past the 15-bit and 7-bit limits; text-like data
+  // and a single repeated byte cover the common and degenerate cases.
+  std::vector<Bytes> inputs;
+  Bytes fib;
+  uint32_t a = 1, b = 1;
+  for (int s = 0; s < 26; ++s) {
+    fib.insert(fib.end(), a, static_cast<uint8_t>('A' + s));
+    uint32_t c = a + b;
+    a = b;
+    b = c;
+  }
+  std::mt19937 rng(7);
+  std::shuffle(fib.begin(), fib.end(), rng);
+  inputs.push_back(fib);
+  inputs.push_back(sampleData());
+  inputs.push_back(Bytes(5000, 'q'));
+  for (const Bytes& data : inputs) {
+    Bytes raw = deflateRaw(data, 6);
+    uint32_t k[3] = {};
+    ASSERT_OR_RETURN(dynamicBlockKrafts(raw, k));
+    EXPECT_EQ(k[0], 32768u);
+    EXPECT_EQ(k[1], 32768u);
+    EXPECT_EQ(k[2], 32768u);
+    auto back = inflateRaw(raw);
+    ASSERT_OR_RETURN(back.has_value());
+    EXPECT_TRUE(*back == data);
+  }
 }
 
 TEST(Inflate, RejectsGarbage) {

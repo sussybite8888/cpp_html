@@ -257,7 +257,11 @@ void buildLengths(const std::vector<uint32_t>& freq, int maxBits, std::vector<ui
     }
   if (active.empty()) return;
   if (active.size() == 1) {
-    lengths[nodes[active[0]].symbol] = 1;
+    // A lone code of length 1 is an incomplete prefix code, which zlib (and so Chrome) rejects for the code length
+    // alphabet ("invalid code lengths set"). As zlib's trees.c does, give a second, never-emitted symbol length 1.
+    int s = nodes[active[0]].symbol;
+    lengths[s] = 1;
+    lengths[s == 0 ? 1 : 0] = 1;
     return;
   }
   while (active.size() > 1) {
@@ -282,29 +286,33 @@ void buildLengths(const std::vector<uint32_t>& freq, int maxBits, std::vector<ui
       stack.push_back({nd.right, depth + 1});
     }
   }
-  // Enforce the length limit (Kraft inequality fix-up).
-  bool changed = true;
-  while (changed) {
-    changed = false;
+  // Enforce the length limit and keep the code complete (Kraft sum exactly 1; RFC 1951 §3.2.2). zlib's inflate
+  // rejects over-subscribed and incomplete code sets, so both directions are fixed, in units of 2^-maxBits.
+  const uint32_t full = 1u << maxBits;
+  uint32_t kraft = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if (lengths[i] > maxBits) lengths[i] = static_cast<uint8_t>(maxBits);
+    if (lengths[i]) kraft += full >> lengths[i];
+  }
+  // Over-subscribed: lengthen the longest code that is still below maxBits (the smallest Kraft decrease).
+  while (kraft > full) {
+    int best = -1;
     for (size_t i = 0; i < n; ++i)
-      if (lengths[i] > maxBits) {
-        lengths[i] = static_cast<uint8_t>(maxBits);
-        changed = true;
-      }
-    // Check Kraft sum; if over, lengthen the shortest codes.
-    double kraft = 0;
+      if (lengths[i] && lengths[i] < maxBits && (best < 0 || lengths[i] > lengths[best])) best = static_cast<int>(i);
+    if (best < 0) break;  // unreachable: n <= 2^maxBits for every deflate alphabet
+    kraft -= full >> (lengths[best] + 1);
+    lengths[best]++;
+  }
+  // Incomplete: shorten the longest code whose shortening still fits. Every term is a multiple of the unit of the
+  // longest code, so the deficit always is too, and this ends at exactly 1.
+  while (kraft < full) {
+    int best = -1;
     for (size_t i = 0; i < n; ++i)
-      if (lengths[i]) kraft += std::ldexp(1.0, -lengths[i]);
-    while (kraft > 1.0 + 1e-12) {
-      // Find a symbol with the shortest code below maxBits and lengthen it.
-      int best = -1;
-      for (size_t i = 0; i < n; ++i)
-        if (lengths[i] && lengths[i] < maxBits && (best < 0 || lengths[i] < lengths[best])) best = static_cast<int>(i);
-      if (best < 0) break;
-      kraft -= std::ldexp(1.0, -lengths[best]);
-      lengths[best]++;
-      kraft += std::ldexp(1.0, -lengths[best]);
-    }
+      if (lengths[i] > 1 && kraft + (full >> lengths[i]) <= full && (best < 0 || lengths[i] > lengths[best]))
+        best = static_cast<int>(i);
+    if (best < 0) break;
+    kraft += full >> lengths[best];
+    lengths[best]--;
   }
 }
 

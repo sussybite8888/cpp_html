@@ -21,8 +21,8 @@ compile_commands.json
 /tests/pages/**/*.diff.png
 /tools/chrome/profile/
 
-# Orchestrator step 0 (WORKPLAN.md §2)
+# Orchestrator step 0 (WORKPLAN.md §2); the wave-0 shim rule (src/*/_w0_shim.cpp) was removed by w1-gate so a
+# stray shim shows up in git status instead of silently changing a build.
 /tools/gen/__pycache__/
 __pycache__/
 *.pyc
-src/*/_w0_shim.cpp

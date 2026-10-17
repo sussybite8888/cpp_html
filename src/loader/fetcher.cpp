@@ -101,7 +101,12 @@ CookieJar& ResourceFetcher::cookieJar() { return impl_->cookies; }
 MemoryCache& ResourceFetcher::cache() { return impl_->cache; }
 void ResourceFetcher::setPolicy(std::unique_ptr<FetchPolicy> policy) { impl_->policy = std::move(policy); }
 FetchPolicy& ResourceFetcher::policy() { return *impl_->policy; }
-size_t ResourceFetcher::inFlightCount() const { return impl_->inflight.size(); }
+// Cancelled loads stay in the list until their posted task runs (it returns before touching the fetcher), but they
+// are excluded here as resource_loader.h says: browser::Page's virtual-time pauser reads this count.
+size_t ResourceFetcher::inFlightCount() const {
+  return static_cast<size_t>(std::count_if(impl_->inflight.begin(), impl_->inflight.end(),
+                                           [](const RefPtr<Resource>& r) { return !r->impl_->cancelled; }));
+}
 
 void ResourceFetcher::cancelAll() {
   for (auto& r : impl_->inflight) r->cancel();
