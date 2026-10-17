@@ -51,7 +51,7 @@ class TextDecoder {
   // Appends decoded code units to `out`. With `stream` true, incomplete
   // trailing sequences are buffered for the next call; with false (the final
   // chunk) they are emitted as errors. Returns false only in Fatal mode on an
-  // error (the decoder is then unusable until reset()).
+  // error (the decoder then starts afresh, as after reset()).
   bool decode(ByteSpan input, StringBuilder& out, bool stream);
   String decode(ByteSpan input) {
     StringBuilder b;
@@ -60,8 +60,9 @@ class TextDecoder {
   }
   void reset();
 
- private:
   struct Impl;
+
+ private:
   EncodingId encoding_;
   ErrorMode mode_;
   bool ignoreBOM_;
