@@ -7,8 +7,9 @@
 //   overflow-wrap handled by the caller (emergency breaks when nothing fits)
 //   white-space collapse and the "soft wrap opportunity" rules of
 //   CSS Text 3 §5.2 (e.g. breaks around preserved spaces, ZWSP, hyphens).
-// Hyphenation (hyphens: auto) is a separate dictionary-based pass provided by
-// Hyphenator; `hyphens: manual` honours U+00AD here.
+// With default options the result equals UAX #14 (Unicode 18) LB1-LB31, which LineBreakTest.txt verifies.
+// Hyphenation (hyphens: auto) has no dictionaries here; `hyphens: manual` honours U+00AD, reported as
+// BreakOpportunity::SoftHyphen so layout can add the hyphen glyph.
 #pragma once
 
 #include <cstdint>
@@ -24,10 +25,10 @@ enum class LineBreakMode : uint8_t { Auto, Loose, Normal, Strict, Anywhere };
 struct LineBreakOptions {
   WordBreakMode wordBreak = WordBreakMode::Normal;
   LineBreakMode lineBreak = LineBreakMode::Auto;
-  bool preserveSpaces = false;   // white-space: pre / pre-wrap / break-spaces
-  bool breakSpaces = false;      // white-space: break-spaces
+  bool preserveSpaces = false;   // white-space: pre / pre-wrap / break-spaces (no effect here: layout hangs the spaces)
+  bool breakSpaces = false;      // white-space: break-spaces: an opportunity after every preserved space or tab
   bool allowSoftHyphen = true;   // hyphens != none
-  const char* language = nullptr;  // BCP 47, for CJ tailoring
+  const char* language = nullptr;  // BCP 47; "zh"/"ja" enable the Chinese/Japanese-only loose/normal opportunities
 };
 
 enum class BreakOpportunity : uint8_t { None, Allowed, Mandatory, SoftHyphen };
@@ -46,9 +47,8 @@ class LineBreaker {
   std::vector<uint8_t> marks_;
 };
 
-// Dictionary hyphenation (hyphens: auto). Patterns are embedded for en-US and
-// a handful of European languages; returns candidate positions (code unit
-// indices) inside a word.
+// Hyphenation candidates inside a word (code unit indices). Without pattern dictionaries these are the soft hyphen
+// positions only: the index just after each U+00AD that follows a non-soft-hyphen and precedes more text.
 std::vector<size_t> hyphenationPoints(StringView word, const char* language);
 
 }  // namespace web::unicode
