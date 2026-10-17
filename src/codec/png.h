@@ -18,14 +18,15 @@ struct PngInfo {
   int width = 0, height = 0;
   int bitDepth = 8, colorType = 6;
   bool interlaced = false;
-  bool animated = false;
+  bool animated = false;  // acTL with more than one frame
+  bool hasTransparency = false;  // alpha channel or tRNS
   int frameCount = 1;
 };
 
 bool isPng(ByteSpan data);
 std::optional<PngInfo> readPngInfo(ByteSpan data);
 RefPtr<gfx::Bitmap> decodePng(ByteSpan data);
-// Decodes all frames (APNG) as an Image; single-frame PNGs give a one-frame image.
+// Decodes all frames (APNG: fcTL/fdAT with dispose and blend ops, composed onto the canvas) as an Image; single-frame PNGs give a one-frame image.
 RefPtr<gfx::BitmapImage> decodePngImage(ByteSpan data);
 Bytes encodePng(const gfx::Bitmap& bitmap, int compressionLevel = 6);
 

@@ -184,3 +184,53 @@ TEST(Brotli, DecodesKnownStream) {
   ASSERT_TRUE(out.has_value());
   EXPECT_EQ(std::string(out->begin(), out->end()), std::string("hello"));
 }
+
+namespace {
+Bytes bmff(const char* major, std::initializer_list<const char*> compat) {
+  Bytes b = {0, 0, 0, 0, 'f', 't', 'y', 'p'};
+  b.insert(b.end(), major, major + 4);
+  b.insert(b.end(), {0, 0, 0, 0});
+  for (const char* c : compat) b.insert(b.end(), c, c + 4);
+  b[3] = static_cast<uint8_t>(b.size());
+  return b;
+}
+}  // namespace
+
+TEST(ImageDispatch, SniffsEveryFormat) {
+  auto sniff = [](std::initializer_list<int> bytes) {
+    Bytes b;
+    for (int v : bytes) b.push_back(static_cast<uint8_t>(v));
+    b.resize(std::max<size_t>(b.size(), 32), 0);
+    return sniffImageFormat(b);
+  };
+  EXPECT_EQ(sniff({0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}), ImageFormat::Png);
+  EXPECT_EQ(sniff({0xFF, 0xD8, 0xFF, 0xE0}), ImageFormat::Jpeg);
+  EXPECT_EQ(sniff({'G', 'I', 'F', '8', '7', 'a'}), ImageFormat::Gif);
+  EXPECT_EQ(sniff({'G', 'I', 'F', '8', '9', 'a'}), ImageFormat::Gif);
+  EXPECT_EQ(sniff({'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'}), ImageFormat::WebP);
+  EXPECT_EQ(sniff({'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E'}), ImageFormat::Unknown);
+  EXPECT_EQ(sniff({'B', 'M'}), ImageFormat::Bmp);
+  EXPECT_EQ(sniff({0, 0, 1, 0, 1, 0}), ImageFormat::Ico);
+  EXPECT_EQ(sniff({0, 0, 2, 0, 1, 0}), ImageFormat::Ico);
+  EXPECT_EQ(sniff({0, 0, 2, 0, 0, 0}), ImageFormat::Unknown);
+  EXPECT_EQ(sniff({'<', 's', 'v', 'g'}), ImageFormat::Unknown);
+  EXPECT_EQ(sniffImageFormat(Bytes{}), ImageFormat::Unknown);
+  EXPECT_EQ(sniffImageFormat(bmff("avif", {"mif1", "avif"})), ImageFormat::Avif);
+  EXPECT_EQ(sniffImageFormat(bmff("avis", {})), ImageFormat::Avif);
+  EXPECT_EQ(sniffImageFormat(bmff("heic", {"mif1"})), ImageFormat::Heic);
+  EXPECT_EQ(sniffImageFormat(bmff("mif1", {"heic"})), ImageFormat::Heic);
+  EXPECT_EQ(sniffImageFormat(bmff("mif1", {"miaf", "avif"})), ImageFormat::Avif);
+  EXPECT_EQ(sniffImageFormat(bmff("isom", {"mp41"})), ImageFormat::Unknown);  // MP4 video is not an image
+  EXPECT_STREQ(mimeTypeFor(ImageFormat::Avif), "image/avif");
+  EXPECT_STREQ(mimeTypeFor(ImageFormat::Heic), "image/heic");
+}
+
+TEST(ImageDispatch, UnsupportedFormatsDecodeToNull) {
+  Bytes avif = bmff("avif", {"mif1"});
+  EXPECT_FALSE(decodeImage(avif));
+  EXPECT_FALSE(readImageHeader(avif).has_value());
+  Bytes heic = bmff("heic", {});
+  EXPECT_FALSE(decodeImage(heic));
+  Bytes tiff = {'I', 'I', '*', 0, 8, 0, 0, 0};
+  EXPECT_FALSE(decodeImage(tiff));
+}

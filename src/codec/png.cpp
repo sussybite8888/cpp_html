@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "codec/inflate.h"
+#include "codec/png/partial_inflate.h"
 
 namespace web::codec {
 
@@ -26,11 +27,14 @@ bool readChunks(ByteSpan data, std::vector<Chunk>& chunks) {
   while (!r.atEnd()) {
     uint32_t len = r.u32be();
     uint32_t type = r.u32be();
-    ByteSpan body = r.bytes(len);
-    r.u32be();  // CRC (not verified: browsers ignore it too)
-    if (r.failed()) return !chunks.empty();
+    if (r.failed()) break;
+    // A truncated chunk keeps the bytes that are present, so partial image data still decodes.
+    size_t take = std::min<size_t>(len, r.remaining());
+    ByteSpan body = r.bytes(take);
+    bool whole = take == len;
+    if (whole) r.u32be();  // CRC (not verified: browsers ignore it too)
     chunks.push_back({type, body});
-    if (type == tag("IEND")) break;
+    if (!whole || type == tag("IEND")) break;
   }
   return !chunks.empty();
 }
@@ -53,12 +57,14 @@ uint8_t paeth(int a, int b, int c) {
   return static_cast<uint8_t>(c);
 }
 
-// Unfilters `rows` scanlines of `rowBytes` bytes each (plus filter byte).
-bool unfilter(const uint8_t* src, size_t rows, size_t rowBytes, int bpp, std::vector<uint8_t>& out) {
+// Unfilters up to `rows` scanlines of `rowBytes` bytes each (plus filter byte). Stops at the first row with an
+// invalid filter type and returns the number of rows produced (PNG spec section 9).
+size_t unfilter(const uint8_t* src, size_t rows, size_t rowBytes, int bpp, std::vector<uint8_t>& out) {
   out.assign(rows * rowBytes, 0);
   std::vector<uint8_t> zero(rowBytes, 0);
   for (size_t y = 0; y < rows; ++y) {
     uint8_t filter = src[y * (rowBytes + 1)];
+    if (filter > 4) return y;
     const uint8_t* in = src + y * (rowBytes + 1) + 1;
     uint8_t* cur = out.data() + y * rowBytes;
     const uint8_t* prev = y ? out.data() + (y - 1) * rowBytes : zero.data();
@@ -68,17 +74,16 @@ bool unfilter(const uint8_t* src, size_t rows, size_t rowBytes, int bpp, std::ve
       int c = i >= static_cast<size_t>(bpp) ? prev[i - bpp] : 0;
       int v = in[i];
       switch (filter) {
-        case 0: break;
         case 1: v += a; break;
         case 2: v += b; break;
         case 3: v += (a + b) / 2; break;
         case 4: v += paeth(a, b, c); break;
-        default: return false;
+        default: break;
       }
       cur[i] = static_cast<uint8_t>(v);
     }
   }
-  return true;
+  return rows;
 }
 
 struct Header {
@@ -176,39 +181,56 @@ void writePixels(const std::vector<uint8_t>& raw, const Header& h, int passWidth
   }
 }
 
+// Decodes a zlib-compressed image (or APNG frame) stream. Truncated or corrupt streams yield the scanlines that
+// could be recovered (the rest stays transparent); nullptr when no scanline survives.
 RefPtr<gfx::Bitmap> decodeImageData(const Bytes& idat, const Header& h, const std::vector<uint8_t>& palette,
                                     const std::vector<uint8_t>& trns) {
-  auto raw = inflateZlib(idat);
-  if (!raw) return nullptr;
   int channels = channelsFor(h.colorType);
   if (!channels) return nullptr;
   int bitsPerPixel = channels * h.bitDepth;
   int bpp = std::max(1, bitsPerPixel / 8);
-  auto bitmap = gfx::Bitmap::create(h.width, h.height);
+  struct Pass { int sx, sy, dx, dy, w, hgt; size_t rowBytes, offset; };
+  std::vector<Pass> passes;
+  size_t total = 0;
   if (!h.interlace) {
-    size_t rowBytes = (static_cast<size_t>(h.width) * bitsPerPixel + 7) / 8;
-    if (raw->size() < (rowBytes + 1) * h.height) return nullptr;
-    std::vector<uint8_t> unf;
-    if (!unfilter(raw->data(), h.height, rowBytes, bpp, unf)) return nullptr;
-    writePixels(unf, h, h.width, h.height, rowBytes, palette, trns, *bitmap, 0, 0, 1, 1);
-    return bitmap;
+    size_t rb = (static_cast<size_t>(h.width) * bitsPerPixel + 7) / 8;
+    passes.push_back({0, 0, 1, 1, h.width, h.height, rb, 0});
+    total = (rb + 1) * h.height;
+  } else {
+    // Adam7 (PNG spec section 8.2).
+    static const int sx[7] = {0, 4, 0, 2, 0, 1, 0}, sy[7] = {0, 0, 4, 0, 2, 0, 1};
+    static const int dx[7] = {8, 8, 4, 4, 2, 2, 1}, dy[7] = {8, 8, 8, 4, 4, 2, 2};
+    for (int p = 0; p < 7; ++p) {
+      int pw = (h.width - sx[p] + dx[p] - 1) / dx[p], ph = (h.height - sy[p] + dy[p] - 1) / dy[p];
+      if (pw <= 0 || ph <= 0) continue;
+      size_t rb = (static_cast<size_t>(pw) * bitsPerPixel + 7) / 8;
+      passes.push_back({sx[p], sy[p], dx[p], dy[p], pw, ph, rb, total});
+      total += (rb + 1) * ph;
+    }
   }
-  // Adam7.
-  static const int sx[7] = {0, 4, 0, 2, 0, 1, 0}, sy[7] = {0, 0, 4, 0, 2, 0, 1};
-  static const int dx[7] = {8, 8, 4, 4, 2, 2, 1}, dy[7] = {8, 8, 8, 4, 4, 2, 2};
-  size_t offset = 0;
-  for (int pass = 0; pass < 7; ++pass) {
-    int pw = (h.width - sx[pass] + dx[pass] - 1) / dx[pass];
-    int ph = (h.height - sy[pass] + dy[pass] - 1) / dy[pass];
-    if (pw <= 0 || ph <= 0) continue;
-    size_t rowBytes = (static_cast<size_t>(pw) * bitsPerPixel + 7) / 8;
-    if (raw->size() < offset + (rowBytes + 1) * ph) return nullptr;
-    std::vector<uint8_t> unf;
-    if (!unfilter(raw->data() + offset, ph, rowBytes, bpp, unf)) return nullptr;
-    writePixels(unf, h, pw, ph, rowBytes, palette, trns, *bitmap, sx[pass], sy[pass], dx[pass], dy[pass]);
-    offset += (rowBytes + 1) * ph;
+  // Strict inflate when the stream cannot expand beyond a small multiple of the expected size (deflate expands at
+  // most ~1032:1); otherwise, and after any failure, the tolerant bounded inflater keeps what it can decode.
+  Bytes raw;
+  if (idat.size() <= (2 * total + 65536) / 1032) {
+    if (auto r = inflateZlib(idat)) raw = std::move(*r);
   }
-  return bitmap;
+  if (raw.empty()) inflateZlibPartial(idat, total, raw);
+  if (raw.empty()) return nullptr;
+  auto bitmap = gfx::Bitmap::create(h.width, h.height);
+  bool any = false;
+  for (const Pass& p : passes) {
+    if (p.offset >= raw.size()) break;
+    size_t rows = std::min<size_t>(p.hgt, (raw.size() - p.offset) / (p.rowBytes + 1));
+    if (!rows) break;
+    std::vector<uint8_t> unf;
+    size_t good = unfilter(raw.data() + p.offset, rows, p.rowBytes, bpp, unf);
+    if (good) {
+      writePixels(unf, h, p.w, static_cast<int>(good), p.rowBytes, palette, trns, *bitmap, p.sx, p.sy, p.dx, p.dy);
+      any = true;
+    }
+    if (good < static_cast<size_t>(p.hgt)) break;
+  }
+  return any ? bitmap : nullptr;
 }
 
 bool parseHeader(const std::vector<Chunk>& chunks, Header& h) {
@@ -222,11 +244,15 @@ bool parseHeader(const std::vector<Chunk>& chunks, Header& h) {
   r.u8();  // filter
   h.interlace = r.u8();
   if (h.width <= 0 || h.height <= 0 || h.width > 1 << 15 || h.height > 1 << 15) return false;
+  if (static_cast<size_t>(h.width) * h.height > (size_t{1} << 26) || h.interlace > 1) return false;
   if (!channelsFor(h.colorType)) return false;
   switch (h.bitDepth) {
     case 1: case 2: case 4: case 8: case 16: break;
     default: return false;
   }
+  // Allowed bit depths per color type (PNG spec table 11.1).
+  if (h.colorType == 3 && h.bitDepth == 16) return false;
+  if ((h.colorType == 2 || h.colorType == 4 || h.colorType == 6) && h.bitDepth < 8) return false;
   return true;
 }
 
@@ -245,11 +271,15 @@ std::optional<PngInfo> readPngInfo(ByteSpan data) {
   info.bitDepth = h.bitDepth;
   info.colorType = h.colorType;
   info.interlaced = h.interlace != 0;
-  for (const Chunk& c : chunks)
+  info.hasTransparency = h.colorType == 4 || h.colorType == 6;
+  for (const Chunk& c : chunks) {
+    if (c.type == tag("tRNS")) info.hasTransparency = true;
     if (c.type == tag("acTL") && c.data.size() >= 8) {
-      info.animated = true;
-      info.frameCount = static_cast<int>(ByteReader(c.data).u32be());
+      int frames = static_cast<int>(ByteReader(c.data).u32be());
+      info.animated = frames > 1;
+      info.frameCount = std::max(1, frames);
     }
+  }
   return info;
 }
 
@@ -269,12 +299,124 @@ RefPtr<gfx::Bitmap> decodePng(ByteSpan data) {
   return decodeImageData(idat, h, palette, trns);
 }
 
+namespace {
+
+struct ApngFrame {
+  uint32_t width = 0, height = 0, x = 0, y = 0;
+  double duration = 0;  // seconds
+  int dispose = 0, blend = 0;
+  bool isDefaultImage = false;  // its data is the IDAT stream
+  Bytes data;
+};
+
+// APNG blend op 1 (over) on straight-alpha pixels.
+void blendOver(uint8_t* d, const uint8_t* s) {
+  int sa = s[3];
+  if (sa == 255 || d[3] == 0) {
+    std::memcpy(d, s, 4);
+    return;
+  }
+  if (sa == 0) return;
+  int da = d[3];
+  int outA = sa * 255 + da * (255 - sa);  // scaled by 255
+  for (int c = 0; c < 3; ++c) d[c] = static_cast<uint8_t>((s[c] * sa * 255 + d[c] * da * (255 - sa) + outA / 2) / outA);
+  d[3] = static_cast<uint8_t>((outA + 127) / 255);
+}
+
+}  // namespace
+
 RefPtr<gfx::BitmapImage> decodePngImage(ByteSpan data) {
-  // APNG frame assembly (fcTL/fdAT, dispose/blend ops) is part of the codec
-  // package; the default frame is decoded here.
-  RefPtr<gfx::Bitmap> bitmap = decodePng(data);
-  if (!bitmap) return nullptr;
-  return gfx::BitmapImage::create(std::move(bitmap));
+  std::vector<Chunk> chunks;
+  if (!readChunks(data, chunks)) return nullptr;
+  Header h;
+  if (!parseHeader(chunks, h)) return nullptr;
+  Bytes idat;
+  std::vector<uint8_t> palette, trns;
+  std::vector<ApngFrame> frames;
+  bool haveActl = false;
+  uint32_t numPlays = 0;
+  for (const Chunk& c : chunks) {
+    if (c.type == tag("IDAT")) {
+      idat.insert(idat.end(), c.data.begin(), c.data.end());
+      // An fcTL before the first IDAT makes the default image the first animation frame.
+      if (!frames.empty() && frames.back().isDefaultImage) frames.back().data.insert(frames.back().data.end(), c.data.begin(), c.data.end());
+    } else if (c.type == tag("PLTE")) {
+      palette.assign(c.data.begin(), c.data.end());
+    } else if (c.type == tag("tRNS")) {
+      trns.assign(c.data.begin(), c.data.end());
+    } else if (c.type == tag("acTL") && c.data.size() >= 8 && !haveActl) {
+      ByteReader r(c.data);
+      r.u32be();
+      numPlays = r.u32be();
+      haveActl = true;
+    } else if (c.type == tag("fcTL") && haveActl && c.data.size() >= 26) {
+      ByteReader r(c.data);
+      r.u32be();  // sequence number
+      ApngFrame f;
+      f.width = r.u32be();
+      f.height = r.u32be();
+      f.x = r.u32be();
+      f.y = r.u32be();
+      uint16_t num = r.u16be(), den = r.u16be();
+      f.duration = static_cast<double>(num) / (den ? den : 100);  // APNG spec: denominator 0 means 100
+      f.dispose = r.u8();
+      f.blend = r.u8();
+      f.isDefaultImage = idat.empty();
+      frames.push_back(std::move(f));
+    } else if (c.type == tag("fdAT") && c.data.size() > 4 && !frames.empty() && !frames.back().isDefaultImage) {
+      frames.back().data.insert(frames.back().data.end(), c.data.begin() + 4, c.data.end());
+    }
+  }
+  if (idat.empty() && frames.empty()) return nullptr;
+  if (!haveActl || frames.empty()) {
+    auto bitmap = idat.empty() ? nullptr : decodeImageData(idat, h, palette, trns);
+    return bitmap ? gfx::BitmapImage::create(std::move(bitmap)) : nullptr;
+  }
+
+  // Compose frames onto the canvas (APNG spec section 4.7.5, "Output buffer").
+  auto canvas = gfx::Bitmap::create(h.width, h.height);
+  std::vector<gfx::BitmapImage::Frame> out;
+  RefPtr<gfx::Bitmap> before;  // canvas before the previous frame, for dispose op 2
+  const ApngFrame* prev = nullptr;
+  size_t totalBytes = 0;
+  for (const ApngFrame& f : frames) {
+    if (f.width == 0 || f.height == 0 || f.x + static_cast<uint64_t>(f.width) > static_cast<uint32_t>(h.width) ||
+        f.y + static_cast<uint64_t>(f.height) > static_cast<uint32_t>(h.height))
+      break;
+    totalBytes += canvas->bytes().size();
+    if (totalBytes > (size_t{512} << 20)) break;
+    Header fh = h;
+    fh.width = static_cast<int>(f.width);
+    fh.height = static_cast<int>(f.height);
+    auto pixels = decodeImageData(f.data, fh, palette, trns);
+    if (!pixels) break;
+    if (prev) {
+      int op = prev->dispose;
+      if (op == 1 || (op == 2 && !before)) {
+        for (uint32_t y = 0; y < prev->height; ++y) std::memset(canvas->row(prev->y + y) + prev->x * 4, 0, prev->width * 4ull);
+      } else if (op == 2) {
+        canvas = before->clone();
+      }
+    }
+    before = f.dispose == 2 ? canvas->clone() : nullptr;
+    for (uint32_t y = 0; y < f.height; ++y) {
+      const uint8_t* s = pixels->row(y);
+      uint8_t* d = canvas->row(f.y + y) + f.x * 4;
+      if (f.blend == 0) {
+        std::memcpy(d, s, f.width * 4ull);
+      } else {
+        for (uint32_t x = 0; x < f.width; ++x) blendOver(d + x * 4, s + x * 4);
+      }
+    }
+    out.push_back({canvas->clone(), f.duration});
+    prev = &f;
+  }
+  if (out.empty()) {
+    auto bitmap = idat.empty() ? nullptr : decodeImageData(idat, h, palette, trns);
+    return bitmap ? gfx::BitmapImage::create(std::move(bitmap)) : nullptr;
+  }
+  if (out.size() == 1) return gfx::BitmapImage::create(out[0].bitmap);
+  return gfx::BitmapImage::createAnimated(std::move(out), static_cast<int>(std::min<uint32_t>(numPlays, 1u << 30)));
 }
 
 Bytes encodePng(const gfx::Bitmap& bitmap, int level) {

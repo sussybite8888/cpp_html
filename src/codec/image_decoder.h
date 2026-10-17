@@ -2,7 +2,7 @@
 // type patterns) and dispatches to the matching decoder. Every decoder is
 // written in-tree: PNG/APNG (png.h), JPEG baseline + progressive (jpeg.h),
 // GIF with animation (gif.h), WebP lossy/lossless/animated (webp.h), BMP and
-// ICO (bmp.h). SVG is handled by the svg module, not here.
+// ICO/CUR (bmp.h). AVIF, HEIC and TIFF are recognised (AVIF/HEIC) or ignored and never decoded. SVG is handled by the svg module, not here.
 //
 // Decoders are tolerant: truncated or corrupt data yields the frames that
 // could be decoded, or nullptr if nothing usable was found. They never
@@ -17,7 +17,8 @@
 
 namespace web::codec {
 
-enum class ImageFormat { Unknown, Png, Jpeg, Gif, WebP, Bmp, Ico, Svg };
+// Avif and Heic are recognised so callers can report them as unsupported; their decoders return null.
+enum class ImageFormat { Unknown, Png, Jpeg, Gif, WebP, Bmp, Ico, Svg, Avif, Heic };
 
 // Byte-pattern sniffing only (no MIME type consulted).
 ImageFormat sniffImageFormat(ByteSpan data);
