@@ -13,6 +13,8 @@ import argparse, glob, gzip, importlib.util, json, os, struct, sys, threading, t
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+sys.dont_write_bytecode = True  # route modules live in the source tree; leave no __pycache__ behind
+
 STATE = {"lock": threading.Lock(), "counters": {}}
 
 

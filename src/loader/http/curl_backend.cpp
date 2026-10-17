@@ -18,11 +18,13 @@ void LoaderBackend::loadHttp(Resource& res) {
   auto queue = std::make_shared<Queue>();
   bool finished = false;
   res.response_.url = res.request_.url;
+  const double startTime = res.response_.startTime;  // the fetcher's loop-clock stamp survives (HttpLoad uses the monotonic clock)
   HttpLoadEvents events;
-  events.onResponse = [&](const ResourceResponse& r) { res.response_ = r; };
+  events.onResponse = [&](const ResourceResponse& r) { res.response_ = r, res.response_.startTime = startTime; };
   events.onData = [&](ByteSpan chunk) { res.buffer_.insert(res.buffer_.end(), chunk.begin(), chunk.end()); };
   events.onFinish = [&](const ResourceResponse& r) {
     res.response_ = r;
+    res.response_.startTime = startTime;
     res.status_ = Resource::Status::Finished;
     finished = true;
   };
