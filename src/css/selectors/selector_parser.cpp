@@ -5,6 +5,8 @@
 // nesting. Storage is right-to-left, as selector.h documents.
 #include "css/selectors/selector_parser.h"
 
+#include <algorithm>
+
 #include "base/string_utils.h"
 
 namespace web::css {

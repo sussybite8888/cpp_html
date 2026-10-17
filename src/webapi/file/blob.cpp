@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "encoding/encoding.h"
+#include "webapi/streams/streams.h"
 
 namespace web::webapi {
 
