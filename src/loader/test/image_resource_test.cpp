@@ -153,3 +153,39 @@ TEST(ImageResource, CancelStopsDelivery) {
   EXPECT_EQ(rec.finished, 0);
   EXPECT_EQ(rec.failed, 0);
 }
+
+TEST(ImageResource, CancelOfOneSharerKeepsTheTransferForTheOther) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  ResourceRequest req;
+  req.url = url::URL::parse(pngDataUrl(makePng(3, 3, gfx::Color(1, 1, 0, 1))));
+  auto a = ImageResource::fetch(fetcher, req);
+  auto b = ImageResource::fetch(fetcher, req);
+  EXPECT_TRUE(a->resource().get() == b->resource().get());
+  Recorder rec;
+  b->addObserver(&rec);
+  a->cancel();
+  EXPECT_EQ(fetcher.inFlightCount(), 1u);
+  loop.runUntilIdle(1);
+  EXPECT_TRUE(b->isLoaded());
+  EXPECT_EQ(rec.finished, 1);
+  EXPECT_TRUE(a->hasFailed());
+  EXPECT_FALSE(b->isAnimated());
+  EXPECT_EQ(b->frameCount(), 1u);
+  EXPECT_TRUE(b->frameAt(0));
+}
+
+TEST(ImageResource, NonImageBytesFailWithDecodingError) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  ResourceRequest req;
+  req.url = url::URL::parse(std::string_view("data:text/html,%3Cp%3Ehi"));
+  auto image = ImageResource::fetch(fetcher, req);
+  Recorder rec;
+  image->addObserver(&rec);
+  loop.runUntilIdle(1);
+  EXPECT_TRUE(image->hasFailed());
+  EXPECT_EQ(static_cast<int>(image->error()), static_cast<int>(LoadError::DecodingError));
+  EXPECT_EQ(rec.failed, 1);
+  EXPECT_EQ(image->frameCount(), 0u);
+}

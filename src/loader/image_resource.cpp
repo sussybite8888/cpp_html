@@ -65,8 +65,9 @@ void ImageResource::removeObserver(ImageResourceObserver* observer) {
 
 void ImageResource::cancel() {
   if (resource_) {
+    // Other ImageResources may share the transfer: only abort it when nobody else listens.
     resource_->removeClient(this);
-    resource_->cancel();
+    if (resource_->clientCount() == 0) resource_->cancel();
   }
   observers_.clear();
   if (state_ == State::Loading) {
@@ -108,9 +109,19 @@ void ImageResource::dataReceived(Resource&, ByteSpan chunk) {
 }
 
 void ImageResource::loadFinished(Resource& resource) {
+  // HTTP error statuses are not images even when the body decodes (Fetch: response.ok).
+  int status = resource.response().status;
+  if (status >= 400) {
+    fail(LoadError::NetworkError);
+    return;
+  }
   std::string mime = resource.response().mimeType;
   finishWithData(resource.dataSpan(), mime);
 }
+
+bool ImageResource::isAnimated() const { return image_ && image_->isAnimated(); }
+size_t ImageResource::frameCount() const { return image_ ? image_->frameCount() : 0; }
+RefPtr<gfx::Bitmap> ImageResource::frameAt(double time) const { return image_ ? image_->frameAt(time) : nullptr; }
 
 void ImageResource::loadFailed(Resource&, LoadError error) { fail(error); }
 
@@ -123,6 +134,8 @@ void ImageResource::finishWithData(ByteSpan data, const std::string& mimeType) {
   } else {
     decoded = codec::decodeImage(data, density_);
   }
+  // A decoded image without any pixels (zero-sized) is as unusable as undecodable data.
+  if (decoded && decoded->frameCount() == 0) decoded = nullptr;
   if (!decoded) {
     fail(LoadError::DecodingError);
     return;

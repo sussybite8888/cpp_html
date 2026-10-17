@@ -130,6 +130,11 @@ class Resource : public RefCounted<Resource> {
   ByteSpan dataSpan() const;
   void addClient(ResourceClient* client);
   void removeClient(ResourceClient* client);
+  bool hasClient(ResourceClient* client) const;
+  size_t clientCount() const { return clients_.size(); }
+  // Aborts a Pending/Loading load for every sharer: the resource becomes Failed(Cancelled), leaves the fetcher's
+  // in-flight set and its remaining clients get loadFailed(Cancelled). No-op once Finished or Failed. A client that
+  // only wants to stop listening calls removeClient (and cancel() when clientCount() is then zero).
   void cancel();
   bool isLoaded() const { return status_ == Status::Finished; }
   // Text decoding helper honouring BOM, charset, and a fallback.
@@ -190,13 +195,57 @@ class ResourceFetcher {
 
  private:
   struct Impl;
+  static RefPtr<Resource> makeResource(const ResourceRequest& request);
+  static void deliverTo(const RefPtr<Resource>& resource, ResourceClient* client);
   EventLoop& loop_;
   std::unique_ptr<Impl> impl_;
 };
 
-// WHATWG MIME Sniffing §7-§8 for the resource types the engine handles.
-std::string sniffMimeType(ByteSpan header, const std::string& contentTypeHeader, const url::URL& url, bool noSniff);
-// Parses a Content-Type into essence and charset (MIME Sniffing §4.4).
+// --- MIME types and sniffing (WHATWG MIME Sniffing, mimesniff.spec.whatwg.org) -----------------------------------
+
+// A parsed MIME type record (MIME Sniffing §4.1). type/subtype are lowercase; parameter names are lowercase and
+// values are unquoted. Parameters keep first-wins order.
+struct MimeType {
+  std::string type, subtype;
+  std::vector<std::pair<std::string, std::string>> parameters;
+  std::string essence() const { return type + "/" + subtype; }
+  std::optional<std::string> parameter(std::string_view name) const;
+};
+// "Parse a MIME type" (MIME Sniffing §4.4); nullopt is the spec's failure.
+std::optional<MimeType> parseMimeType(std::string_view input);
+// "Extract a MIME type" (Fetch §2.? ): the Content-Type value(s) joined by ", "; the last parsable, non-"*/*" one
+// wins and a charset parameter carries over when the essence does not change. nullopt is failure.
+std::optional<MimeType> extractMimeType(std::string_view contentTypeValues);
+// Parses a Content-Type into essence and charset (lowercase; both empty on failure).
 void parseContentType(const std::string& contentType, std::string& essence, std::string& charset);
+
+// MIME type groups (MIME Sniffing §4.6).
+bool isImageMimeType(std::string_view essence);
+bool isAudioOrVideoMimeType(std::string_view essence);
+bool isFontMimeType(std::string_view essence);
+bool isZipBasedMimeType(std::string_view essence);
+bool isArchiveMimeType(std::string_view essence);
+bool isXMLMimeType(std::string_view essence);  // +xml suffix, text/xml, application/xml
+bool isHTMLMimeType(std::string_view essence);
+bool isScriptableMimeType(std::string_view essence);  // XML or HTML
+bool isJavaScriptMimeType(std::string_view essence);
+bool isJSONMimeType(std::string_view essence);
+
+// File extension (no dot, any case) -> MIME type as Chrome's file: loads (net/base/mime_util.cc); empty if unknown.
+std::string mimeTypeForFileExtension(std::string_view extension);
+
+// The pattern matching algorithms of MIME Sniffing §6-§8, each over the resource header (only the first 1445 bytes
+// are examined). The pattern functions return the empty string when nothing matches.
+std::string sniffImageMimeType(ByteSpan header);        // §6.? image type pattern matching
+std::string sniffAudioVideoMimeType(ByteSpan header);   // audio or video type pattern matching (incl. MP4, WebM, MP3)
+std::string sniffArchiveMimeType(ByteSpan header);      // archive type pattern matching
+std::string sniffFontMimeType(ByteSpan header);         // font type pattern matching
+std::string sniffTextOrBinaryMimeType(ByteSpan header); // "text/plain" or "application/octet-stream"
+// "Identifying a resource with an unknown MIME type" (§7.1).
+std::string sniffUnknownMimeType(ByteSpan header, bool sniffScripting);
+// "Determining the computed MIME type of a resource" (§7.2) in a browsing context. `contentTypeHeader` is the raw
+// Content-Type value (empty = none); a file: URL with no supplied type takes its type from the extension first.
+// Returns the essence (lowercase), never empty.
+std::string sniffMimeType(ByteSpan header, const std::string& contentTypeHeader, const url::URL& url, bool noSniff);
 
 }  // namespace web::loader

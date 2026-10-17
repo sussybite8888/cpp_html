@@ -1,6 +1,7 @@
 // Owner: loader-core. ResourceFetcher, Resource, HttpHeaders and FetchPolicy.
 // Split out of loader_stub.cpp by w0-lower-modules (moved verbatim).
 #include <algorithm>
+#include <functional>
 #include "base/string_utils.h"
 #include "encoding/encoding.h"
 #include "loader/cookie_jar.h"
@@ -48,28 +49,40 @@ bool HttpHeaders::has(std::string_view name) const { return get(name).has_value(
 
 // --- Resource
 
-
 struct Resource::Impl {
   bool cancelled = false;
+  std::function<void(Resource&)> detach;  // removes the resource from its fetcher's in-flight bookkeeping
 };
 
 RefPtr<SharedBuffer> Resource::data() const { return SharedBuffer::create(buffer_); }
 ByteSpan Resource::dataSpan() const { return buffer_; }
 
 void Resource::addClient(ResourceClient* client) {
-  if (std::find(clients_.begin(), clients_.end(), client) == clients_.end()) clients_.push_back(client);
+  if (client && !hasClient(client)) clients_.push_back(client);
 }
+
+bool Resource::hasClient(ResourceClient* client) const { return std::find(clients_.begin(), clients_.end(), client) != clients_.end(); }
 
 void Resource::removeClient(ResourceClient* client) {
   clients_.erase(std::remove(clients_.begin(), clients_.end(), client), clients_.end());
 }
 
 void Resource::cancel() {
-  if (impl_) impl_->cancelled = true;
-  clients_.clear();
+  if (status_ != Status::Pending && status_ != Status::Loading) return;
+  RefPtr<Resource> keepAlive(this);
+  status_ = Status::Failed;
+  error_ = LoadError::Cancelled;
+  if (impl_) {
+    impl_->cancelled = true;
+    if (impl_->detach) impl_->detach(*this);
+  }
+  std::vector<ResourceClient*> clients = clients_;
+  for (ResourceClient* c : clients)
+    if (hasClient(c)) c->loadFailed(*this, LoadError::Cancelled);
 }
 
 String Resource::decodedText(const std::string& fallbackCharset) const {
+  // Encoding Standard "decode": a BOM overrides the label, the label overrides the fallback.
   std::string charset = response_.charset.empty() ? fallbackCharset : response_.charset;
   auto enc = encoding::encodingForLabel(std::string_view(charset));
   return encoding::decode(buffer_, enc.value_or(encoding::EncodingId::Utf8));
@@ -91,61 +104,184 @@ struct ResourceFetcher::Impl {
   CookieJar cookies;
   MemoryCache cache;
   std::unique_ptr<FetchPolicy> policy = std::make_unique<FetchPolicy>();
-  std::vector<RefPtr<Resource>> inflight;
+  TaskGroup tasks;                                // dropping it cancels every posted delivery
+  std::vector<RefPtr<Resource>> inflight;         // loading, not yet delivered; one entry per shared Resource
+  std::map<std::string, Resource*> joinable;      // share key -> in-flight resource
+  size_t pendingReplays = 0;                      // deliveries of already-finished resources to late clients
+  std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 };
 
-ResourceFetcher::ResourceFetcher(EventLoop& loop) : loop_(loop), impl_(std::make_unique<Impl>()) {}
-ResourceFetcher::~ResourceFetcher() { cancelAll(); }
+namespace {
 
-CookieJar& ResourceFetcher::cookieJar() { return impl_->cookies; }
-MemoryCache& ResourceFetcher::cache() { return impl_->cache; }
-void ResourceFetcher::setPolicy(std::unique_ptr<FetchPolicy> policy) { impl_->policy = std::move(policy); }
-FetchPolicy& ResourceFetcher::policy() { return *impl_->policy; }
-// Cancelled loads stay in the list until their posted task runs (it returns before touching the fetcher), but they
-// are excluded here as resource_loader.h says: browser::Page's virtual-time pauser reads this count.
-size_t ResourceFetcher::inFlightCount() const {
-  return static_cast<size_t>(std::count_if(impl_->inflight.begin(), impl_->inflight.end(),
-                                           [](const RefPtr<Resource>& r) { return !r->impl_->cancelled; }));
+// Same-URL requests share a Resource when they are GETs without a body and use the same CORS mode and credentials
+// (ARCHITECTURE.md section 12 "Cache"). Reload-style cache modes always start a new load.
+std::string shareKey(const ResourceRequest& r) {
+  if (r.method != "GET" || r.body || !r.url.isValid()) return {};
+  if (r.cache == CacheMode::NoStore || r.cache == CacheMode::Reload || r.cache == CacheMode::NoCache) return {};
+  return r.url.serialize(true) + "|" + std::to_string(static_cast<int>(r.mode)) + "|" + std::to_string(static_cast<int>(r.credentials));
 }
 
-void ResourceFetcher::cancelAll() {
-  for (auto& r : impl_->inflight) r->cancel();
-  impl_->inflight.clear();
-}
+// file:, data: and about: results may be kept for the fetcher's lifetime; blob: depends on the registry (revocation)
+// and http(s) caching belongs to loader-http.
+bool isLocallyCacheable(const url::URL& u) { return u.isFileURL() || u.isDataURL() || u.scheme() == "about"; }
 
-RefPtr<Resource> ResourceFetcher::fetch(const ResourceRequest& request, ResourceClient* client) {
+}  // namespace
+
+RefPtr<Resource> ResourceFetcher::makeResource(const ResourceRequest& request) {
   auto res = adoptRef(new Resource());
   res->request_ = request;
   res->impl_ = std::make_unique<Resource::Impl>();
-  if (client) res->addClient(client);
   res->status_ = Resource::Status::Loading;
-  impl_->inflight.push_back(res);
-  if (!impl_->policy->allowRequest(request)) {
+  return res;
+}
+
+ResourceFetcher::ResourceFetcher(EventLoop& loop) : loop_(loop), impl_(std::make_unique<Impl>()) {}
+
+ResourceFetcher::~ResourceFetcher() {
+  // Silent teardown: clients may already be gone.
+  *impl_->alive = false;
+  impl_->tasks.cancelAll();
+  for (auto& r : impl_->inflight) {
+    r->impl_->cancelled = true;
+    r->impl_->detach = nullptr;
+    r->status_ = Resource::Status::Failed;
+    r->error_ = LoadError::Cancelled;
+  }
+}
+
+CookieJar& ResourceFetcher::cookieJar() { return impl_->cookies; }
+MemoryCache& ResourceFetcher::cache() { return impl_->cache; }
+void ResourceFetcher::setPolicy(std::unique_ptr<FetchPolicy> policy) {
+  impl_->policy = policy ? std::move(policy) : std::make_unique<FetchPolicy>();
+}
+FetchPolicy& ResourceFetcher::policy() { return *impl_->policy; }
+
+// A cancelled load leaves the in-flight set at once (browser::Page's virtual-time pauser reads this count).
+size_t ResourceFetcher::inFlightCount() const { return impl_->inflight.size() + impl_->pendingReplays; }
+
+void ResourceFetcher::cancelAll() {
+  impl_->tasks.cancelAll();
+  impl_->pendingReplays = 0;
+  std::vector<RefPtr<Resource>> loads = impl_->inflight;  // Resource::cancel edits the list through detach
+  for (auto& r : loads) r->cancel();
+  impl_->inflight.clear();
+  impl_->joinable.clear();
+}
+
+// Delivers a finished or failed resource to one client (response, the body in one chunk, then finish/fail). Each
+// step re-checks that the client is still registered, since callbacks may remove clients.
+void ResourceFetcher::deliverTo(const RefPtr<Resource>& res, ResourceClient* c) {
+  if (res->status_ == Resource::Status::Finished) {
+    if (res->hasClient(c)) c->responseReceived(*res, res->response_);
+    if (res->hasClient(c) && !res->buffer_.empty()) c->dataReceived(*res, res->buffer_);
+    if (res->hasClient(c)) c->loadFinished(*res);
+  } else if (res->hasClient(c)) {
+    c->loadFailed(*res, res->error_);
+  }
+}
+
+RefPtr<Resource> ResourceFetcher::fetch(const ResourceRequest& request, ResourceClient* client) {
+  Impl& st = *impl_;
+  std::string key = shareKey(request);
+
+  // 1. Join an in-flight load of the same request.
+  if (!key.empty())
+    if (auto it = st.joinable.find(key); it != st.joinable.end()) {
+      RefPtr<Resource> res(it->second);
+      res->addClient(client);
+      return res;
+    }
+
+  // 2. Replay a cached resource asynchronously (even for local schemes: callers have one code path).
+  if (request.url.isValid() && request.method == "GET" && !request.body) {
+    bool revalidate = false;
+    RefPtr<Resource> cached = st.cache.lookup(request.url, request.cache, revalidate, loop_.now());
+    if (cached && !revalidate && cached->status() == Resource::Status::Finished) {
+      cached->addClient(client);
+      if (client) {
+        ++st.pendingReplays;
+        auto alive = st.alive;
+        loop_.postTask(
+            TaskSource::Networking,
+            [this, alive, cached, client] {
+              if (!*alive) return;
+              --impl_->pendingReplays;
+              deliverTo(cached, client);
+            },
+            &st.tasks);
+      }
+      return cached;
+    }
+  }
+
+  // 3. A new load.
+  RefPtr<Resource> res = makeResource(request);
+  res->addClient(client);
+  res->response_.startTime = loop_.now();
+  st.inflight.push_back(res);
+  if (!key.empty()) st.joinable[key] = res.get();
+  {
+    std::weak_ptr<bool> weakAlive = st.alive;
+    Impl* impl = impl_.get();
+    res->impl_->detach = [impl, weakAlive, key](Resource& r) {
+      auto life = weakAlive.lock();
+      if (!life || !*life) return;
+      impl->inflight.erase(std::remove_if(impl->inflight.begin(), impl->inflight.end(), [&](const RefPtr<Resource>& p) { return p.get() == &r; }),
+                           impl->inflight.end());
+      if (!key.empty()) impl->joinable.erase(key);
+    };
+  }
+  if (!st.policy->allowRequest(request)) {
     res->status_ = Resource::Status::Failed;
     res->error_ = LoadError::Blocked;
+  } else if (request.cache == CacheMode::OnlyIfCached) {
+    res->status_ = Resource::Status::Failed;  // Fetch: only-if-cached with no cache entry is a network error
+    res->error_ = LoadError::NetworkError;
   }
-  loop_.postTask(TaskSource::Networking, [this, res] {
-    if (res->impl_->cancelled) return;
-    if (res->status_ == Resource::Status::Loading) loadLocalResource(*res);
-    impl_->inflight.erase(std::remove(impl_->inflight.begin(), impl_->inflight.end(), res), impl_->inflight.end());
-    std::vector<ResourceClient*> clients = res->clients_;
-    if (res->status_ == Resource::Status::Finished) {
-      for (auto* c : clients) c->responseReceived(*res, res->response_);
-      for (auto* c : clients) c->dataReceived(*res, res->buffer_);
-      for (auto* c : clients) c->loadFinished(*res);
-    } else {
-      for (auto* c : clients) c->loadFailed(*res, res->error_);
-    }
-  });
+  auto alive = st.alive;
+  loop_.postTask(
+      TaskSource::Networking,
+      [this, alive, res, key] {
+        if (!*alive || res->impl_->cancelled) return;
+        if (res->status_ == Resource::Status::Loading) loadLocalResource(*res);
+        if (res->status_ == Resource::Status::Loading || res->status_ == Resource::Status::Pending) {
+          res->status_ = Resource::Status::Failed;  // a backend that left the load unfinished
+          res->error_ = LoadError::NetworkError;
+        }
+        res->response_.responseStartTime = res->response_.endTime = loop_.now();
+        Impl& st = *impl_;
+        st.inflight.erase(std::remove(st.inflight.begin(), st.inflight.end(), res), st.inflight.end());
+        if (!key.empty()) st.joinable.erase(key);
+        if (res->status_ == Resource::Status::Finished && res->request_.cache != CacheMode::NoStore &&
+            res->request_.method == "GET" && isLocallyCacheable(res->request_.url))
+          st.cache.store(res->request_.url, res, loop_.now());
+        std::vector<ResourceClient*> clients = res->clients_;
+        for (ResourceClient* c : clients) deliverTo(res, c);
+      },
+      &st.tasks);
   return res;
 }
 
 RefPtr<Resource> ResourceFetcher::fetchSync(const ResourceRequest& request) {
-  auto res = adoptRef(new Resource());
-  res->request_ = request;
-  res->impl_ = std::make_unique<Resource::Impl>();
-  res->status_ = Resource::Status::Loading;
+  RefPtr<Resource> res = makeResource(request);
+  if (!impl_->policy->allowRequest(request)) {
+    res->status_ = Resource::Status::Failed;
+    res->error_ = LoadError::Blocked;
+    return res;
+  }
+  bool revalidate = false;
+  if (request.method == "GET" && !request.body && request.url.isValid()) {
+    RefPtr<Resource> cached = impl_->cache.lookup(request.url, request.cache, revalidate, loop_.now());
+    if (cached && !revalidate && cached->status() == Resource::Status::Finished) return cached;
+  }
   loadLocalResource(*res);
+  if (res->status_ == Resource::Status::Loading) {
+    res->status_ = Resource::Status::Failed;
+    res->error_ = LoadError::NetworkError;
+  }
+  if (res->status_ == Resource::Status::Finished && request.cache != CacheMode::NoStore && request.method == "GET" &&
+      isLocallyCacheable(request.url))
+    impl_->cache.store(request.url, res, loop_.now());
   return res;
 }
 

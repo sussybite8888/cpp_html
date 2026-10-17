@@ -75,6 +75,11 @@ class ImageResource final : public RefCounted<ImageResource>, private ResourceCl
   gfx::IntrinsicSize intrinsicSize() const;
   bool hasIntrinsicSize() const { return intrinsicSize().hasAnyDimension(); }
 
+  // Animation (GIF/APNG/animated WebP): the owner passes document-timeline seconds to frameAt / gfx::Image::draw.
+  bool isAnimated() const;
+  size_t frameCount() const;
+  RefPtr<gfx::Bitmap> frameAt(double time) const;
+
   void addObserver(ImageResourceObserver* observer);
   void removeObserver(ImageResourceObserver* observer);
   size_t observerCount() const { return observers_.size(); }
