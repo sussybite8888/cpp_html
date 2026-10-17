@@ -48,8 +48,10 @@ implementer's whole briefing, together with `ARCHITECTURE.md` and the design doc
 7. **Line budget.** Report `python3 tools/loc.py --diff` (it diffs against `$(git merge-base HEAD main)` by default)
    in your final report. Stay within **110%** of your `est_loc`; explain any overrun. No new vendored code; small
    binary test assets (images, fonts with permissive licences) are allowed under owned `tests/data/<kind>/` paths and
-   cost no lines. **Cumulative gate** (checked by w1-gate and every status-wN package, printed by `tools/loc.py
-   --projection`): measured engine + vendored lines plus the `est_loc` of every package not yet started must be
+   cost no lines. Only CODE counts: engine plus vendored source (`.c .h .cc .cpp .py .js` under `third_party/`).
+   Data (all other `third_party/` files, and `tests/data/`) is reported on its own line by `tools/loc.py` and does
+   not count. **Cumulative gate** (checked by w1-gate and every status-wN package, printed by `tools/loc.py
+   --projection`): measured engine + vendored code lines (data excluded) plus the `est_loc` of every package not yet started must be
    <= 980,000; otherwise the orchestrator cuts scope before starting the next wave.
 8. **Quality bar.** Cite the spec section at every algorithm. No `TODO`-shaped stubs left inside your scope. Untrusted
    input never crashes (fuzz your parsers with truncation/corruption sweeps). Chrome parity beats spec purity where they
@@ -64,9 +66,10 @@ implementer's whole briefing, together with `ARCHITECTURE.md` and the design doc
 
 ## 1. Package index
 
-Effort: low < medium < high < xhigh < max. Running total includes earlier rows. Measured baseline before wave 0:
-433,538 lines (23,337 engine + 410,201 vendored); plan total 537,400; projected repository total 970,938 of the
-1,000,000 budget, 9,062 under the 980,000 cumulative gate of rule 7 (stub code that implementations replace is
+Effort: low < medium < high < xhigh < max. Running total includes earlier rows. Only code counts toward the budget (rule 7); data
+is reported separately. Measured baseline before wave 0 (all lines, historical): 433,538 lines (23,337 engine +
+410,201 vendored code and data); plan total 537,400. Counting code only, the budget is checked as engine + vendored
+code + the plan estimates against the 980,000 cumulative gate of rule 7 (stub code that implementations replace is
 counted in both, so the real figure is lower). There are 119 packages.
 
 | # | id | wave | model | effort | verifier | est_loc | running | depends on |

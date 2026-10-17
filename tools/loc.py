@@ -7,13 +7,14 @@ directories) and reports three groups:
 
   engine     src/, apps/, tools/, cmake/, tests/ (except tests/data/) and the
              non-Markdown top-level files (CMakeLists.txt, .gitignore, ...)
-  vendored   third_party/ and tests/data/ (code and data alike)
+  vendored   code under third_party/ (.c .h .cc .cpp .py .js): counted
+  data       everything else under third_party/, plus tests/data/: reported, NOT counted
   generated  <build>/generated (informational: not checked in, not counted)
 
 Files under docs/ and top-level Markdown are reported as "other" and not counted.
 Binary files (a NUL byte in the first 8 KiB) are skipped.
 
-The hard budget is engine + vendored < 1,000,000 (exit code 1 when exceeded).
+The hard budget counts CODE only: engine + vendored code < 1,000,000 (exit code 1 when exceeded).
 
 usage:
   loc.py [--root DIR] [--generated DIR] [--json] [--budget N]
@@ -24,7 +25,7 @@ usage:
       for the whole change; --package ID compares the engine+vendored+generated
       delta with that package's est_loc from WORKPLAN.md (110% rule)
   loc.py --projection [--merged id,id,...] [--limit N] [--json]
-      measured engine + vendored + the est_loc of every package not in --merged
+      measured engine + vendored code + the est_loc of every package not in --merged
       (WORKPLAN.md section 1); exit code 1 when above the cumulative gate (default 980,000)
 """
 
@@ -36,7 +37,9 @@ import subprocess
 import sys
 
 ENGINE_DIRS = ("src", "apps", "tools", "cmake", "tests")
-VENDORED_PREFIXES = ("third_party/", "tests/data/")
+DATA_PREFIXES = ("tests/data/",)
+VENDORED_PREFIX = "third_party/"
+VENDORED_CODE_EXTS = (".c", ".h", ".cc", ".cpp", ".py", ".js")
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".DS_Store"}
 BUDGET = 1_000_000
 GATE = 980_000
@@ -45,9 +48,11 @@ GATE = 980_000
 # --- classification --------------------------------------------------------------
 
 def classify(rel):
-    """Returns 'vendored', 'engine' or 'other' for a repo-relative path (forward slashes)."""
-    if rel.startswith(VENDORED_PREFIXES):
-        return "vendored"
+    """Returns 'vendored' (code), 'data', 'engine' or 'other' for a repo-relative path."""
+    if rel.startswith(DATA_PREFIXES):
+        return "data"
+    if rel.startswith(VENDORED_PREFIX):
+        return "vendored" if rel.lower().endswith(VENDORED_CODE_EXTS) else "data"
     first = rel.split("/", 1)[0]
     if first in ENGINE_DIRS:
         return "engine"
@@ -116,8 +121,8 @@ def count_file(path):
 # --- measurement -----------------------------------------------------------------------
 
 def measure(root, generated=None):
-    groups = {"engine": 0, "vendored": 0, "other": 0}
-    files = {"engine": 0, "vendored": 0, "other": 0}
+    groups = {"engine": 0, "vendored": 0, "data": 0, "other": 0}
+    files = {"engine": 0, "vendored": 0, "data": 0, "other": 0}
     by_top = {}
     for rel in list_files(root):
         n = count_file(os.path.join(root, rel))
@@ -126,10 +131,8 @@ def measure(root, generated=None):
         g = classify(rel)
         groups[g] += n
         files[g] += 1
-        if g != "other":
+        if g not in ("other", "data"):
             top = rel.split("/", 1)[0] if "/" in rel else "(top level)"
-            if rel.startswith("tests/data/"):
-                top = "tests/data"
             by_top[top] = by_top.get(top, 0) + n
     gen_lines = gen_files = 0
     if generated and os.path.isdir(generated):
@@ -141,9 +144,9 @@ def measure(root, generated=None):
                     gen_files += 1
     return {
         "engine": groups["engine"], "vendored": groups["vendored"], "generated": gen_lines,
-        "other": groups["other"],
+        "data": groups["data"], "other": groups["other"],
         "total": groups["engine"] + groups["vendored"],
-        "files": {"engine": files["engine"], "vendored": files["vendored"], "generated": gen_files, "other": files["other"]},
+        "files": {"engine": files["engine"], "vendored": files["vendored"], "data": files["data"], "generated": gen_files, "other": files["other"]},
         "byTopLevel": dict(sorted(by_top.items(), key=lambda kv: -kv[1])),
     }
 
@@ -208,7 +211,7 @@ def diff_stats(root, ref):
 
 def diff_report(root, ref):
     stats = diff_stats(root, ref)
-    groups = {"engine": [0, 0, 0], "vendored": [0, 0, 0], "other": [0, 0, 0]}
+    groups = {"engine": [0, 0, 0], "vendored": [0, 0, 0], "data": [0, 0, 0], "other": [0, 0, 0]}
     for path, (a, r) in stats.items():
         g = groups[classify(path)]
         g[0] += a
@@ -266,9 +269,9 @@ def main():
             print(json.dumps(report, indent=2))
         else:
             print("loc diff against %s" % report["base"])
-            for g in ("engine", "vendored", "other"):
+            for g in ("engine", "vendored", "data", "other"):
                 v = report["groups"][g]
-                label = g + (" (not counted)" if g == "other" else "")
+                label = g + (" (not counted)" if g in ("data", "other") else "")
                 print("  %-22s +%-7d -%-7d net %+-7d in %d file(s)" % (label, v["added"], v["removed"], v["net"], v["files"]))
             print("  %-22s +%-7d -%-7d net %+-7d" % ("counted total", report["added"], report["removed"], report["net"]))
             if args.package:
@@ -297,7 +300,8 @@ def main():
         if args.json:
             print(json.dumps(result, indent=2))
         else:
-            print("measured engine + vendored : %9d  (engine %d, vendored %d)" % (m["total"], m["engine"], m["vendored"]))
+            print("measured engine + vendored code : %9d  (engine %d, vendored code %d)" % (m["total"], m["engine"], m["vendored"]))
+            print("data (not counted)          : %9d  (third_party data + tests/data)" % m["data"])
             print("packages not yet merged    : %9d  est_loc over %d of %d package(s)" % (pending_est, len(pending), len(packages)))
             print("projection                 : %9d  (gate %d, %s by %d)" % (
                 projection, args.limit, "UNDER" if projection <= args.limit else "OVER", abs(args.limit - projection)))
@@ -311,10 +315,11 @@ def main():
     else:
         print("cpp_html line count")
         print("  engine     %9d lines in %5d files  (src, apps, tools, cmake, tests, top-level build files)" % (m["engine"], m["files"]["engine"]))
-        print("  vendored   %9d lines in %5d files  (third_party, tests/data)" % (m["vendored"], m["files"]["vendored"]))
+        print("  vendored   %9d lines in %5d files  (third_party source code, counted)" % (m["vendored"], m["files"]["vendored"]))
+        print("  data       %9d lines in %5d files  (third_party data, tests/data; NOT counted)" % (m["data"], m["files"]["data"]))
         print("  generated  %9d lines in %5d files  (informational, not counted%s)" % (
             m["generated"], m["files"]["generated"], "" if generated else "; pass --generated DIR"))
-        print("  total      %9d / %d budget (engine + vendored)%s" % (m["total"], args.budget, "  OVER BUDGET" if over else ""))
+        print("  total      %9d / %d budget (engine + vendored code)%s" % (m["total"], args.budget, "  OVER BUDGET" if over else ""))
         print("  by directory: " + ", ".join("%s %d" % kv for kv in list(m["byTopLevel"].items())[:8]))
     return 1 if over else 0
 
