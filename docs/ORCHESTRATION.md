@@ -59,3 +59,25 @@ On Linux, `fonts_unit` needs macOS fonts and segfaults instead of failing (a rea
    - then status-w3.
    Put the merge procedure, the build rules and the Keyword naming (`Keyword::Invalid = 0` is the sentinel, `Keyword::None` is the `none` keyword) into every prompt.
 5. Keep the Claude session open while workflows run: they stop when the session ends.
+
+## Wave 2 split into parts (2026-10-17)
+
+The user asked for wave 2 to run in sub-parts. Each part is independent: every `merge_after` chain lies inside one
+part, and all wave-2 dependencies are on code already on `main`. So parts can run in any order. Prep is done:
+code-only loc counting is on `main` (cf765f2), and all 34 worktrees exist at `/Users/darren/cpp_html-wt/<id>`.
+
+| Part | Area | Packages | est lines |
+|---|---|---|---|
+| 2a | Unicode, URL, encodings, loading | unicode-bidi-norm, unicode-segmentation, url-idna, encoding-legacy, loader-core, loader-http | 19,000 |
+| 2b | Image codecs and graphics | codec-jpeg, codec-webp, codec-gif-bmp-png, gfx-raster-core, gfx-effects-layers | 21,400 |
+| 2c | Fonts and text shaping | fonts-outlines, fonts-containers-color, fonts-database, shaping-aat, shaping-ot | 28,000 |
+| 2d | HTML parsing and DOM | html-parser, html-serializer, xml-parser, dom-core-shadow-custom, dom-ranges-selection, dom-observers-traversal, dom-event-interfaces, dom-geometry, dom-xpath | 35,900 |
+| 2e | CSS | css-color, css-selectors, css-values, css-cssom-conditional | 21,000 |
+| 2f | JS runtime, bindings, reference corpora | js-runtime-gc, bindings-generator, corpus-layout-text, corpus-flex-grid-table, corpus-visual | 27,000 |
+
+To run a part, use the workflow script `/Users/darren/cpp_html-wt/_tools/wave2_part.js` with
+`args = {part: "2a", skipPrep: true, resume: [...], packages: <wave2_parts.json[part].packages>}`. The script builds
+locally only, verifies each package before merge, uses batched merge gates, and ends with a whole-tree check.
+
+Interrupted with partial work in their worktrees (pass these in `resume`): encoding-legacy (1 commit),
+unicode-bidi-norm, unicode-segmentation (2a); codec-jpeg (2b).
