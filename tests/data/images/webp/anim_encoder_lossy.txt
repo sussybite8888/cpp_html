@@ -1,0 +1,8 @@
+loop 0
+40 anim_encoder_lossy_0.pam
+40 anim_encoder_lossy_1.pam
+40 anim_encoder_lossy_2.pam
+40 anim_encoder_lossy_3.pam
+40 anim_encoder_lossy_4.pam
+40 anim_encoder_lossy_5.pam
+40 anim_encoder_lossy_6.pam

@@ -1,0 +1,6 @@
+loop 3
+100 anim_dispose_bg_0.pam
+200 anim_dispose_bg_1.pam
+150 anim_dispose_bg_2.pam
+120 anim_dispose_bg_3.pam
+80 anim_dispose_bg_4.pam

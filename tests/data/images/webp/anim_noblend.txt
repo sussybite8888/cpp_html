@@ -1,0 +1,5 @@
+loop 1
+100 anim_noblend_0.pam
+200 anim_noblend_1.pam
+150 anim_noblend_2.pam
+80 anim_noblend_3.pam

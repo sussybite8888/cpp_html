@@ -1,0 +1,8 @@
+loop 2
+30 anim_encoder_lossless_0.pam
+30 anim_encoder_lossless_1.pam
+30 anim_encoder_lossless_2.pam
+30 anim_encoder_lossless_3.pam
+30 anim_encoder_lossless_4.pam
+30 anim_encoder_lossless_5.pam
+30 anim_encoder_lossless_6.pam

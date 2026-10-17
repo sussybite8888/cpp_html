@@ -1,0 +1,3 @@
+loop 0
+0 anim_zero_dur_0.pam
+0 anim_zero_dur_1.pam

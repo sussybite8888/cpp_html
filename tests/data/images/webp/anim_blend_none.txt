@@ -1,0 +1,5 @@
+loop 0
+100 anim_blend_none_0.pam
+200 anim_blend_none_1.pam
+150 anim_blend_none_2.pam
+120 anim_blend_none_3.pam
