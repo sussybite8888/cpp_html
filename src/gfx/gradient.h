@@ -11,6 +11,12 @@
 // sRGB, which is what Chrome paints for a gradient without an `in <space>`
 // clause (verified against tests/probes/gfx-raster-core/gradients.ref.png);
 // Canvas gradients interpolate unpremultiplied (`premultiplied = false`).
+//
+// CONTRACT NOTE for style/paint callers: the default `space` here is Srgb, not the Oklab of the wave-0 comment. CSS Color 4
+// §12.1 ("default interpolation") says a gradient whose stops are all legacy colours (hex, rgb(), hsl(), named) interpolates
+// in sRGB, and one with any non-legacy stop (color(), oklab(), oklch(), lab(), lch(), hwb() ...) interpolates in Oklab. The
+// gradient builder must therefore set `space = ColorSpace::Oklab` itself when any stop is non-legacy and no `in <space>`
+// clause is given; an explicit `in <space>` always wins.
 #pragma once
 
 #include <vector>

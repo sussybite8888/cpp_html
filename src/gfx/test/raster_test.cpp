@@ -282,11 +282,10 @@ struct ImageCell {
   int margin;           // pixels around the destination included in the comparison
   double minFraction;   // floor of the fraction of pixels within channel tolerance 3 (measured, rounded down)
 };
-// Floors are the achieved values rounded down. Cells 0-5, 7 and 11-14 are pixel-exact (Skia's 4-bit bilinear weights,
-// float32 sample positions and truncating mip chain are reproduced); cell 6 differs at some sample ties of its third
-// mip level, cell 9 (rotation) and 10 (perspective) at anti-aliased quad edges (Skia's supersampled edge coverage),
-// and cell 8 (a 255x255 source: an odd size) is the one known gap: Chrome's reduction of odd-sized images is not the
-// mip chain plus bilinear that matches every other cell (see the report).
+// Floors are the achieved values rounded down. Cells 0-5, 7, 8 and 11-14 are pixel-exact (Skia's 4-bit bilinear weights,
+// float32 sample positions, the truncating mip chain and, for odd sizes, the ceil(n / 2) pre-scale are reproduced); cell 6
+// differs at two sample-tie columns of its third mip level, cell 9 (rotation) and 10 (perspective) at anti-aliased quad
+// edges.
 const ImageCell kImageCells[] = {
     {0, 64, 10, 10, 20, 20, "", 2, 0.999},
     {1, 64, 40, 10, 32, 32, "", 2, 0.999},
@@ -296,7 +295,7 @@ const ImageCell kImageCells[] = {
     {5, 64, 390, 10, 100, 100, "pixelated", 2, 0.999},
     {6, 256, 500, 10, 40, 40, "", 2, 0.96},
     {7, 256, 550, 10, 100, 100, "", 2, 0.999},
-    {8, 255, 660, 10, 100, 100, "", 2, 0.35},
+    {8, 255, 660, 10, 100, 100, "", 2, 0.999},
     {9, 64, 28, 168, 64, 64, "rotate", 14, 0.90},
     {10, 64, 140, 130, 100, 100, "perspective", 8, 0.98},
     {11, 64, 250, 130, 64, 64, "", 2, 0.999},
@@ -1275,6 +1274,41 @@ TEST(RasterBitmap, TiledAndProjective) {
   EXPECT_EQ(px(*general, 0, 0)[1], 255);   // outside the area
   EXPECT_NE(px(*general, 5, 5)[1], 255);
   EXPECT_EQ(px(*general, 35, 35)[1], 255);
+  // Fractional tiles are filled from one pattern: no seams between tiles, and the visible part paints however long the area is.
+  {
+    auto red = web::makeRef<Bitmap>(4, 4);
+    red->fill(kRed);
+    auto seams = render(200, 200, [&](ExtCanvas& c) { c.drawBitmapTiled(*red, Rect(0, 0, 2.5f, 2.5f), Rect(0, 0, 200, 200)); });
+    int bad = 0;
+    for (int y = 0; y < 200; ++y)
+      for (int x = 0; x < 200; ++x) bad += near4(px(*seams, x, y), {255, 0, 0, 255}, 0) ? 0 : 1;
+    EXPECT_EQ(bad, 0);
+    auto tall = render(200, 200, [&](ExtCanvas& c) { c.drawBitmapTiled(*red, Rect(0, 0, 10.5f, 10.5f), Rect(0, 0, 200, 40000)); });
+    bad = 0;
+    for (int y = 0; y < 200; ++y)
+      for (int x = 0; x < 200; ++x) bad += near4(px(*tall, x, y), {255, 0, 0, 255}, 0) ? 0 : 1;
+    EXPECT_EQ(bad, 0);
+    auto scaled = render(200, 200, [&](ExtCanvas& c) {
+      c.setTransform(AffineTransform::scaling(1.25, 1.25));
+      c.drawBitmapTiled(*red, Rect(0, 0, 10, 10), Rect(0, 0, 100000, 100000));
+    });
+    bad = 0;
+    for (int y = 0; y < 200; ++y)
+      for (int x = 0; x < 200; ++x) bad += near4(px(*scaled, x, y), {255, 0, 0, 255}, 0) ? 0 : 1;
+    EXPECT_EQ(bad, 0);
+    // A checker tile at a fractional period keeps its two colours (no blank tiles, no drift off the pattern).
+    auto checker = web::makeRef<Bitmap>(2, 1);
+    checker->setPixel(0, 0, kRed);
+    checker->setPixel(1, 0, kBlue);
+    auto frac = render(60, 4, [&](ExtCanvas& c) { c.drawBitmapTiled(*checker, Rect(0, 0, 3.5f, 1), Rect(0, 0, 60, 4), Size(0, 0), ImageSampling::Nearest); });
+    int reds = 0, blues = 0;
+    for (int x = 0; x < 60; ++x) {
+      reds += px(*frac, x, 1)[0] > 200 && px(*frac, x, 1)[2] < 60;
+      blues += px(*frac, x, 1)[2] > 200 && px(*frac, x, 1)[0] < 60;
+    }
+    EXPECT_GT(reds, 20);
+    EXPECT_GT(blues, 20);
+  }
   // Degenerate tiles do nothing.
   render(10, 10, [&](ExtCanvas& c) {
     c.drawBitmapTiled(*tile, Rect(0, 0, 0, 5), Rect(0, 0, 10, 10));
@@ -2005,19 +2039,27 @@ TEST(RasterRobustness, DegenerateWorkIsBounded) {
   size_t points = 0;
   for (const auto& poly : wild.flatten(1e-4f)) points += poly.size();
   EXPECT_LE(points, 1000u);
-  // Huge tiles over a small area: bounded by the visible area, never by the tile size (and never a null read).
+  // Huge and tiny tiles: bounded by the visible area, never blank, never a null read. Each case starts from white and must
+  // paint the whole visible 64x64.
   {
     auto one = web::makeRef<Bitmap>(1, 1);
     one->fill(kRed);
-    double ms = medianMs(1, [&] {
-      ext.drawBitmapTiled(*one, Rect(0, 0, 9000, 9000), Rect(0, 0, 64, 64));
-      ext.drawBitmapTiled(*one, Rect(0, 0, 8000, 8000), Rect(0, 0, 64, 64));
-      ext.drawBitmapTiled(*one, Rect(0, 0, 70000, 70000), Rect(0, 0, 64, 64));
-      ext.drawBitmapTiled(*one, Rect(0, 0, 1e-3f, 1e-3f), Rect(0, 0, 1e9f, 1e9f), Size(1e-3f, 0));
-      ext.drawBitmapTiled(*one, Rect(0, 0, 1e30f, 1e30f), Rect(0, 0, 64, 64));
-    });
-    EXPECT_LT(ms, 1500.0);
-    EXPECT_NE(ext.readPixels(IntRect(0, 0, 64, 64))->pixel(30, 30), GC::white());
+    auto expectAllRed = [&](const char* what, const std::function<void()>& draw) {
+      ext.clear(GC::white());
+      double ms = medianMs(1, draw);
+      EXPECT_LT(ms, 1500.0) << what;
+      auto got = ext.readPixels(IntRect(0, 0, 64, 64));
+      int red = 0;
+      for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 64; ++x) red += got->pixel(x, y) == kRed ? 1 : 0;
+      EXPECT_EQ(red, 64 * 64) << what;
+    };
+    expectAllRed("9000 tile", [&] { ext.drawBitmapTiled(*one, Rect(0, 0, 9000, 9000), Rect(0, 0, 64, 64)); });
+    expectAllRed("8000 tile", [&] { ext.drawBitmapTiled(*one, Rect(0, 0, 8000, 8000), Rect(0, 0, 64, 64)); });
+    expectAllRed("70000 tile", [&] { ext.drawBitmapTiled(*one, Rect(0, 0, 70000, 70000), Rect(0, 0, 64, 64)); });
+    expectAllRed("1e-3 tile over 1e9", [&] { ext.drawBitmapTiled(*one, Rect(0, 0, 1e-3f, 1e-3f), Rect(0, 0, 1e9f, 1e9f), Size(1e-3f, 0)); });
+    expectAllRed("1e30 tile", [&] { ext.drawBitmapTiled(*one, Rect(0, 0, 1e30f, 1e30f), Rect(0, 0, 64, 64)); });
+    expectAllRed("thin huge tile", [&] { ext.drawBitmapTiled(*one, Rect(0, 0, 1e-3f, 1e7f), Rect(0, 0, 64, 64)); });
   }
   // Oversized bitmaps are empty rather than allocated.
   Bitmap huge(100000, 100000);
@@ -2084,6 +2126,11 @@ constexpr bool kSanitized = false;
 
 // GFX_PERF_STRICT=1 asserts the documented budgets; otherwise the assertions allow 25x so a loaded machine (several
 // parallel builds) does not fail the suite, while pathological slowdowns still do.
+// Prints a loud line for any measurement over its real budget even when the loose (load-tolerant) assertion passes.
+static void reportBudget(const char* what, double ms, double budget) {
+  if (ms > budget) std::printf("OVER BUDGET: %s took %.2f ms (budget %.0f ms)%s\n", what, ms, budget, std::getenv("GFX_PERF_STRICT") ? "" : " [not enforced without GFX_PERF_STRICT=1]");
+}
+
 static double perfScale() { return std::getenv("GFX_PERF_STRICT") ? 1.0 : 25.0; }
 
 TEST(RasterPerf, Budgets) {
@@ -2096,6 +2143,7 @@ TEST(RasterPerf, Budgets) {
     Paint p = gradientPaint(linearGradient(0, 0, 1920, 0, {{0, kRed}, {0.5f, kYellow}, {1, kBlue}}));
     double ms = medianMs(5, [&] { ext.fillRect(Rect(0, 0, 1920, 1080), p); });
     std::printf("1080p linear gradient fill: %.2f ms (budget 30)\n", ms);
+    reportBudget("gradient fill", ms, 30);
     EXPECT_TRUE(kSanitized || ms < 30 * perfScale());
   }
   {
@@ -2108,6 +2156,8 @@ TEST(RasterPerf, Budgets) {
     ExtCanvas::clearCaches();
     double up = medianMs(1, [&] { ext.drawBitmap(*small, Rect(0, 0, 1920, 1080), Rect(0, 0, 960, 540), ImageSampling::HighQuality); });
     std::printf("1080p drawBitmap resample: 4K down cold %.2f ms, warm %.2f ms, 960x540 up cold %.2f ms (budget 40)\n", cold, warm, up);
+    reportBudget("4K downscale cold", cold, 40);
+    reportBudget("960x540 upscale cold", up, 40);
     EXPECT_TRUE(kSanitized || cold < 40 * perfScale());
     EXPECT_TRUE(kSanitized || up < 40 * perfScale());
   }
@@ -2124,6 +2174,8 @@ TEST(RasterPerf, Budgets) {
       ext.drawGlyphs(hundred, solid(kBlack));
     });
     std::printf("glyphs: 1000 cached %.2f ms (budget 5), 100 uncached %.3f ms (budget 10)\n", cached, uncached);
+    reportBudget("1000 cached glyphs", cached, 5);
+    reportBudget("100 uncached glyphs", uncached, 10);
     EXPECT_TRUE(kSanitized || cached < 5 * perfScale());
     EXPECT_TRUE(kSanitized || uncached < 10 * perfScale());
   }

@@ -62,79 +62,6 @@ LruCache<DrawKey, RefPtr<Bitmap>, DrawKeyHash>& drawCache() {
   return cache;
 }
 
-// Taps of output pixel `i` when halving a row of `sn` pixels to `dn = max(1, sn / 2)`. Even rows average pairs; an odd row
-// uses overlapping (1,2,1)/4 triples, pixel i covering source 2i..2i+2 (SkMipmap's downsample_3_x filters). Weights sum
-// to 4 per axis.
-int halvingTaps(int sn, int dn, int i, int idx[3], int wt[3]) {
-  (void)dn;
-  if (sn == 1) {
-    idx[0] = 0;
-    wt[0] = 4;
-    return 1;
-  }
-  if (sn % 2 == 1) {
-    idx[0] = 2 * i;
-    idx[1] = 2 * i + 1;
-    idx[2] = 2 * i + 2;
-    wt[0] = 1;
-    wt[1] = 2;
-    wt[2] = 1;
-    return 3;
-  }
-  idx[0] = 2 * i;
-  idx[1] = 2 * i + 1;
-  wt[0] = wt[1] = 2;
-  return 2;
-}
-
-RefPtr<Bitmap> halve(const Bitmap& s) {
-  int dw = std::max(1, s.width() / 2), dh = std::max(1, s.height() / 2);
-  auto out = makeRef<Bitmap>(dw, dh);
-  if (s.width() % 2 == 0 && s.height() % 2 == 0) {
-    // Even x even: plain 2x2 box with truncation (the general path below gives the same numbers, only slower).
-    for (int y = 0; y < dh; ++y) {
-      const uint8_t* r0 = s.row(2 * y);
-      const uint8_t* r1 = s.row(2 * y + 1);
-      uint8_t* d = out->row(y);
-      for (int x = 0; x < dw; ++x) {
-        const uint8_t* a = r0 + x * 8;
-        const uint8_t* b = r1 + x * 8;
-        for (int c = 0; c < 4; ++c) d[x * 4 + c] = static_cast<uint8_t>((4u * (a[c] + a[c + 4] + b[c] + b[c + 4])) / 16);
-      }
-    }
-    return out;
-  }
-  for (int y = 0; y < dh; ++y) {
-    int yi[3], yw[3];
-    int yn = halvingTaps(s.height(), dh, y, yi, yw);
-    uint8_t* d = out->row(y);
-    for (int x = 0; x < dw; ++x) {
-      int xi[3], xw[3];
-      int xn = halvingTaps(s.width(), dw, x, xi, xw);
-      unsigned acc[4] = {0, 0, 0, 0};
-      for (int j = 0; j < yn; ++j) {
-        const uint8_t* srow = s.row(yi[j]);
-        for (int i = 0; i < xn; ++i) {
-          unsigned wgt = static_cast<unsigned>(yw[j] * xw[i]);
-          const uint8_t* p = srow + xi[i] * 4;
-          for (int c = 0; c < 4; ++c) acc[c] += wgt * p[c];
-        }
-      }
-      for (int c = 0; c < 4; ++c) d[x * 4 + c] = static_cast<uint8_t>(acc[c] / 16);  // SkMipmap truncates (verified: exact against Chrome)
-    }
-  }
-  return out;
-}
-
-// Builds levels up to `level` (fewer when the chain reaches 1x1) and returns the index actually available.
-int ensureLevel(Chain& chain, int level) {
-  while (static_cast<int>(chain.levels.size()) <= level) {
-    const Bitmap& last = *chain.levels.back();
-    if (last.width() == 1 && last.height() == 1) break;
-    chain.levels.push_back(halve(last));
-  }
-  return std::min(level, static_cast<int>(chain.levels.size()) - 1);
-}
 
 std::shared_ptr<Chain> chainFor(const Bitmap& bm, const IntRect& region) {
   ChainKey key{bm.uid(), bm.generation(), region.x, region.y, region.width, region.height};
@@ -164,13 +91,15 @@ struct Taps {
 // (tests/probes/gfx-raster-core/images.ref.png: most cells are pixel-exact).
 // The destination spans [devStart, devStart + devLen) along this axis and shows source [srcStart, srcStart + srcLen)
 // (region pixels, level-0 units); `flip` mirrors; `lo..hi` bound the usable texels of the level.
-Taps buildTaps(int first, int count, double devStart, double devLen, double srcStart, double srcLen, bool flip, int level, int levelSize,
+Taps buildTaps(int first, int count, double devStart, double devLen, double srcStart, double srcLen, bool flip, int levelSize, int baseSize,
                ImageSampling mode, bool perPixel) {
   Taps t;
   t.i0.resize(count);
   t.i1.resize(count);
   t.sub.assign(count, 0);
-  const double scale = 1.0 / static_cast<double>(1 << level);
+  // A mip level is an image in its own right (ceil(n / 2) pixels for odd n), so it maps to the destination with its own
+  // size ratio, not exactly 1 / 2^level.
+  const double scale = static_cast<double>(levelSize) / static_cast<double>(baseSize);
   const int lo = std::max(0, static_cast<int>(std::floor(srcStart * scale + 1e-6)));
   const int hi = std::min(levelSize - 1, std::max(lo, static_cast<int>(std::ceil((srcStart + srcLen) * scale - 1e-6)) - 1));
   const int firstPixel = static_cast<int>(std::floor(devStart));
@@ -217,6 +146,83 @@ Taps buildTaps(int first, int count, double devStart, double devLen, double srcS
   return t;
 }
 
+// One halving step of a mip chain, per axis. An even dimension averages pairs (a 2x2 box with truncation, exact against
+// Chrome). An odd dimension is not halved by SkMipmap's 3-tap filter: Chrome's software image decode cache pre-scales
+// to ceil(n / 2) (cc/paint MipMapUtil::GetLevelSize, SoftwareImageDecodeCache) with Skia's bilinear sampler, so the
+// odd axis is a bilinear resample of the previous level to the ceil size. Verified against Chrome (images.ref.png cell 8).
+RefPtr<Bitmap> halve(const Bitmap& s) {
+  const int sw = s.width(), sh = s.height();
+  const int dw = std::max(1, (sw + 1) / 2), dh = std::max(1, (sh + 1) / 2);
+  auto out = makeRef<Bitmap>(dw, dh);
+  if (sw % 2 == 0 && sh % 2 == 0) {
+    // Even x even: plain 2x2 box with truncation.
+    for (int y = 0; y < dh; ++y) {
+      const uint8_t* r0 = s.row(2 * y);
+      const uint8_t* r1 = s.row(2 * y + 1);
+      uint8_t* d = out->row(y);
+      for (int x = 0; x < dw; ++x) {
+        const uint8_t* a = r0 + x * 8;
+        const uint8_t* b = r1 + x * 8;
+        for (int c = 0; c < 4; ++c) d[x * 4 + c] = static_cast<uint8_t>((4u * (a[c] + a[c + 4] + b[c] + b[c + 4])) / 16);
+      }
+    }
+    return out;
+  }
+  // Odd axes: sample position (i + 0.5) * n / dn - 0.5 with full-precision weights (Skia's scalePixels, unlike the draw-time
+  // sampler, does not quantise them to 4 bits; measured against Chrome on a 255 px source).
+  struct FTaps {
+    std::vector<int> i0, i1;
+    std::vector<float> f;
+  };
+  auto axis = [](int sn, int dn) {
+    FTaps t;
+    t.i0.resize(dn);
+    t.i1.resize(dn);
+    t.f.assign(dn, 0.5f);
+    for (int i = 0; i < dn; ++i) {
+      if (sn % 2 == 0 || sn == 1) {
+        t.i0[i] = std::min(2 * i, sn - 1);
+        t.i1[i] = std::min(2 * i + 1, sn - 1);
+        continue;
+      }
+      double pos = (i + 0.5) * static_cast<double>(sn) / dn - 0.5;
+      double fl = std::floor(pos);
+      t.f[i] = static_cast<float>(pos - fl);
+      t.i0[i] = std::clamp(static_cast<int>(fl), 0, sn - 1);
+      t.i1[i] = std::clamp(static_cast<int>(fl) + 1, 0, sn - 1);
+    }
+    return t;
+  };
+  const FTaps tx = axis(sw, dw), ty = axis(sh, dh);
+  for (int y = 0; y < dh; ++y) {
+    const uint8_t* r0 = s.row(ty.i0[y]);
+    const uint8_t* r1 = s.row(ty.i1[y]);
+    const float wy = ty.f[y];
+    uint8_t* d = out->row(y);
+    for (int x = 0; x < dw; ++x, d += 4) {
+      const float wx = tx.f[x];
+      const uint8_t* a = r0 + tx.i0[x] * 4;
+      const uint8_t* b = r0 + tx.i1[x] * 4;
+      const uint8_t* c = r1 + tx.i0[x] * 4;
+      const uint8_t* e = r1 + tx.i1[x] * 4;
+      for (int ch = 0; ch < 4; ++ch) {
+        float top = a[ch] + (b[ch] - a[ch]) * wx, bot = c[ch] + (e[ch] - c[ch]) * wx;
+        d[ch] = static_cast<uint8_t>(top + (bot - top) * wy + 0.5f);
+      }
+    }
+  }
+  return out;
+}
+
+// Builds levels up to `level` (fewer when the chain reaches 1x1) and returns the index actually available.
+int ensureLevel(Chain& chain, int level) {
+  while (static_cast<int>(chain.levels.size()) <= level) {
+    const Bitmap& last = *chain.levels.back();
+    if (last.width() == 1 && last.height() == 1) break;
+    chain.levels.push_back(halve(last));
+  }
+  return std::min(level, static_cast<int>(chain.levels.size()) - 1);
+}
 // Mip level for a reduction ratio (HighQuality only): the largest level whose size still covers the destination
 // (Chrome's MipMapUtil::GetLevelForSize).
 int levelFor(double reductionX, double reductionY, ImageSampling mode) {
@@ -250,8 +256,8 @@ RefPtr<Bitmap> renderAxisAligned(Chain& chain, const Rect& src, const Rect& dev,
   const int level = levelFor(src.width / dev.width, src.height / dev.height, mode);
   const int actual = ensureLevel(chain, level);
   const Bitmap& lv = *chain.levels[actual];
-  Taps tx = buildTaps(out.x, out.width, dev.x, dev.width, src.x, src.width, flipX, actual, lv.width(), mode, false);
-  Taps ty = buildTaps(out.y, out.height, dev.y, dev.height, src.y, src.height, flipY, actual, lv.height(), mode, mode != ImageSampling::Nearest);
+  Taps tx = buildTaps(out.x, out.width, dev.x, dev.width, src.x, src.width, flipX, lv.width(), chain.levels[0]->width(), mode, false);
+  Taps ty = buildTaps(out.y, out.height, dev.y, dev.height, src.y, src.height, flipY, lv.height(), chain.levels[0]->height(), mode, mode != ImageSampling::Nearest);
   const bool fracX = std::fabs(dev.x - std::round(dev.x)) > 1e-4f || std::fabs(dev.right() - std::round(dev.right())) > 1e-4f;
   std::vector<float> covX(out.width, 1.f);
   if (fracX)
@@ -331,8 +337,7 @@ RefPtr<Bitmap> renderWarp(Chain& chain, const Homography& inv, const IntRect& ou
       }
       const int actual = ensureLevel(chain, level);
       const Bitmap& lv = *chain.levels[actual];
-      double s = 1.0 / static_cast<double>(1 << actual);
-      double pu = u * s, pv = v * s;
+      double pu = u * lv.width() / chain.levels[0]->width(), pv = v * lv.height() / chain.levels[0]->height();
       if (!std::isfinite(pu) || !std::isfinite(pv)) continue;
       float p[4];
       if (mode == ImageSampling::Nearest) {
@@ -593,23 +598,68 @@ void ExtCanvas::drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Re
     compositeDevice(out, IntPoint(vis.x, vis.y));
     return;
   }
-  // General case: draw each tile that intersects the area, clipped to it.
+  // General case (fractional tile, spacing or offset; flips, rotations and skews). Chrome tiles with an image shader, so
+  // the area is filled once from a repeating pattern: no per-tile anti-aliased edges (no seams) and a cost bounded by the
+  // visible area, never by the number of tiles.
   Rect devArea = t.mapRect(area);
-  if (devArea.isEmpty()) return;
-  double stepX = tile.width + spacing.width, stepY = tile.height + spacing.height;
-  const double fi0 = std::floor((area.x - tile.x) / stepX), fi1 = std::ceil((area.right() - tile.x) / stepX);
-  const double fj0 = std::floor((area.y - tile.y) / stepY), fj1 = std::ceil((area.bottom() - tile.y) / stepY);
-  if (!std::isfinite(fi0) || !std::isfinite(fi1) || !std::isfinite(fj0) || !std::isfinite(fj1) || (fi1 - fi0) * (fj1 - fj0) > 20000 ||
-      std::fabs(fi0) > 1e9 || std::fabs(fi1) > 1e9 || std::fabs(fj0) > 1e9 || std::fabs(fj1) > 1e9)
+  auto invT = t.inverse();
+  if (devArea.isEmpty() || !allFinite(devArea) || !invT) return;
+  const IntRect vis = enclosingIntRect(devArea).intersection(impl_->state.clipBounds).intersection(canvasRect);
+  if (vis.isEmpty()) return;
+  const double stepX = static_cast<double>(tile.width) + spacing.width, stepY = static_cast<double>(tile.height) + spacing.height;
+  // One period (tile plus spacing) in device pixels along each tile axis.
+  const double periodX = stepX * std::hypot(t.a, t.b), periodY = stepY * std::hypot(t.c, t.d);
+  if (!std::isfinite(periodX) || !std::isfinite(periodY) || !(periodX > 0) || !(periodY > 0) || !std::isfinite(stepX) || !std::isfinite(stepY))
     return;
-  const int i0 = static_cast<int>(fi0), i1 = static_cast<int>(fi1), j0 = static_cast<int>(fj0), j1 = static_cast<int>(fj1);
-  save();
-  clipRect(area);
-  Rect srcAll(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height()));
-  for (int j = j0; j < j1; ++j)
-    for (int i = i0; i < i1; ++i)
-      drawBitmap(bitmap, Rect(static_cast<float>(tile.x + i * stepX), static_cast<float>(tile.y + j * stepY), tile.width, tile.height), srcAll, sampling);
-  restore();
+  constexpr double kMaxPatternDim = 4096, kMaxPatternPixels = 16u << 20;
+  const double visArea = static_cast<double>(vis.width) * vis.height;
+  if (periodX * periodY > std::min(std::max(4.0 * visArea, 65536.0), kMaxPatternPixels)) {
+    // A period much larger than the visible part: only a few tiles are visible, so draw those directly (drawBitmap renders
+    // just the clipped part). Count them over the visible range.
+    Rect user = invT->mapRect(Rect(static_cast<float>(vis.x), static_cast<float>(vis.y), static_cast<float>(vis.width), static_cast<float>(vis.height)))
+                    .intersection(area);
+    const double fi0 = std::floor((user.x - tile.x) / stepX), fi1 = std::ceil((user.right() - tile.x) / stepX);
+    const double fj0 = std::floor((user.y - tile.y) / stepY), fj1 = std::ceil((user.bottom() - tile.y) / stepY);
+    if (std::isfinite(fi0) && std::isfinite(fi1) && std::isfinite(fj0) && std::isfinite(fj1) && std::fabs(fi0) < 1e9 && std::fabs(fi1) < 1e9 &&
+        std::fabs(fj0) < 1e9 && std::fabs(fj1) < 1e9 && (fi1 - fi0) * (fj1 - fj0) <= 4096) {
+      save();
+      clipRect(area);
+      Rect srcAll(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height()));
+      for (int j = static_cast<int>(fj0); j < static_cast<int>(fj1); ++j)
+        for (int i = static_cast<int>(fi0); i < static_cast<int>(fi1); ++i)
+          drawBitmap(bitmap, Rect(static_cast<float>(tile.x + i * stepX), static_cast<float>(tile.y + j * stepY), tile.width, tile.height), srcAll, sampling);
+      restore();
+      return;
+    }
+    // Many tiles of a thin or enormous period: fall through to a pattern of bounded size (resolution reduced if needed).
+  }
+  const int pw = static_cast<int>(std::clamp(std::llround(std::min(periodX, kMaxPatternDim)), 1ll, 4096ll));
+  const int ph = static_cast<int>(std::clamp(std::llround(std::min(periodY, kMaxPatternDim)), 1ll, 4096ll));
+  // Resample the tile once to its share of the pattern period (spacing stays transparent), at device resolution.
+  const int ptw = std::clamp(static_cast<int>(std::lround(pw * static_cast<double>(tile.width) / stepX)), 1, pw);
+  const int pth = std::clamp(static_cast<int>(std::lround(ph * static_cast<double>(tile.height) / stepY)), 1, ph);
+  RefPtr<Bitmap> pattern = makeRef<Bitmap>(pw, ph);
+  if (pattern->width() != pw || pattern->height() != ph) return;
+  RefPtr<Bitmap> one;
+  if (ptw == bitmap.width() && pth == bitmap.height()) {
+    one = bitmap.clone();
+  } else {
+    std::shared_ptr<Chain> chain = chainFor(bitmap, IntRect(0, 0, bitmap.width(), bitmap.height()));
+    one = renderAxisAligned(*chain, Rect(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())),
+                            Rect(0, 0, static_cast<float>(ptw), static_cast<float>(pth)), false, false, IntRect(0, 0, ptw, pth), sampling);
+  }
+  if (!one || one->width() != ptw || one->height() != pth) return;
+  for (int y = 0; y < pth; ++y) std::copy(one->row(y), one->row(y) + static_cast<size_t>(ptw) * 4, pattern->row(y));
+  Paint paint;
+  paint.kind = Paint::Kind::Image;
+  paint.image = pattern;
+  paint.repeatX = paint.repeatY = true;
+  paint.smooth = sampling != ImageSampling::Nearest;
+  // pattern pixel -> tile period (user space) -> device
+  paint.imageTransform = t * AffineTransform::translation(tile.x, tile.y) * AffineTransform::scaling(stepX / pw, stepY / ph);
+  Path rect;
+  rect.addRect(area);
+  fillPath(rect, paint);
 }
 
 }  // namespace web::gfx
