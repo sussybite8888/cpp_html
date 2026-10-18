@@ -43,7 +43,9 @@ class PreflightCache {
   std::map<std::string, Entry> entries_;
 };
 
-// §3.1.7 "CORS-exposed header-name list" applied to a cross-origin response's headers.
+// §3.1.7 "CORS-exposed header-name list" applied to a cross-origin response's headers. NOTE: HttpLoad delivers the
+// full header set in ResourceResponse.headers; the fetch/XHR layer (webapi) must call this for cross-origin
+// (CORS-tainted) responses before exposing headers to script, until ResourceResponse records its tainting.
 HttpHeaders corsFilteredHeaders(const HttpHeaders& response, bool credentialsInclude);
 
 }  // namespace web::loader

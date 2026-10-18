@@ -17,7 +17,8 @@ class ContentDecoder {
   static constexpr size_t kMaxDecodedBytes = size_t(1) << 30;  // decompression-bomb cap
   explicit ContentDecoder(std::string_view contentEncodingHeader);
   ~ContentDecoder();
-  bool active() const { return !stages_.empty(); }
+  static constexpr size_t kMaxCodings = 5;  // more stacked codings than this is a decoding error (as Chrome)
+  bool active() const { return tooMany_ || !stages_.empty(); }
   // Appends decoded bytes to `out`; false on corrupt input or when the output cap is exceeded.
   bool feed(ByteSpan in, Bytes& out);
   // End of the encoded stream: flushes buffered stages. A stream that merely ends early (no corruption) is accepted,
@@ -29,6 +30,7 @@ class ContentDecoder {
   bool run(size_t stage, ByteSpan in, Bytes& out, bool last);
   std::vector<std::unique_ptr<Stage>> stages_;
   size_t produced_ = 0;
+  bool tooMany_ = false;
 };
 
 }  // namespace web::loader

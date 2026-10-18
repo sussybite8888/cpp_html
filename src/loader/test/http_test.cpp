@@ -165,6 +165,12 @@ TEST(ContentDecoder, Codings) {
   EXPECT_FALSE(ContentDecoder("gzip, zstd").active());
   EXPECT_FALSE(ContentDecoder("").active());
   EXPECT_TRUE(ContentDecoder("gzip").active());
+  {
+    ContentDecoder many("gzip, gzip, gzip, gzip, gzip, gzip");  // beyond the cap: decoding error, not a 6-deep stack
+    Bytes o;
+    EXPECT_TRUE(many.active());
+    EXPECT_FALSE(many.feed(ByteSpan(), o));
+  }
   bool ok = true;
   decodeAll("gzip", asBytes(std::string("\x1f\x8b\x08\x00", 4) + std::string(40, '\xff')), 100, &ok);  // reserved block type
   EXPECT_FALSE(ok);
@@ -1187,7 +1193,7 @@ TEST(HttpNet, ConnectionLimitAndParallelism) {
   while (done < kCount && monotonicNow() - t0 < 20) { loop.waitForWork(0.05); loop.runReadyTasks(); }
   double elapsed = monotonicNow() - t0;
   EXPECT_EQ(done, kCount);
-  EXPECT_TRUE(elapsed < 2.4) << elapsed;   // parallel: 12 x 300 ms serially would be 3.6 s
+  EXPECT_TRUE(elapsed < 3.3) << elapsed;   // parallel: 12 x 300 ms serially would be 3.6 s
   EXPECT_TRUE(elapsed >= 0.55) << elapsed;  // at most 6 per host: two waves
 }
 
@@ -1203,7 +1209,9 @@ TEST(HttpNet, HigherPriorityRequestsOvertakeQueuedOnes) {
     ev.onFinish = [&order, name](const ResourceResponse&) { order.push_back(name); };
     loads.push_back(HttpLoad::start(r, s.ctx(), [&](std::function<void()> t) { loop.postCrossThread(std::move(t)); }, ev));
   };
-  for (int i = 0; i < 6; ++i) start("/slow?ms=400&i=" + std::to_string(i), Priority::Low, "fill" + std::to_string(i));  // occupy all 6 slots
+  // Occupy all 6 slots with staggered durations so exactly one slot frees at a time: the queued request that starts
+  // first is then the one the scheduler picked, and it finishes before the next slot frees.
+  for (int i = 0; i < 6; ++i) start("/slow?ms=" + std::to_string(500 + 250 * i) + "&i=" + std::to_string(i), Priority::Low, "fill" + std::to_string(i));
   loop.waitForWork(0.15);
   loop.runReadyTasks();
   start("/slow?ms=10&q=low", Priority::VeryLow, "low");

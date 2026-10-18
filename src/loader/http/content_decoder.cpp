@@ -20,6 +20,7 @@ ContentDecoder::ContentDecoder(std::string_view header) {
   for (auto it = codings.rbegin(); it != codings.rend(); ++it) {  // last coding applied is decoded first
     std::string c = toASCIILowerString(*it);
     if (c == "identity") continue;
+    if (stages.size() >= kMaxCodings) { tooMany_ = true; return; }  // Chrome caps stacked codings: decoding error
     if (c != "gzip" && c != "x-gzip" && c != "deflate" && c != "br") return;  // unknown: leave the body alone
     auto st = std::make_unique<Stage>(c == "deflate" ? StreamInflater::Format::Deflate : StreamInflater::Format::Gzip);
     st->brotli = c == "br";
@@ -31,6 +32,7 @@ ContentDecoder::ContentDecoder(std::string_view header) {
 ContentDecoder::~ContentDecoder() = default;
 
 bool ContentDecoder::run(size_t i, ByteSpan in, Bytes& out, bool last) {
+  if (tooMany_) return false;
   if (i == stages_.size()) {
     produced_ += in.size();
     if (produced_ > kMaxDecodedBytes) return false;
