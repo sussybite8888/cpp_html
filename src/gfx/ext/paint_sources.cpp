@@ -11,6 +11,13 @@ namespace web::gfx {
 namespace {
 inline uint8_t mulDiv255(unsigned a, unsigned b) { return static_cast<uint8_t>((a * b + 127) / 255); }
 
+// Device-space bounds beyond what cpp_canvas's int conversions handle (about 2^24 px keeps float precision useful).
+bool isHostileBounds(const Rect& r) {
+  constexpr float kLimit = 1e7f;
+  return !(std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height)) || std::fabs(r.x) > kLimit ||
+         std::fabs(r.y) > kLimit || std::fabs(r.right()) > kLimit || std::fabs(r.bottom()) > kLimit;
+}
+
 // Samples an image pattern at device pixel centres (Paint::Kind::Image): tile space = bitmap pixel space mapped to
 // the device by `imageTransform`; repeat wraps per axis, otherwise the image is transparent outside its bounds.
 // Smooth patterns are bilinear on premultiplied texels (Skia's low quality filter); integer translations copy.
@@ -167,10 +174,14 @@ void ExtCanvas::fillPath(const Path& p, const Paint& paint, FillRule rule) {
                     .intersection(IntRect(0, 0, width(), height()));
   if (vis.isEmpty()) return;
   const int64_t area = static_cast<int64_t>(vis.width) * vis.height;
-  if (extra_->exact && (!solid || area <= kExactSolidMaxArea)) {
+  // cpp_canvas converts device coordinates to int without range checks, so geometry far outside any real surface only
+  // ever goes through the exact rasteriser (which clips to `vis`), or is dropped when that is off.
+  const bool hostile = isHostileBounds(t.mapRect(p.bounds()));
+  if (extra_->exact && (!solid || area <= kExactSolidMaxArea || hostile)) {
     fillCoverage(rasterizePath(p, t, rule, vis), paint);
     return;
   }
+  if (hostile) return;
   const char* ruleName = rule == FillRule::EvenOdd ? "evenodd" : "nonzero";
   if (solid) {
     // Large solid fill: cpp_canvas's scan converter is the fastest correct choice (5 vertical sub-scanlines).
@@ -199,6 +210,8 @@ void ExtCanvas::strokePath(const Path& p, const Paint& paint, const StrokeStyle&
   if (p.isEmpty() || !(style.width > 0) || !std::isfinite(style.width) || impl_->state.alpha <= 0) return;
   const bool solid = paint.kind == Paint::Kind::Solid;
   if (solid && paint.color.isTransparent()) return;
+  // Stroke geometry beyond the limit of cpp_canvas's int conversions is not drawn (a stroke is never expanded by us).
+  if (isHostileBounds(impl_->state.transform.mapRect(p.strokeBounds(style)))) return;
   auto apply = [&](::Canvas& c) {
     c.setLineWidth(style.width);
     c.setLineCap(style.cap == LineCap::Round ? "round" : style.cap == LineCap::Square ? "square" : "butt");

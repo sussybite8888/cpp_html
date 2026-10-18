@@ -12,11 +12,14 @@
 // so the same code runs natively and under emscripten:
 //
 //  * Paint sources: solid, gradient, image/pattern. For a non-solid paint the
-//    shape is filled white-on-transparent into a scratch virtual canvas (giving
-//    the anti-aliased coverage mask), the paint is evaluated per pixel into a
-//    Bitmap masked by that coverage, written into a virtual canvas with
+//    shape's exact-area coverage mask is rasterised on the CPU (path.cpp; with
+//    exact coverage off, a white fill in a scratch virtual canvas gives
+//    cpp_canvas's five-sub-scanline mask), the paint is evaluated per pixel
+//    into a Bitmap masked by that coverage, written into a virtual canvas with
 //    putImageData, and composited with drawCanvas (which applies the current
-//    clip and alpha).
+//    clip and alpha). Opaque pixels at full alpha on an unclipped target are
+//    written with putImageData directly (the same result without the extra
+//    surface and blit).
 //  * Images: drawBitmap resamples into a scratch bitmap in device space
 //    (ImageSampling: nearest, bilinear or high quality per image-rendering)
 //    and composites the same way.
@@ -31,8 +34,11 @@
 //    of the layer's device bounds; endLayer composites it with opacity, blend
 //    mode, filter chain, clip path/mask, and either an affine transform
 //    (drawCanvas) or a projective warp for 3D transforms with perspective.
-//  * Glyphs: drawGlyphs fills outlines supplied by the fonts module as a
-//    single batched path per run (one scanline pass per run).
+//  * Glyphs: drawGlyphs rasterises each outline once per (font id, glyph, scale,
+//    quarter-pixel x phase) with exact-area coverage into a cached 8-bit mask,
+//    accumulates the masks of a run, tints them and composites at an integer
+//    position; the batched Path2D fill is the fallback (rotation, huge glyphs,
+//    exact coverage off).
 //
 // Coordinates are device pixels; the painter applies the device scale factor
 // and scroll offsets before calling. State is a stack like Canvas 2D.
@@ -267,6 +273,7 @@ class ExtCanvas {
   // Source-over of `rgba` with a blend mode: reads the backdrop, blends in software (blendPixel), writes it back.
   void blendDevice(const Bitmap& rgba, IntPoint at, BlendMode mode, float opacity);
   void fillDeviceRect(const Rect& deviceRect, const Paint& paint);
+  void clipNothing();
   int acquireScratch(int width, int height);
   ::Canvas& scratchAt(int slot);
   void releaseScratch(int slot);

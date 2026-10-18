@@ -415,6 +415,14 @@ Rect Path::bounds() const {
   return acc.rect();
 }
 
+namespace {
+// Number of line segments for a curve, from Wang's formula; huge or non-finite estimates (hostile coordinates) cap at 500.
+int segmentCount(float estimate) {
+  if (!(estimate > 1.f)) return 1;
+  return estimate >= 500.f ? 500 : static_cast<int>(std::ceil(estimate));
+}
+}  // namespace
+
 std::vector<std::vector<Point>> Path::flatten(float tolerance) const {
   std::vector<std::vector<Point>> out;
   std::vector<Point>* cur = nullptr;
@@ -438,7 +446,7 @@ std::vector<std::vector<Point>> Path::flatten(float tolerance) const {
         if (!cur) start(last);
         Point p0 = last, c = e.points[0], p1 = e.points[1];
         float m = std::hypot(p0.x - 2 * c.x + p1.x, p0.y - 2 * c.y + p1.y);
-        int n = std::clamp(static_cast<int>(std::ceil(std::sqrt(0.25f * m / tolerance))), 1, 500);
+        int n = segmentCount(std::sqrt(0.25f * m / tolerance));
         for (int i = 1; i <= n; ++i) cur->push_back(quadAt(p0, c, p1, static_cast<float>(i) / n));
         last = p1;
         break;
@@ -448,7 +456,7 @@ std::vector<std::vector<Point>> Path::flatten(float tolerance) const {
         Point p0 = last, p1 = e.points[0], p2 = e.points[1], p3 = e.points[2];
         float m = std::max(std::hypot(p0.x - 2 * p1.x + p2.x, p0.y - 2 * p1.y + p2.y),
                            std::hypot(p1.x - 2 * p2.x + p3.x, p1.y - 2 * p2.y + p3.y));
-        int n = std::clamp(static_cast<int>(std::ceil(std::sqrt(0.75f * m / tolerance))), 1, 500);
+        int n = segmentCount(std::sqrt(0.75f * m / tolerance));
         for (int i = 1; i <= n; ++i) cur->push_back(cubicAt(p0, p1, p2, p3, static_cast<float>(i) / n));
         last = p3;
         break;
@@ -973,13 +981,15 @@ class Accumulator {
   void inside(double x0, double y0, double x1, double y1) {
     if (y0 >= y1) return;
     double dxdy = (x1 - x0) / (y1 - y0);
-    double x = x0;
-    int ystart = static_cast<int>(y0);
+    const double W = w_;
+    double x = std::clamp(x0, 0.0, W);
+    int ystart = std::max(0, static_cast<int>(y0));
     int yend = std::min(h_, static_cast<int>(std::ceil(y1)));
     for (int y = ystart; y < yend; ++y) {
       float* row = &a_[static_cast<size_t>(y) * stride_];
       double dy = std::min<double>(y + 1, y1) - std::max<double>(y, y0);
-      double xnext = x + dxdy * dy;
+      // Rounding in the running x must never leave the mask: an edge split at x = 0 or x = w can drift by an ulp.
+      double xnext = std::clamp(x + dxdy * dy, 0.0, W);
       float d = static_cast<float>(dy) * dir_;
       double xl = std::min(x, xnext), xr = std::max(x, xnext);
       double xlf = std::floor(xl);

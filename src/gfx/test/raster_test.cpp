@@ -1954,6 +1954,7 @@ TEST(RasterRobustness, RandomPathsAndPaintsNeverCrash) {
   ::Canvas canvas(48, 48);
   ExtCanvas ext(canvas);
   Paint grad = gradientPaint(linearGradient(0, 0, 48, 48, {{0, kRed}, {0.5f, kLime}, {1, kBlue}}, ColorSpace::Oklch));
+  auto sprite = numbered(7, 5);
   for (int i = 0; i < 400; ++i) {
     Path p;
     p.moveTo(Point(d(rng), d(rng)));
@@ -1979,12 +1980,29 @@ TEST(RasterRobustness, RandomPathsAndPaintsNeverCrash) {
     ext.clipPath(p, rule);
     ext.fillRect(Rect(0, 0, 48, 48), solid(kRed));
     ext.restore();
+    // Bitmaps through random transforms, rects and samplings.
+    ext.save();
+    ext.concatTransform(AffineTransform(d(rng) * 0.05, d(rng) * 0.05, d(rng) * 0.05, d(rng) * 0.05, d(rng), d(rng)));
+    ImageSampling sampling = static_cast<ImageSampling>(rng() % 3);
+    ext.drawBitmap(*sprite, Rect(d(rng), d(rng), d(rng), d(rng)), Rect(d(rng) * 0.1f, d(rng) * 0.1f, d(rng) * 0.2f, d(rng) * 0.2f), sampling, 0.8f);
+    ext.drawBitmapTiled(*sprite, Rect(d(rng), d(rng), std::fabs(d(rng)) * 0.1f + 0.5f, std::fabs(d(rng)) * 0.1f + 0.5f), Rect(d(rng), d(rng), d(rng), d(rng)), Size(d(rng) * 0.05f, 0), sampling);
+    ext.restore();
+    Transform m = Transform::translation(d(rng), d(rng));
+    m.preConcat(Transform::perspective(40 + (rng() % 300)));
+    m.preConcat(Transform::rotation(d(rng), d(rng), d(rng) + 3, d(rng) * 0.05));
+    ext.drawBitmapProjective(*sprite, m, 0.9f, sampling);
     p.contains(Point(d(rng), d(rng)));
     p.strokeBounds(st);
   }
 }
 
 // --- timing budgets (informational on a loaded machine) ---------------------------------------------------------
+
+#if defined(__SANITIZE_ADDRESS__) || (defined(__has_feature) && __has_feature(address_sanitizer))
+constexpr bool kSanitized = true;
+#else
+constexpr bool kSanitized = false;
+#endif
 
 TEST(RasterPerf, Budgets) {
   // docs: 1080p linear gradient fill < 30 ms, 1080p drawBitmap resample < 40 ms, 1000 cached glyph draws < 5 ms,
@@ -1996,7 +2014,7 @@ TEST(RasterPerf, Budgets) {
     Paint p = gradientPaint(linearGradient(0, 0, 1920, 0, {{0, kRed}, {0.5f, kYellow}, {1, kBlue}}));
     double ms = medianMs(5, [&] { ext.fillRect(Rect(0, 0, 1920, 1080), p); });
     std::printf("1080p linear gradient fill: %.2f ms (budget 30)\n", ms);
-    EXPECT_LT(ms, 90);
+    EXPECT_TRUE(kSanitized || ms < 90);
   }
   {
     auto img = web::makeRef<Bitmap>(3840, 2160);
@@ -2008,8 +2026,8 @@ TEST(RasterPerf, Budgets) {
     ExtCanvas::clearCaches();
     double up = medianMs(1, [&] { ext.drawBitmap(*small, Rect(0, 0, 1920, 1080), Rect(0, 0, 960, 540), ImageSampling::HighQuality); });
     std::printf("1080p drawBitmap resample: 4K down cold %.2f ms, warm %.2f ms, 960x540 up cold %.2f ms (budget 40)\n", cold, warm, up);
-    EXPECT_LT(cold, 120);
-    EXPECT_LT(up, 120);
+    EXPECT_TRUE(kSanitized || cold < 120);
+    EXPECT_TRUE(kSanitized || up < 120);
   }
   HelveticaRun run = helveticaRun("Hamburgefonstiv 0123456789 the quick brown fox jumps", 16);
   if (run.ok) {
@@ -2024,7 +2042,7 @@ TEST(RasterPerf, Budgets) {
       ext.drawGlyphs(hundred, solid(kBlack));
     });
     std::printf("glyphs: 1000 cached %.2f ms (budget 5), 100 uncached %.3f ms (budget 10)\n", cached, uncached);
-    EXPECT_LT(cached, 15);
-    EXPECT_LT(uncached, 30);
+    EXPECT_TRUE(kSanitized || cached < 15);
+    EXPECT_TRUE(kSanitized || uncached < 30);
   }
 }

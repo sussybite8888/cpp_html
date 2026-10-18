@@ -98,12 +98,50 @@ float ExtCanvas::globalAlpha() const { return impl_->state.alpha; }
 // honouring all clips) and tracked as device bounds so draws outside are culled. A rectangle that provably contains
 // the current clip is dropped: cpp_canvas allocates and scan-converts a mask per clip() (capabilities §4.5).
 
-void ExtCanvas::clipRect(const Rect& r) {
+namespace {
+// Device geometry beyond what cpp_canvas's float -> int conversions survive (its clip() takes the path bounds as int).
+bool hostileDeviceRect(const Rect& r) {
+  constexpr float kLimit = 1e7f;
+  return !(std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height)) || std::fabs(r.x) > kLimit ||
+         std::fabs(r.y) > kLimit || std::fabs(r.right()) > kLimit || std::fabs(r.bottom()) > kLimit;
+}
+}  // namespace
+
+// Clips everything away. cpp_canvas's clip() converts the bounds of the path's polygon to int and a degenerate polygon
+// has none (undefined behaviour), so a one pixel square far outside the surface is used instead, in device space.
+void ExtCanvas::clipNothing() {
+  ++extra_->clipCount;
+  Path off;
+  off.addRect(Rect(-64, -64, 1, 1));
+  ::Path2D path = off.toPath2D();
+  target_->setTransform(1, 0, 0, 1, 0, 0);
+  target_->clip(path, "nonzero");
+  applyTransform(*target_, impl_->state.transform);
+  impl_->state.clipBounds = IntRect();
+}
+
+void ExtCanvas::clipRect(const Rect& rIn) {
+  Rect r = rIn;
   const AffineTransform& t = impl_->state.transform;
   if (std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height) && t.preservesAxisAlignment()) {
     Rect dev = t.mapRect(r);
     const IntRect& cb = impl_->state.clipBounds;
     if (dev.x <= cb.x && dev.y <= cb.y && dev.right() >= cb.right() && dev.bottom() >= cb.bottom()) return;  // redundant
+    // Only the part inside the current clip matters; clamping to it (plus a margin that keeps the anti-aliased edge out
+    // of view) keeps the mask small and the coordinates sane. A rect entirely outside clips everything.
+    if (auto inv = t.inverse()) {
+      Rect limit(cb.x - 4.f, cb.y - 4.f, cb.width + 8.f, cb.height + 8.f);
+      Rect clamped = dev.intersection(limit);
+      if (clamped.isEmpty()) {
+        clipNothing();
+        return;
+      }
+      if (!(clamped == dev)) r = inv->mapRect(clamped);
+    }
+  }
+  if (r.isEmpty() || !(std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height))) {
+    clipNothing();
+    return;
   }
   Path p;
   p.addRect(r);
@@ -111,10 +149,15 @@ void ExtCanvas::clipRect(const Rect& r) {
 }
 
 void ExtCanvas::clipPath(const Path& p, FillRule rule) {
+  Rect device = impl_->state.transform.mapRect(p.bounds());
+  // Fail closed: an empty path, or geometry too large to hand to cpp_canvas, shows nothing through the clip.
+  if (p.isEmpty() || device.isEmpty() || hostileDeviceRect(device)) {
+    clipNothing();
+    return;
+  }
   ++extra_->clipCount;
   ::Path2D path = p.toPath2D();
   target_->clip(path, rule == FillRule::EvenOdd ? "evenodd" : "nonzero");
-  Rect device = impl_->state.transform.mapRect(p.bounds());
   impl_->state.clipBounds.intersect(enclosingIntRect(device));
 }
 
@@ -131,6 +174,7 @@ void ExtCanvas::clipOutRoundedRect(const RoundedRect& r) {
   // clip bounds mapped back to user space, so cpp_canvas never builds a mask the size of 2e6 x 2e6 pixels.
   auto inv = impl_->state.transform.inverse();
   if (!inv) return;
+  if (hostileDeviceRect(impl_->state.transform.mapRect(r.rect))) return;  // not representable: nothing is clipped out
   Rect cb = Rect(impl_->state.clipBounds.x - 1.f, impl_->state.clipBounds.y - 1.f, impl_->state.clipBounds.width + 2.f,
                  impl_->state.clipBounds.height + 2.f);
   Path p;
