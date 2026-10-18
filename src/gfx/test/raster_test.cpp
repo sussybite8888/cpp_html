@@ -892,6 +892,33 @@ TEST(RasterCanvas, FillsStrokesAndPixelAccess) {
   EXPECT_NEAR(ext.width(), 40, 0);
 }
 
+TEST(RasterCanvas, LargeRoundedRectIsExactAtItsCurves) {
+  // 1000 x 420 exceeds kExactSolidMaxArea: the interior is a plain rect fill and only the ring is rasterised, yet every
+  // pixel equals the exact coverage of the whole shape (including a fractional position and translucent colour).
+  RoundedRect rr{Rect(10.3f, 5.6f, 1000, 420), Size(40, 30), Size(25, 25), Size(60, 45), Size(0, 0)};
+  ::Canvas canvas = ::Canvas::createVirtual(1040, 440);
+  ExtCanvas ext(canvas);
+  ext.fillRoundedRect(rr, solid(GC(0, 0, 0, 0.5f)));
+  auto got = ext.readPixels(IntRect(0, 0, 1040, 440));
+  CoverageMask want = rasterizePath(rr.toPath(), AffineTransform(), FillRule::NonZero, IntRect(0, 0, 1040, 440));
+  int worst = 0;
+  for (int y = 0; y < 440; ++y)
+    for (int x = 0; x < 1040; ++x) {
+      int expected = static_cast<int>(std::lround(want.at(x, y) * 128.0 / 255.0));
+      worst = std::max(worst, std::abs(px(*got, x, y)[3] - expected));
+    }
+  EXPECT_LE(worst, 2);  // 8-bit rounding of the coverage times alpha
+  // Scaled by the canvas transform too.
+  ::Canvas c2 = ::Canvas::createVirtual(1040, 440);
+  ExtCanvas e2(c2);
+  e2.concatTransform(AffineTransform::scaling(2, 2));
+  e2.fillRoundedRect(RoundedRect{Rect(1, 1, 500, 200), Size(20, 20), Size(20, 20), Size(20, 20), Size(20, 20)}, solid(kBlack));
+  auto g2 = e2.readPixels(IntRect(0, 0, 1040, 440));
+  EXPECT_EQ(px(*g2, 520, 220)[3], 255);
+  EXPECT_EQ(px(*g2, 2, 2)[3], 0);          // the cut-off corner
+  EXPECT_EQ(px(*g2, 500, 2)[3], 255);      // straight top edge
+}
+
 TEST(RasterCanvas, ScratchPoolSurvivesManyDraws) {
   ::Canvas canvas(64, 64);
   ExtCanvas ext(canvas);

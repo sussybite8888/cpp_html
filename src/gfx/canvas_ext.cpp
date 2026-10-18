@@ -306,6 +306,41 @@ void ExtCanvas::fillRoundedRect(const RoundedRect& r, const Paint& paint) {
     fillRect(r.rect, paint);
     return;
   }
+  // A large solid rounded rectangle would exceed the exact-coverage size limit and fall back to cpp_canvas's five
+  // sub-scanline anti-aliasing on its curves. Almost all of its area is the fully covered interior, so that is filled
+  // with an exact pixel-aligned rect and only the thin ring around it (at most one corner radius wide) is rasterised
+  // with exact coverage. The pieces cover disjoint pixels, so a translucent colour is never blended twice.
+  const AffineTransform& t = impl_->state.transform;
+  if (paint.kind == Paint::Kind::Solid && extra_->exact && t.b == 0 && t.c == 0 && t.a > 0 && t.d > 0 && std::isfinite(t.a) && std::isfinite(t.d) &&
+      std::isfinite(r.rect.x) && std::isfinite(r.rect.y) && std::isfinite(r.rect.width) && std::isfinite(r.rect.height)) {
+    RoundedRect dev = r;
+    dev.constrainRadii();
+    dev.rect = t.mapRect(dev.rect);
+    for (Size* s : {&dev.topLeft, &dev.topRight, &dev.bottomRight, &dev.bottomLeft}) {
+      s->width = static_cast<float>(s->width * t.a);
+      s->height = static_cast<float>(s->height * t.d);
+    }
+    IntRect full = enclosingIntRect(dev.rect);
+    IntRect visible = full.intersection(impl_->state.clipBounds).intersection(IntRect(0, 0, width(), height()));
+    if (visible.isEmpty()) return;
+    if (static_cast<int64_t>(visible.width) * visible.height > kExactSolidMaxArea) {
+      const float left = std::max(dev.topLeft.width, dev.bottomLeft.width), right = std::max(dev.topRight.width, dev.bottomRight.width);
+      const float top = std::max(dev.topLeft.height, dev.topRight.height), bottom = std::max(dev.bottomLeft.height, dev.bottomRight.height);
+      const int x0 = static_cast<int>(std::ceil(dev.rect.x + left)), x1 = static_cast<int>(std::floor(dev.rect.right() - right));
+      const int y0 = static_cast<int>(std::ceil(dev.rect.y + top)), y1 = static_cast<int>(std::floor(dev.rect.bottom() - bottom));
+      if (x1 > x0 && y1 > y0) {
+        fillDeviceRect(Rect(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1 - x0), static_cast<float>(y1 - y0)), paint);
+        const std::vector<std::vector<Point>> polygons = dev.toPath().flatten(0.1f);
+        const IntRect bands[4] = {IntRect::fromEdges(full.x, full.y, full.right(), y0), IntRect::fromEdges(full.x, y1, full.right(), full.bottom()),
+                                  IntRect::fromEdges(full.x, y0, x0, y1), IntRect::fromEdges(x1, y0, full.right(), y1)};
+        for (const IntRect& band : bands) {
+          IntRect area = band.intersection(visible);
+          if (!area.isEmpty()) fillCoverage(rasterizeCoverage(polygons, FillRule::NonZero, area), paint);
+        }
+        return;
+      }
+    }
+  }
   fillPath(r.toPath(), paint);
 }
 
