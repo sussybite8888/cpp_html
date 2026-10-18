@@ -81,3 +81,14 @@ locally only, verifies each package before merge, uses batched merge gates, and 
 
 Interrupted with partial work in their worktrees (pass these in `resume`): encoding-legacy (1 commit),
 unicode-bidi-norm, unicode-segmentation (2a); codec-jpeg (2b).
+
+## 2026-10-17: memory incident and shadow decision
+
+- A verifier's adversarial ASan stress test (`adv_r`) ran away in memory and froze the user's Mac. Now every build and ctest
+  call goes through `_tools/memcap.sh` (2.5 GB per call, via `buildslot.sh`, which is down to 3 slots), and every
+  self-run test or stress program must use `memcap.sh -m 1024`. The rule is in `_tools/notes/_all.txt` and in the
+  wave-2 script.
+- User decision, gfx-effects-layers: relax shadow tolerance (inset rounded <= 8, glyph blur 1 <= 12, spread <= 5;
+  everything else <= 4), but compare densely against Chrome. See `_tools/notes/gfx-effects-layers.txt`.
+- 2a+2b status: 9/11 merged and verified. Still open: gfx-raster-core (implemented, needs verification and bounded work on
+  degenerate input) and gfx-effects-layers (needs a fix round under the decision above).
