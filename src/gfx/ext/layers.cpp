@@ -283,10 +283,36 @@ RefPtr<Bitmap> planeBitmap(const std::vector<float>& plane, int w, int h) {
   return out;
 }
 
+// Device position of the current target's pixel (0, 0): the sum of the surface origins of the enclosing layers. Layer
+// options (bounds, clip path, transform) are in device space, and the target a layer is composited onto is the enclosing
+// layer's surface, so beginLayer converts the options to target space with this origin and endLayer works in target space.
+template <class Layers>
+IntPoint targetOrigin(const Layers& layers) {
+  IntPoint origin;
+  for (const auto& l : layers) {
+    if (!l.surface) continue;  // pass-through groups draw straight onto their parent
+    IntRect b = surfaceBounds(l.options, l.previousTarget->width(), l.previousTarget->height(), l.savedState.clipBounds);
+    origin.x += b.x;
+    origin.y += b.y;
+  }
+  return origin;
+}
+
+LayerOptions toTargetSpace(const LayerOptions& options, IntPoint origin) {
+  LayerOptions o = options;
+  if (origin.x == 0 && origin.y == 0) return o;
+  const AffineTransform shift = AffineTransform::translation(-origin.x, -origin.y);
+  o.bounds = IntRect(o.bounds.x - origin.x, o.bounds.y - origin.y, o.bounds.width, o.bounds.height);
+  if (o.clipPath) o.clipPath = o.clipPath->transformed(shift);
+  if (o.transform && !o.transform->isIdentity()) o.transform = Transform::translation(-origin.x, -origin.y) * *o.transform * Transform::translation(origin.x, origin.y);
+  return o;
+}
+
 }  // namespace
 
-void ExtCanvas::beginLayer(const LayerOptions& options) {
+void ExtCanvas::beginLayer(const LayerOptions& deviceOptions) {
   Impl::Layer layer;
+  const LayerOptions options = toTargetSpace(deviceOptions, targetOrigin(impl_->layers));
   layer.options = options;
   layer.previousTarget = target_;
   layer.savedState = impl_->state;

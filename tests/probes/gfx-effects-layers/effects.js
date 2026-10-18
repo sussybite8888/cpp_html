@@ -56,6 +56,27 @@ for (const B of BLURS) {
   out.insetShadow[B] = sample(c, S, S, ROWS, COLS);
 }
 
+// The unblurred shadow shapes (blur 0): Skia's anti-aliased fill of a circle, a rounded rect and the spread rounded rect.
+out.rawShadow = {
+  circle: shadowOnly(0, (c) => { c.beginPath(); c.arc(160 - OFF, 160, 40, 0, Math.PI * 2); c.fill(); }),
+  round: shadowOnly(0, (c) => { c.beginPath(); c.roundRect(110 - OFF, 110, 100, 100, 24); c.fill(); }),
+  spread: shadowOnly(0, (c) => { c.beginPath(); c.roundRect(102 - OFF, 102, 116, 116, 32); c.fill(); }),
+};
+
+// Glyph-like outline (a capital P: lines, quads and a cubic bowl, with a counter wound the other way), as text-shadow
+// draws the glyph path: blur radius B gives sigma B/2.
+out.glyphShadow = {};
+for (const B of BLURS) {
+  out.glyphShadow[B] = shadowOnly(B, (c) => {
+    c.beginPath();
+    c.moveTo(120 - OFF, 100.5); c.lineTo(120 - OFF, 222.25); c.lineTo(147.5 - OFF, 222.25); c.lineTo(147.5 - OFF, 176.5);
+    c.lineTo(168 - OFF, 176.5); c.bezierCurveTo(236 - OFF, 176.5, 236 - OFF, 100.5, 168 - OFF, 100.5); c.closePath();
+    c.moveTo(147.5 - OFF, 124.5); c.lineTo(166 - OFF, 124.5); c.quadraticCurveTo(190 - OFF, 124.5, 190 - OFF, 139.25);
+    c.quadraticCurveTo(190 - OFF, 154, 166 - OFF, 154); c.lineTo(147.5 - OFF, 154); c.closePath();
+    c.fill();
+  });
+}
+
 // filter: drop-shadow(5px 6px B colour) on a translucent green square.
 out.dropShadow = {};
 for (const B of BLURS) {

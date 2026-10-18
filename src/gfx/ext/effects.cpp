@@ -10,8 +10,10 @@
 //   deviation (Filter Effects 1), not r / 2 as the paint.md table says. Callers pass sigmas (Shadow::blurSigma,
 //   FilterOp::amount).
 //
-// Everything here uses only cpp_canvas' public API (virtual canvases, fill, getImageData, putImageData, drawCanvas), so
-// the native and emscripten backends render the same pixels. Shared helpers for layers.cpp live in `effects_detail`.
+// Shadow and clip-path coverage is rasterised here (a port of Skia's analytic-AA edge geometry, see "Skia-compatible
+// analytic coverage") rather than by cpp_canvas; compositing uses only cpp_canvas' public API (virtual canvases,
+// getImageData, putImageData, drawCanvas), so the native and emscripten backends render the same pixels. Shared helpers
+// for layers.cpp live in `effects_detail`.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -26,8 +28,11 @@ namespace effects_detail {
 
 namespace {
 
-constexpr float kMaxSigma = 256;                // bounds the work area (Skia clamps mask-blur sigma at 135); device px
-constexpr int64_t kMaxMaskPixels = 1 << 26;     // 256 MB of RGBA; larger work areas are refused, never allocated
+// Bounds the work area; device px. Deviation: Skia's mask blur clamps sigma at 135, this clamps at 256, so blurs between
+// the two are slightly softer in Chrome than here.
+constexpr float kMaxSigma = 256;
+constexpr int64_t kMaxMaskPixels = 1 << 26;     // one float plane (256 MB) of coverage; larger areas are refused, never allocated
+constexpr int64_t kMaxBlurPixels = 1 << 24;     // 4-channel float working set of a bitmap blur (256 MB plus one padded line)
 constexpr int64_t kMaxCachedPixels = 1 << 20;   // masks up to this many pixels are cached
 
 float sanitizeSigma(float s) { return std::isfinite(s) ? std::clamp(s, 0.f, kMaxSigma) : 0.f; }
@@ -174,7 +179,7 @@ void blurBitmap(Bitmap& bitmap, float sx, float sy, EdgeMode edge) {
   sx = sanitizeSigma(sx);
   sy = sanitizeSigma(sy);
   if (bitmap.isEmpty() || (sx < 0.05f && sy < 0.05f)) return;
-  if (area(IntRect(0, 0, bitmap.width(), bitmap.height())) > kMaxMaskPixels) return;
+  if (area(IntRect(0, 0, bitmap.width(), bitmap.height())) > kMaxBlurPixels) return;
   std::vector<float> px = toPremultipliedFloat(bitmap);
   blurImage(px, bitmap.width(), bitmap.height(), 4, sx, sy, edge, Flavor::Image);
   fromPremultipliedFloat(px, bitmap);
@@ -182,17 +187,391 @@ void blurBitmap(Bitmap& bitmap, float sx, float sy, EdgeMode edge) {
 
 // --- coverage masks ---------------------------------------------------------------------------------------------------
 
-// Coverage (0..1) of `devicePath` over `region` (device px), anti-aliased by cpp_canvas' rasteriser.
+// --- Skia-compatible analytic coverage --------------------------------------------------------------------------------
+//
+// Chrome rasterises a shadow's source shape with Skia's analytic anti-aliasing (SkScan_AAAPath). To reproduce its pixels
+// the shape is converted to edges the way Skia's edge builder does it, and the exact area under those edges is summed:
+//   * circular quarter arcs (cubics with the 4/3 (sqrt 2 - 1) handles, which is how Path stores arcs and rounded corners)
+//     become conics of weight sqrt(1/2) again, then 2^k quads with the conic tolerance 1/4 (SkAutoConicToQuads);
+//   * quads and cubics are chopped at their y extrema and flattened into 2^shift lines, where the shift comes from
+//     Skia's fixed point "distance of the curve from its chord" estimate (diff_to_shift);
+//   * every vertex y is snapped to a quarter pixel; a vertex of a curve step taller than 2 px snaps to a whole pixel and
+//     slides along its edge (SkAnalyticQuadraticEdge::updateQuadratic); the start point of a curve is snapped first and
+//     its offset carries to the whole curve; segments that become horizontal after snapping are dropped.
+// Because all edge ends lie on quarter pixel rows, the area is accumulated per quarter row (signed-area accumulation, as in
+// font rasterisers), with non-zero or even-odd decided per quarter row from the edges' order in x.
+struct AaEdge {
+  float x;       // x at quarter row yq0
+  int yq0, yq1;  // covers quarter rows [yq0, yq1)
+  float dxdq;    // x change per quarter row
+  int dir;       // +1 when the path runs downwards along this edge
+};
+
+int clz32(uint32_t v) { return v == 0 ? 32 : __builtin_clz(v); }
+
+// Skia's diff_to_shift for distances in 1/256 px (AA scale 2).
+int diffToShift(int64_t dx, int64_t dy) {
+  dx = std::llabs(dx);
+  dy = std::llabs(dy);
+  int64_t dist = dx > dy ? dx + (dy >> 1) : dy + (dx >> 1);
+  dist = (dist + 16) >> 5;
+  return (32 - clz32(static_cast<uint32_t>(std::min<int64_t>(dist, 0x7fffffff)))) >> 1;
+}
+
+int64_t toFDot8(double v) { return static_cast<int64_t>(std::clamp(v, -1e7, 1e7) * 256.0); }  // truncating, like Skia
+
+int64_t cubicDeltaFromLine(int64_t a, int64_t b, int64_t c, int64_t d) {
+  const int64_t oneThird = ((a * 8 - b * 15 + 6 * c + d) * 19) >> 9;
+  const int64_t twoThird = ((a + 6 * b - c * 15 + d * 8) * 19) >> 9;
+  return std::max(std::llabs(oneThird), std::llabs(twoThird));
+}
+
+struct DPoint {
+  double x = 0, y = 0;
+};
+DPoint lerpPoint(DPoint a, DPoint b, double t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; }
+
+class AaEdgeBuilder {
+ public:
+  AaEdgeBuilder(double ox, double oy) : ox_(ox), oy_(oy) {}
+  std::vector<AaEdge> edges;
+
+  DPoint map(Point p) const {
+    auto fix = [](double v) { return std::isfinite(v) ? std::clamp(v, -1e7, 1e7) : 0.0; };
+    return {fix(static_cast<double>(p.x) - ox_), fix(static_cast<double>(p.y) - oy_)};
+  }
+
+  void line(DPoint a, DPoint b) { emit(a.x, snapQuarter(a.y), b.x, snapQuarter(b.y)); }
+
+  void quad(DPoint p0, DPoint p1, DPoint p2) {
+    // Chop at the y extremum so each piece is monotonic; the shared control y is flattened to the extremum.
+    const double ab = p0.y - p1.y;
+    double bc = p1.y - p2.y;
+    const double sgn = ab < 0 ? -1 : 1;
+    if (ab == 0 || bc * sgn < 0) {
+      const double denom = p0.y - 2 * p1.y + p2.y;
+      const double t = denom != 0 ? ab / denom : -1;
+      if (t > 0 && t < 1) {
+        DPoint a = lerpPoint(p0, p1, t), b = lerpPoint(p1, p2, t), m = lerpPoint(a, b, t);
+        a.y = b.y = m.y;
+        monoQuad(p0, a, m);
+        monoQuad(m, b, p2);
+        return;
+      }
+      p1.y = std::fabs(ab) < std::fabs(bc) ? p0.y : p2.y;
+    }
+    monoQuad(p0, p1, p2);
+  }
+
+  void conic(DPoint p0, DPoint p1, DPoint p2, double w) {
+    // SkConic::computeQuadPOW2 with tolerance 1/4, then repeated midpoint chops (SkConic::chopIntoQuadsPOW2).
+    const double a = w - 1, k = a / (4 * (2 + a));
+    double err = std::hypot(k * (p0.x - 2 * p1.x + p2.x), k * (p0.y - 2 * p1.y + p2.y));
+    int pow2 = 0;
+    while (pow2 < 5 && err > 0.25) {
+      err *= 0.25;
+      ++pow2;
+    }
+    conicChop(p0, p1, p2, w, pow2);
+  }
+
+  void cubic(DPoint p0, DPoint p1, DPoint p2, DPoint p3) {
+    // Chop at the y extrema (roots of the derivative inside (0, 1)).
+    const double a = p0.y, b = p1.y, c = p2.y, d = p3.y;
+    const double qa = d - a + 3 * (b - c), qb = 2 * (a - b - b + c), qc = b - a;
+    double roots[2];
+    int n = 0;
+    auto unitRoot = [&](double t) {
+      if (t > 0 && t < 1) roots[n++] = t;
+    };
+    if (qa == 0) {
+      if (qb != 0) unitRoot(-qc / qb);
+    } else {
+      const double disc = qb * qb - 4 * qa * qc;
+      if (disc >= 0) {
+        const double sq = std::sqrt(disc);
+        const double q = qb < 0 ? -(qb - sq) / 2 : -(qb + sq) / 2;
+        if (q != 0) unitRoot(qc / q);
+        unitRoot(q / qa);
+        if (n == 2 && roots[0] > roots[1]) std::swap(roots[0], roots[1]);
+        if (n == 2 && roots[0] == roots[1]) n = 1;
+      }
+    }
+    if (n == 0) {
+      monoCubic(p0, p1, p2, p3);
+      return;
+    }
+    DPoint piece[4] = {p0, p1, p2, p3};
+    double consumed = 0;
+    for (int i = 0; i < n; ++i) {
+      const double t = (roots[i] - consumed) / (1 - consumed);
+      DPoint ab = lerpPoint(piece[0], piece[1], t), bc = lerpPoint(piece[1], piece[2], t), cd = lerpPoint(piece[2], piece[3], t);
+      DPoint abc = lerpPoint(ab, bc, t), bcd = lerpPoint(bc, cd, t), m = lerpPoint(abc, bcd, t);
+      abc.y = bcd.y = m.y;  // flatten around the extremum
+      monoCubic(piece[0], ab, abc, m);
+      piece[0] = m;
+      piece[1] = bcd;
+      piece[2] = cd;
+      consumed = roots[i];
+    }
+    monoCubic(piece[0], piece[1], piece[2], piece[3]);
+  }
+
+ private:
+  double ox_, oy_;
+  int flip_ = 1;
+
+  static int snapQuarter(double y) { return static_cast<int>(std::floor(std::clamp(y, -1e7, 1e7) * 4 + 0.5)); }
+
+  void emit(double xa, int qa, double xb, int qb) {
+    if (qa == qb) return;
+    AaEdge e;
+    if (qa < qb) {
+      e = AaEdge{static_cast<float>(xa), qa, qb, static_cast<float>((xb - xa) / (qb - qa)), flip_};
+    } else {
+      e = AaEdge{static_cast<float>(xb), qb, qa, static_cast<float>((xa - xb) / (qa - qb)), -flip_};
+    }
+    edges.push_back(e);
+  }
+
+  void conicChop(DPoint p0, DPoint p1, DPoint p2, double w, int level) {
+    if (level == 0) {
+      quad(p0, p1, p2);
+      return;
+    }
+    const double scale = 1 / (1 + w), nw = std::sqrt(0.5 + w * 0.5);
+    const DPoint wp1{w * p1.x, w * p1.y};
+    const DPoint m{(p0.x + 2 * wp1.x + p2.x) * scale * 0.5, (p0.y + 2 * wp1.y + p2.y) * scale * 0.5};
+    const DPoint a{(p0.x + wp1.x) * scale, (p0.y + wp1.y) * scale}, b{(wp1.x + p2.x) * scale, (wp1.y + p2.y) * scale};
+    conicChop(p0, a, m, nw, level - 1);
+    conicChop(m, b, p2, nw, level - 1);
+  }
+
+  // Walks a y-monotonic curve from its top to its bottom in 2^shift steps, applying Skia's snapping rules.
+  template <class PointAt>
+  void walk(PointAt at, int shift, DPoint top, DPoint bottom) {
+    const double startY = snapQuarter(top.y) / 4.0, lastY = snapQuarter(bottom.y) / 4.0;
+    if (startY == lastY) return;
+    const double carry = startY - top.y;
+    double snX = top.x, snY = startY, oldY = startY;
+    const int steps = 1 << shift;
+    for (int k = 1; k <= steps; ++k) {
+      double nsX, nsY;
+      if (k < steps) {
+        DPoint c = at(static_cast<double>(k) / steps);
+        c.y = std::min(c.y + carry, lastY);
+        const bool tall = std::fabs(c.y - oldY) >= 2;
+        oldY = c.y;
+        if (tall) {
+          const double dy = c.y - snY;
+          if (dy == 0) continue;
+          const double slope = (c.x - snX) / dy;
+          nsY = std::min(lastY, std::floor(c.y + 0.5));
+          nsX = c.x - slope * (c.y - nsY);
+        } else {
+          nsY = std::min(lastY, snapQuarter(c.y) / 4.0);
+          nsX = c.x;
+        }
+      } else {
+        nsX = bottom.x;
+        nsY = lastY;
+      }
+      if (nsY == snY) continue;
+      emit(snX, static_cast<int>(std::lround(snY * 4)), nsX, static_cast<int>(std::lround(nsY * 4)));
+      snX = nsX;
+      snY = nsY;
+    }
+  }
+
+  void monoQuad(DPoint p0, DPoint p1, DPoint p2) {
+    const int saved = flip_;
+    if (p0.y > p2.y) {
+      std::swap(p0, p2);
+      flip_ = -flip_;
+    }
+    const int64_t x0 = toFDot8(p0.x), y0 = toFDot8(p0.y), x1 = toFDot8(p1.x), y1 = toFDot8(p1.y), x2 = toFDot8(p2.x), y2 = toFDot8(p2.y);
+    int shift = diffToShift((x1 * 2 - x0 - x2) >> 2, (y1 * 2 - y0 - y2) >> 2);
+    shift = std::clamp(shift, 1, 6);
+    walk(
+        [&](double t) {
+          const double u = 1 - t;
+          return DPoint{u * u * p0.x + 2 * t * u * p1.x + t * t * p2.x, u * u * p0.y + 2 * t * u * p1.y + t * t * p2.y};
+        },
+        shift, p0, p2);
+    flip_ = saved;
+  }
+
+  void monoCubic(DPoint p0, DPoint p1, DPoint p2, DPoint p3) {
+    const int saved = flip_;
+    if (p0.y > p3.y) {
+      std::swap(p0, p3);
+      std::swap(p1, p2);
+      flip_ = -flip_;
+    }
+    const int64_t x0 = toFDot8(p0.x), y0 = toFDot8(p0.y), x1 = toFDot8(p1.x), y1 = toFDot8(p1.y), x2 = toFDot8(p2.x), y2 = toFDot8(p2.y),
+                  x3 = toFDot8(p3.x), y3 = toFDot8(p3.y);
+    int shift = diffToShift(cubicDeltaFromLine(x0, x1, x2, x3), cubicDeltaFromLine(y0, y1, y2, y3)) + 1;
+    shift = std::clamp(shift, 1, 6);
+    walk(
+        [&](double t) {
+          const double u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+          return DPoint{a * p0.x + b * p1.x + c * p2.x + d * p3.x, a * p0.y + b * p1.y + c * p2.y + d * p3.y};
+        },
+        shift, p0, p3);
+    flip_ = saved;
+  }
+};
+
+// True when the cubic is the standard 4/3 (sqrt 2 - 1) approximation of an elliptical quarter arc (in any affine image);
+// `corner` is then the control point of the equivalent conic of weight sqrt(1/2).
+bool quarterArcCorner(Point p0, Point p1, Point p2, Point p3, Point& corner) {
+  constexpr double kappa = 0.5522847498;
+  const double cx = p0.x + (p1.x - p0.x) / kappa, cy = p0.y + (p1.y - p0.y) / kappa;
+  const double e0x = cx - p0.x, e0y = cy - p0.y, e3x = cx - p3.x, e3y = cy - p3.y;
+  const double scale = std::hypot(e0x, e0y) + std::hypot(e3x, e3y);
+  if (!(scale > 1e-6) || !std::isfinite(scale)) return false;
+  if (std::fabs(e0x * e3y - e0y * e3x) < 0.05 * std::hypot(e0x, e0y) * std::hypot(e3x, e3y)) return false;  // not a bend
+  if (std::fabs(p2.x - (p3.x + kappa * e3x)) > 2e-3 * scale || std::fabs(p2.y - (p3.y + kappa * e3y)) > 2e-3 * scale) return false;
+  corner = Point(static_cast<float>(cx), static_cast<float>(cy));
+  return true;
+}
+
+std::vector<AaEdge> buildAaEdges(const Path& path, const IntRect& region) {
+  AaEdgeBuilder b(region.x, region.y);
+  DPoint cur, start;
+  Point curRaw;
+  bool open = false;
+  auto closeSub = [&] {
+    if (open && (cur.x != start.x || cur.y != start.y)) b.line(cur, start);
+    cur = start;
+  };
+  for (const Path::Element& e : path.elements()) {
+    switch (e.verb) {
+      case Path::Verb::Move:
+        closeSub();
+        start = cur = b.map(e.points[0]);
+        curRaw = e.points[0];
+        open = true;
+        break;
+      case Path::Verb::Line: {
+        DPoint to = b.map(e.points[0]);
+        b.line(cur, to);
+        cur = to;
+        curRaw = e.points[0];
+        break;
+      }
+      case Path::Verb::Quad: {
+        DPoint c = b.map(e.points[0]), to = b.map(e.points[1]);
+        b.quad(cur, c, to);
+        cur = to;
+        curRaw = e.points[1];
+        break;
+      }
+      case Path::Verb::Cubic: {
+        DPoint c1 = b.map(e.points[0]), c2 = b.map(e.points[1]), to = b.map(e.points[2]);
+        Point corner;
+        if (quarterArcCorner(curRaw, e.points[0], e.points[1], e.points[2], corner))
+          b.conic(cur, b.map(corner), to, 0.70710678118654752);
+        else
+          b.cubic(cur, c1, c2, to);
+        cur = to;
+        curRaw = e.points[2];
+        break;
+      }
+      case Path::Verb::Close:
+        closeSub();
+        break;
+    }
+  }
+  closeSub();
+  return std::move(b.edges);
+}
+
+// Adds the area to the right of a segment (x from xs to xe over a quarter row) to the row accumulator; `d` is its signed height.
+void accumulateSegment(float* row, int width, float xs, float xe, float d) {
+  float xa = std::clamp(std::min(xs, xe), 0.f, static_cast<float>(width)), xb = std::clamp(std::max(xs, xe), 0.f, static_cast<float>(width));
+  const float x0f = std::floor(xa);
+  const int x0i = static_cast<int>(x0f), x1i = static_cast<int>(std::ceil(xb));
+  if (x1i <= x0i + 1) {
+    const float xmf = 0.5f * (xa + xb) - x0f;
+    row[x0i] += d - d * xmf;
+    row[x0i + 1] += d * xmf;
+    return;
+  }
+  const float s = 1.f / (xb - xa), xa0 = xa - x0f;
+  const float a0 = 0.5f * s * (1 - xa0) * (1 - xa0);
+  const float xb1 = xb - static_cast<float>(x1i) + 1;
+  const float am = 0.5f * s * xb1 * xb1;
+  row[x0i] += d * a0;
+  if (x1i == x0i + 2) {
+    row[x0i + 1] += d * (1 - a0 - am);
+  } else {
+    const float a1 = s * (1.5f - xa0);
+    row[x0i + 1] += d * (a1 - a0);
+    for (int xi = x0i + 2; xi < x1i - 1; ++xi) row[xi] += d * s;
+    const float a2 = a1 + static_cast<float>(x1i - x0i - 3) * s;
+    row[x1i - 1] += d * (1 - a2 - am);
+  }
+  row[x1i] += d * am;
+}
+
+// Coverage (0..1) of `devicePath` over `region` (device px), with Skia's analytic anti-aliasing geometry.
 std::vector<float> rasterizeCoverage(const Path& devicePath, FillRule rule, const IntRect& region) {
   std::vector<float> plane(static_cast<size_t>(std::max<int64_t>(0, area(region))), 0.f);
   if (plane.empty() || area(region) > kMaxMaskPixels || devicePath.isEmpty()) return plane;
-  ::Canvas canvas = ::Canvas::createVirtual(region.width, region.height);
-  canvas.setFillStyle(::Color{255, 255, 255, 255});
-  canvas.setTransform(1, 0, 0, 1, -static_cast<float>(region.x), -static_cast<float>(region.y));
-  ::Path2D p = devicePath.toPath2D();
-  canvas.fill(p, rule == FillRule::EvenOdd ? "evenodd" : "nonzero");
-  std::vector<uint8_t> px = canvas.getImageData(0, 0, region.width, region.height);
-  for (size_t i = 0; i < plane.size() && i * 4 + 3 < px.size(); ++i) plane[i] = px[i * 4 + 3] / 255.f;
+  std::vector<AaEdge> edges = buildAaEdges(devicePath, region);
+  if (edges.empty()) return plane;
+  std::sort(edges.begin(), edges.end(), [](const AaEdge& a, const AaEdge& b) { return a.yq0 < b.yq0; });
+  const int W = region.width, H = region.height;
+  std::vector<float> acc(static_cast<size_t>(W) + 2);
+  struct Cross {
+    float mid, xs, xe;
+    int dir;
+  };
+  std::vector<Cross> crossings;
+  std::vector<const AaEdge*> active;
+  size_t next = 0;
+  int firstQ = std::max(0, edges.front().yq0);
+  for (int y = firstQ / 4; y < H; ++y) {
+    std::fill(acc.begin(), acc.end(), 0.f);
+    bool touched = false;
+    for (int q = 0; q < 4; ++q) {
+      const int yq = y * 4 + q;
+      while (next < edges.size() && edges[next].yq0 <= yq) active.push_back(&edges[next++]);
+      active.erase(std::remove_if(active.begin(), active.end(), [&](const AaEdge* e) { return e->yq1 <= yq; }), active.end());
+      if (active.empty()) continue;
+      crossings.clear();
+      for (const AaEdge* e : active) {
+        const float xs = e->x + e->dxdq * static_cast<float>(yq - e->yq0);
+        crossings.push_back(Cross{xs + 0.5f * e->dxdq, xs, xs + e->dxdq, e->dir});
+      }
+      std::sort(crossings.begin(), crossings.end(), [](const Cross& a, const Cross& b) { return a.mid < b.mid; });
+      int winding = 0;
+      for (const Cross& c : crossings) {
+        bool was, is;
+        if (rule == FillRule::EvenOdd) {
+          was = winding & 1;
+          winding += 1;
+          is = winding & 1;
+        } else {
+          was = winding != 0;
+          winding += c.dir;
+          is = winding != 0;
+        }
+        if (was != is) accumulateSegment(acc.data(), W, c.xs, c.xe, is ? 0.25f : -0.25f);
+      }
+      touched = true;
+    }
+    if (touched) {
+      float run = 0;
+      float* out = &plane[static_cast<size_t>(y) * W];
+      for (int x = 0; x < W; ++x) {
+        run += acc[x];
+        out[x] = std::clamp(run, 0.f, 1.f);
+      }
+    }
+    if (active.empty() && next >= edges.size()) break;
+  }
   return plane;
 }
 
@@ -269,6 +648,10 @@ struct MaskJob {
   float sx = 0, sy = 0;
   EdgeMode edge = EdgeMode::None;
   IntRect region;
+  // The box the shadow belongs to (device space): an outer shadow is kept outside it, an inset shadow inside it. Applied
+  // after the blur with Skia's anti-aliased coverage of the box (Chrome clips with an anti-aliased rounded rect).
+  std::optional<Path> box;
+  bool keepOutsideBox = false;
 };
 
 struct CacheEntry {
@@ -367,15 +750,20 @@ void blitBitmap(::Canvas& target, const Bitmap& bitmap, int x, int y, float alph
 }
 
 // Tints the alpha plane `alpha` (region `plane`) with `color`, cropped to `visible` (inside `plane`).
-RefPtr<Bitmap> tintPlane(const std::vector<uint8_t>& alpha, const IntRect& plane, const IntRect& visible, Color color) {
+// `boxCoverage` (visible-sized, optional) multiplies the alpha, or its complement when `outside` is set.
+RefPtr<Bitmap> tintPlane(const std::vector<uint8_t>& alpha, const IntRect& plane, const IntRect& visible, Color color,
+                         const std::vector<float>* boxCoverage = nullptr, bool outside = false) {
   auto out = makeRef<Bitmap>(visible.width, visible.height);
   const uint8_t r = color.r8(), g = color.g8(), b = color.b8();
   const float ca = std::clamp(color.a, 0.f, 1.f);
   for (int y = 0; y < visible.height; ++y) {
     const uint8_t* s = &alpha[static_cast<size_t>(visible.y - plane.y + y) * plane.width + (visible.x - plane.x)];
     uint8_t* d = out->row(y);
+    const float* bc = boxCoverage ? &(*boxCoverage)[static_cast<size_t>(y) * visible.width] : nullptr;
     for (int x = 0; x < visible.width; ++x, d += 4) {
-      int a = static_cast<int>(s[x] * ca + 0.5f);
+      float k = ca;
+      if (bc) k *= outside ? 1.f - bc[x] : bc[x];
+      int a = static_cast<int>(s[x] * k + 0.5f);
       if (a == 0) continue;
       d[0] = r;
       d[1] = g;
@@ -621,7 +1009,9 @@ static void paintMask(::Canvas& target, MaskJob job, const IntRect& natural, con
   job.region = area(natural) <= kMaxCachedPixels ? natural : visible.inflated(pad, pad).intersection(natural);
   if (job.region.isEmpty() || area(job.region) > kMaxMaskPixels) return;
   auto alphaPlane = renderMask(job);
-  RefPtr<Bitmap> tinted = tintPlane(*alphaPlane, job.region, visible, color);
+  std::vector<float> boxCoverage;
+  if (job.box) boxCoverage = rasterizeCoverage(*job.box, FillRule::NonZero, visible);
+  RefPtr<Bitmap> tinted = tintPlane(*alphaPlane, job.region, visible, color, job.box ? &boxCoverage : nullptr, job.keepOutsideBox);
   blitBitmapDevice(target, *tinted, visible.x, visible.y, alpha);
 }
 
@@ -655,16 +1045,9 @@ void ExtCanvas::drawBoxShadow(const RoundedRect& box, const Shadow& shadow) {
     }
     IntRect natural = safeEnclosing(devBounds).inflated(pad, pad);
     if (natural.intersection(clip).isEmpty()) return;
-    auto inv = T.inverse();
-    Rect userClip = inv->mapRect(Rect(static_cast<float>(clip.x - 2), static_cast<float>(clip.y - 2),
-                                      static_cast<float>(clip.width + 4), static_cast<float>(clip.height + 4)));
-    save();
-    Path outside;
-    outside.addRect(userClip);
-    outside.addPath(box.toPath());
-    clipPath(outside, FillRule::EvenOdd);
+    job.box = box.toPath().transformed(T);
+    job.keepOutsideBox = true;
     paintMask(*target_, std::move(job), natural, clip, shadow.color, alpha, pad);
-    restore();
     return;
   }
 
@@ -674,8 +1057,9 @@ void ExtCanvas::drawBoxShadow(const RoundedRect& box, const Shadow& shadow) {
   IntRect boxBounds = safeEnclosing(boxDev.bounds());
   IntRect natural = boxBounds.inflated(pad, pad);
   if (boxBounds.intersection(clip).isEmpty()) return;
-  RoundedRect hole = box.inset(BoxEdges(spread));
-  hole.rect.move(offset);
+  // The hole is the box moved by the offset and shrunk by the spread; a negative spread grows it the way an outer shadow's
+  // spread does (zero radii stay square), see shadowShape.
+  RoundedRect hole = shadowShape(box, -spread, offset);
   job.invert = true;
   job.edge = EdgeMode::Duplicate;
   if (hole.rect.width > 0 && hole.rect.height > 0) {
@@ -685,10 +1069,8 @@ void ExtCanvas::drawBoxShadow(const RoundedRect& box, const Shadow& shadow) {
   } else {
     job.rect = Rect(0, 0, 0, 0);  // empty hole: everything inside the box is shadow
   }
-  save();
-  clipPath(box.toPath());
+  job.box = std::move(boxDev);
   paintMask(*target_, std::move(job), natural, clip, shadow.color, alpha, pad);
-  restore();
 }
 
 void ExtCanvas::drawPathShadow(const Path& p, const Shadow& shadow, FillRule rule) {
