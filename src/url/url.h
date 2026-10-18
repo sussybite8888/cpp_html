@@ -19,6 +19,7 @@
 
 #include "base/bytes.h"
 #include "base/string.h"
+#include "encoding/encoding.h"
 
 namespace web::url {
 
@@ -38,7 +39,9 @@ class URL {
   // Parses `input` against an optional base. Returns an invalid URL (isValid()
   // false) on failure, as the spec's "failure".
   static URL parse(StringView input, const URL* base = nullptr);
-  static URL parse(std::string_view asciiInput, const URL* base = nullptr);
+  static URL parse(std::string_view utf8Input, const URL* base = nullptr);
+  // Query strings of special non-ws(s) URLs are encoded in `queryEncoding` (URL §4.4 query state).
+  static URL parse(StringView input, const URL* base, encoding::EncodingId queryEncoding);
   static URL fromFilePath(const std::string& absolutePath);
 
   bool isValid() const { return valid_; }

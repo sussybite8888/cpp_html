@@ -3,7 +3,8 @@
 // domainToASCII / domainToUnicode are the URL Standard's "domain to ASCII" / "domain to Unicode"
 // (https://url.spec.whatwg.org/#concept-domain-to-ascii) over UTS #46 rev 33 ToASCII / ToUnicode:
 // CheckHyphens = false, CheckBidi = true, CheckJoiners = true, Transitional_Processing = false,
-// UseSTD3ASCIIRules = VerifyDnsLength = beStrict, IgnoreInvalidPunycode = true (see process()).
+// UseSTD3ASCIIRules = VerifyDnsLength = beStrict; "xn--" labels of an all-ASCII input are kept as they are, as Chrome does
+// (see process()).
 #include "unicode/idna.h"
 
 #include <algorithm>
@@ -25,6 +26,9 @@ using CpString = std::u32string;
 constexpr uint32_t kMaxCodePoint = 0x10FFFF;
 constexpr size_t kMaxLabelLength = 63;
 constexpr size_t kMaxDomainLength = 253;
+// Punycode is quadratic in the label length (RFC 3492 §6.3 scans the input once per distinct code point, §6.2 inserts
+// into the output); labels past this size are rejected so hostile input cannot stall the parser.
+constexpr size_t kMaxPunycodeLength = 8192;
 
 bool isAsciiLabel(const CpString& s) {
   for (char32_t c : s)
@@ -162,6 +166,7 @@ int decodeDigit(char c) {
 
 bool punycodeEncodeCps(const CpString& input, std::string& out) {  // §6.3
   out.clear();
+  if (input.size() > kMaxPunycodeLength) return false;
   for (char32_t c : input)
     if (c < 0x80) out.push_back(static_cast<char>(c));
   uint32_t basicCount = static_cast<uint32_t>(out.size());
@@ -199,6 +204,7 @@ bool punycodeEncodeCps(const CpString& input, std::string& out) {  // §6.3
 
 bool punycodeDecodeCps(std::string_view input, CpString& out) {  // §6.2
   out.clear();
+  if (input.size() > kMaxPunycodeLength) return false;
   size_t b = input.rfind('-');
   size_t pos = 0;
   if (b != std::string_view::npos) {
@@ -279,11 +285,14 @@ bool labelValid(const CpString& label, bool useStd3, bool decoded) {
       case IdnaStatus::Valid:
       case IdnaStatus::Deviation:  // Transitional_Processing = false
         break;
-      case IdnaStatus::DisallowedStd3Valid:
+      case IdnaStatus::DisallowedStd3Valid:  // not produced by the Unicode 15.1+ table (see below); kept for older data
         if (useStd3) return false;
         break;
       default: return false;
     }
+    // UseSTD3ASCIIRules (UTS #46 rev 31+ §4.1 criterion 7): the table marks every ASCII code point valid and the rule
+    // restricts ASCII to letters, digits and hyphen.
+    if (useStd3 && c < 0x80 && !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
   }
   return contextJOk(label);  // 8 (CheckJoiners)
 }
@@ -338,7 +347,11 @@ bool isRtlLabel(const CpString& label) {
 
 // UTS #46 §4 Processing, steps 1-4 (Map, Normalize, Break, Convert/Validate). Returns the labels (Unicode form)
 // and sets "error" for any recorded error.
-std::vector<CpString> process(StringView domain, bool useStd3, bool& error) {
+std::vector<CpString> process(StringView domain, bool useStd3, bool toAscii, bool& error) {
+  // ToUnicode always decodes "xn--" labels; ToASCII keeps them verbatim for an all-ASCII input (see below).
+  bool asciiInput = toAscii && !useStd3;
+  for (size_t i = 0; i < domain.size(); ++i)
+    if (domain[i] >= 0x80) asciiInput = false;
   // 1. Map.
   CpString mapped;
   mapped.reserve(domain.size());
@@ -390,13 +403,17 @@ std::vector<CpString> process(StringView domain, bool useStd3, bool& error) {
         error = true;
         continue;
       }
-      // IgnoreInvalidPunycode = true, which is what the URL Standard passes (Chrome parity, web-platform-tests
-      // toascii.json): a label whose Punycode does not decode, decodes to nothing or ASCII only, or decodes to a
-      // label that fails the validity criteria is kept verbatim as an ASCII label and records no error.
+      // Chrome parity (web-platform-tests toascii.json "Invalid Punycode"): Chrome canonicalizes an all-ASCII host
+      // without running UTS #46 on its "xn--" labels, so such a label is kept verbatim, whether or not its Punycode
+      // decodes or validates ("xn--a", "xn--a-yoc", "xn--zn7c" are accepted). Once the input has any non-ASCII code
+      // point the whole name goes through ICU and every label is checked as UTS #46 §4 step 4 requires
+      // (IgnoreInvalidPunycode = false): "xn--a.ß" fails.
+      if (asciiInput) continue;
       CpString uni;
-      if (!punycodeDecodeCps(std::string(label.begin() + 4, label.end()), uni) || uni.empty() || isAsciiLabel(uni) ||
-          !labelValid(uni, useStd3, true))
+      if (!punycodeDecodeCps(std::string(label.begin() + 4, label.end()), uni) || uni.empty() || isAsciiLabel(uni) || !labelValid(uni, useStd3, true)) {
+        error = true;
         continue;
+      }
       label = std::move(uni);
       continue;
     }
@@ -417,7 +434,7 @@ std::vector<CpString> process(StringView domain, bool useStd3, bool& error) {
 // URL Standard "domain to ASCII" over UTS #46 ToASCII (§4.2).
 std::optional<std::string> domainToASCII(const String& domain, bool beStrict) {
   bool error = false;
-  std::vector<CpString> labels = process(domain.view(), beStrict, error);
+  std::vector<CpString> labels = process(domain.view(), beStrict, true, error);
   if (error) return std::nullopt;
   // 5. Convert each non-ASCII label to "xn--" + Punycode.
   std::string result;
@@ -455,7 +472,7 @@ std::optional<std::string> domainToASCII(const String& domain, bool beStrict) {
 // URL Standard "domain to Unicode": UTS #46 ToUnicode (§4.3); errors do not fail the conversion.
 std::optional<String> domainToUnicode(std::string_view asciiDomain, bool beStrict) {
   bool error = false;
-  std::vector<CpString> labels = process(String::fromUtf8(asciiDomain).view(), beStrict, error);
+  std::vector<CpString> labels = process(String::fromUtf8(asciiDomain).view(), beStrict, false, error);
   CpString joined;
   for (size_t i = 0; i < labels.size(); ++i) {
     if (i) joined.push_back('.');

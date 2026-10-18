@@ -1,7 +1,7 @@
-# WHATWG URL / IDNA floors in percent passing (framework/threshold.h), measured on the
-# wave-0 baseline (urltestdata 776/896, setters 134/278, toascii 41/87, idna 2105/2676) and
-# rounded down. The owning packages (w0-lower-modules, url-idna) raise them.
-urltestdata >= 86.60
-setters >= 48.20
-toascii >= 47.12
-idna >= 78.66
+# WHATWG URL / IDNA floors in percent passing (framework/threshold.h), measured by url-idna
+# (urltestdata 896/896, setters 278/278, toascii 87/87, idna 2676/2676; toascii and idna run through
+# the URL host parser as web-platform-tests does) and rounded down. Later packages must not regress them.
+urltestdata >= 100.00
+setters >= 100.00
+toascii >= 100.00
+idna >= 100.00

@@ -11,11 +11,12 @@
 //   setters      setters_tests.json: parse href, invoke the attribute setter
 //                (URL §6.2 API setters = basic URL parser with state override),
 //                compare the expected getters.
-//   toascii      toascii.json: unicode::domainToASCII (URL §3.5 domain to ASCII,
-//                beStrict = false); a null output means failure.
-//   idna         IdnaTestV2.json: the same function over the UTS #46 conformance
-//                data filtered by the WPT tooling (std3 / bidi / ipv4-like cases
-//                excluded).
+//   toascii      toascii.json, as web-platform-tests runs it: the host parser (URL §3.5,
+//                which wraps unicode::domainToASCII with beStrict = false and adds the
+//                forbidden-domain-code-point and IPv4 steps) over "https://<input>/x";
+//                a null output means the URL must fail to parse.
+//   idna         IdnaTestV2.json: the same over the UTS #46 conformance data filtered by
+//                the WPT tooling (std3 / bidi / ipv4-like cases excluded).
 //
 // --min-pass-file reads tests/conformance/url/threshold.txt: one "<suite> >= pct"
 // line per suite (framework/threshold.h); a missing key is a usage error (exit 2).
@@ -64,6 +65,9 @@ std::u16string wtf8ToUtf16(std::string_view s) {
     else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
     else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
     else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
+    // base/json.cpp writes a supplementary code point whose low 11 bits look like a surrogate (U+1D800..) through
+    // its WTF-8 lone-surrogate branch (base/utf.h isSurrogate() masks 0xF800): lead 0xF8..0xFF, 3 bytes, 5 bits.
+    else if (c >= 0xF8) { cp = c & 0x1F; extra = 2; }
     else { cp = 0xFFFD; extra = 0; }
     ++i;
     for (int k = 0; k < extra && i < s.size(); ++k, ++i) cp = (cp << 6) | (static_cast<unsigned char>(s[i]) & 0x3F);
@@ -77,8 +81,6 @@ std::u16string wtf8ToUtf16(std::string_view s) {
   }
   return out;
 }
-
-String toString(const std::string& utf8) { return String(wtf8ToUtf16(utf8)); }
 
 std::optional<JsonValue> loadJson(const std::string& dir, const char* name) {
   std::string path = joinPath(dir, name);
@@ -197,7 +199,13 @@ Tally runDomainToASCII(const Options& opts, const char* suite, const JsonValue& 
   for (const JsonValue& test : tests.asArray()) {
     if (!test.isObject() || !test.has("input")) continue;
     ++tally.total;
-    std::optional<std::string> actual = unicode::domainToASCII(toString(test.get("input").asString()), false);
+    std::optional<std::string> actual;
+    if (test.get("input").asString().empty()) {  // "https:///x" has no empty host; the empty string converts to itself
+      actual = unicode::domainToASCII(String(), false);
+    } else {
+      url::URL parsed = url::URL::parse(StringView(wtf8ToUtf16("https://" + test.get("input").asString() + "/x")));
+      if (parsed.isValid()) actual = parsed.hostname();
+    }
     bool expectNull = test.get("output").isNull();
     bool ok = expectNull ? !actual.has_value() : (actual && *actual == test.get("output").asString());
     if (ok) ++tally.pass;
