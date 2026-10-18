@@ -341,7 +341,7 @@ GradientShader::GradientShader(const Gradient& g)
   tLast_ = stops.back().offset;
   for (size_t i = 0; i + 1 < stops.size(); ++i) {
     if (!(stops[i + 1].offset > stops[i].offset)) continue;  // a hard stop: no interpolation range
-    Segment seg{stops[i].offset, stops[i + 1].offset, lut_.size()};
+    Segment seg{stops[i].offset, stops[i + 1].offset, lut_.size(), static_cast<float>(kLutSteps) / (stops[i + 1].offset - stops[i].offset)};
     Pair pair(stops[i].color, stops[i + 1].color, g.space, g.hue, g.premultiplied);
     for (int j = 0; j <= kLutSteps; ++j) {
       Color c = stops[i].color == stops[i + 1].color ? stops[i].color : pair.at(static_cast<float>(j) / kLutSteps);
@@ -360,18 +360,18 @@ GradientShader::GradientShader(const Gradient& g)
   }
 }
 
-float GradientShader::parameter(double x, double y, bool& valid) const {
+double GradientShader::parameter(double x, double y, bool& valid) const {
   valid = true;
   double qx = inverse_.a * x + inverse_.c * y + inverse_.e, qy = inverse_.b * x + inverse_.d * y + inverse_.f;
   switch (kind_) {
     case Gradient::Kind::Linear: {
       double dx = radii_.width, dy = radii_.height;
-      return static_cast<float>(((qx - start_.x) * dx + (qy - start_.y) * dy) / (dx * dx + dy * dy));
+      return (((qx - start_.x) * dx + (qy - start_.y) * dy) / (dx * dx + dy * dy));
     }
     case Gradient::Kind::Radial: {
       if (!twoPoint_) {
         double ux = (qx - start_.x) / radii_.width, uy = (qy - start_.y) / radii_.height;
-        return static_cast<float>(std::sqrt(ux * ux + uy * uy));
+        return (std::sqrt(ux * ux + uy * uy));
       }
       // Canvas 2D two-circle gradient: the largest s with r(s) >= 0 such that the point lies on circle(s), where
       // circle(0) = (focal, focalRadius) and circle(1) = (start, radii.width).
@@ -405,14 +405,14 @@ float GradientShader::parameter(double x, double y, bool& valid) const {
           return 0;
         }
       }
-      return static_cast<float>(s);
+      return (s);
     }
     case Gradient::Kind::Conic: {
       // CSS Images 4 §3.5: angles run clockwise from the top; `from` rotates the start.
       double angle = std::atan2(qy - start_.y, qx - start_.x) + kPi / 2 - startAngle_;
       constexpr double kTau = 2 * 3.14159265358979323846;
       angle = std::fmod(std::fmod(angle, kTau) + kTau, kTau);
-      return static_cast<float>(angle / kTau);
+      return (angle / kTau);
     }
   }
   return 0;
@@ -451,7 +451,7 @@ void GradientShader::lookup(float t, float* out) const {
     }
     return;
   }
-  float u = (t - s.t0) / (s.t1 - s.t0) * kLutSteps;
+  float u = (t - s.t0) * s.scale;
   int j = std::min(static_cast<int>(u), kLutSteps - 1);
   float f = u - j;
   const float* p = &lut_[s.lut + static_cast<size_t>(j) * 4];
@@ -470,14 +470,51 @@ void GradientShader::shadeRow(int x, int y, int count, uint8_t* rgba) const {
     std::fill(rgba, rgba + static_cast<size_t>(count) * 4, uint8_t{0});
     return;
   }
+  // The parameter of a linear gradient is affine in device space, so a row needs one evaluation plus a step.
+  const bool affine = kind_ == Gradient::Kind::Linear && !degenerate_;
+  double t0 = 0, dt = 0;
+  const Segment* seg = nullptr;
+  float segLo = 1.f, segHi = 0.f;
+  if (affine) {
+    bool valid;
+    t0 = parameter(x + 0.5, y + 0.5, valid);
+    dt = parameter(x + 1.5, y + 0.5, valid) - t0;
+  }
   for (int i = 0; i < count; ++i) {
     float c[4];
     uint8_t* o = rgba + static_cast<size_t>(i) * 4;
     if (degenerate_) {
       std::copy(lastColor_, lastColor_ + 4, c);
+    } else if (affine) {
+      float t = static_cast<float>(t0 + dt * i);
+      if (!std::isfinite(t)) t = 0.f;
+      if (repeating_) {
+        float span = tLast_ - tFirst_;
+        if (span > 0) {
+          t = tFirst_ + std::fmod(t - tFirst_, span);
+          if (t < tFirst_) t += span;
+        }
+      }
+      if (t >= segLo && t < segHi) {  // still inside the segment of the previous pixel
+        float u = (t - segLo) * seg->scale;
+        int j = std::min(static_cast<int>(u), kLutSteps - 1);
+        float f = u - j;
+        const float* p = &lut_[seg->lut + static_cast<size_t>(j) * 4];
+        for (int k = 0; k < 4; ++k) c[k] = p[k] + (p[k + 4] - p[k]) * f;
+      } else {
+        lookup(t, c);
+        seg = nullptr;
+        for (const Segment& s : segments_)
+          if (t >= s.t0 && t < s.t1) {
+            seg = &s;
+            break;
+          }
+        segLo = seg ? seg->t0 : 1.f;
+        segHi = seg ? seg->t1 : 0.f;
+      }
     } else {
       bool valid;
-      float t = parameter(x + i + 0.5, y + 0.5, valid);
+      float t = static_cast<float>(parameter(x + i + 0.5, y + 0.5, valid));
       if (!valid) {
         o[0] = o[1] = o[2] = o[3] = 0;
         continue;
@@ -498,7 +535,7 @@ Color GradientShader::colorAt(Point p) const {
     std::copy(lastColor_, lastColor_ + 4, c);
   } else {
     bool valid;
-    float t = parameter(p.x, p.y, valid);
+    float t = static_cast<float>(parameter(p.x, p.y, valid));
     if (!valid) return Color::transparent();
     lookup(std::isfinite(t) ? t : 0.f, c);
   }

@@ -37,6 +37,14 @@ class Path {
   struct Element {
     Verb verb;
     Point points[3];  // Line: [0]; Quad: ctrl,[1] end; Cubic: c1,c2,end
+    // Equal verbs and the points the verb uses (the unused slots are ignored).
+    bool operator==(const Element& o) const {
+      if (verb != o.verb) return false;
+      int n = verb == Verb::Move || verb == Verb::Line ? 1 : verb == Verb::Quad ? 2 : verb == Verb::Cubic ? 3 : 0;
+      for (int i = 0; i < n; ++i)
+        if (!(points[i] == o.points[i])) return false;
+      return true;
+    }
   };
 
   Path() = default;

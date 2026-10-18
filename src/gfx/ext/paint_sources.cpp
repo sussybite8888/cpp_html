@@ -94,7 +94,8 @@ void ExtCanvas::fillCoverage(const CoverageMask& mask, const Paint& paint) {
   if (mask.isEmpty()) return;
   IntRect r = mask.rect.intersection(impl_->state.clipBounds).intersection(IntRect(0, 0, width(), height()));
   if (r.isEmpty()) return;
-  Bitmap out(r.width, r.height);
+  // The pixel buffer is pooled (every pixel below is written, so stale contents never show).
+  Bitmap out(r.width, r.height, std::move(extra_->pixelPool));
   const size_t rowBytes = static_cast<size_t>(r.width) * 4;
   uint8_t* dst = out.data();
   auto coverageRow = [&](int y) -> const uint8_t* {
@@ -108,7 +109,10 @@ void ExtCanvas::fillCoverage(const CoverageMask& mask, const Paint& paint) {
         uint8_t* o = dst + static_cast<size_t>(y - r.y) * rowBytes;
         for (int x = 0; x < r.width; ++x, o += 4) {
           unsigned c = cov ? cov[x] : 255u;
-          if (!c) continue;
+          if (!c) {
+            o[0] = o[1] = o[2] = o[3] = 0;
+            continue;
+          }
           o[0] = cr;
           o[1] = cg;
           o[2] = cb;
@@ -145,6 +149,7 @@ void ExtCanvas::fillCoverage(const CoverageMask& mask, const Paint& paint) {
     }
   }
   compositeDevice(out, IntPoint(r.x, r.y));
+  if (out.bytes().capacity() <= (size_t{64} << 20)) extra_->pixelPool = std::move(out.bytes());
 }
 
 void ExtCanvas::fillPath(const Path& p, const Paint& paint, FillRule rule) {

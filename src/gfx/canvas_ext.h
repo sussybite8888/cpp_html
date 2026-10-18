@@ -203,10 +203,15 @@ class ExtCanvas {
   // always uses it). Off falls back to cpp_canvas's scan converter (five vertical sub-scanlines); default on.
   void setExactCoverage(bool on);
   bool exactCoverage() const;
-  // The text contrast hook: glyph coverage c (0..1) becomes c^(1/gamma) before tinting. 1 is the identity, kChromeTextGamma
-  // approximates the stem darkening of Chrome on macOS (calibrated against tests/probes/gfx-raster-core/text.ref.png).
-  static constexpr float kChromeTextGamma = 1.0f;
+  // The text contrast hook: glyph coverage c (0..1) becomes c^(1/gamma) before tinting. 1 is the identity (plain outline
+  // coverage); kChromeTextGamma = 1.2 minimises the mean absolute difference to Chrome's macOS text for Helvetica at
+  // 13 and 16 px (tests/probes/gfx-raster-core/text.ref.png), whose CoreText smoothing is about 10% heavier than the
+  // exact outline coverage (the sum of ink is 0.86 of Chrome's at gamma 1, 0.95 at 1.2). Chrome additionally hints
+  // glyph heights vertically on that platform, which no coverage curve reproduces.
   void setTextContrast(float gamma);
+  static constexpr float kChromeTextGamma = 1.2f;
+  // Stem thickening of glyph masks in device pixels (0 = the plain outline coverage).
+  void setTextEmbolden(float devicePx);
   // Draws `bitmap` repeated over `area`: tile `tile` (user space, its origin is the pattern origin) repeats with `spacing`
   // between tiles, clipped to `area`.
   void drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Rect& area, Size spacing = Size(),
@@ -267,6 +272,7 @@ class ExtCanvas {
 struct ExtCanvas::Extra {
   bool exact = true;
   float textGamma = 1;
+  float embolden = 0;
   std::array<uint8_t, 256> contrast;
   struct Slot {
     std::shared_ptr<::Canvas> canvas;  // shared_ptr: ::Canvas is incomplete in this header
@@ -275,6 +281,11 @@ struct ExtCanvas::Extra {
   };
   std::vector<Slot> pool;
   uint64_t tick = 0;
+  Bytes pixelPool;  // reusable pixel buffer for fillCoverage
+  // Number of clip() calls applied to the current target since the last save() level, for the direct-write fast path
+  // of compositeDevice (an unclipped target accepts putImageData as an exact source-over of opaque pixels).
+  int clipCount = 0;
+  std::vector<int> clipStack;
   int publicHold[2] = {-1, -1};
   int publicNext = 0;
   Extra() {

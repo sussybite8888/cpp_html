@@ -62,18 +62,20 @@ LruCache<DrawKey, RefPtr<Bitmap>, DrawKeyHash>& drawCache() {
   return cache;
 }
 
-// Taps of one output pixel when halving a row of `sn` pixels to `dn = max(1, sn / 2)`: pairs, and a (1,2,1)/4 triple
-// for the last pixel of an odd row (the way Skia builds its mipmaps).
+// Taps of output pixel `i` when halving a row of `sn` pixels to `dn = max(1, sn / 2)`. Even rows average pairs; an odd row
+// uses overlapping (1,2,1)/4 triples, pixel i covering source 2i..2i+2 (SkMipmap's downsample_3_x filters). Weights sum
+// to 4 per axis.
 int halvingTaps(int sn, int dn, int i, int idx[3], int wt[3]) {
+  (void)dn;
   if (sn == 1) {
     idx[0] = 0;
     wt[0] = 4;
     return 1;
   }
-  if (sn % 2 == 1 && i == dn - 1) {
-    idx[0] = sn - 3;
-    idx[1] = sn - 2;
-    idx[2] = sn - 1;
+  if (sn % 2 == 1) {
+    idx[0] = 2 * i;
+    idx[1] = 2 * i + 1;
+    idx[2] = 2 * i + 2;
     wt[0] = 1;
     wt[1] = 2;
     wt[2] = 1;
@@ -104,7 +106,7 @@ RefPtr<Bitmap> halve(const Bitmap& s) {
           for (int c = 0; c < 4; ++c) acc[c] += wgt * p[c];
         }
       }
-      for (int c = 0; c < 4; ++c) d[x * 4 + c] = static_cast<uint8_t>((acc[c] + 8) / 16);
+      for (int c = 0; c < 4; ++c) d[x * 4 + c] = static_cast<uint8_t>(acc[c] / 16);  // SkMipmap truncates (verified: exact against Chrome)
     }
   }
   return out;
@@ -139,45 +141,71 @@ std::shared_ptr<Chain> chainFor(const Bitmap& bm, const IntRect& region) {
 
 struct Taps {
   std::vector<int> i0, i1;
-  std::vector<float> w1;
+  std::vector<uint8_t> sub;  // weight of i1 in sixteenths (bilinear)
 };
 
-// Taps for `count` output pixels starting at device index `first`. The destination spans [devStart, devStart + devLen)
-// along this axis and shows source [srcStart, srcStart + srcLen) (region pixels, level-0 units); `flip` mirrors.
+// Taps for `count` output pixels starting at device index `first`, reproducing Skia's software sampler (what Chrome
+// rasterises `<img>` with): the sample position of the first pixel of the destination is computed in single precision
+// from the pixel-centre offset and the source/destination scale, then advanced in 32.32 fixed point, and bilinear
+// weights are the top four fractional bits (floor(frac * 16)). Verified against Chrome: 4-bit weights and the float32
+// start reproduce its tie behaviour (tests/probes/gfx-raster-core/images.ref.png, cells 0-4, 6, 7, 12).
+// The destination spans [devStart, devStart + devLen) along this axis and shows source [srcStart, srcStart + srcLen)
+// (region pixels, level-0 units); `flip` mirrors; `lo..hi` bound the usable texels of the level.
 Taps buildTaps(int first, int count, double devStart, double devLen, double srcStart, double srcLen, bool flip, int level, int levelSize,
                ImageSampling mode) {
   Taps t;
   t.i0.resize(count);
   t.i1.resize(count);
-  t.w1.resize(count);
+  t.sub.assign(count, 0);
   const double scale = 1.0 / static_cast<double>(1 << level);
   const int lo = std::max(0, static_cast<int>(std::floor(srcStart * scale + 1e-6)));
   const int hi = std::min(levelSize - 1, std::max(lo, static_cast<int>(std::ceil((srcStart + srcLen) * scale - 1e-6)) - 1));
-  for (int k = 0; k < count; ++k) {
-    double u = (first + k + 0.5 - devStart) / devLen;
-    u = std::clamp(u, 0.0, 1.0);
-    if (flip) u = 1 - u;
-    double p = (srcStart + u * srcLen) * scale;
+  const int firstPixel = static_cast<int>(std::floor(devStart));
+  const float step = static_cast<float>(srcLen * scale) / static_cast<float>(devLen);
+  const float dir = flip ? -step : step;
+  const float origin = static_cast<float>((flip ? srcStart + srcLen : srcStart) * scale);
+  const float x0 = static_cast<float>(firstPixel + 0.5 - devStart) * dir + origin;
+  const __int128 one = static_cast<__int128>(1) << 32;
+  const __int128 fixedStep = static_cast<__int128>(std::clamp(static_cast<double>(dir), -1e9, 1e9) * 4294967296.0);
+  __int128 pos = static_cast<__int128>(std::floor(std::clamp(static_cast<double>(x0), -1e9, 1e9) * 4294967296.0));
+  if (mode != ImageSampling::Nearest) pos -= one / 2;
+  pos += fixedStep * (first - firstPixel);
+  for (int k = 0; k < count; ++k, pos += fixedStep) {
+    int64_t j = static_cast<int64_t>(pos >> 32);
     if (mode == ImageSampling::Nearest) {
-      int i = std::clamp(static_cast<int>(std::floor(p)), lo, hi);
+      int i = static_cast<int>(std::clamp<int64_t>(j, lo, hi));
       t.i0[k] = t.i1[k] = i;
-      t.w1[k] = 0;
     } else {
-      double q = p - 0.5;
-      double f = std::floor(q);
-      t.i0[k] = std::clamp(static_cast<int>(f), lo, hi);
-      t.i1[k] = std::clamp(static_cast<int>(f) + 1, lo, hi);
-      t.w1[k] = static_cast<float>(q - f);
+      t.sub[k] = static_cast<uint8_t>((pos >> 28) & 15);
+      t.i0[k] = static_cast<int>(std::clamp<int64_t>(j, lo, hi));
+      t.i1[k] = static_cast<int>(std::clamp<int64_t>(j + 1, lo, hi));
     }
   }
   return t;
 }
 
-// Mip level for a reduction ratio (HighQuality only): the largest level whose size still covers the destination.
+// Mip level for a reduction ratio (HighQuality only): the largest level whose size still covers the destination
+// (Chrome's MipMapUtil::GetLevelForSize).
 int levelFor(double reductionX, double reductionY, ImageSampling mode) {
   if (mode != ImageSampling::HighQuality) return 0;
   double r = std::min(reductionX, reductionY);
   return r < 2 ? 0 : static_cast<int>(std::floor(std::log2(r) + 1e-9));
+}
+
+// Premultiplied bilinear sample (4-bit weights, truncating like Skia's legacy sampler) written as straight RGBA.
+inline void storeSample(uint8_t* d, const unsigned p[4], bool opaque, float cov) {
+  if (opaque) {
+    d[0] = static_cast<uint8_t>(p[0]);
+    d[1] = static_cast<uint8_t>(p[1]);
+    d[2] = static_cast<uint8_t>(p[2]);
+    d[3] = cov >= 1.f ? 255 : static_cast<uint8_t>(255.f * cov + 0.5f);
+  } else if (p[3] > 0) {
+    float k = 255.f / static_cast<float>(p[3]);
+    d[0] = static_cast<uint8_t>(std::min(255.f, static_cast<float>(p[0]) * k + 0.5f));
+    d[1] = static_cast<uint8_t>(std::min(255.f, static_cast<float>(p[1]) * k + 0.5f));
+    d[2] = static_cast<uint8_t>(std::min(255.f, static_cast<float>(p[2]) * k + 0.5f));
+    d[3] = static_cast<uint8_t>(std::min(255.f, static_cast<float>(p[3]) * cov + 0.5f));
+  }
 }
 
 // Straight-alpha RGBA for the device rect `out`, sampling `chain` so that `dev` shows the source rect `src`
@@ -190,35 +218,40 @@ RefPtr<Bitmap> renderAxisAligned(Chain& chain, const Rect& src, const Rect& dev,
   const Bitmap& lv = *chain.levels[actual];
   Taps tx = buildTaps(out.x, out.width, dev.x, dev.width, src.x, src.width, flipX, actual, lv.width(), mode);
   Taps ty = buildTaps(out.y, out.height, dev.y, dev.height, src.y, src.height, flipY, actual, lv.height(), mode);
+  const bool fracX = std::fabs(dev.x - std::round(dev.x)) > 1e-4f || std::fabs(dev.right() - std::round(dev.right())) > 1e-4f;
+  std::vector<float> covX(out.width, 1.f);
+  if (fracX)
+    for (int x = 0; x < out.width; ++x) covX[x] = std::clamp(std::min<float>(out.x + x + 1, dev.right()) - std::max<float>(out.x + x, dev.x), 0.f, 1.f);
+  std::vector<unsigned> top(static_cast<size_t>(out.width) * 4), bot(static_cast<size_t>(out.width) * 4);
   for (int y = 0; y < out.height; ++y) {
     float cy = std::clamp(std::min<float>(out.y + y + 1, dev.bottom()) - std::max<float>(out.y + y, dev.y), 0.f, 1.f);
     const uint8_t* r0 = lv.row(ty.i0[y]);
     const uint8_t* r1 = lv.row(ty.i1[y]);
-    const float wy = ty.w1[y];
+    const unsigned wy = ty.sub[y];
     uint8_t* d = result->row(y);
-    for (int x = 0; x < out.width; ++x, d += 4) {
-      float cx = std::clamp(std::min<float>(out.x + x + 1, dev.right()) - std::max<float>(out.x + x, dev.x), 0.f, 1.f);
-      const float wx = tx.w1[x];
+    if (mode == ImageSampling::Nearest) {
+      for (int x = 0; x < out.width; ++x, d += 4) {
+        const uint8_t* a = r0 + tx.i0[x] * 4;
+        unsigned p[4] = {a[0], a[1], a[2], a[3]};
+        storeSample(d, p, chain.opaque, covX[x] * cy);
+      }
+      continue;
+    }
+    for (int x = 0; x < out.width; ++x) {
+      const unsigned wx = tx.sub[x];
       const uint8_t* a = r0 + tx.i0[x] * 4;
       const uint8_t* b = r0 + tx.i1[x] * 4;
       const uint8_t* c = r1 + tx.i0[x] * 4;
       const uint8_t* e = r1 + tx.i1[x] * 4;
-      const float w00 = (1 - wx) * (1 - wy), w10 = wx * (1 - wy), w01 = (1 - wx) * wy, w11 = wx * wy;
-      float p[4];
-      for (int ch = 0; ch < 4; ++ch) p[ch] = w00 * a[ch] + w10 * b[ch] + w01 * c[ch] + w11 * e[ch];
-      float cov = cx * cy;
-      if (chain.opaque) {
-        d[0] = static_cast<uint8_t>(p[0] + 0.5f);
-        d[1] = static_cast<uint8_t>(p[1] + 0.5f);
-        d[2] = static_cast<uint8_t>(p[2] + 0.5f);
-        d[3] = static_cast<uint8_t>(255.f * cov + 0.5f);
-      } else if (p[3] > 0.f) {
-        float k = 255.f / p[3];
-        d[0] = static_cast<uint8_t>(std::min(255.f, p[0] * k + 0.5f));
-        d[1] = static_cast<uint8_t>(std::min(255.f, p[1] * k + 0.5f));
-        d[2] = static_cast<uint8_t>(std::min(255.f, p[2] * k + 0.5f));
-        d[3] = static_cast<uint8_t>(std::min(255.f, p[3] * cov + 0.5f));
+      for (int ch = 0; ch < 4; ++ch) {
+        top[x * 4 + ch] = a[ch] * (16 - wx) + b[ch] * wx;
+        bot[x * 4 + ch] = c[ch] * (16 - wx) + e[ch] * wx;
       }
+    }
+    for (int x = 0; x < out.width; ++x, d += 4) {
+      unsigned p[4];
+      for (int ch = 0; ch < 4; ++ch) p[ch] = (top[x * 4 + ch] * (16 - wy) + bot[x * 4 + ch] * wy) >> 8;
+      storeSample(d, p, chain.opaque, covX[x] * cy);
     }
   }
   return result;

@@ -13,6 +13,16 @@
 namespace web::gfx {
 
 namespace {
+// True when every alpha byte of `region` (bitmap pixel coordinates) is 255.
+bool regionIsOpaque(const Bitmap& bmp, const IntRect& region) {
+  for (int y = region.y; y < region.bottom(); ++y) {
+    const uint8_t* p = bmp.row(y) + region.x * 4 + 3;
+    for (int x = 0; x < region.width; ++x, p += 4)
+      if (*p != 255) return false;
+  }
+  return true;
+}
+
 // A transparent virtual canvas on both backends: natively clear() replaces, in the browser it is a source-over fill,
 // so the browser clears with clearRect (docs/cpp_canvas_capabilities.md §9).
 void clearTransparent(::Canvas& c) {
@@ -46,15 +56,22 @@ void ExtCanvas::setTextContrast(float gamma) {
     extra_->contrast[i] = static_cast<uint8_t>(std::lround(255.0 * std::pow(i / 255.0, 1.0 / extra_->textGamma)));
 }
 
+void ExtCanvas::setTextEmbolden(float px) { extra_->embolden = std::isfinite(px) && px > 0 ? std::min(px, 2.f) : 0.f; }
+
 // --- state ----------------------------------------------------------------------------------------------------
 
 void ExtCanvas::save() {
   impl_->stack.push_back(impl_->state);
+  extra_->clipStack.push_back(extra_->clipCount);
   target_->save();
 }
 
 void ExtCanvas::restore() {
   if (impl_->stack.empty()) return;
+  if (!extra_->clipStack.empty()) {
+    extra_->clipCount = extra_->clipStack.back();
+    extra_->clipStack.pop_back();
+  }
   impl_->state = impl_->stack.back();
   impl_->stack.pop_back();
   target_->restore();
@@ -94,6 +111,7 @@ void ExtCanvas::clipRect(const Rect& r) {
 }
 
 void ExtCanvas::clipPath(const Path& p, FillRule rule) {
+  ++extra_->clipCount;
   ::Path2D path = p.toPath2D();
   target_->clip(path, rule == FillRule::EvenOdd ? "evenodd" : "nonzero");
   Rect device = impl_->state.transform.mapRect(p.bounds());
@@ -123,6 +141,7 @@ void ExtCanvas::clipOutRoundedRect(const RoundedRect& r) {
   p.close();
   p.addPath(r.toPath());
   ::Path2D path = p.toPath2D();
+  ++extra_->clipCount;
   target_->clip(path, "evenodd");
 }
 
@@ -189,6 +208,18 @@ void ExtCanvas::compositeDevice(const Bitmap& bmp, IntPoint at, float opacity) {
                   .intersection(IntRect(0, 0, width(), height()));
   float alpha = impl_->state.alpha * opacity;
   if (r.isEmpty() || !(alpha > 0)) return;
+  // Fast path: opaque pixels at full alpha on a target without clips are a plain replace, which putImageData does
+  // exactly (it source-over blends natively and replaces in the browser; identical for opaque pixels). It skips the
+  // scratch canvas and the drawCanvas pass, which together cost more than the write itself (capabilities §8.1).
+  if (alpha >= 1.f && extra_->clipCount == 0 && regionIsOpaque(bmp, IntRect(r.x - at.x, r.y - at.y, r.width, r.height))) {
+    if (r.width == bmp.width() && r.height == bmp.height()) {
+      target_->putImageData(bmp.bytes(), bmp.width(), bmp.height(), r.x, r.y);
+    } else {
+      RefPtr<Bitmap> part = bmp.cropped(IntRect(r.x - at.x, r.y - at.y, r.width, r.height));
+      target_->putImageData(part->bytes(), part->width(), part->height(), r.x, r.y);
+    }
+    return;
+  }
   int slot = acquireScratch(r.width, r.height);
   ::Canvas& s = scratchAt(slot);
   // putImageData clips to the canvas, so a negative offset crops the bitmap to the visible part.

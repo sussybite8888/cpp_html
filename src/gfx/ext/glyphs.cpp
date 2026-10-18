@@ -25,14 +25,14 @@ struct GlyphMask {
 
 struct MaskKey {
   uint64_t font, outline;
-  uint32_t glyph, sx, sy;
+  uint32_t glyph, sx, sy, embolden;
   int phase;
   bool operator==(const MaskKey&) const = default;
 };
 struct MaskKeyHash {
   size_t operator()(const MaskKey& k) const {
     size_t h = std::hash<uint64_t>()(k.font ^ (k.outline * 0x9E3779B97F4A7C15ull));
-    for (uint32_t v : {k.glyph, k.sx, k.sy, static_cast<uint32_t>(k.phase)}) h = h * 1000003u + v;
+    for (uint32_t v : {k.glyph, k.sx, k.sy, k.embolden, static_cast<uint32_t>(k.phase)}) h = h * 1000003u + v;
     return h;
   }
 };
@@ -69,11 +69,30 @@ uint32_t floatBits(float f) {
 
 constexpr int kMaxGlyphDim = 512;
 
+// First-order dilation of a coverage mask by `delta` device pixels: across a straight edge the coverage gradient
+// integrates to one, so adding delta * |grad c| moves the edge outwards by delta (full pixels stay full). This is the
+// stem thickening of macOS font smoothing that makes Chrome's text heavier than the plain outline's coverage.
+void embolden(GlyphMask& m, float delta) {
+  if (!(delta > 0) || m.width == 0) return;
+  const int w = m.width, h = m.height;
+  std::vector<uint8_t> out(m.alpha.size());
+  auto at = [&](int x, int y) -> float { return (x < 0 || y < 0 || x >= w || y >= h) ? 0.f : m.alpha[static_cast<size_t>(y) * w + x] / 255.f; };
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      float c = at(x, y);
+      float gx = (at(x + 1, y) - at(x - 1, y)) * 0.5f, gy = (at(x, y + 1) - at(x, y - 1)) * 0.5f;
+      float v = std::min(1.f, c + delta * std::hypot(gx, gy) * (c < 1.f ? 1.f : 0.f));
+      out[static_cast<size_t>(y) * w + x] = static_cast<uint8_t>(v * 255.f + 0.5f);
+    }
+  m.alpha = std::move(out);
+}
+
 // Builds the mask of `outline` scaled by (sx, sy) and shifted right by phase / 4 pixel. Null when oversized.
-std::shared_ptr<GlyphMask> buildMask(const Path& outline, float sx, float sy, int phase) {
+std::shared_ptr<GlyphMask> buildMask(const Path& outline, float sx, float sy, int phase, float emboldenPx) {
   auto mask = std::make_shared<GlyphMask>();
   Path dev = outline.transformed(AffineTransform(sx, 0, 0, sy, phase / 4.0, 0));
   IntRect r = enclosingIntRect(dev.bounds());
+  if (emboldenPx > 0) r.inflate(1, 1);
   if (r.isEmpty()) return mask;
   if (r.width > kMaxGlyphDim || r.height > kMaxGlyphDim) return nullptr;
   CoverageMask cm = rasterizeCoverage(dev.flatten(0.05f), FillRule::NonZero, r);
@@ -84,6 +103,7 @@ std::shared_ptr<GlyphMask> buildMask(const Path& outline, float sx, float sy, in
   mask->height = cm.rect.height;
   if (cm.full) mask->alpha.assign(static_cast<size_t>(cm.rect.width) * cm.rect.height, 255);
   else mask->alpha = std::move(cm.alpha);
+  embolden(*mask, emboldenPx);
   return mask;
 }
 }  // namespace
@@ -113,12 +133,12 @@ bool ExtCanvas::glyphsAsMasks(const std::vector<GlyphDraw>& glyphs, const Paint&
     int64_t q = static_cast<int64_t>(std::floor(dx * 4 + 0.5));
     int ix = static_cast<int>(q >> 2), phase = static_cast<int>(q & 3);
     int iy = static_cast<int>(std::lround(dy));
-    MaskKey key{g.fontId, g.fontId ? 0 : hashOutline(*g.outline), g.glyphId, floatBits(sx), floatBits(sy), phase};
+    MaskKey key{g.fontId, g.fontId ? 0 : hashOutline(*g.outline), g.glyphId, floatBits(sx), floatBits(sy), floatBits(extra_->embolden), phase};
     std::shared_ptr<GlyphMask> mask;
     if (auto* hit = cache.find(key)) {
       mask = *hit;
     } else {
-      mask = buildMask(*g.outline, sx, sy, phase);
+      mask = buildMask(*g.outline, sx, sy, phase, extra_->embolden);
       if (!mask) return false;  // oversized glyph: let the path fill handle the whole run
       cache.insert(key, mask, mask->alpha.size() + 96);
     }

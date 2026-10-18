@@ -76,8 +76,9 @@ class GradientShader {
   struct Segment {
     float t0, t1;
     size_t lut;  // index of the first of 257 float RGBA entries
+    float scale = 0;  // kLutSteps / (t1 - t0)
   };
-  float parameter(double x, double y, bool& valid) const;
+  double parameter(double x, double y, bool& valid) const;
   void lookup(float t, float* rgba) const;
   Gradient::Kind kind_;
   Point start_, focal_;
