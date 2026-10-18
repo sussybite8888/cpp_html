@@ -90,6 +90,20 @@ int halvingTaps(int sn, int dn, int i, int idx[3], int wt[3]) {
 RefPtr<Bitmap> halve(const Bitmap& s) {
   int dw = std::max(1, s.width() / 2), dh = std::max(1, s.height() / 2);
   auto out = makeRef<Bitmap>(dw, dh);
+  if (s.width() % 2 == 0 && s.height() % 2 == 0) {
+    // Even x even: plain 2x2 box with truncation (the general path below gives the same numbers, only slower).
+    for (int y = 0; y < dh; ++y) {
+      const uint8_t* r0 = s.row(2 * y);
+      const uint8_t* r1 = s.row(2 * y + 1);
+      uint8_t* d = out->row(y);
+      for (int x = 0; x < dw; ++x) {
+        const uint8_t* a = r0 + x * 8;
+        const uint8_t* b = r1 + x * 8;
+        for (int c = 0; c < 4; ++c) d[x * 4 + c] = static_cast<uint8_t>((4u * (a[c] + a[c + 4] + b[c] + b[c + 4])) / 16);
+      }
+    }
+    return out;
+  }
   for (int y = 0; y < dh; ++y) {
     int yi[3], yw[3];
     int yn = halvingTaps(s.height(), dh, y, yi, yw);
@@ -535,11 +549,20 @@ void ExtCanvas::drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Re
   const double sx = spacing.width * std::fabs(t.a), sy = spacing.height * std::fabs(t.d);
   auto integral = [](double v) { return std::fabs(v - std::round(v)) < 1e-3; };
   const bool axis = t.b == 0 && t.c == 0 && t.a > 0 && t.d > 0;
+  // Resampling a whole tile only pays off when the tile is not much larger than what is visible; a huge tile over a small area
+  // goes through the general path, whose cost is bounded by the visible area (drawBitmap renders only the clipped part).
+  bool smallTile = false;
+  IntRect visInt;
   if (axis && integral(tw) && integral(th) && integral(sx) && integral(sy) && integral(t.a * tile.x + t.e) && integral(t.d * tile.y + t.f)) {
+    Rect devArea0 = t.mapRect(area);
+    visInt = enclosingIntRect(devArea0).intersection(impl_->state.clipBounds).intersection(canvasRect);
+    if (visInt.isEmpty()) return;
+    const double tileArea = tw * th, visArea = static_cast<double>(visInt.width) * visInt.height;
+    smallTile = tileArea <= std::max(4.0 * visArea, 65536.0);
+  }
+  if (smallTile) {
     // Integer device tiles: resample one tile, then replicate it across the visible part of `area`.
-    Rect devArea = t.mapRect(area);
-    IntRect vis = enclosingIntRect(devArea).intersection(impl_->state.clipBounds).intersection(canvasRect);
-    if (vis.isEmpty()) return;
+    IntRect vis = visInt;
     const int w = static_cast<int>(std::lround(tw)), h = static_cast<int>(std::lround(th));
     const int px = w + static_cast<int>(std::lround(sx)), py = h + static_cast<int>(std::lround(sy));
     const int ox = static_cast<int>(std::lround(t.a * tile.x + t.e)), oy = static_cast<int>(std::lround(t.d * tile.y + t.f));
@@ -552,6 +575,7 @@ void ExtCanvas::drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Re
       rendered = renderAxisAligned(*chain, Rect(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())),
                                    Rect(0, 0, static_cast<float>(w), static_cast<float>(h)), false, false, IntRect(0, 0, w, h), sampling);
       one = rendered.get();
+      if (!one || one->width() != w || one->height() != h) return;
     }
     Bitmap out(vis.width, vis.height);
     // Pixels outside devArea's fractional edge keep full coverage here: tiled areas are pixel-snapped by the painter.
@@ -573,9 +597,12 @@ void ExtCanvas::drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Re
   Rect devArea = t.mapRect(area);
   if (devArea.isEmpty()) return;
   double stepX = tile.width + spacing.width, stepY = tile.height + spacing.height;
-  int i0 = static_cast<int>(std::floor((area.x - tile.x) / stepX)), i1 = static_cast<int>(std::ceil((area.right() - tile.x) / stepX));
-  int j0 = static_cast<int>(std::floor((area.y - tile.y) / stepY)), j1 = static_cast<int>(std::ceil((area.bottom() - tile.y) / stepY));
-  if (static_cast<int64_t>(i1 - i0) * (j1 - j0) > 20000) return;
+  const double fi0 = std::floor((area.x - tile.x) / stepX), fi1 = std::ceil((area.right() - tile.x) / stepX);
+  const double fj0 = std::floor((area.y - tile.y) / stepY), fj1 = std::ceil((area.bottom() - tile.y) / stepY);
+  if (!std::isfinite(fi0) || !std::isfinite(fi1) || !std::isfinite(fj0) || !std::isfinite(fj1) || (fi1 - fi0) * (fj1 - fj0) > 20000 ||
+      std::fabs(fi0) > 1e9 || std::fabs(fi1) > 1e9 || std::fabs(fj0) > 1e9 || std::fabs(fj1) > 1e9)
+    return;
+  const int i0 = static_cast<int>(fi0), i1 = static_cast<int>(fi1), j0 = static_cast<int>(fj0), j1 = static_cast<int>(fj1);
   save();
   clipRect(area);
   Rect srcAll(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height()));

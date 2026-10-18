@@ -72,9 +72,18 @@ RefPtr<Bitmap> Bitmap::scaled(int nw, int nh, bool bilinear) const {
 }
 
 bool Bitmap::isOpaque() const {
-  for (size_t i = 3; i < pixels_.size(); i += 4)
-    if (pixels_[i] != 255) return false;
-  return true;
+  // AND every pixel together (vectorises): the result's alpha byte is 255 only if every alpha byte was.
+  const size_t n = pixels_.size() / 4;
+  const uint8_t* p = pixels_.data();
+  uint32_t acc = 0xFFFFFFFFu;
+  for (size_t i = 0; i < n; ++i) {
+    uint32_t w;
+    std::memcpy(&w, p + i * 4, 4);
+    acc &= w;
+  }
+  uint8_t bytes[4];
+  std::memcpy(bytes, &acc, 4);
+  return n == 0 || bytes[3] == 255;
 }
 
 void Bitmap::premultiply() {
