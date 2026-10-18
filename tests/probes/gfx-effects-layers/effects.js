@@ -25,7 +25,8 @@ function rle(d, w, h, step) {
 const STEP = { 0: 1, 1: 1, 4: 1, 20: 2, 60: 4 };
 function sample(ctx, w, h, rows, cols, B = 0) {
   const d = ctx.getImageData(0, 0, w, h).data;
-  const o = { rows: {}, cols: {}, step: STEP[B], dense: rle(d, w, h, STEP[B]) };
+  const step = STEP[B] ?? 1;
+  const o = { rows: {}, cols: {}, step, dense: rle(d, w, h, step) };
   for (const y of rows) o.rows[y] = hex(d.subarray(y * w * 4, (y + 1) * w * 4));
   for (const x of cols) {
     const col = [];
@@ -90,6 +91,38 @@ for (const B of BLURS) {
     c.quadraticCurveTo(190 - OFF, 154, 166 - OFF, 154); c.lineTo(147.5 - OFF, 154); c.closePath();
     c.fill();
   });
+}
+
+// Small blurs (sigma below 2) on 80x80 images, every pixel: Skia blurs shadow masks with its own small-sigma kernel there
+// (nothing at sigma <= 1/3) and leaves filter: blur() images alone while the box window d = round(sigma * 1.88) is 1.
+// Shadow shapes live in the box (14,14,40,40) offset by (2,3): rounded rects r 4 and 13 and a cubic/quad blob; r 4 also
+// at blur 0.6 (sigma 0.3: not blurred at all). Circles keep the 320x320 geometry of the blur probes above.
+out.smallShadow = {};
+const SMALL_B = [1.2, 1.5, 2, 2.5, 3, 3.5];
+const SMALL_SHAPES = {
+  r4: (c) => { c.beginPath(); c.roundRect(14 - OFF, 14, 40, 40, 4); c.fill(); },
+  r13: (c) => { c.beginPath(); c.roundRect(14 - OFF, 14, 40, 40, 13); c.fill(); },
+  blob: (c) => {
+    c.beginPath(); c.moveTo(14 - OFF, 50); c.lineTo(30 - OFF, 14); c.quadraticCurveTo(54 - OFF, 14, 54 - OFF, 38);
+    c.bezierCurveTo(54 - OFF, 58, 30 - OFF, 60, 14 - OFF, 50); c.closePath(); c.fill();
+  },
+};
+for (const [name, draw] of Object.entries(SMALL_SHAPES)) for (const B of name === 'r4' ? [0.6, ...SMALL_B] : SMALL_B) {
+  const c = ctx2d(80, 80);
+  c.shadowColor = 'rgba(20,30,200,0.7)'; c.shadowBlur = B; c.shadowOffsetX = OFF + 2; c.shadowOffsetY = 3;
+  c.fillStyle = 'black';
+  draw(c);
+  out.smallShadow[`${name}|${B}`] = sample(c, 80, 80, [], [], B);
+}
+out.smallCircleShadow = {};
+for (const B of [1.2, 1.5, 2, 3]) out.smallCircleShadow[B] = shadowOnly(B, (c) => { c.beginPath(); c.arc(160 - OFF, 160, 40, 0, Math.PI * 2); c.fill(); });
+out.smallBlur = {};
+for (const L of [0.5, 0.8, 1.2, 1.5, 2.5]) {
+  const c = ctx2d(80, 80);
+  c.filter = `blur(${L}px)`;
+  c.fillStyle = 'rgb(200,40,40)';
+  c.fillRect(24, 24, 32, 32);
+  out.smallBlur[L] = sample(c, 80, 80, [], [], L);
 }
 
 // filter: drop-shadow(5px 6px B colour) on a translucent green square.

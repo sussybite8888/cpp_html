@@ -90,38 +90,65 @@ void boxPass(float* line, int n, int C, int left, int right, EdgeMode edge, std:
   }
 }
 
-// True separable Gaussian, kernel truncated at 3 sigma (used below sigma 2 where the box approximation is poor).
-void gaussianPass(float* line, int n, int C, float sigma, EdgeMode edge, std::vector<float>& padded) {
-  const int r = std::max(1, static_cast<int>(std::ceil(3 * sigma)));
-  std::vector<float> w(2 * r + 1);
-  float total = 0;
-  for (int k = -r; k <= r; ++k) {
-    w[k + r] = std::exp(-0.5f * k * k / (sigma * sigma));
-    total += w[k + r];
-  }
-  for (float& v : w) v /= total;
+// Chrome's shadow-mask blur below sigma 2 (SkMaskBlurFilter's small-sigma pass) is neither a sampled nor an integrated
+// Gaussian: measured on box-shadows, the one-sided tail sums S_k = w_k + w_(k+1) + ... of its symmetric kernel (levels of
+// 255, a 24 px square's falloff k pixels outside its edge) follow this table, one row per 1/32 of sigma from 11/32 up to
+// 63/32. A kernel with a new outermost tap appears at sigma 0.59, 1.05 and 1.55; at or below sigma 1/3 nothing is blurred.
+// The weights are w_0 = 1 - 2 S_1 and w_k = S_k - S_(k+1), linearly interpolated between rows.
+constexpr uint8_t kMaskTail[53][4] = {
+    {13, 0, 0, 0}, {16, 0, 0, 0}, {18, 0, 0, 0}, {20, 0, 0, 0}, {23, 0, 0, 0}, {25, 0, 0, 0},
+    {28, 0, 0, 0}, {30, 0, 0, 0}, {35, 3, 0, 0}, {38, 3, 0, 0}, {41, 4, 0, 0}, {43, 5, 0, 0},
+    {46, 5, 0, 0}, {49, 6, 0, 0}, {51, 7, 0, 0}, {54, 7, 0, 0}, {56, 8, 0, 0}, {59, 9, 0, 0},
+    {61, 10, 0, 0}, {63, 11, 0, 0}, {65, 12, 0, 0}, {67, 13, 0, 0}, {69, 14, 0, 0}, {72, 17, 3, 0},
+    {74, 19, 3, 0}, {75, 20, 3, 0}, {77, 21, 4, 0}, {79, 22, 4, 0}, {80, 24, 5, 0}, {81, 25, 5, 0},
+    {83, 26, 5, 0}, {84, 28, 6, 0}, {85, 29, 6, 0}, {86, 30, 7, 0}, {87, 31, 7, 0}, {88, 33, 8, 0},
+    {89, 34, 8, 0}, {90, 35, 9, 0}, {91, 36, 9, 0}, {92, 39, 12, 3}, {93, 40, 13, 3}, {94, 41, 14, 3},
+    {95, 43, 15, 4}, {95, 44, 15, 4}, {96, 45, 16, 4}, {96, 46, 17, 4}, {97, 47, 18, 5}, {98, 48, 18, 5},
+    {98, 49, 19, 5}, {99, 50, 20, 6}, {99, 51, 21, 6}, {100, 52, 21, 6}, {100, 53, 22, 6},
+};
+
+void maskKernel(float sigma, float w[5]) {
+  const float t = std::clamp((sigma * 32.f - 11.f), 0.f, 52.f);
+  const int i = std::min(51, static_cast<int>(t));
+  const float f = t - i;
+  float tail[6] = {0, 0, 0, 0, 0, 0};  // tail[k] = S_k / 255 (tail[0] unused, tail[5] = 0)
+  for (int k = 1; k <= 4; ++k) tail[k] = ((1.f - f) * kMaskTail[i][k - 1] + f * kMaskTail[i + 1][k - 1]) / 255.f;
+  w[0] = 1.f - 2.f * tail[1];
+  for (int k = 1; k <= 4; ++k) w[k] = tail[k] - tail[k + 1];
+}
+
+// Symmetric 9-tap-at-most convolution with the kernel above (the identity at or below sigma 1/3).
+void maskPass(float* line, int n, int C, float sigma, EdgeMode edge, std::vector<float>& padded) {
+  if (sigma <= 1.f / 3.f) return;
+  float w[5];
+  maskKernel(sigma, w);
+  int r = 4;
+  while (r > 1 && w[r] <= 0.f) --r;
   fillPadded(line, n, C, r, r, edge, padded);
   for (int i = 0; i < n; ++i) {
     float acc[4] = {0, 0, 0, 0};
-    for (int k = 0; k <= 2 * r; ++k)
-      for (int c = 0; c < C; ++c) acc[c] += w[k] * padded[static_cast<size_t>(i + k) * C + c];
+    for (int k = -r; k <= r; ++k) {
+      const float wk = w[k < 0 ? -k : k];
+      for (int c = 0; c < C; ++c) acc[c] += wk * padded[static_cast<size_t>(i + k + r) * C + c];
+    }
     for (int c = 0; c < C; ++c) line[static_cast<size_t>(i) * C + c] = acc[c];
   }
 }
 
 // Blur flavours. Skia (hence Chrome) blurs images (`filter: blur()`, drop-shadow(), backdrop-filter) with the three-box
-// approximation at every sigma (measured: sigma 1 gives the kernel [1 3 4 3 1] / 12), but blurs shadow masks below
-// sigma 2 with a true Gaussian kernel (SkMaskBlurFilter), so `Flavor::Mask` keeps the Gaussian there.
+// approximation at every sigma (measured: sigma 1 gives the kernel [1 3 4 3 1] / 12; a one pixel box, d <= 1, leaves the
+// image untouched), but blurs shadow masks below sigma 2 with the tabulated kernel above, so `Flavor::Mask` uses that there.
 enum class Flavor { Image, Mask };
 
 void blurLine(float* line, int n, int C, float sigma, EdgeMode edge, Flavor flavor, std::vector<float>& padded) {
   // d = floor(s * 3 * sqrt(2 pi) / 4 + 0.5); odd d: three centred boxes; even d: two offset boxes of size d and a
   // centred box of size d + 1 (Filter Effects 1 section 9).
   int d = static_cast<int>(std::floor(sigma * 3.f * std::sqrt(2.f * 3.14159265358979f) / 4.f + 0.5f));
-  if (d <= 1 || (flavor == Flavor::Mask && sigma < 2)) {  // a one pixel box is the identity: use the Gaussian instead
-    gaussianPass(line, n, C, sigma, edge, padded);
+  if (flavor == Flavor::Mask && sigma < 2) {
+    maskPass(line, n, C, sigma, edge, padded);
     return;
   }
+  if (d <= 1) return;  // a one pixel box is the identity (Chrome leaves filter: blur(0.5px) unchanged)
   if (d % 2 == 1) {
     for (int p = 0; p < 3; ++p) boxPass(line, n, C, d / 2, d / 2, edge, padded);
   } else {

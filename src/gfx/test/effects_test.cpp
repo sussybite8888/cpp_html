@@ -335,6 +335,62 @@ Path glyphP() {
 
 }  // namespace
 
+// Shadow masks below sigma 2 use Skia's own small-sigma kernel (tabulated in effects.cpp, nothing at sigma <= 1/3), which
+// is neither a sampled nor an integrated Gaussian: rounded rects and a curved blob at blur 1.2 to 3.5 (the common
+// 0 1px 2px / 3px card shadows) and r4 at 0.6 (no blur), every pixel of an 80x80 image, through both entry points; then
+// the circle of the blur probes at blur 1.2 to 3.
+TEST(EffectsChrome, SmallBlurShadowMasks) {
+  auto shape = [](const std::string& name) {
+    Path p;
+    if (name == "r4" || name == "r13") {
+      const float r = name == "r4" ? 4.f : 13.f;
+      p.addRoundedRect(RoundedRect{Rect(14, 14, 40, 40), Size(r, r), Size(r, r), Size(r, r), Size(r, r)});
+    } else {
+      p.moveTo(Point(14, 50));
+      p.lineTo(Point(30, 14));
+      p.quadTo(Point(54, 14), Point(54, 38));
+      p.cubicTo(Point(54, 58), Point(30, 60), Point(14, 50));
+      p.close();
+    }
+    return p;
+  };
+  for (const auto& [key, sample] : reference()["smallShadow"].asObject()) {
+    const std::string name = key.substr(0, key.find('|'));
+    const float B = std::strtof(key.c_str() + key.find('|') + 1, nullptr);
+    Shadow s = kShadow;
+    s.blurSigma = B / 2;
+    s.offset = Point(2, 3);
+    const Path p = shape(name);
+    auto viaPath = render([&](ExtCanvas& e) { e.drawPathShadow(p, s); }, 80, 80);
+    expectMatches(("small-" + name).c_str(), static_cast<int>(B * 10), *viaPath, sample);
+    if (name != "blob") {
+      const float r = name == "r4" ? 4.f : 13.f;
+      const RoundedRect rr{Rect(14, 14, 40, 40), Size(r, r), Size(r, r), Size(r, r), Size(r, r)};
+      const Skip inBox{IntRect(14, 14, 40, 40)};  // a box-shadow is not painted under its own border box
+      auto viaBox = render([&](ExtCanvas& e) { e.drawBoxShadow(rr, s); }, 80, 80);
+      expectMatches(("smallbox-" + name).c_str(), static_cast<int>(B * 10), *viaBox, sample, &inBox);
+    }
+  }
+  for (const auto& [key, sample] : reference()["smallCircleShadow"].asObject()) {
+    const float B = std::strtof(key.c_str(), nullptr);
+    Path p;
+    p.addEllipse(Rect(120, 120, 80, 80));
+    auto got = render([&](ExtCanvas& e) { e.drawPathShadow(p, shadowFor(B)); });
+    expectMatches("small-circle", static_cast<int>(B * 10), *got, sample);
+  }
+}
+
+// filter: blur(L) with a one pixel box window (L up to 0.7) leaves the image unchanged in Chrome.
+TEST(EffectsChrome, SmallFilterBlur) {
+  for (const auto& [key, sample] : reference()["smallBlur"].asObject()) {
+    auto b = web::makeRef<Bitmap>(80, 80);
+    for (int y = 24; y < 56; ++y)
+      for (int x = 24; x < 56; ++x) b->setPixel(x, y, rgba8(200, 40, 40, 1));
+    ExtCanvas::blur(*b, std::strtof(key.c_str(), nullptr));
+    expectMatches("small-filter", static_cast<int>(std::strtof(key.c_str(), nullptr) * 10), *b, sample);
+  }
+}
+
 // text-shadow draws the glyph outline through the same mask pipeline: lines, quads and cubics with a counter.
 TEST(EffectsChrome, GlyphPathShadow) {
   const Path glyph = glyphP();
