@@ -154,10 +154,14 @@ using LayoutPoint = PointT<LayoutUnit>;
 using LayoutSize = SizeT<LayoutUnit>;
 using LayoutRect = RectT<LayoutUnit>;
 
-// Smallest integer rect containing r (for dirty regions and clip bounds).
+// Smallest integer rect containing r (for dirty regions and clip bounds). Coordinates are clamped to +-2^29 and a
+// non-finite rect gives the empty rect, so untrusted geometry never overflows the int conversion.
 inline IntRect enclosingIntRect(const Rect& r) {
-  int l = static_cast<int>(std::floor(r.x)), t = static_cast<int>(std::floor(r.y));
-  int rr = static_cast<int>(std::ceil(r.right())), b = static_cast<int>(std::ceil(r.bottom()));
+  if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.width) || !std::isfinite(r.height)) return IntRect();
+  constexpr float kLimit = 536870912.0f;
+  auto clampInt = [&](float v) { return static_cast<int>(std::clamp(v, -kLimit, kLimit)); };
+  int l = clampInt(std::floor(r.x)), t = clampInt(std::floor(r.y));
+  int rr = clampInt(std::ceil(r.right())), b = clampInt(std::ceil(r.bottom()));
   return IntRect::fromEdges(l, t, rr, b);
 }
 inline IntRect enclosingIntRect(const LayoutRect& r) {
@@ -233,10 +237,9 @@ struct RoundedRect {
   // Rect inset by the given edges with radii reduced accordingly (for padding
   // and content edge rounding, and for inset box-shadows).
   RoundedRect inset(const BoxEdges& edges) const;
-  // Outline path of the shape after the CSS Backgrounds 3 §5.5 radius
-  // adjustment (a copy is constrained; `*this` is unchanged). Wave-0 stub
-  // honours round corners only (cornerShape is carried but not yet applied);
-  // paint-box-decorations / gfx-raster-core implement the superellipse shapes.
+  // Outline path of the shape after the CSS Backgrounds 3 §5.5 radius adjustment (a copy is constrained; `*this` is
+  // unchanged). Corners with elliptical radii are exact cubics; `cornerShape` other than 1 follows CSS Borders 4
+  // §corner-shape (superellipse curves, bevels, scoops, notches, square corners).
   Path toPath() const;
   bool operator==(const RoundedRect&) const = default;
 };

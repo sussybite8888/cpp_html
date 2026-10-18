@@ -7,8 +7,10 @@
 // the gradient paint is evaluated per pixel here.
 //
 // Color interpolation follows CSS Color 4 §12 in the requested color space
-// (default oklab for CSS gradients, premultiplied) with the chosen hue
-// interpolation method; Canvas gradients interpolate in sRGB (legacy).
+// (premultiplied, with the chosen hue interpolation method). The default is
+// sRGB, which is what Chrome paints for a gradient without an `in <space>`
+// clause (verified against tests/probes/gfx-raster-core/gradients.ref.png);
+// Canvas gradients interpolate unpremultiplied (`premultiplied = false`).
 #pragma once
 
 #include <vector>
@@ -34,11 +36,13 @@ struct Gradient {
   // createRadialGradient(x0,y0,r0,x1,y1,r1). Conic: center + startAngle.
   Point start, end;
   Size radii;              // radial
+  bool twoCircle = false;  // canvas createRadialGradient(x0, y0, r0, x1, y1, r1): focal/focalRadius are circle 0 and
+                           // `start`/`radii.width` circle 1; gradient extends infinitely (HTML §4.12.5.1.10)
   Point focal;             // canvas two-circle radial: start circle center
   float focalRadius = 0;   // canvas: r0
   float startAngle = 0;    // conic, radians
   bool repeating = false;
-  ColorSpace space = ColorSpace::Oklab;
+  ColorSpace space = ColorSpace::Srgb;
   HueMethod hue = HueMethod::Shorter;
   bool premultiplied = true;
   std::vector<ColorStop> stops;  // sorted by offset, at least one
@@ -53,7 +57,38 @@ struct Gradient {
   bool isSolid() const;
 };
 
-// CSS Color 4 interpolation of two colors in a color space.
+// CSS Color 4 §12 interpolation of two colors in a color space (hue methods per §12.4, premultiplication per §12.3,
+// powerless hues of achromatic colors take the other color's hue). The result is not gamut clamped.
 Color interpolateColors(const Color& a, const Color& b, float t, ColorSpace space, HueMethod hue, bool premultiplied);
+
+// Rasterisation of a Gradient: per-segment colour tables (257 entries, built once in the interpolation space) and
+// the geometry of CSS Images 3 §3 (linear, radial ellipse, conic with `from`/`at`, repeating) and Canvas 2D
+// (two-circle radial gradients, which extend infinitely). Colours are sampled at pixel centres.
+class GradientShader {
+ public:
+  explicit GradientShader(const Gradient& g);
+  // Straight-alpha RGBA8 for `count` pixels of row `y` starting at pixel `x`.
+  void shadeRow(int x, int y, int count, uint8_t* rgba) const;
+  Color colorAt(Point devicePoint) const;
+  bool isTransparent() const { return transparent_; }
+
+ private:
+  struct Segment {
+    float t0, t1;
+    size_t lut;  // index of the first of 257 float RGBA entries
+  };
+  float parameter(double x, double y, bool& valid) const;
+  void lookup(float t, float* rgba) const;
+  Gradient::Kind kind_;
+  Point start_, focal_;
+  Size radii_;
+  float focalRadius_, startAngle_;
+  bool repeating_, twoPoint_ = false, transparent_ = false, degenerate_ = false;
+  AffineTransform inverse_;
+  float tFirst_ = 0, tLast_ = 1;
+  float firstColor_[4] = {0, 0, 0, 0}, lastColor_[4] = {0, 0, 0, 0};
+  std::vector<Segment> segments_;
+  std::vector<float> lut_;
+};
 
 }  // namespace web::gfx

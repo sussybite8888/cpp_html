@@ -1,87 +1,237 @@
-// Owner: gfx-raster-core. Gradient and image paint sources for fills and strokes (fillPath, strokePath).
-// Split out of canvas_ext.cpp by w0-lower-modules (moved verbatim).
-#include "gfx/canvas_ext.h"
+// Owner: gfx-raster-core. Paint sources for fills and strokes: solid, gradient and image pattern evaluated per pixel
+// through an exact-area coverage mask (docs/design/paint.md §6, capabilities §11.2), composited with the clip.
 #include <algorithm>
 #include <cmath>
+
+#include "gfx/canvas_ext.h"
 #include "gfx/ext/ext_internal.h"
 
 namespace web::gfx {
 
+namespace {
+inline uint8_t mulDiv255(unsigned a, unsigned b) { return static_cast<uint8_t>((a * b + 127) / 255); }
+
+// Samples an image pattern at device pixel centres (Paint::Kind::Image): tile space = bitmap pixel space mapped to
+// the device by `imageTransform`; repeat wraps per axis, otherwise the image is transparent outside its bounds.
+// Smooth patterns are bilinear on premultiplied texels (Skia's low quality filter); integer translations copy.
+class PatternSampler {
+ public:
+  explicit PatternSampler(const Paint& p) : img_(p.image.get()), repeatX_(p.repeatX), repeatY_(p.repeatY), smooth_(p.smooth) {
+    auto inv = p.imageTransform.inverse();
+    valid_ = img_ && !img_->isEmpty() && inv;
+    if (!valid_) return;
+    inv_ = *inv;
+    integer_ = inv_.a == 1 && inv_.d == 1 && inv_.b == 0 && inv_.c == 0 && std::fabs(inv_.e - std::round(inv_.e)) < 1e-9 &&
+               std::fabs(inv_.f - std::round(inv_.f)) < 1e-9;
+  }
+
+  void row(int x0, int y, int count, uint8_t* out) const {
+    if (!valid_) {
+      std::fill(out, out + static_cast<size_t>(count) * 4, uint8_t{0});
+      return;
+    }
+    const int w = img_->width(), h = img_->height();
+    for (int i = 0; i < count; ++i, out += 4) {
+      double X = x0 + i + 0.5, Y = y + 0.5;
+      double u = inv_.a * X + inv_.c * Y + inv_.e, v = inv_.b * X + inv_.d * Y + inv_.f;
+      if (!std::isfinite(u) || !std::isfinite(v)) {
+        out[0] = out[1] = out[2] = out[3] = 0;
+        continue;
+      }
+      if (integer_ || !smooth_) {
+        int ix = static_cast<int>(std::floor(std::clamp(u, -1e9, 1e9))), iy = static_cast<int>(std::floor(std::clamp(v, -1e9, 1e9)));
+        if (!wrap(ix, w, repeatX_) || !wrap(iy, h, repeatY_)) {
+          out[0] = out[1] = out[2] = out[3] = 0;
+          continue;
+        }
+        std::copy(img_->row(iy) + ix * 4, img_->row(iy) + ix * 4 + 4, out);
+        continue;
+      }
+      u = std::clamp(u, -1e9, 1e9) - 0.5;
+      v = std::clamp(v, -1e9, 1e9) - 0.5;
+      double fu = std::floor(u), fv = std::floor(v);
+      float fx = static_cast<float>(u - fu), fy = static_cast<float>(v - fv);
+      float sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+      for (int ty = 0; ty < 2; ++ty)
+        for (int tx = 0; tx < 2; ++tx) {
+          int ix = static_cast<int>(fu) + tx, iy = static_cast<int>(fv) + ty;
+          if (!wrap(ix, w, repeatX_) || !wrap(iy, h, repeatY_)) continue;
+          float wgt = (tx ? fx : 1 - fx) * (ty ? fy : 1 - fy);
+          const uint8_t* px = img_->row(iy) + ix * 4;
+          float a = wgt * px[3];
+          sumA += a;
+          sumR += a * px[0];
+          sumG += a * px[1];
+          sumB += a * px[2];
+        }
+      if (sumA <= 0) {
+        out[0] = out[1] = out[2] = out[3] = 0;
+      } else {
+        out[0] = static_cast<uint8_t>(std::min(255.f, sumR / sumA + 0.5f));
+        out[1] = static_cast<uint8_t>(std::min(255.f, sumG / sumA + 0.5f));
+        out[2] = static_cast<uint8_t>(std::min(255.f, sumB / sumA + 0.5f));
+        out[3] = static_cast<uint8_t>(std::min(255.f, sumA + 0.5f));
+      }
+    }
+  }
+
+ private:
+  static bool wrap(int& i, int n, bool repeat) {
+    if (repeat) {
+      i %= n;
+      if (i < 0) i += n;
+      return true;
+    }
+    return i >= 0 && i < n;
+  }
+  const Bitmap* img_;
+  bool repeatX_, repeatY_, smooth_, valid_ = false, integer_ = false;
+  AffineTransform inv_;
+};
+}  // namespace
+
+void ExtCanvas::fillCoverage(const CoverageMask& mask, const Paint& paint) {
+  if (mask.isEmpty()) return;
+  IntRect r = mask.rect.intersection(impl_->state.clipBounds).intersection(IntRect(0, 0, width(), height()));
+  if (r.isEmpty()) return;
+  Bitmap out(r.width, r.height);
+  const size_t rowBytes = static_cast<size_t>(r.width) * 4;
+  uint8_t* dst = out.data();
+  auto coverageRow = [&](int y) -> const uint8_t* {
+    return mask.full ? nullptr : &mask.alpha[static_cast<size_t>(y - mask.rect.y) * mask.rect.width + (r.x - mask.rect.x)];
+  };
+  switch (paint.kind) {
+    case Paint::Kind::Solid: {
+      const uint8_t cr = paint.color.r8(), cg = paint.color.g8(), cb = paint.color.b8(), ca = paint.color.a8();
+      for (int y = r.y; y < r.bottom(); ++y) {
+        const uint8_t* cov = coverageRow(y);
+        uint8_t* o = dst + static_cast<size_t>(y - r.y) * rowBytes;
+        for (int x = 0; x < r.width; ++x, o += 4) {
+          unsigned c = cov ? cov[x] : 255u;
+          if (!c) continue;
+          o[0] = cr;
+          o[1] = cg;
+          o[2] = cb;
+          o[3] = c == 255 ? ca : mulDiv255(c, ca);
+        }
+      }
+      break;
+    }
+    case Paint::Kind::Gradient: {
+      if (!paint.gradient) return;
+      GradientShader shader(*paint.gradient);
+      if (shader.isTransparent()) return;
+      for (int y = r.y; y < r.bottom(); ++y) {
+        const uint8_t* cov = coverageRow(y);
+        uint8_t* o = dst + static_cast<size_t>(y - r.y) * rowBytes;
+        shader.shadeRow(r.x, y, r.width, o);
+        if (cov)
+          for (int x = 0; x < r.width; ++x)
+            if (cov[x] != 255) o[x * 4 + 3] = mulDiv255(o[x * 4 + 3], cov[x]);
+      }
+      break;
+    }
+    case Paint::Kind::Image: {
+      PatternSampler sampler(paint);
+      for (int y = r.y; y < r.bottom(); ++y) {
+        const uint8_t* cov = coverageRow(y);
+        uint8_t* o = dst + static_cast<size_t>(y - r.y) * rowBytes;
+        sampler.row(r.x, y, r.width, o);
+        if (cov)
+          for (int x = 0; x < r.width; ++x)
+            if (cov[x] != 255) o[x * 4 + 3] = mulDiv255(o[x * 4 + 3], cov[x]);
+      }
+      break;
+    }
+  }
+  compositeDevice(out, IntPoint(r.x, r.y));
+}
+
 void ExtCanvas::fillPath(const Path& p, const Paint& paint, FillRule rule) {
-  if (p.isEmpty()) return;
+  if (p.isEmpty() || impl_->state.alpha <= 0) return;
+  const bool solid = paint.kind == Paint::Kind::Solid;
+  if (solid && paint.color.isTransparent()) return;
+  const AffineTransform& t = impl_->state.transform;
+  if (t.b == 0 && t.c == 0)
+    if (auto rect = p.asRect()) {
+      fillDeviceRect(t.mapRect(*rect), paint);
+      return;
+    }
+  IntRect vis = enclosingIntRect(t.mapRect(p.bounds()))
+                    .intersection(impl_->state.clipBounds)
+                    .intersection(IntRect(0, 0, width(), height()));
+  if (vis.isEmpty()) return;
+  const int64_t area = static_cast<int64_t>(vis.width) * vis.height;
+  if (extra_->exact && (!solid || area <= kExactSolidMaxArea)) {
+    fillCoverage(rasterizePath(p, t, rule, vis), paint);
+    return;
+  }
   const char* ruleName = rule == FillRule::EvenOdd ? "evenodd" : "nonzero";
-  if (paint.kind == Paint::Kind::Solid) {
-    if (paint.color.isTransparent()) return;
+  if (solid) {
+    // Large solid fill: cpp_canvas's scan converter is the fastest correct choice (5 vertical sub-scanlines).
     target_->setFillStyle(toCanvasColor(paint.color));
     ::Path2D path = p.toPath2D();
     target_->fill(path, ruleName);
     return;
   }
-  // Non-solid paint: coverage mask from a scratch canvas, paint evaluated per
-  // pixel, composited with drawCanvas (clip + alpha applied by cpp_canvas).
-  Rect deviceBounds = impl_->state.transform.mapRect(p.bounds());
-  IntRect bounds = enclosingIntRect(deviceBounds).intersection(impl_->state.clipBounds);
-  if (bounds.isEmpty()) return;
-  ::Canvas& mask = scratchCanvas(bounds.width, bounds.height);
-  mask.reset();
-  mask.clear(::Color{0, 0, 0, 0});
-  AffineTransform local = AffineTransform::translation(-bounds.x, -bounds.y) * impl_->state.transform;
-  applyTransform(mask, local);
+  // Non-solid paint with exact coverage disabled: coverage from a white fill in a scratch canvas.
+  int slot = acquireScratch(vis.width, vis.height);
+  ::Canvas& mask = scratchAt(slot);
+  applyTransform(mask, AffineTransform::translation(-vis.x, -vis.y) * t);
   mask.setFillStyle(::Color{255, 255, 255, 255});
   ::Path2D path = p.toPath2D();
   mask.fill(path, ruleName);
-  std::vector<uint8_t> coverage = mask.getImageData(0, 0, bounds.width, bounds.height);
-  std::vector<uint8_t> out(coverage.size());
-  for (int y = 0; y < bounds.height; ++y) {
-    for (int x = 0; x < bounds.width; ++x) {
-      size_t i = (static_cast<size_t>(y) * bounds.width + x) * 4;
-      uint8_t cov = coverage[i + 3];
-      if (!cov) continue;
-      Color c;
-      Point device(bounds.x + x + 0.5f, bounds.y + y + 0.5f);
-      if (paint.kind == Paint::Kind::Gradient && paint.gradient) {
-        c = paint.gradient->colorAtDevicePoint(device);
-      } else if (paint.kind == Paint::Kind::Image && paint.image && !paint.image->isEmpty()) {
-        auto inv = paint.imageTransform.inverse();
-        Point ip = inv ? inv->map(device) : device;
-        int ix = static_cast<int>(std::floor(ip.x)), iy = static_cast<int>(std::floor(ip.y));
-        int w = paint.image->width(), h = paint.image->height();
-        if (paint.repeatX) ix = ((ix % w) + w) % w;
-        if (paint.repeatY) iy = ((iy % h) + h) % h;
-        if (ix < 0 || iy < 0 || ix >= w || iy >= h) continue;
-        c = paint.image->pixel(ix, iy);
-      } else {
-        c = paint.color;
-      }
-      out[i] = c.r8();
-      out[i + 1] = c.g8();
-      out[i + 2] = c.b8();
-      out[i + 3] = static_cast<uint8_t>(c.a8() * cov / 255);
-    }
-  }
-  ::Canvas& surface = scratchCanvas(bounds.width, bounds.height);
-  surface.reset();
-  surface.clear(::Color{0, 0, 0, 0});
-  surface.putImageData(out, bounds.width, bounds.height, 0, 0);
-  target_->save();
-  target_->resetTransform();
-  target_->drawCanvas(surface, static_cast<float>(bounds.x), static_cast<float>(bounds.y));
-  target_->restore();
+  std::vector<uint8_t> px = mask.getImageData(0, 0, vis.width, vis.height);
+  releaseScratch(slot);
+  CoverageMask m;
+  m.rect = vis;
+  m.alpha.resize(static_cast<size_t>(area));
+  for (size_t i = 0; i < m.alpha.size(); ++i) m.alpha[i] = px[i * 4 + 3];
+  fillCoverage(m, paint);
 }
 
 void ExtCanvas::strokePath(const Path& p, const Paint& paint, const StrokeStyle& style) {
-  if (p.isEmpty() || style.width <= 0) return;
-  target_->setLineWidth(style.width);
-  target_->setLineCap(style.cap == LineCap::Round ? "round" : style.cap == LineCap::Square ? "square" : "butt");
-  target_->setLineJoin(style.join == LineJoin::Round ? "round" : style.join == LineJoin::Bevel ? "bevel" : "miter");
-  target_->setMiterLimit(style.miterLimit);
-  target_->setLineDash(style.dash);
-  target_->setLineDashOffset(style.dashOffset);
-  Color c = paint.kind == Paint::Kind::Solid ? paint.color : (paint.gradient ? paint.gradient->colorAt(0.5f) : paint.color);
-  target_->setStrokeStyle(toCanvasColor(c));
+  if (p.isEmpty() || !(style.width > 0) || !std::isfinite(style.width) || impl_->state.alpha <= 0) return;
+  const bool solid = paint.kind == Paint::Kind::Solid;
+  if (solid && paint.color.isTransparent()) return;
+  auto apply = [&](::Canvas& c) {
+    c.setLineWidth(style.width);
+    c.setLineCap(style.cap == LineCap::Round ? "round" : style.cap == LineCap::Square ? "square" : "butt");
+    c.setLineJoin(style.join == LineJoin::Round ? "round" : style.join == LineJoin::Bevel ? "bevel" : "miter");
+    c.setMiterLimit(std::max(1.f, style.miterLimit));
+    std::vector<float> dash;
+    for (float d : style.dash) dash.push_back(std::isfinite(d) && d > 0 ? d : 0.f);
+    bool anyPositive = std::any_of(dash.begin(), dash.end(), [](float d) { return d > 0; });
+    c.setLineDash(anyPositive ? dash : std::vector<float>{});
+    c.setLineDashOffset(std::isfinite(style.dashOffset) ? style.dashOffset : 0.f);
+  };
+  if (solid) {
+    apply(*target_);
+    target_->setStrokeStyle(toCanvasColor(paint.color));
+    ::Path2D path = p.toPath2D();
+    target_->stroke(path);
+    target_->setLineDash({});
+    return;
+  }
+  const AffineTransform& t = impl_->state.transform;
+  IntRect vis = enclosingIntRect(t.mapRect(p.strokeBounds(style)))
+                    .intersection(impl_->state.clipBounds)
+                    .intersection(IntRect(0, 0, width(), height()));
+  if (vis.isEmpty()) return;
+  int slot = acquireScratch(vis.width, vis.height);
+  ::Canvas& mask = scratchAt(slot);
+  applyTransform(mask, AffineTransform::translation(-vis.x, -vis.y) * t);
+  apply(mask);
+  mask.setStrokeStyle(::Color{255, 255, 255, 255});
   ::Path2D path = p.toPath2D();
-  target_->stroke(path);
-  target_->setLineDash({});
+  mask.stroke(path);
+  std::vector<uint8_t> px = mask.getImageData(0, 0, vis.width, vis.height);
+  releaseScratch(slot);
+  CoverageMask m;
+  m.rect = vis;
+  m.alpha.resize(static_cast<size_t>(vis.width) * vis.height);
+  for (size_t i = 0; i < m.alpha.size(); ++i) m.alpha[i] = px[i * 4 + 3];
+  fillCoverage(m, paint);
 }
 
 }  // namespace web::gfx

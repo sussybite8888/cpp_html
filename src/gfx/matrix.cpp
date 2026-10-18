@@ -232,14 +232,176 @@ Rect Transform::mapRect(const Rect& r) const {
   return Rect::fromEdges(static_cast<float>(l), static_cast<float>(t), static_cast<float>(rr), static_cast<float>(b));
 }
 
-// Decomposition/interpolation (CSS Transforms 2 §Interpolation of Matrices)
-// belongs to the paint-transforms package.
-std::optional<Transform::Decomposed> Transform::decompose() const { return std::nullopt; }
-Transform Transform::recompose(const Decomposed&) { return Transform(); }
+// CSS Transforms 2 §"Interpolation of Matrices" (the unmatrix decomposition of Graphics Gems II, in this class's
+// column-vector convention): M = Perspective * Translate * Rotate * Skew * Scale.
+std::optional<Transform::Decomposed> Transform::decompose() const {
+  double m[4][4];  // m[row][col]
+  for (int r = 0; r < 4; ++r)
+    for (int c = 0; c < 4; ++c) {
+      m[r][c] = at(r, c);
+      if (!std::isfinite(m[r][c])) return std::nullopt;
+    }
+  if (m[3][3] == 0) return std::nullopt;
+  for (auto& row : m)
+    for (double& v : row) v /= m[3][3];
+  // M' = M without its perspective row; it must be invertible.
+  Transform affinePart;
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 4; ++c) affinePart.at(r, c) = m[r][c];
+  auto inv = affinePart.inverse();
+  if (!inv) return std::nullopt;
+  Decomposed d{};
+  if (m[3][0] != 0 || m[3][1] != 0 || m[3][2] != 0) {
+    // perspective = (M'^-1)^T * (m30, m31, m32, 1)
+    const double rhs[4] = {m[3][0], m[3][1], m[3][2], 1};
+    for (int i = 0; i < 4; ++i) {
+      d.perspective[i] = 0;
+      for (int j = 0; j < 4; ++j) d.perspective[i] += inv->at(j, i) * rhs[j];
+    }
+  } else {
+    d.perspective[0] = d.perspective[1] = d.perspective[2] = 0;
+    d.perspective[3] = 1;
+  }
+  for (int i = 0; i < 3; ++i) d.translate[i] = m[i][3];
+  double col[3][3];  // col[k] is the image of basis vector k
+  for (int k = 0; k < 3; ++k)
+    for (int i = 0; i < 3; ++i) col[k][i] = m[i][k];
+  auto dot = [](const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  auto len = [&](const double* a) { return std::sqrt(dot(a, a)); };
+  auto normalize = [&](double* a, double l) {
+    for (int i = 0; i < 3; ++i) a[i] /= l;
+  };
+  auto combine = [](double* a, const double* b, double k) {
+    for (int i = 0; i < 3; ++i) a[i] -= k * b[i];
+  };
+  d.scale[0] = len(col[0]);
+  if (d.scale[0] == 0) return std::nullopt;
+  normalize(col[0], d.scale[0]);
+  d.skew[0] = dot(col[0], col[1]);  // xy
+  combine(col[1], col[0], d.skew[0]);
+  d.scale[1] = len(col[1]);
+  if (d.scale[1] == 0) return std::nullopt;
+  normalize(col[1], d.scale[1]);
+  d.skew[0] /= d.scale[1];
+  d.skew[1] = dot(col[0], col[2]);  // xz
+  combine(col[2], col[0], d.skew[1]);
+  d.skew[2] = dot(col[1], col[2]);  // yz
+  combine(col[2], col[1], d.skew[2]);
+  d.scale[2] = len(col[2]);
+  if (d.scale[2] == 0) return std::nullopt;
+  normalize(col[2], d.scale[2]);
+  d.skew[1] /= d.scale[2];
+  d.skew[2] /= d.scale[2];
+  // A left-handed basis means a reflection: fold it into the scale.
+  double cross[3] = {col[1][1] * col[2][2] - col[1][2] * col[2][1], col[1][2] * col[2][0] - col[1][0] * col[2][2],
+                     col[1][0] * col[2][1] - col[1][1] * col[2][0]};
+  if (dot(col[0], cross) < 0) {
+    for (int k = 0; k < 3; ++k) {
+      d.scale[k] = -d.scale[k];
+      for (int i = 0; i < 3; ++i) col[k][i] = -col[k][i];
+    }
+  }
+  // Rotation matrix R (columns col[k]) to a unit quaternion; R[r][c] = col[c][r].
+  auto R = [&](int r, int c) { return col[c][r]; };
+  double trace = R(0, 0) + R(1, 1) + R(2, 2);
+  double x, y, z, w;
+  if (trace > 0) {
+    double s = std::sqrt(trace + 1) * 2;
+    w = 0.25 * s;
+    x = (R(2, 1) - R(1, 2)) / s;
+    y = (R(0, 2) - R(2, 0)) / s;
+    z = (R(1, 0) - R(0, 1)) / s;
+  } else if (R(0, 0) > R(1, 1) && R(0, 0) > R(2, 2)) {
+    double s = std::sqrt(1 + R(0, 0) - R(1, 1) - R(2, 2)) * 2;
+    w = (R(2, 1) - R(1, 2)) / s;
+    x = 0.25 * s;
+    y = (R(0, 1) + R(1, 0)) / s;
+    z = (R(0, 2) + R(2, 0)) / s;
+  } else if (R(1, 1) > R(2, 2)) {
+    double s = std::sqrt(1 + R(1, 1) - R(0, 0) - R(2, 2)) * 2;
+    w = (R(0, 2) - R(2, 0)) / s;
+    x = (R(0, 1) + R(1, 0)) / s;
+    y = 0.25 * s;
+    z = (R(1, 2) + R(2, 1)) / s;
+  } else {
+    double s = std::sqrt(1 + R(2, 2) - R(0, 0) - R(1, 1)) * 2;
+    w = (R(1, 0) - R(0, 1)) / s;
+    x = (R(0, 2) + R(2, 0)) / s;
+    y = (R(1, 2) + R(2, 1)) / s;
+    z = 0.25 * s;
+  }
+  d.quaternion[0] = x;
+  d.quaternion[1] = y;
+  d.quaternion[2] = z;
+  d.quaternion[3] = w;
+  return d;
+}
+
+Transform Transform::recompose(const Decomposed& d) {
+  double x = d.quaternion[0], y = d.quaternion[1], z = d.quaternion[2], w = d.quaternion[3];
+  Transform rot;
+  rot.at(0, 0) = 1 - 2 * (y * y + z * z);
+  rot.at(0, 1) = 2 * (x * y - z * w);
+  rot.at(0, 2) = 2 * (x * z + y * w);
+  rot.at(1, 0) = 2 * (x * y + z * w);
+  rot.at(1, 1) = 1 - 2 * (x * x + z * z);
+  rot.at(1, 2) = 2 * (y * z - x * w);
+  rot.at(2, 0) = 2 * (x * z - y * w);
+  rot.at(2, 1) = 2 * (y * z + x * w);
+  rot.at(2, 2) = 1 - 2 * (x * x + y * y);
+  Transform skew;  // unit upper-triangular: columns (1,0,0), (xy,1,0), (xz,yz,1)
+  skew.at(0, 1) = d.skew[0];
+  skew.at(0, 2) = d.skew[1];
+  skew.at(1, 2) = d.skew[2];
+  Transform persp;
+  for (int i = 0; i < 4; ++i) persp.at(3, i) = d.perspective[i];
+  return persp * translation(d.translate[0], d.translate[1], d.translate[2]) * rot * skew *
+         scaling(d.scale[0], d.scale[1], d.scale[2]);
+}
+
 std::optional<Transform> Transform::interpolate(const Transform& from, const Transform& to, double progress) {
-  if (progress <= 0) return from;
-  if (progress >= 1) return to;
-  return std::nullopt;
+  if (progress == 0) return from;
+  if (progress == 1) return to;
+  auto a = from.decompose(), b = to.decompose();
+  if (!a || !b) return std::nullopt;
+  Decomposed r{};
+  auto mix = [&](double p, double q) { return p + (q - p) * progress; };
+  for (int i = 0; i < 3; ++i) {
+    r.translate[i] = mix(a->translate[i], b->translate[i]);
+    r.scale[i] = mix(a->scale[i], b->scale[i]);
+    r.skew[i] = mix(a->skew[i], b->skew[i]);
+  }
+  for (int i = 0; i < 4; ++i) r.perspective[i] = mix(a->perspective[i], b->perspective[i]);
+  // Quaternion slerp, taking the shorter arc.
+  double qa[4], qb[4], dot = 0;
+  for (int i = 0; i < 4; ++i) {
+    qa[i] = a->quaternion[i];
+    qb[i] = b->quaternion[i];
+    dot += qa[i] * qb[i];
+  }
+  if (dot < 0) {
+    for (double& v : qb) v = -v;
+    dot = -dot;
+  }
+  dot = std::min(dot, 1.0);
+  double k1, k2;
+  if (dot > 0.9995) {  // nearly parallel: linear interpolation is exact enough and avoids 0/0
+    k1 = 1 - progress;
+    k2 = progress;
+  } else {
+    double theta = std::acos(dot), s = std::sin(theta);
+    k1 = std::sin((1 - progress) * theta) / s;
+    k2 = std::sin(progress * theta) / s;
+  }
+  double len = 0;
+  for (int i = 0; i < 4; ++i) {
+    r.quaternion[i] = k1 * qa[i] + k2 * qb[i];
+    len += r.quaternion[i] * r.quaternion[i];
+  }
+  len = std::sqrt(len);
+  if (len > 0)
+    for (double& v : r.quaternion) v /= len;
+  return recompose(r);
 }
 
 }  // namespace web::gfx

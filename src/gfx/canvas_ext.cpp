@@ -1,6 +1,6 @@
-// ExtCanvas core (owner: gfx-raster-core): state and clip stack, solid fills, pixel access
-// and scratch surfaces. The other ExtCanvas members live in ext/*.cpp (split by
-// w0-lower-modules, moved verbatim; see the owner comment at the top of each file).
+// ExtCanvas core (owner: gfx-raster-core): state and clip stack, solid rect fills, pixel access, the scratch canvas
+// pool and the compositing primitive every other draw ends in. Paint sources live in ext/paint_sources.cpp, images in
+// ext/image_draw.cpp, glyphs in ext/glyphs.cpp.
 #include "gfx/canvas_ext.h"
 
 #include <algorithm>
@@ -12,7 +12,22 @@
 
 namespace web::gfx {
 
-ExtCanvas::ExtCanvas(::Canvas& target) : impl_(std::make_unique<Impl>()), target_(&target) {
+namespace {
+// A transparent virtual canvas on both backends: natively clear() replaces, in the browser it is a source-over fill,
+// so the browser clears with clearRect (docs/cpp_canvas_capabilities.md §9).
+void clearTransparent(::Canvas& c) {
+#ifdef __EMSCRIPTEN__
+  c.save();
+  c.resetTransform();
+  c.clearRect(0, 0, static_cast<float>(c.width()), static_cast<float>(c.height()));
+  c.restore();
+#else
+  c.clear(::Color{0, 0, 0, 0});
+#endif
+}
+}  // namespace
+
+ExtCanvas::ExtCanvas(::Canvas& target) : impl_(std::make_unique<Impl>()), extra_(std::make_unique<Extra>()), target_(&target) {
   impl_->state.clipBounds = IntRect(0, 0, target.width(), target.height());
 }
 
@@ -21,6 +36,17 @@ ExtCanvas::~ExtCanvas() = default;
 int ExtCanvas::width() const { return target_->width(); }
 
 int ExtCanvas::height() const { return target_->height(); }
+
+void ExtCanvas::setExactCoverage(bool on) { extra_->exact = on; }
+bool ExtCanvas::exactCoverage() const { return extra_->exact; }
+
+void ExtCanvas::setTextContrast(float gamma) {
+  extra_->textGamma = gamma > 0 ? gamma : 1;
+  for (int i = 0; i < 256; ++i)
+    extra_->contrast[i] = static_cast<uint8_t>(std::lround(255.0 * std::pow(i / 255.0, 1.0 / extra_->textGamma)));
+}
+
+// --- state ----------------------------------------------------------------------------------------------------
 
 void ExtCanvas::save() {
   impl_->stack.push_back(impl_->state);
@@ -43,7 +69,25 @@ void ExtCanvas::concatTransform(const AffineTransform& t) { setTransform(impl_->
 
 const AffineTransform& ExtCanvas::transform() const { return impl_->state.transform; }
 
+void ExtCanvas::setGlobalAlpha(float a) {
+  impl_->state.alpha = std::isfinite(a) ? std::clamp(a, 0.f, 1.f) : 0.f;
+  target_->setGlobalAlpha(impl_->state.alpha);
+}
+
+float ExtCanvas::globalAlpha() const { return impl_->state.alpha; }
+
+// --- clips ----------------------------------------------------------------------------------------------------
+// Every clip is applied to the cpp_canvas target immediately (the layer code and drawCanvas rely on the target
+// honouring all clips) and tracked as device bounds so draws outside are culled. A rectangle that provably contains
+// the current clip is dropped: cpp_canvas allocates and scan-converts a mask per clip() (capabilities §4.5).
+
 void ExtCanvas::clipRect(const Rect& r) {
+  const AffineTransform& t = impl_->state.transform;
+  if (std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height) && t.preservesAxisAlignment()) {
+    Rect dev = t.mapRect(r);
+    const IntRect& cb = impl_->state.clipBounds;
+    if (dev.x <= cb.x && dev.y <= cb.y && dev.right() >= cb.right() && dev.bottom() >= cb.bottom()) return;  // redundant
+  }
   Path p;
   p.addRect(r);
   clipPath(p);
@@ -57,36 +101,168 @@ void ExtCanvas::clipPath(const Path& p, FillRule rule) {
 }
 
 void ExtCanvas::clipRoundedRect(const RoundedRect& r) {
-  Path p;
-  p.addRoundedRect(r);
-  clipPath(p);
+  if (!r.isRounded()) {
+    clipRect(r.rect);
+    return;
+  }
+  clipPath(r.toPath());
 }
 
 void ExtCanvas::clipOutRoundedRect(const RoundedRect& r) {
-  // Even-odd of (huge rect + rounded rect) clips everything inside the rounded rect.
+  // Even-odd of (everything visible + the rounded rect) clips out the rounded rect. "Everything" is the current
+  // clip bounds mapped back to user space, so cpp_canvas never builds a mask the size of 2e6 x 2e6 pixels.
+  auto inv = impl_->state.transform.inverse();
+  if (!inv) return;
+  Rect cb = Rect(impl_->state.clipBounds.x - 1.f, impl_->state.clipBounds.y - 1.f, impl_->state.clipBounds.width + 2.f,
+                 impl_->state.clipBounds.height + 2.f);
   Path p;
-  p.addRect(Rect(-1e6f, -1e6f, 2e6f, 2e6f));
-  p.addRoundedRect(r);
+  p.moveTo(inv->map(Point(cb.x, cb.y)));
+  p.lineTo(inv->map(Point(cb.right(), cb.y)));
+  p.lineTo(inv->map(Point(cb.right(), cb.bottom())));
+  p.lineTo(inv->map(Point(cb.x, cb.bottom())));
+  p.close();
+  p.addPath(r.toPath());
   ::Path2D path = p.toPath2D();
   target_->clip(path, "evenodd");
 }
 
 IntRect ExtCanvas::clipBounds() const { return impl_->state.clipBounds; }
 
-void ExtCanvas::setGlobalAlpha(float a) {
-  impl_->state.alpha = std::clamp(a, 0.f, 1.f);
-  target_->setGlobalAlpha(impl_->state.alpha);
+// --- scratch canvases ---------------------------------------------------------------------------------------
+
+int ExtCanvas::acquireScratch(int w, int h) {
+  w = std::max(1, w);
+  h = std::max(1, h);
+  auto& pool = extra_->pool;
+  int pick = -1;
+  bool fresh = false;
+  for (size_t i = 0; i < pool.size(); ++i)
+    if (!pool[i].busy && pool[i].canvas && pool[i].canvas->width() == w && pool[i].canvas->height() == h) {
+      pick = static_cast<int>(i);
+      break;
+    }
+  if (pick < 0) {
+    constexpr size_t kPoolSize = 6;
+    if (pool.size() < kPoolSize) {
+      pool.emplace_back();
+      pick = static_cast<int>(pool.size()) - 1;
+    } else {
+      for (size_t i = 0; i < pool.size(); ++i)
+        if (!pool[i].busy && (pick < 0 || pool[i].lastUse < pool[pick].lastUse)) pick = static_cast<int>(i);
+      if (pick < 0) {
+        pool.emplace_back();
+        pick = static_cast<int>(pool.size()) - 1;
+      }
+    }
+    pool[pick].canvas = std::make_shared<::Canvas>(::Canvas::createVirtual(w, h));
+    fresh = true;
+  }
+  Extra::Slot& slot = pool[pick];
+  slot.busy = true;
+  slot.lastUse = ++extra_->tick;
+  slot.canvas->reset();
+  if (!fresh) clearTransparent(*slot.canvas);
+  return pick;
 }
 
-float ExtCanvas::globalAlpha() const { return impl_->state.alpha; }
+::Canvas& ExtCanvas::scratchAt(int slot) { return *extra_->pool[slot].canvas; }
 
-void ExtCanvas::clear(Color c) { target_->clear(toCanvasColor(c)); }
+void ExtCanvas::releaseScratch(int slot) {
+  if (slot >= 0 && slot < static_cast<int>(extra_->pool.size())) extra_->pool[slot].busy = false;
+}
+
+::Canvas& ExtCanvas::scratchCanvas(int w, int h) {
+  // Legacy accessor: the two most recent canvases stay valid (mask + paint pairs), older ones are recycled.
+  int& hold = extra_->publicHold[extra_->publicNext];
+  extra_->publicNext ^= 1;
+  releaseScratch(hold);
+  hold = acquireScratch(w, h);
+  return scratchAt(hold);
+}
+
+// --- compositing primitive -----------------------------------------------------------------------------------
+
+void ExtCanvas::compositeDevice(const Bitmap& bmp, IntPoint at, float opacity) {
+  if (bmp.isEmpty()) return;
+  IntRect r = IntRect(at.x, at.y, bmp.width(), bmp.height())
+                  .intersection(impl_->state.clipBounds)
+                  .intersection(IntRect(0, 0, width(), height()));
+  float alpha = impl_->state.alpha * opacity;
+  if (r.isEmpty() || !(alpha > 0)) return;
+  int slot = acquireScratch(r.width, r.height);
+  ::Canvas& s = scratchAt(slot);
+  // putImageData clips to the canvas, so a negative offset crops the bitmap to the visible part.
+  s.putImageData(bmp.bytes(), bmp.width(), bmp.height(), at.x - r.x, at.y - r.y);
+  target_->save();
+  target_->resetTransform();
+  target_->setGlobalAlpha(std::min(alpha, 1.f));
+  target_->drawCanvas(s, static_cast<float>(r.x), static_cast<float>(r.y));
+  target_->restore();
+  releaseScratch(slot);
+}
+
+// --- solid drawing -------------------------------------------------------------------------------------------
+
+void ExtCanvas::clear(Color c) {
+#ifdef __EMSCRIPTEN__
+  // clear() is a source-over fill in the browser: replace explicitly.
+  target_->save();
+  target_->resetTransform();
+  target_->setGlobalAlpha(1);
+  target_->clearRect(0, 0, static_cast<float>(width()), static_cast<float>(height()));
+  if (!c.isTransparent()) {
+    target_->setFillStyle(toCanvasColor(c));
+    target_->fillRect(0, 0, static_cast<float>(width()), static_cast<float>(height()));
+  }
+  target_->restore();
+#else
+  target_->clear(toCanvasColor(c));
+#endif
+}
+
+void ExtCanvas::fillDeviceRect(const Rect& dev, const Paint& paint) {
+  IntRect vis = enclosingIntRect(dev).intersection(impl_->state.clipBounds).intersection(IntRect(0, 0, width(), height()));
+  if (vis.isEmpty() || dev.isEmpty()) return;
+  auto near = [](float v) { return std::fabs(v - std::round(v)) < 1e-3f; };
+  const bool aligned = near(dev.x) && near(dev.y) && near(dev.right()) && near(dev.bottom());
+  const bool solid = paint.kind == Paint::Kind::Solid;
+  const int64_t area = static_cast<int64_t>(vis.width) * vis.height;
+  if (solid && (aligned || !extra_->exact || area > kExactSolidMaxArea)) {
+    // Pixel-aligned (or too large for the exact path): cpp_canvas's own rect fill is exact here and fastest.
+    target_->save();
+    target_->resetTransform();
+    target_->setFillStyle(toCanvasColor(paint.color));
+    target_->fillRect(aligned ? std::round(dev.x) : dev.x, aligned ? std::round(dev.y) : dev.y,
+                      aligned ? std::round(dev.right()) - std::round(dev.x) : dev.width,
+                      aligned ? std::round(dev.bottom()) - std::round(dev.y) : dev.height);
+    target_->restore();
+    return;
+  }
+  CoverageMask m;
+  m.rect = vis;
+  if (aligned) {
+    m.full = true;
+  } else {
+    // Exact coverage of an axis-aligned rectangle is separable: the product of the covered fractions of the pixel
+    // column and row.
+    std::vector<float> cx(vis.width), cy(vis.height);
+    for (int x = 0; x < vis.width; ++x)
+      cx[x] = std::clamp(std::min<float>(vis.x + x + 1, dev.right()) - std::max<float>(vis.x + x, dev.x), 0.f, 1.f);
+    for (int y = 0; y < vis.height; ++y)
+      cy[y] = std::clamp(std::min<float>(vis.y + y + 1, dev.bottom()) - std::max<float>(vis.y + y, dev.y), 0.f, 1.f);
+    m.alpha.resize(static_cast<size_t>(area));
+    for (int y = 0; y < vis.height; ++y)
+      for (int x = 0; x < vis.width; ++x) m.alpha[static_cast<size_t>(y) * vis.width + x] = static_cast<uint8_t>(cx[x] * cy[y] * 255.f + 0.5f);
+  }
+  fillCoverage(m, paint);
+}
 
 void ExtCanvas::fillRect(const Rect& r, const Paint& paint) {
-  if (paint.kind == Paint::Kind::Solid) {
-    if (paint.color.isTransparent()) return;
-    target_->setFillStyle(toCanvasColor(paint.color));
-    target_->fillRect(r.x, r.y, r.width, r.height);
+  if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.width) || !std::isfinite(r.height) || r.isEmpty()) return;
+  if (paint.kind == Paint::Kind::Solid && paint.color.isTransparent()) return;
+  const AffineTransform& t = impl_->state.transform;
+  if (t.b == 0 && t.c == 0) {
+    fillDeviceRect(t.mapRect(r), paint);
     return;
   }
   Path p;
@@ -99,9 +275,7 @@ void ExtCanvas::fillRoundedRect(const RoundedRect& r, const Paint& paint) {
     fillRect(r.rect, paint);
     return;
   }
-  Path p;
-  p.addRoundedRect(r);
-  fillPath(p, paint);
+  fillPath(r.toPath(), paint);
 }
 
 void ExtCanvas::strokeRect(const Rect& r, Color c, float width) {
@@ -112,6 +286,8 @@ void ExtCanvas::strokeRect(const Rect& r, Color c, float width) {
   strokePath(p, Paint::solid(c), s);
 }
 
+// --- pixels -------------------------------------------------------------------------------------------------
+
 RefPtr<Bitmap> ExtCanvas::readPixels(const IntRect& r) const {
   IntRect c = r.intersection(IntRect(0, 0, width(), height()));
   if (c.isEmpty()) return makeRef<Bitmap>(0, 0);
@@ -120,28 +296,18 @@ RefPtr<Bitmap> ExtCanvas::readPixels(const IntRect& r) const {
 }
 
 void ExtCanvas::writePixels(const Bitmap& bitmap, IntPoint at) {
+  if (bitmap.isEmpty()) return;
   target_->save();
   target_->resetTransform();
   target_->clearRect(static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(bitmap.width()),
                      static_cast<float>(bitmap.height()));
-  ::Canvas& surface = scratchCanvas(bitmap.width(), bitmap.height());
-  surface.reset();
-  surface.clear(::Color{0, 0, 0, 0});
+  int slot = acquireScratch(bitmap.width(), bitmap.height());
+  ::Canvas& surface = scratchAt(slot);
   surface.putImageData(bitmap.bytes(), bitmap.width(), bitmap.height(), 0, 0);
   target_->setGlobalAlpha(1);
   target_->drawCanvas(surface, static_cast<float>(at.x), static_cast<float>(at.y));
   target_->restore();
-}
-
-::Canvas& ExtCanvas::scratchCanvas(int w, int h) {
-  w = std::max(1, w);
-  h = std::max(1, h);
-  // Two rotating scratch surfaces (mask + paint). Reallocate when too small.
-  static thread_local int next = 0;
-  if (impl_->scratch.size() < 2) impl_->scratch.resize(2);
-  auto& slot = impl_->scratch[next++ % 2];
-  if (!slot || slot->width() != w || slot->height() != h) slot = std::make_unique<::Canvas>(::Canvas::createVirtual(w, h));
-  return *slot;
+  releaseScratch(slot);
 }
 
 }  // namespace web::gfx

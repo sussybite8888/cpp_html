@@ -1,40 +1,533 @@
-// Owner: gfx-raster-core. Bitmap drawing: drawBitmap and the projective warp.
-// Split out of canvas_ext.cpp by w0-lower-modules (moved verbatim).
-#include "gfx/canvas_ext.h"
+// Owner: gfx-raster-core. Bitmap drawing: drawBitmap with high-quality resampling, tiling and the projective warp.
+//
+// cpp_canvas can only blit at integer positions without filtering, so the source is resampled on the CPU straight
+// into device pixels (fractional offsets and the AA of a fractional destination edge baked in), written with
+// putImageData and composited 1:1 (capabilities §11.3). HighQuality follows Chrome's medium filter quality for
+// `image-rendering: auto`: a box-filtered mip chain, the level chosen from the reduction ratio, then bilinear
+// (verified against tests/probes/gfx-raster-core/images.ref.png); enlargement is bilinear.
 #include <algorithm>
 #include <cmath>
+#include <memory>
+
+#include "gfx/canvas_ext.h"
 #include "gfx/ext/ext_internal.h"
 
 namespace web::gfx {
 
-void ExtCanvas::drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& src, ImageSampling sampling, float opacity, BlendMode) {
-  if (bitmap.isEmpty() || dest.isEmpty() || src.isEmpty()) return;
-  // Resample the source rect into device space then composite.
-  Rect deviceDest = impl_->state.transform.mapRect(dest);
-  IntRect bounds = enclosingIntRect(deviceDest).intersection(impl_->state.clipBounds);
-  if (bounds.isEmpty()) return;
-  RefPtr<Bitmap> crop = bitmap.cropped(enclosingIntRect(src));
-  RefPtr<Bitmap> scaled = crop->scaled(std::max(1, static_cast<int>(std::lround(deviceDest.width))),
-                                       std::max(1, static_cast<int>(std::lround(deviceDest.height))),
-                                       sampling != ImageSampling::Nearest);
-  ::Canvas& surface = scratchCanvas(scaled->width(), scaled->height());
-  surface.reset();
-  surface.clear(::Color{0, 0, 0, 0});
-  surface.putImageData(scaled->bytes(), scaled->width(), scaled->height(), 0, 0);
-  target_->save();
-  target_->resetTransform();
-  target_->setGlobalAlpha(impl_->state.alpha * opacity);
-  target_->drawCanvas(surface, std::round(deviceDest.x), std::round(deviceDest.y));
-  target_->restore();
+namespace {
+
+// --- mip chains ----------------------------------------------------------------------------------------------
+
+// Premultiplied 8-bit levels of a bitmap region (straight alpha when the region is opaque).
+struct Chain {
+  bool opaque = false;
+  std::vector<RefPtr<Bitmap>> levels;
+};
+
+struct ChainKey {
+  uint64_t uid;
+  uint32_t generation;
+  int x, y, w, h;
+  bool operator==(const ChainKey&) const = default;
+};
+struct ChainKeyHash {
+  size_t operator()(const ChainKey& k) const {
+    size_t h = std::hash<uint64_t>()(k.uid);
+    for (int v : {static_cast<int>(k.generation), k.x, k.y, k.w, k.h}) h = h * 1000003u + static_cast<size_t>(v);
+    return h;
+  }
+};
+LruCache<ChainKey, std::shared_ptr<Chain>, ChainKeyHash>& chainCache() {
+  static LruCache<ChainKey, std::shared_ptr<Chain>, ChainKeyHash> cache(96u << 20);
+  return cache;
+}
+
+// Resampled results for repeated draws of the same bitmap at the same integer-aligned size.
+struct DrawKey {
+  ChainKey chain;
+  int dw, dh;
+  bool flipX, flipY;
+  ImageSampling sampling;
+  bool operator==(const DrawKey&) const = default;
+};
+struct DrawKeyHash {
+  size_t operator()(const DrawKey& k) const {
+    size_t h = ChainKeyHash()(k.chain);
+    for (int v : {k.dw, k.dh, k.flipX ? 1 : 0, k.flipY ? 1 : 0, static_cast<int>(k.sampling)}) h = h * 1000003u + static_cast<size_t>(v);
+    return h;
+  }
+};
+LruCache<DrawKey, RefPtr<Bitmap>, DrawKeyHash>& drawCache() {
+  static LruCache<DrawKey, RefPtr<Bitmap>, DrawKeyHash> cache(64u << 20);
+  return cache;
+}
+
+// Taps of one output pixel when halving a row of `sn` pixels to `dn = max(1, sn / 2)`: pairs, and a (1,2,1)/4 triple
+// for the last pixel of an odd row (the way Skia builds its mipmaps).
+int halvingTaps(int sn, int dn, int i, int idx[3], int wt[3]) {
+  if (sn == 1) {
+    idx[0] = 0;
+    wt[0] = 4;
+    return 1;
+  }
+  if (sn % 2 == 1 && i == dn - 1) {
+    idx[0] = sn - 3;
+    idx[1] = sn - 2;
+    idx[2] = sn - 1;
+    wt[0] = 1;
+    wt[1] = 2;
+    wt[2] = 1;
+    return 3;
+  }
+  idx[0] = 2 * i;
+  idx[1] = 2 * i + 1;
+  wt[0] = wt[1] = 2;
+  return 2;
+}
+
+RefPtr<Bitmap> halve(const Bitmap& s) {
+  int dw = std::max(1, s.width() / 2), dh = std::max(1, s.height() / 2);
+  auto out = makeRef<Bitmap>(dw, dh);
+  for (int y = 0; y < dh; ++y) {
+    int yi[3], yw[3];
+    int yn = halvingTaps(s.height(), dh, y, yi, yw);
+    uint8_t* d = out->row(y);
+    for (int x = 0; x < dw; ++x) {
+      int xi[3], xw[3];
+      int xn = halvingTaps(s.width(), dw, x, xi, xw);
+      unsigned acc[4] = {0, 0, 0, 0};
+      for (int j = 0; j < yn; ++j) {
+        const uint8_t* srow = s.row(yi[j]);
+        for (int i = 0; i < xn; ++i) {
+          unsigned wgt = static_cast<unsigned>(yw[j] * xw[i]);
+          const uint8_t* p = srow + xi[i] * 4;
+          for (int c = 0; c < 4; ++c) acc[c] += wgt * p[c];
+        }
+      }
+      for (int c = 0; c < 4; ++c) d[x * 4 + c] = static_cast<uint8_t>((acc[c] + 8) / 16);
+    }
+  }
+  return out;
+}
+
+// Builds levels up to `level` (fewer when the chain reaches 1x1) and returns the index actually available.
+int ensureLevel(Chain& chain, int level) {
+  while (static_cast<int>(chain.levels.size()) <= level) {
+    const Bitmap& last = *chain.levels.back();
+    if (last.width() == 1 && last.height() == 1) break;
+    chain.levels.push_back(halve(last));
+  }
+  return std::min(level, static_cast<int>(chain.levels.size()) - 1);
+}
+
+std::shared_ptr<Chain> chainFor(const Bitmap& bm, const IntRect& region) {
+  ChainKey key{bm.uid(), bm.generation(), region.x, region.y, region.width, region.height};
+  if (auto* hit = chainCache().find(key)) return *hit;
+  auto chain = std::make_shared<Chain>();
+  const bool whole = region == IntRect(0, 0, bm.width(), bm.height());
+  // Level 0 is always a private copy: callers may free or mutate their bitmap while the cache entry lives on.
+  RefPtr<Bitmap> base = whole ? bm.clone() : bm.cropped(region);
+  chain->opaque = base->isOpaque();
+  if (!chain->opaque) base->premultiply();
+  chain->levels.push_back(base);
+  size_t cost = static_cast<size_t>(region.width) * region.height * 4 * 4 / 3 + 64;
+  chainCache().insert(key, chain, cost);
+  return chain;
+}
+
+// --- axis-aligned resampling -------------------------------------------------------------------------------------
+
+struct Taps {
+  std::vector<int> i0, i1;
+  std::vector<float> w1;
+};
+
+// Taps for `count` output pixels starting at device index `first`. The destination spans [devStart, devStart + devLen)
+// along this axis and shows source [srcStart, srcStart + srcLen) (region pixels, level-0 units); `flip` mirrors.
+Taps buildTaps(int first, int count, double devStart, double devLen, double srcStart, double srcLen, bool flip, int level, int levelSize,
+               ImageSampling mode) {
+  Taps t;
+  t.i0.resize(count);
+  t.i1.resize(count);
+  t.w1.resize(count);
+  const double scale = 1.0 / static_cast<double>(1 << level);
+  const int lo = std::max(0, static_cast<int>(std::floor(srcStart * scale + 1e-6)));
+  const int hi = std::min(levelSize - 1, std::max(lo, static_cast<int>(std::ceil((srcStart + srcLen) * scale - 1e-6)) - 1));
+  for (int k = 0; k < count; ++k) {
+    double u = (first + k + 0.5 - devStart) / devLen;
+    u = std::clamp(u, 0.0, 1.0);
+    if (flip) u = 1 - u;
+    double p = (srcStart + u * srcLen) * scale;
+    if (mode == ImageSampling::Nearest) {
+      int i = std::clamp(static_cast<int>(std::floor(p)), lo, hi);
+      t.i0[k] = t.i1[k] = i;
+      t.w1[k] = 0;
+    } else {
+      double q = p - 0.5;
+      double f = std::floor(q);
+      t.i0[k] = std::clamp(static_cast<int>(f), lo, hi);
+      t.i1[k] = std::clamp(static_cast<int>(f) + 1, lo, hi);
+      t.w1[k] = static_cast<float>(q - f);
+    }
+  }
+  return t;
+}
+
+// Mip level for a reduction ratio (HighQuality only): the largest level whose size still covers the destination.
+int levelFor(double reductionX, double reductionY, ImageSampling mode) {
+  if (mode != ImageSampling::HighQuality) return 0;
+  double r = std::min(reductionX, reductionY);
+  return r < 2 ? 0 : static_cast<int>(std::floor(std::log2(r) + 1e-9));
+}
+
+// Straight-alpha RGBA for the device rect `out`, sampling `chain` so that `dev` shows the source rect `src`
+// (region pixel units). Pixels at the edges of a fractional `dev` get proportional alpha.
+RefPtr<Bitmap> renderAxisAligned(Chain& chain, const Rect& src, const Rect& dev, bool flipX, bool flipY, const IntRect& out,
+                                 ImageSampling mode) {
+  auto result = makeRef<Bitmap>(out.width, out.height);
+  const int level = levelFor(src.width / dev.width, src.height / dev.height, mode);
+  const int actual = ensureLevel(chain, level);
+  const Bitmap& lv = *chain.levels[actual];
+  Taps tx = buildTaps(out.x, out.width, dev.x, dev.width, src.x, src.width, flipX, actual, lv.width(), mode);
+  Taps ty = buildTaps(out.y, out.height, dev.y, dev.height, src.y, src.height, flipY, actual, lv.height(), mode);
+  for (int y = 0; y < out.height; ++y) {
+    float cy = std::clamp(std::min<float>(out.y + y + 1, dev.bottom()) - std::max<float>(out.y + y, dev.y), 0.f, 1.f);
+    const uint8_t* r0 = lv.row(ty.i0[y]);
+    const uint8_t* r1 = lv.row(ty.i1[y]);
+    const float wy = ty.w1[y];
+    uint8_t* d = result->row(y);
+    for (int x = 0; x < out.width; ++x, d += 4) {
+      float cx = std::clamp(std::min<float>(out.x + x + 1, dev.right()) - std::max<float>(out.x + x, dev.x), 0.f, 1.f);
+      const float wx = tx.w1[x];
+      const uint8_t* a = r0 + tx.i0[x] * 4;
+      const uint8_t* b = r0 + tx.i1[x] * 4;
+      const uint8_t* c = r1 + tx.i0[x] * 4;
+      const uint8_t* e = r1 + tx.i1[x] * 4;
+      const float w00 = (1 - wx) * (1 - wy), w10 = wx * (1 - wy), w01 = (1 - wx) * wy, w11 = wx * wy;
+      float p[4];
+      for (int ch = 0; ch < 4; ++ch) p[ch] = w00 * a[ch] + w10 * b[ch] + w01 * c[ch] + w11 * e[ch];
+      float cov = cx * cy;
+      if (chain.opaque) {
+        d[0] = static_cast<uint8_t>(p[0] + 0.5f);
+        d[1] = static_cast<uint8_t>(p[1] + 0.5f);
+        d[2] = static_cast<uint8_t>(p[2] + 0.5f);
+        d[3] = static_cast<uint8_t>(255.f * cov + 0.5f);
+      } else if (p[3] > 0.f) {
+        float k = 255.f / p[3];
+        d[0] = static_cast<uint8_t>(std::min(255.f, p[0] * k + 0.5f));
+        d[1] = static_cast<uint8_t>(std::min(255.f, p[1] * k + 0.5f));
+        d[2] = static_cast<uint8_t>(std::min(255.f, p[2] * k + 0.5f));
+        d[3] = static_cast<uint8_t>(std::min(255.f, p[3] * cov + 0.5f));
+      }
+    }
+  }
+  return result;
+}
+
+// --- general warps ------------------------------------------------------------------------------------------------
+
+struct Homography {
+  double m[9];  // device (x, y, 1) -> (u w, v w, w) in region pixels
+};
+
+std::optional<Homography> invertHomography(const double h[9]) {
+  double a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7], i = h[8];
+  double A = e * i - f * hh, B = -(d * i - f * g), C = d * hh - e * g;
+  double det = a * A + b * B + c * C;
+  if (!(std::fabs(det) > 1e-18) || !std::isfinite(det)) return std::nullopt;
+  double k = 1 / det;
+  Homography r{{A * k, -(b * i - c * hh) * k, (b * f - c * e) * k, B * k, (a * i - c * g) * k, -(a * f - c * d) * k, C * k,
+                -(a * hh - b * g) * k, (a * e - b * d) * k}};
+  return r;
+}
+
+// Resamples `chain` for every device pixel of `out` by inverse mapping pixel centres through `inv`; the level comes
+// from the screen-space derivative (floor of log2 of the footprint, HighQuality only). Positions outside the source
+// clamp to its edge; the caller multiplies in the coverage of the destination shape.
+RefPtr<Bitmap> renderWarp(Chain& chain, const Homography& inv, const IntRect& out, ImageSampling mode) {
+  auto result = makeRef<Bitmap>(out.width, out.height);
+  const double* h = inv.m;
+  for (int y = 0; y < out.height; ++y) {
+    uint8_t* d = result->row(y);
+    for (int x = 0; x < out.width; ++x, d += 4) {
+      double X = out.x + x + 0.5, Y = out.y + y + 0.5;
+      double ww = h[6] * X + h[7] * Y + h[8];
+      if (!(ww > 1e-12)) continue;
+      double u = (h[0] * X + h[1] * Y + h[2]) / ww, v = (h[3] * X + h[4] * Y + h[5]) / ww;
+      int level = 0;
+      if (mode == ImageSampling::HighQuality) {
+        double dudx = (h[0] - u * h[6]) / ww, dvdx = (h[3] - v * h[6]) / ww;
+        double dudy = (h[1] - u * h[7]) / ww, dvdy = (h[4] - v * h[7]) / ww;
+        double foot = std::max(std::hypot(dudx, dvdx), std::hypot(dudy, dvdy));
+        if (foot >= 2) level = static_cast<int>(std::floor(std::log2(foot) + 1e-9));
+      }
+      const int actual = ensureLevel(chain, level);
+      const Bitmap& lv = *chain.levels[actual];
+      double s = 1.0 / static_cast<double>(1 << actual);
+      double pu = u * s, pv = v * s;
+      if (!std::isfinite(pu) || !std::isfinite(pv)) continue;
+      float p[4];
+      if (mode == ImageSampling::Nearest) {
+        int ix = std::clamp(static_cast<int>(std::floor(std::clamp(pu, -1e9, 1e9))), 0, lv.width() - 1);
+        int iy = std::clamp(static_cast<int>(std::floor(std::clamp(pv, -1e9, 1e9))), 0, lv.height() - 1);
+        const uint8_t* px = lv.row(iy) + ix * 4;
+        for (int c = 0; c < 4; ++c) p[c] = px[c];
+      } else {
+        double qu = std::clamp(pu, -1e9, 1e9) - 0.5, qv = std::clamp(pv, -1e9, 1e9) - 0.5;
+        double fu = std::floor(qu), fv = std::floor(qv);
+        float wx = static_cast<float>(qu - fu), wy = static_cast<float>(qv - fv);
+        int x0 = std::clamp(static_cast<int>(fu), 0, lv.width() - 1), x1 = std::clamp(static_cast<int>(fu) + 1, 0, lv.width() - 1);
+        int y0 = std::clamp(static_cast<int>(fv), 0, lv.height() - 1), y1 = std::clamp(static_cast<int>(fv) + 1, 0, lv.height() - 1);
+        const uint8_t* a = lv.row(y0) + x0 * 4;
+        const uint8_t* b = lv.row(y0) + x1 * 4;
+        const uint8_t* c = lv.row(y1) + x0 * 4;
+        const uint8_t* e = lv.row(y1) + x1 * 4;
+        for (int ch = 0; ch < 4; ++ch)
+          p[ch] = (a[ch] * (1 - wx) + b[ch] * wx) * (1 - wy) + (c[ch] * (1 - wx) + e[ch] * wx) * wy;
+      }
+      if (chain.opaque) {
+        d[0] = static_cast<uint8_t>(p[0] + 0.5f);
+        d[1] = static_cast<uint8_t>(p[1] + 0.5f);
+        d[2] = static_cast<uint8_t>(p[2] + 0.5f);
+        d[3] = 255;
+      } else if (p[3] > 0.f) {
+        float k = 255.f / p[3];
+        d[0] = static_cast<uint8_t>(std::min(255.f, p[0] * k + 0.5f));
+        d[1] = static_cast<uint8_t>(std::min(255.f, p[1] * k + 0.5f));
+        d[2] = static_cast<uint8_t>(std::min(255.f, p[2] * k + 0.5f));
+        d[3] = static_cast<uint8_t>(std::min(255.f, p[3] + 0.5f));
+      }
+    }
+  }
+  return result;
+}
+
+// Multiplies the alpha of `bmp` (placed at `rect`) by `mask`.
+void applyMask(Bitmap& bmp, const IntRect& rect, const CoverageMask& mask) {
+  for (int y = 0; y < bmp.height(); ++y) {
+    uint8_t* d = bmp.row(y);
+    for (int x = 0; x < bmp.width(); ++x, d += 4) {
+      unsigned c = mask.at(rect.x + x, rect.y + y);
+      if (c != 255) d[3] = static_cast<uint8_t>((d[3] * c + 127) / 255);
+    }
+  }
+}
+
+bool allFinite(const Rect& r) { return std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height); }
+}  // namespace
+
+namespace ext_internal {
+void clearGlyphMaskCache();  // glyphs.cpp
+}
+
+void ExtCanvas::clearCaches() {
+  chainCache().clear();
+  drawCache().clear();
+  ext_internal::clearGlyphMaskCache();
+}
+
+void ExtCanvas::blendDevice(const Bitmap& src, IntPoint at, BlendMode mode, float opacity) {
+  IntRect r = IntRect(at.x, at.y, src.width(), src.height())
+                  .intersection(impl_->state.clipBounds)
+                  .intersection(IntRect(0, 0, width(), height()));
+  if (r.isEmpty()) return;
+  RefPtr<Bitmap> dst = readPixels(r);
+  if (!dst || dst->isEmpty()) return;
+  const float alpha = impl_->state.alpha * opacity;
+  for (int y = 0; y < r.height; ++y)
+    for (int x = 0; x < r.width; ++x) {
+      Color s = src.pixel(r.x - at.x + x, r.y - at.y + y);
+      s.a *= alpha;
+      if (s.a <= 0) continue;
+      dst->setPixel(x, y, blendPixel(s, dst->pixel(x, y), mode));
+    }
+  // The replacement honours the clip coverage: writePixels clears the area under the clip and draws the result under it.
+  float savedAlpha = impl_->state.alpha;
+  target_->setGlobalAlpha(1);
+  writePixels(*dst, IntPoint(r.x, r.y));
+  target_->setGlobalAlpha(savedAlpha);
+}
+
+void ExtCanvas::drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& srcIn, ImageSampling sampling, float opacity, BlendMode blend) {
+  if (bitmap.isEmpty() || !allFinite(dest) || !allFinite(srcIn) || dest.isEmpty() || srcIn.isEmpty() || !(opacity > 0) ||
+      impl_->state.alpha <= 0)
+    return;
+  // Clip the source rect to the bitmap, shrinking the destination in proportion (drawImage semantics).
+  Rect s = srcIn.intersection(Rect(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())));
+  if (s.isEmpty()) return;
+  Rect d = dest;
+  if (!(s == srcIn)) {
+    float kx = dest.width / srcIn.width, ky = dest.height / srcIn.height;
+    d = Rect(dest.x + (s.x - srcIn.x) * kx, dest.y + (s.y - srcIn.y) * ky, s.width * kx, s.height * ky);
+  }
+  const IntRect region = enclosingIntRect(s).intersection(IntRect(0, 0, bitmap.width(), bitmap.height()));
+  const AffineTransform& t = impl_->state.transform;
+  const IntRect canvasRect(0, 0, width(), height());
+  auto emit = [&](const Bitmap& out, IntPoint at) {
+    if (blend == BlendMode::Normal || blend == BlendMode::SourceOver) compositeDevice(out, at, opacity);
+    else blendDevice(out, at, blend, opacity);
+  };
+
+  if (t.b == 0 && t.c == 0 && t.a != 0 && t.d != 0) {
+    double x0 = t.a * d.x + t.e, x1 = t.a * d.right() + t.e, y0 = t.d * d.y + t.f, y1 = t.d * d.bottom() + t.f;
+    const bool flipX = x1 < x0, flipY = y1 < y0;
+    if (flipX) std::swap(x0, x1);
+    if (flipY) std::swap(y0, y1);
+    Rect dev(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1 - x0), static_cast<float>(y1 - y0));
+    if (dev.isEmpty() || !allFinite(dev)) return;
+    IntRect full = enclosingIntRect(dev);
+    IntRect vis = full.intersection(impl_->state.clipBounds).intersection(canvasRect);
+    if (vis.isEmpty()) return;
+    const bool aligned = full.width > 0 && std::fabs(dev.x - full.x) < 1e-3f && std::fabs(dev.y - full.y) < 1e-3f &&
+                         std::fabs(dev.width - std::round(dev.width)) < 1e-3f && std::fabs(dev.height - std::round(dev.height)) < 1e-3f;
+    // 1:1 integer blit: no resampling at all, the source pixels are the destination pixels.
+    if (aligned && !flipX && !flipY && std::round(dev.width) == s.width && std::round(dev.height) == s.height &&
+        s == Rect(static_cast<float>(region.x), static_cast<float>(region.y), static_cast<float>(region.width), static_cast<float>(region.height))) {
+      RefPtr<Bitmap> crop;
+      const Bitmap* blit = &bitmap;
+      if (!(region == IntRect(0, 0, bitmap.width(), bitmap.height()))) {
+        crop = bitmap.cropped(region);
+        blit = crop.get();
+      }
+      emit(*blit, IntPoint(static_cast<int>(std::round(dev.x)), static_cast<int>(std::round(dev.y))));
+      return;
+    }
+    std::shared_ptr<Chain> chain = chainFor(bitmap, region);
+    Rect srcRel(s.x - region.x, s.y - region.y, s.width, s.height);
+    const bool cacheable = aligned && vis == full;
+    DrawKey key{{bitmap.uid(), bitmap.generation(), region.x, region.y, region.width, region.height},
+                full.width, full.height, flipX, flipY, sampling};
+    // The key omits the source rect, which is fixed by `region` only when s is the whole region: cache that case.
+    const bool wholeRegion = s == Rect(static_cast<float>(region.x), static_cast<float>(region.y), static_cast<float>(region.width), static_cast<float>(region.height));
+    if (cacheable && wholeRegion) {
+      if (auto* hit = drawCache().find(key)) {
+        emit(**hit, IntPoint(full.x, full.y));
+        return;
+      }
+    }
+    IntRect target = (cacheable && wholeRegion) ? full : vis;
+    RefPtr<Bitmap> out = renderAxisAligned(*chain, srcRel, dev, flipX, flipY, target, sampling);
+    if (cacheable && wholeRegion) drawCache().insert(key, out, static_cast<size_t>(out->width()) * out->height() * 4 + 64);
+    emit(*out, IntPoint(target.x, target.y));
+    return;
+  }
+
+  // Rotation, skew and 90-degree turns: inverse-map every pixel, coverage from the transformed quad.
+  auto inv = t.inverse();
+  if (!inv) return;
+  Point corners[4] = {t.map(Point(d.x, d.y)), t.map(Point(d.right(), d.y)), t.map(Point(d.right(), d.bottom())), t.map(Point(d.x, d.bottom()))};
+  std::vector<std::vector<Point>> poly{{corners[0], corners[1], corners[2], corners[3]}};
+  IntRect clipArea = impl_->state.clipBounds.intersection(canvasRect);
+  CoverageMask mask = rasterizeCoverage(poly, FillRule::NonZero, clipArea);
+  if (mask.isEmpty()) return;
+  // device -> user -> region pixels
+  AffineTransform toSrc = AffineTransform::translation(s.x - region.x, s.y - region.y) *
+                          AffineTransform::scaling(s.width / d.width, s.height / d.height) * AffineTransform::translation(-d.x, -d.y) * *inv;
+  Homography h{{toSrc.a, toSrc.c, toSrc.e, toSrc.b, toSrc.d, toSrc.f, 0, 0, 1}};
+  std::shared_ptr<Chain> chain = chainFor(bitmap, region);
+  RefPtr<Bitmap> out = renderWarp(*chain, h, mask.rect, sampling);
+  applyMask(*out, mask.rect, mask);
+  emit(*out, IntPoint(mask.rect.x, mask.rect.y));
 }
 
 void ExtCanvas::drawBitmapProjective(const Bitmap& bitmap, const Transform& transform, float opacity, ImageSampling sampling) {
-  // Projective warp is implemented by the gfx-canvas-ext package; fall back to
-  // the affine part so content remains visible.
-  Rect src(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height()));
+  if (bitmap.isEmpty() || !(opacity > 0) || impl_->state.alpha <= 0) return;
+  // Homography bitmap pixel -> device (the x, y, w rows and columns of the 4x4).
+  double fwd[9] = {transform.at(0, 0), transform.at(0, 1), transform.at(0, 3), transform.at(1, 0), transform.at(1, 1),
+                   transform.at(1, 3), transform.at(3, 0), transform.at(3, 1), transform.at(3, 3)};
+  for (double v : fwd)
+    if (!std::isfinite(v)) return;
+  auto inv = invertHomography(fwd);
+  if (!inv) return;
+  // The image quad in device space, clipped to the half space w > epsilon (points behind the eye are dropped).
+  struct V {
+    double x, y, w;
+  };
+  const double bw = bitmap.width(), bh = bitmap.height();
+  const double pts[4][2] = {{0, 0}, {bw, 0}, {bw, bh}, {0, bh}};
+  std::vector<V> in;
+  for (auto& p : pts) in.push_back({fwd[0] * p[0] + fwd[1] * p[1] + fwd[2], fwd[3] * p[0] + fwd[4] * p[1] + fwd[5], fwd[6] * p[0] + fwd[7] * p[1] + fwd[8]});
+  constexpr double kEps = 1e-4;
+  std::vector<V> clipped;
+  for (size_t i = 0; i < in.size(); ++i) {
+    V a = in[i], b = in[(i + 1) % in.size()];
+    bool ain = a.w > kEps, bin = b.w > kEps;
+    if (ain) clipped.push_back(a);
+    if (ain != bin) {
+      double k = (kEps - a.w) / (b.w - a.w);
+      clipped.push_back({a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, kEps});
+    }
+  }
+  if (clipped.size() < 3) return;
+  std::vector<Point> poly;
+  for (const V& v : clipped)
+    poly.push_back(Point(static_cast<float>(std::clamp(v.x / v.w, -1e7, 1e7)), static_cast<float>(std::clamp(v.y / v.w, -1e7, 1e7))));
+  CoverageMask mask = rasterizeCoverage({poly}, FillRule::NonZero, impl_->state.clipBounds.intersection(IntRect(0, 0, width(), height())));
+  if (mask.isEmpty()) return;
+  std::shared_ptr<Chain> chain = chainFor(bitmap, IntRect(0, 0, bitmap.width(), bitmap.height()));
+  RefPtr<Bitmap> out = renderWarp(*chain, *inv, mask.rect, sampling);
+  applyMask(*out, mask.rect, mask);
+  compositeDevice(*out, IntPoint(mask.rect.x, mask.rect.y), opacity);
+}
+
+void ExtCanvas::drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Rect& area, Size spacing, ImageSampling sampling) {
+  if (bitmap.isEmpty() || !allFinite(tile) || !allFinite(area) || tile.isEmpty() || area.isEmpty() || !std::isfinite(spacing.width) ||
+      !std::isfinite(spacing.height))
+    return;
+  spacing.clampNegativeToZero();
+  const AffineTransform& t = impl_->state.transform;
+  const IntRect canvasRect(0, 0, width(), height());
+  const double tw = tile.width * std::fabs(t.a), th = tile.height * std::fabs(t.d);
+  const double sx = spacing.width * std::fabs(t.a), sy = spacing.height * std::fabs(t.d);
+  auto integral = [](double v) { return std::fabs(v - std::round(v)) < 1e-3; };
+  const bool axis = t.b == 0 && t.c == 0 && t.a > 0 && t.d > 0;
+  if (axis && integral(tw) && integral(th) && integral(sx) && integral(sy) && integral(t.a * tile.x + t.e) && integral(t.d * tile.y + t.f)) {
+    // Integer device tiles: resample one tile, then replicate it across the visible part of `area`.
+    Rect devArea = t.mapRect(area);
+    IntRect vis = enclosingIntRect(devArea).intersection(impl_->state.clipBounds).intersection(canvasRect);
+    if (vis.isEmpty()) return;
+    const int w = static_cast<int>(std::lround(tw)), h = static_cast<int>(std::lround(th));
+    const int px = w + static_cast<int>(std::lround(sx)), py = h + static_cast<int>(std::lround(sy));
+    const int ox = static_cast<int>(std::lround(t.a * tile.x + t.e)), oy = static_cast<int>(std::lround(t.d * tile.y + t.f));
+    if (w <= 0 || h <= 0) return;
+    IntRect region(0, 0, bitmap.width(), bitmap.height());
+    std::shared_ptr<Chain> chain = chainFor(bitmap, region);
+    RefPtr<Bitmap> rendered;
+    const Bitmap* one = &bitmap;
+    if (w != bitmap.width() || h != bitmap.height()) {
+      rendered = renderAxisAligned(*chain, Rect(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())),
+                                   Rect(0, 0, static_cast<float>(w), static_cast<float>(h)), false, false, IntRect(0, 0, w, h), sampling);
+      one = rendered.get();
+    }
+    Bitmap out(vis.width, vis.height);
+    // Pixels outside devArea's fractional edge keep full coverage here: tiled areas are pixel-snapped by the painter.
+    for (int y = 0; y < vis.height; ++y) {
+      int ty = ((vis.y + y - oy) % py + py) % py;
+      if (ty >= h) continue;
+      const uint8_t* srow = one->row(ty);
+      uint8_t* drow = out.row(y);
+      for (int x = 0; x < vis.width; ++x) {
+        int tx = ((vis.x + x - ox) % px + px) % px;
+        if (tx >= w) continue;
+        std::copy(srow + tx * 4, srow + tx * 4 + 4, drow + x * 4);
+      }
+    }
+    compositeDevice(out, IntPoint(vis.x, vis.y));
+    return;
+  }
+  // General case: draw each tile that intersects the area, clipped to it.
+  Rect devArea = t.mapRect(area);
+  if (devArea.isEmpty()) return;
+  double stepX = tile.width + spacing.width, stepY = tile.height + spacing.height;
+  int i0 = static_cast<int>(std::floor((area.x - tile.x) / stepX)), i1 = static_cast<int>(std::ceil((area.right() - tile.x) / stepX));
+  int j0 = static_cast<int>(std::floor((area.y - tile.y) / stepY)), j1 = static_cast<int>(std::ceil((area.bottom() - tile.y) / stepY));
+  if (static_cast<int64_t>(i1 - i0) * (j1 - j0) > 20000) return;
   save();
-  concatTransform(transform.toAffine());
-  drawBitmap(bitmap, src, src, sampling, opacity);
+  clipRect(area);
+  Rect srcAll(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height()));
+  for (int j = j0; j < j1; ++j)
+    for (int i = i0; i < i1; ++i)
+      drawBitmap(bitmap, Rect(static_cast<float>(tile.x + i * stepX), static_cast<float>(tile.y + j * stepY), tile.width, tile.height), srcAll, sampling);
   restore();
 }
 

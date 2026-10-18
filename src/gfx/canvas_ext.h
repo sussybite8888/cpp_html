@@ -41,6 +41,7 @@
 // them; one ExtCanvas per output surface.
 #pragma once
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -188,10 +189,31 @@ class ExtCanvas {
   struct GlyphDraw {
     const Path* outline;  // in font units scaled to px, origin at baseline
     Point position;
+    // Optional cache identity: fonts::Font::uniqueId() (a font object is one face at one size and synthesis) and the
+    // glyph id. When fontId is 0 the mask cache keys on a hash of the outline instead (slower, same result).
+    uint64_t fontId = 0;
+    uint32_t glyphId = 0;
   };
   void drawGlyphs(const std::vector<GlyphDraw>& glyphs, const Paint& paint);
   void strokeGlyphs(const std::vector<GlyphDraw>& glyphs, const Paint& paint, const StrokeStyle& style);
   // Color glyphs (sbix/COLR bitmaps) are drawn with drawBitmap.
+
+  // --- raster options (RasterOptions in paint/raster.h forwards these) --------------------------------------------
+  // Exact-area coverage for glyphs and for paths of up to kExactSolidMaxArea device pixels (every non-solid paint
+  // always uses it). Off falls back to cpp_canvas's scan converter (five vertical sub-scanlines); default on.
+  void setExactCoverage(bool on);
+  bool exactCoverage() const;
+  // The text contrast hook: glyph coverage c (0..1) becomes c^(1/gamma) before tinting. 1 is the identity, kChromeTextGamma
+  // approximates the stem darkening of Chrome on macOS (calibrated against tests/probes/gfx-raster-core/text.ref.png).
+  static constexpr float kChromeTextGamma = 1.0f;
+  void setTextContrast(float gamma);
+  // Draws `bitmap` repeated over `area`: tile `tile` (user space, its origin is the pattern origin) repeats with `spacing`
+  // between tiles, clipped to `area`.
+  void drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Rect& area, Size spacing = Size(),
+                       ImageSampling sampling = ImageSampling::HighQuality);
+  // Drops the process-wide caches (resampled images, glyph masks). Tests and memory-pressure handling call it.
+  static void clearCaches();
+  static constexpr int kExactSolidMaxArea = 1 << 18;
 
   // --- effects -------------------------------------------------------------------
   // Box shadow for a rounded rect (CSS Backgrounds §7). Handles inset.
@@ -221,8 +243,43 @@ class ExtCanvas {
 
  private:
   struct Impl;
+  struct Extra;
   std::unique_ptr<Impl> impl_;
+  std::unique_ptr<Extra> extra_;
   ::Canvas* target_;
+
+  // Internals shared by canvas_ext.cpp and ext/*.cpp.
+  // Composites straight-alpha RGBA at an integer device position through the clip and globalAlpha (putImageData into
+  // a pooled virtual canvas, then drawCanvas, which cpp_canvas does exactly for identity transforms at integer offsets).
+  void compositeDevice(const Bitmap& rgba, IntPoint at, float opacity = 1);
+  // Fills `mask` with `paint` (solid, gradient, image pattern), then compositeDevice.
+  void fillCoverage(const CoverageMask& mask, const Paint& paint);
+  // Source-over of `rgba` with a blend mode: reads the backdrop, blends in software (blendPixel), writes it back.
+  void blendDevice(const Bitmap& rgba, IntPoint at, BlendMode mode, float opacity);
+  void fillDeviceRect(const Rect& deviceRect, const Paint& paint);
+  int acquireScratch(int width, int height);
+  ::Canvas& scratchAt(int slot);
+  void releaseScratch(int slot);
+  bool glyphsAsMasks(const std::vector<GlyphDraw>& glyphs, const Paint& paint);
+};
+
+// Shared per-canvas state beyond Impl (which also serves the layer code): options and the scratch canvas pool.
+struct ExtCanvas::Extra {
+  bool exact = true;
+  float textGamma = 1;
+  std::array<uint8_t, 256> contrast;
+  struct Slot {
+    std::shared_ptr<::Canvas> canvas;  // shared_ptr: ::Canvas is incomplete in this header
+    bool busy = false;
+    uint64_t lastUse = 0;
+  };
+  std::vector<Slot> pool;
+  uint64_t tick = 0;
+  int publicHold[2] = {-1, -1};
+  int publicNext = 0;
+  Extra() {
+    for (int i = 0; i < 256; ++i) contrast[i] = static_cast<uint8_t>(i);
+  }
 };
 
 }  // namespace web::gfx

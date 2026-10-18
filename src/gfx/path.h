@@ -5,6 +5,10 @@
 // stroking and clipping.
 #pragma once
 
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "gfx/geometry.h"
@@ -47,6 +51,9 @@ class Path {
   void close();
   // SVG elliptical arc (A command) converted to cubics.
   void arcTo(Size radii, float xAxisRotationDegrees, bool largeArc, bool sweep, Point end);
+  // Canvas 2D arcTo(x1, y1, x2, y2, radius): the arc of `radius` tangent to the lines current->p1 and p1->p2 (HTML
+  // §4.12.5.1.8 "arcTo"); a line to p1 when the points are collinear or the radius is zero.
+  void arcToTangent(Point p1, Point p2, float radius);
   // Canvas-style arc around a center; angles in radians.
   void arc(Point center, float radius, float startAngle, float endAngle, bool anticlockwise);
   void ellipse(Point center, Size radii, float rotation, float startAngle, float endAngle, bool anticlockwise);
@@ -59,16 +66,26 @@ class Path {
 
   Path transformed(const AffineTransform& t) const;
   void transform(const AffineTransform& t);
-  Rect bounds() const;  // tight bounds of the flattened geometry (control points for curves: conservative)
+  Rect bounds() const;  // tight bounds of the geometry (curve extrema, not control points); empty for an empty path
   bool contains(Point p, FillRule rule = FillRule::NonZero) const;
-  // Flattens curves to polylines with the given tolerance (device px).
+  // Hit test against the stroke outline (Canvas isPointInStroke, SVG pointer-events: stroke): distance to the
+  // flattened centre line within half the width, plus cap and join extents (miter joins are tested as round).
+  bool containsStroke(Point p, const StrokeStyle& style) const;
+  // Flattens curves to polylines with the given tolerance (device px): the number of segments per curve follows
+  // Wang's bound for the curve's maximum second difference. A closed subpath ends with its first point again.
+  // Non-finite points are dropped.
   std::vector<std::vector<Point>> flatten(float tolerance = 0.25f) const;
-  // Approximate stroke outline bounds.
+  // Bounds of the stroke outline: flattened segment quads plus miter tips (within the miter limit) and cap extents.
   Rect strokeBounds(const StrokeStyle& style) const;
+  // The rectangle this path draws when it is a single axis-aligned rectangle (addRect, or four lines and close).
+  std::optional<Rect> asRect() const;
 
-  // Parses an SVG path data string; returns false on error (geometry up to
-  // the error is kept, matching SVG error handling).
+  // Parses SVG 2 path data (§9.3, all of M m L l H h V v C c S s Q q T t A a Z z with implicit repeats, compact
+  // numbers and arc flags); returns false on error, keeping the geometry up to the error as SVG error handling
+  // prescribes (§9.5.4). The path is appended to; a parse starting with anything but a moveto yields nothing.
   bool parseSvgPathData(std::string_view d);
+  // Absolute commands M L Q C Z with the shortest decimal form that round-trips a float; reparsing gives an
+  // equal path.
   std::string toSvgPathData() const;
 
   // cpp_canvas interop.
@@ -77,10 +94,36 @@ class Path {
 
   bool operator==(const Path&) const = default;
 
+  // True when every coordinate is finite (the rasteriser and clips skip paths that are not).
+  bool isFinite() const;
+
  private:
+  void resumeAfterClose();  // a segment after Close starts a new subpath at the previous start (HTML §4.12.5.1.2)
   std::vector<Element> elements_;
   Point current_, start_;
   bool hasCurrent_ = false;
 };
+
+// Anti-aliased coverage of a filled shape: the exact-area method (signed-area accumulation, as in font-rs and
+// stb_truetype v2) gives the exact fraction of every pixel the shape covers, where cpp_canvas's scan converter has
+// only five vertical sub-scanlines (docs/cpp_canvas_capabilities.md §4.1).
+struct CoverageMask {
+  IntRect rect;                // device pixels described by `alpha`
+  std::vector<uint8_t> alpha;  // rect.width * rect.height, row-major
+  bool full = false;           // every pixel of `rect` is fully covered; `alpha` is empty
+  bool isEmpty() const { return rect.isEmpty(); }
+  uint8_t at(int x, int y) const {
+    if (!rect.contains(IntPoint(x, y))) return 0;
+    return full ? 255 : alpha[static_cast<size_t>(y - rect.y) * rect.width + (x - rect.x)];
+  }
+};
+
+// Rasterises device-space polylines (each implicitly closed) clipped to `bounds`. Non-zero uses |winding| clamped
+// to 1, even-odd folds the signed area into a triangle wave; both are exact for simple shapes and for overlaps
+// whose edges do not cross inside one pixel. Returns an empty mask when nothing is covered. Inputs of any size or
+// with non-finite coordinates are safe.
+CoverageMask rasterizeCoverage(const std::vector<std::vector<Point>>& polygons, FillRule rule, const IntRect& bounds);
+// Device-space coverage of `path` under `transform` (curves flattened at 0.1 device px).
+CoverageMask rasterizePath(const Path& path, const AffineTransform& transform, FillRule rule, const IntRect& bounds);
 
 }  // namespace web::gfx

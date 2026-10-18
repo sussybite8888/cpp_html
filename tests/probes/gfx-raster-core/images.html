@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>gfx-raster-core image references</title>
+<style>
+  html, body { margin: 0; background: #fff; }
+  img { position: absolute; }
+</style>
+<body>
+<script>
+// Deterministic source image, mirrored in src/gfx/test/raster_test.cpp (makeTestImage).
+function source(n) {
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d');
+  const id = g.createImageData(n, n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = (y * n + x) * 4;
+    id.data[i] = Math.floor(255 * x / (n - 1));
+    id.data[i + 1] = Math.floor(255 * y / (n - 1));
+    id.data[i + 2] = (((x >> 3) + (y >> 3)) & 1) ? 220 : 40;
+    id.data[i + 3] = (x + y < n / 8) ? 128 : 255;
+    if (x === y) { id.data[i] = id.data[i + 1] = id.data[i + 2] = 0; }
+  }
+  g.putImageData(id, 0, 0);
+  return c.toDataURL('image/png');
+}
+const urls = {};
+// id, source size, x, y, width, height, extra style
+const cells = [
+  [0, 64, 10, 10, 20, 20, ''],
+  [1, 64, 40, 10, 32, 32, ''],
+  [2, 64, 80, 10, 48, 48, ''],
+  [3, 64, 140, 10, 100, 100, ''],
+  [4, 64, 250, 10, 130, 110, ''],
+  [5, 64, 390, 10, 100, 100, 'image-rendering: pixelated'],
+  [6, 256, 500, 10, 40, 40, ''],
+  [7, 256, 550, 10, 100, 100, ''],
+  [8, 255, 660, 10, 100, 100, ''],
+  [9, 64, 28, 168, 64, 64, 'transform: rotate(15deg)'],
+  [10, 64, 140, 130, 100, 100, 'transform: perspective(300px) rotateY(35deg)'],
+  [11, 64, 250, 130, 64, 64, ''],
+  [12, 64, 330, 130, 21, 37, ''],
+  [13, 16, 390, 130, 48, 48, 'image-rendering: pixelated'],
+  [14, 64, 460, 130, 100, 100, 'image-rendering: crisp-edges'],
+];
+for (const [id, n, x, y, w, h, st] of cells) {
+  urls[n] = urls[n] || source(n);
+  const im = document.createElement('img');
+  im.src = urls[n];
+  im.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;${st}`;
+  document.body.appendChild(im);
+}
+</script>

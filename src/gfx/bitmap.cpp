@@ -6,15 +6,23 @@
 
 namespace web::gfx {
 
+namespace {
+// Dimensions whose pixel buffer would exceed 1 GiB are treated as empty (untrusted sizes never allocate absurdly).
+bool tooLarge(int w, int h) { return static_cast<int64_t>(w) * h > (int64_t{1} << 28); }
+}  // namespace
+
 Bitmap::Bitmap(int width, int height) : width_(std::max(0, width)), height_(std::max(0, height)) {
+  if (tooLarge(width_, height_)) width_ = height_ = 0;
   pixels_.assign(static_cast<size_t>(width_) * height_ * 4, 0);
 }
 
 Bitmap::Bitmap(int width, int height, Bytes rgba) : width_(std::max(0, width)), height_(std::max(0, height)), pixels_(std::move(rgba)) {
+  if (tooLarge(width_, height_)) width_ = height_ = 0;
   pixels_.resize(static_cast<size_t>(width_) * height_ * 4, 0);
 }
 
 void Bitmap::fill(Color c) {
+  ++generation_;
   uint8_t px[4] = {c.r8(), c.g8(), c.b8(), c.a8()};
   for (size_t i = 0; i + 4 <= pixels_.size(); i += 4) std::memcpy(&pixels_[i], px, 4);
 }
@@ -69,6 +77,7 @@ bool Bitmap::isOpaque() const {
 }
 
 void Bitmap::premultiply() {
+  ++generation_;
   for (size_t i = 0; i + 4 <= pixels_.size(); i += 4) {
     unsigned a = pixels_[i + 3];
     if (a == 255) continue;
@@ -77,6 +86,7 @@ void Bitmap::premultiply() {
 }
 
 void Bitmap::unpremultiply() {
+  ++generation_;
   for (size_t i = 0; i + 4 <= pixels_.size(); i += 4) {
     unsigned a = pixels_[i + 3];
     if (a == 255 || a == 0) continue;
@@ -85,6 +95,7 @@ void Bitmap::unpremultiply() {
 }
 
 void Bitmap::compositeSourceOver(const Bitmap& src, int dx, int dy, float opacity) {
+  ++generation_;
   for (int y = 0; y < src.height(); ++y) {
     int ty = dy + y;
     if (ty < 0 || ty >= height_) continue;

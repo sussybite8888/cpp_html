@@ -12,6 +12,9 @@ IntRect pixelSnappedIntRect(const LayoutRect& r) {
 
 void RoundedRect::constrainRadii() {
   // CSS Backgrounds 3 §5.5: f = min(Li/Si) over all sides; scale all radii by f < 1.
+  for (Size* s : {&topLeft, &topRight, &bottomRight, &bottomLeft}) {
+    if (!(s->width > 0) || !(s->height > 0)) *s = Size();  // negative, zero or NaN radii draw a square corner
+  }
   float factor = 1;
   auto consider = [&](float sum, float length) {
     if (sum > 0 && length > 0 && length / sum < factor) factor = length / sum;

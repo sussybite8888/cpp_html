@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>gfx-raster-core shape references</title>
+<style>
+  html, body { margin: 0; background: #fff; }
+  .c { position: absolute; width: 100px; height: 100px; background: #3366cc; }
+  svg { position: absolute; width: 100px; height: 100px; }
+</style>
+<body>
+<script>
+// Cell i is at column i % 7, row floor(i / 7), origin (10 + 110 * col, 10 + 110 * row). Mirrored in raster_test.cpp.
+const divs = [
+  'border-radius: 20px',
+  'border-radius: 30px 10px 50px 0 / 10px 40px 20px 0',
+  'border-radius: 70px',
+  'border-radius: 40px; corner-shape: squircle',
+  'border-radius: 40px; corner-shape: bevel',
+  'border-radius: 40px; corner-shape: scoop',
+  'border-radius: 40px; corner-shape: notch',
+  'border-radius: 40px; corner-shape: superellipse(0.5)',
+  'border-radius: 40px 10px; corner-shape: superellipse(3) square round bevel',
+];
+const paths = [
+  ['M10 10 L90 10 L50 90 Z', 'nonzero'],
+  ['M10 50 A40 30 20 1 1 90 50 A40 30 20 0 1 10 50 Z', 'nonzero'],
+  ['M10 80 C 10 10, 50 10, 50 50 S 90 90, 90 20 L90 90 Z', 'nonzero'],
+  ['M50 5 L20 95 L95 35 L5 35 L80 95 Z', 'evenodd'],
+  ['M50 5 L20 95 L95 35 L5 35 L80 95 Z', 'nonzero'],
+  ['m10 10h80v80h-80z m20 20v60h60v-60z', 'evenodd'],
+  ['M10 70 Q30 10 50 70 T90 70 t0 -30 Q 50 90 10 70', 'nonzero'],
+  ['M20,20 a30,30 0 1,0 60,0 a30,30 0 0,0 -60,0 M 40 50 l 20 0 0 10 -20 0z', 'nonzero'],
+  ['M10 10 L50 10 90 10 90 50 90 90 C 60 60 40 100 10 90 z', 'nonzero'],
+  ['M10,10 L90.5,10.5 L50.25,90.75 z m5 5 l30 0 l-15 20 z', 'nonzero'],
+];
+let i = 0;
+const place = (el) => { el.style.left = (10 + 110 * (i % 7)) + 'px'; el.style.top = (10 + 110 * Math.floor(i / 7)) + 'px'; i++; document.body.appendChild(el); };
+for (const s of divs) { const d = document.createElement('div'); d.className = 'c'; d.style.cssText += s; place(d); }
+for (const [d, rule] of paths) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', d); p.setAttribute('fill', '#cc3333'); p.setAttribute('fill-rule', rule);
+  svg.appendChild(p);
+  place(svg);
+}
+</script>
