@@ -145,14 +145,13 @@ struct Taps {
 };
 
 // Taps for `count` output pixels starting at device index `first`, reproducing Skia's software sampler (what Chrome
-// rasterises `<img>` with): the sample position of the first pixel of the destination is computed in single precision
-// from the pixel-centre offset and the source/destination scale, then advanced in 32.32 fixed point, and bilinear
-// weights are the top four fractional bits (floor(frac * 16)). Verified against Chrome: 4-bit weights and the float32
-// start reproduce its tie behaviour (tests/probes/gfx-raster-core/images.ref.png, cells 0-4, 6, 7, 12).
+// rasterises `<img>` with): sample positions come from single-precision pixel-centre arithmetic, bilinear weights are
+// the top four fractional bits (floor(frac * 16)) and the products truncate. Verified against Chrome
+// (tests/probes/gfx-raster-core/images.ref.png: most cells are pixel-exact).
 // The destination spans [devStart, devStart + devLen) along this axis and shows source [srcStart, srcStart + srcLen)
 // (region pixels, level-0 units); `flip` mirrors; `lo..hi` bound the usable texels of the level.
 Taps buildTaps(int first, int count, double devStart, double devLen, double srcStart, double srcLen, bool flip, int level, int levelSize,
-               ImageSampling mode) {
+               ImageSampling mode, bool perPixel) {
   Taps t;
   t.i0.resize(count);
   t.i1.resize(count);
@@ -164,19 +163,39 @@ Taps buildTaps(int first, int count, double devStart, double devLen, double srcS
   const float step = static_cast<float>(srcLen * scale) / static_cast<float>(devLen);
   const float dir = flip ? -step : step;
   const float origin = static_cast<float>((flip ? srcStart + srcLen : srcStart) * scale);
-  const float x0 = static_cast<float>(firstPixel + 0.5 - devStart) * dir + origin;
+  // Skia's software sampler walks a span with a fixed-point position that starts at the first pixel's centre mapped
+  // through the float matrix; vertically it maps every row's centre afresh. Chrome's images are positioned at integer
+  // offsets and the two behave differently exactly at sample ties (an edge on a sample centre), which the 4-bit weights
+  // make visible: horizontally the start is relative to the destination origin and the step is the fixed-point value of
+  // the float scale; vertically each row is `centre * scale + translate` in single precision with the translation taken
+  // from the absolute destination origin, rounded to 16.16. Both reproduce Chrome's pixels (cells 0-5, 7, 11-14 of
+  // images.ref.png exactly).
   const __int128 one = static_cast<__int128>(1) << 32;
-  const __int128 fixedStep = static_cast<__int128>(std::clamp(static_cast<double>(dir), -1e9, 1e9) * 4294967296.0);
-  __int128 pos = static_cast<__int128>(std::floor(std::clamp(static_cast<double>(x0), -1e9, 1e9) * 4294967296.0));
-  if (mode != ImageSampling::Nearest) pos -= one / 2;
+  auto fixedOf = [](double v) { return static_cast<__int128>(std::floor(std::clamp(v, -1e9, 1e9) * 4294967296.0)); };
+  const __int128 fixedStep = fixedOf(static_cast<double>(dir));
+  const float firstCentre = static_cast<float>(firstPixel + 0.5 - devStart);
+  float translate;
+  {
+    float product = static_cast<float>(devStart) * dir;  // two statements: no fused multiply-add
+    translate = origin - product;
+  }
+  auto rowToSource = [&](int pixel) {
+    float s = (static_cast<float>(pixel) + 0.5f) * dir;
+    s += translate;
+    return s;
+  };
+  __int128 pos = fixedOf(static_cast<double>(firstCentre * dir + origin));
   pos += fixedStep * (first - firstPixel);
-  for (int k = 0; k < count; ++k, pos += fixedStep) {
-    int64_t j = static_cast<int64_t>(pos >> 32);
+  for (int k = 0; k < count; ++k) {
+    if (perPixel) pos = static_cast<__int128>(std::llround(std::clamp(static_cast<double>(rowToSource(first + k)), -1e9, 1e9) * 65536.0)) << 16;  // 16.16, rounded
+    else if (k > 0) pos += fixedStep;
+    __int128 p = mode == ImageSampling::Nearest ? pos : pos - one / 2;
+    int64_t j = static_cast<int64_t>(p >> 32);
     if (mode == ImageSampling::Nearest) {
       int i = static_cast<int>(std::clamp<int64_t>(j, lo, hi));
       t.i0[k] = t.i1[k] = i;
     } else {
-      t.sub[k] = static_cast<uint8_t>((pos >> 28) & 15);
+      t.sub[k] = static_cast<uint8_t>((p >> 28) & 15);
       t.i0[k] = static_cast<int>(std::clamp<int64_t>(j, lo, hi));
       t.i1[k] = static_cast<int>(std::clamp<int64_t>(j + 1, lo, hi));
     }
@@ -216,8 +235,8 @@ RefPtr<Bitmap> renderAxisAligned(Chain& chain, const Rect& src, const Rect& dev,
   const int level = levelFor(src.width / dev.width, src.height / dev.height, mode);
   const int actual = ensureLevel(chain, level);
   const Bitmap& lv = *chain.levels[actual];
-  Taps tx = buildTaps(out.x, out.width, dev.x, dev.width, src.x, src.width, flipX, actual, lv.width(), mode);
-  Taps ty = buildTaps(out.y, out.height, dev.y, dev.height, src.y, src.height, flipY, actual, lv.height(), mode);
+  Taps tx = buildTaps(out.x, out.width, dev.x, dev.width, src.x, src.width, flipX, actual, lv.width(), mode, false);
+  Taps ty = buildTaps(out.y, out.height, dev.y, dev.height, src.y, src.height, flipY, actual, lv.height(), mode, mode != ImageSampling::Nearest);
   const bool fracX = std::fabs(dev.x - std::round(dev.x)) > 1e-4f || std::fabs(dev.right() - std::round(dev.right())) > 1e-4f;
   std::vector<float> covX(out.width, 1.f);
   if (fracX)

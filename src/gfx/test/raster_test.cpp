@@ -282,24 +282,27 @@ struct ImageCell {
   int margin;           // pixels around the destination included in the comparison
   double minFraction;   // floor of the fraction of pixels within channel tolerance 3 (measured, rounded down)
 };
-// Floors are the achieved values rounded down. Cell 8 (a 255x255 source: an odd size) is the one known gap: Chrome's
-// reduction of odd-sized images is not the mip chain plus bilinear that matches every other cell (see the report).
+// Floors are the achieved values rounded down. Cells 0-5, 7 and 11-14 are pixel-exact (Skia's 4-bit bilinear weights,
+// float32 sample positions and truncating mip chain are reproduced); cell 6 differs at some sample ties of its third
+// mip level, cell 9 (rotation) and 10 (perspective) at anti-aliased quad edges (Skia's supersampled edge coverage),
+// and cell 8 (a 255x255 source: an odd size) is the one known gap: Chrome's reduction of odd-sized images is not the
+// mip chain plus bilinear that matches every other cell (see the report).
 const ImageCell kImageCells[] = {
-    {0, 64, 10, 10, 20, 20, "", 2, 0.99},
-    {1, 64, 40, 10, 32, 32, "", 2, 0.99},
-    {2, 64, 80, 10, 48, 48, "", 2, 0.99},
-    {3, 64, 140, 10, 100, 100, "", 2, 0.96},
-    {4, 64, 250, 10, 130, 110, "", 2, 0.98},
-    {5, 64, 390, 10, 100, 100, "pixelated", 2, 0.99},
+    {0, 64, 10, 10, 20, 20, "", 2, 0.999},
+    {1, 64, 40, 10, 32, 32, "", 2, 0.999},
+    {2, 64, 80, 10, 48, 48, "", 2, 0.999},
+    {3, 64, 140, 10, 100, 100, "", 2, 0.999},
+    {4, 64, 250, 10, 130, 110, "", 2, 0.999},
+    {5, 64, 390, 10, 100, 100, "pixelated", 2, 0.999},
     {6, 256, 500, 10, 40, 40, "", 2, 0.96},
-    {7, 256, 550, 10, 100, 100, "", 2, 0.96},
+    {7, 256, 550, 10, 100, 100, "", 2, 0.999},
     {8, 255, 660, 10, 100, 100, "", 2, 0.35},
     {9, 64, 28, 168, 64, 64, "rotate", 14, 0.90},
     {10, 64, 140, 130, 100, 100, "perspective", 8, 0.98},
-    {11, 64, 250, 130, 64, 64, "", 2, 0.99},
-    {12, 64, 330, 130, 21, 37, "", 2, 0.99},
-    {13, 16, 390, 130, 48, 48, "pixelated", 2, 0.99},
-    {14, 64, 460, 130, 100, 100, "crisp-edges", 2, 0.99},
+    {11, 64, 250, 130, 64, 64, "", 2, 0.999},
+    {12, 64, 330, 130, 21, 37, "", 2, 0.999},
+    {13, 16, 390, 130, 48, 48, "pixelated", 2, 0.999},
+    {14, 64, 460, 130, 100, 100, "crisp-edges", 2, 0.999},
 };
 }  // namespace
 
