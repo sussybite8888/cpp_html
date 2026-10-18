@@ -165,6 +165,7 @@ int limitFor(const std::string& what, int blur) {
   if (what == "inset-shadow") return 5;
   if (what == "glyph-shadow" && blur == 1) return 5;
   if (what == "raw-spread") return 5;
+  if (what == "ellipse") return 6;  // unblurred ellipses: a pixel or two beside a near-vertical tangent reach 5 and 6
   return kTolerance;
 }
 
@@ -336,7 +337,7 @@ Path glyphP() {
 }  // namespace
 
 // Shadow masks below sigma 2 use Skia's own small-sigma kernel (tabulated in effects.cpp, nothing at sigma <= 1/3), which
-// is neither a sampled nor an integrated Gaussian: rounded rects and a curved blob at blur 1.2 to 3.5 (the common
+// is neither a sampled nor an integrated Gaussian: rounded rects, a curved blob, a fractional ellipse and a concave polygon at blur 1.2 to 3.5 (the common
 // 0 1px 2px / 3px card shadows) and r4 at 0.6 (no blur), every pixel of an 80x80 image, through both entry points; then
 // the circle of the blur probes at blur 1.2 to 3.
 TEST(EffectsChrome, SmallBlurShadowMasks) {
@@ -345,6 +346,21 @@ TEST(EffectsChrome, SmallBlurShadowMasks) {
     if (name == "r4" || name == "r13") {
       const float r = name == "r4" ? 4.f : 13.f;
       p.addRoundedRect(RoundedRect{Rect(14, 14, 40, 40), Size(r, r), Size(r, r), Size(r, r), Size(r, r)});
+    } else if (name == "ell") {
+      p.addEllipse(Rect(34.3f - 20.2f, 33.6f - 14.7f, 40.4f, 29.4f));
+    } else if (name == "star") {
+      for (int i = 0; i < 5; ++i) {
+        const double a = -M_PI / 2 + i * 4 * M_PI / 5;
+        const Point q(static_cast<float>(34 + 22 * std::cos(a)), static_cast<float>(36 + 22 * std::sin(a)));
+        if (i == 0) p.moveTo(q);
+        else p.lineTo(q);
+      }
+      p.close();
+    } else if (name == "poly") {
+      const Point pts[] = {Point(14, 20), Point(40, 16), Point(52, 30), Point(34, 34), Point(50, 54), Point(22, 46)};
+      p.moveTo(pts[0]);
+      for (int i = 1; i < 6; ++i) p.lineTo(pts[i]);
+      p.close();
     } else {
       p.moveTo(Point(14, 50));
       p.lineTo(Point(30, 14));
@@ -363,7 +379,7 @@ TEST(EffectsChrome, SmallBlurShadowMasks) {
     const Path p = shape(name);
     auto viaPath = render([&](ExtCanvas& e) { e.drawPathShadow(p, s); }, 80, 80);
     expectMatches(("small-" + name).c_str(), static_cast<int>(B * 10), *viaPath, sample);
-    if (name != "blob") {
+    if (name == "r4" || name == "r13") {
       const float r = name == "r4" ? 4.f : 13.f;
       const RoundedRect rr{Rect(14, 14, 40, 40), Size(r, r), Size(r, r), Size(r, r), Size(r, r)};
       const Skip inBox{IntRect(14, 14, 40, 40)};  // a box-shadow is not painted under its own border box
@@ -378,6 +394,43 @@ TEST(EffectsChrome, SmallBlurShadowMasks) {
     auto got = render([&](ExtCanvas& e) { e.drawPathShadow(p, shadowFor(B)); });
     expectMatches("small-circle", static_cast<int>(B * 10), *got, sample);
   }
+}
+
+// Unblurred ellipses: integer and fractional centres and radii (this caught a 45 level error: a circle's float noise made isConvexPath reject it, depending on where it sat).
+TEST(EffectsChrome, EllipseVariants) {
+  for (const auto& [key, sample] : reference()["ellVar"].asObject()) {
+    float v[5];
+    const char* c = key.c_str();
+    for (float& f : v) {
+      char* end;
+      f = std::strtof(c, &end);
+      c = *end ? end + 1 : end;
+    }
+    Shadow s = kShadow;
+    s.blurSigma = 0;
+    s.offset = Point(2, 3);
+    Path p;
+    p.addEllipse(Rect(v[0] - 2 - v[2], v[1] - 3 - v[3], 2 * v[2], 2 * v[3]));
+    auto got = render([&](ExtCanvas& e) { e.drawPathShadow(p, s); }, static_cast<int>(v[4]), static_cast<int>(v[4]));
+    expectMatches("ellipse", 0, *got, sample);
+  }
+}
+
+// A hostile path of thousands of crossing edges (strips now also end where edges cross) stays bounded and finishes.
+TEST(EffectsChrome, ManyCrossingEdgesTerminate) {
+  uint32_t seed = 12345;
+  auto next = [&] {
+    seed = seed * 1664525u + 1013904223u;
+    return static_cast<float>((seed >> 8) % 6400) / 100.f;
+  };
+  Path p;
+  p.moveTo(Point(next(), next()));
+  for (int i = 0; i < 4000; ++i) p.lineTo(Point(next(), next()));
+  p.close();
+  Shadow s = kShadow;
+  s.blurSigma = 0;
+  auto got = render([&](ExtCanvas& e) { e.drawPathShadow(p, s); }, 80, 80);
+  EXPECT_GT(pixelAt(*got, 32, 32).a, 0);
 }
 
 // filter: blur(L) with a one pixel box window (L up to 0.7) leaves the image unchanged in Chrome.

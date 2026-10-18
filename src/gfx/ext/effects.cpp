@@ -225,7 +225,7 @@ void blurBitmap(Bitmap& bitmap, float sx, float sy, EdgeMode edge) {
 //     (keepContinuous), which pulls long cubic edges slightly inwards;
 //   * convex single-contour paths are filled like aaa_walk_convex_edges (x snapped to 1/16, a rectangle fast path, "smooth"
 //     curve pieces merged into whole rows), other paths strip by strip like aaa_walk_edges (no x snapping, quarter and half
-//     row strips at fractional ends);
+//     row strips at fractional ends, a strip also ends where two edges cross, as in a self-intersecting star);
 //   * every strip becomes a trapezoid row (blit_trapezoid_row) with Skia's fixed point partial-triangle and trapezoid alphas.
 // Measured against Chrome pixel by pixel: lines and rectangles exact, curves within 3 to 5 levels (tests/probes). Not ported:
 // Skia's edge clipper (clipEdgesToBand bounds the work instead), the "smooth jump" of aaa_walk_edges (strips end at every
@@ -331,7 +331,14 @@ class EdgeBuilder {
     float x = 0, y = 0;
   };
   P map(Point p) const {
-    auto fix = [](float v) { return std::isfinite(v) ? std::clamp(v, -1e7f, 1e7f) : 0.f; };
+    auto fix = [](float v) {
+      if (!std::isfinite(v)) return 0.f;
+      v = std::clamp(v, -1e7f, 1e7f);
+      // Arcs built from cos/sin land a few ulps off the 1/256 grid the edges truncate to (an extremum at 59.999999 for 60);
+      // Skia's own ovals have exact coordinates, so noise that close to the grid is snapped onto it.
+      const float g = v * 256.f, r = std::round(g);
+      return std::fabs(g - r) < 0.02f ? r / 256.f : v;
+    };
     return {fix(p.x - ox_), fix(p.y - oy_)};
   }
 
@@ -966,10 +973,15 @@ bool isConvexPath(const Path& path) {
     }
   }
   if (pts.size() < 3) return false;
+  // Points closer than float noise are one point (a full circle's end lands a few ulps off its start).
+  auto same = [](const Point& a, const Point& b) {
+    const float tol = 1e-6f * std::max({std::fabs(a.x), std::fabs(a.y), 100.f});
+    return std::fabs(a.x - b.x) <= tol && std::fabs(a.y - b.y) <= tol;
+  };
   std::vector<Point> p;
   for (const Point& q : pts)
-    if (p.empty() || q.x != p.back().x || q.y != p.back().y) p.push_back(q);
-  while (p.size() > 1 && p.front().x == p.back().x && p.front().y == p.back().y) p.pop_back();
+    if (p.empty() || !same(q, p.back())) p.push_back(q);
+  while (p.size() > 1 && same(p.front(), p.back())) p.pop_back();
   const size_t n = p.size();
   if (n < 3) return false;
   int signCross = 0, xFlips = 0, yFlips = 0;
@@ -980,12 +992,15 @@ bool isConvexPath(const Path& path) {
     const Point& c = p[(i + 2) % n];
     const double abx = b.x - a.x, aby = b.y - a.y, bcx = c.x - b.x, bcy = c.y - b.y;
     const double cross = abx * bcy - aby * bcx;
-    if (cross != 0) {
+    // Collinear control points (the handles of a quarter arc at an extremum) are only collinear up to the float rounding of
+    // their absolute coordinates, which would otherwise read as a reflex turn depending on where the shape sits.
+    if (std::fabs(cross) > 1e-5 * std::hypot(abx, aby) * std::hypot(bcx, bcy)) {
       const int s = cross > 0 ? 1 : -1;
       if (signCross != 0 && s != signCross) return false;
       signCross = s;
     }
-    const int sx = abx > 0 ? 1 : abx < 0 ? -1 : 0, sy = aby > 0 ? 1 : aby < 0 ? -1 : 0;
+    const double eps = 1e-4 * (std::fabs(abx) + std::fabs(aby));  // float noise on an axis-parallel handle is not a direction
+    const int sx = abx > eps ? 1 : abx < -eps ? -1 : 0, sy = aby > eps ? 1 : aby < -eps ? -1 : 0;
     if (sx != 0) {
       if (lastSx != 0 && sx != lastSx) ++xFlips;
       if (firstSx == 0) firstSx = sx;
@@ -1048,6 +1063,18 @@ void walkGeneric(AlphaPlane& pl, std::vector<AEdge*>& pending, FillRule rule, in
     if (nextY <= y) nextY = y + 1;
     if (((nextY - y) & (kFxOne >> 2)) != 0) nextY = y + (kFxOne >> 2);
     else if (((nextY - y) & (kFxOne >> 1)) != 0) nextY = y + (kFxOne >> 1);
+    if (active.size() >= 2 && active.size() <= kMaxActiveEdges) {
+      // Two edges that swap sides inside the strip (the arms of a self-intersecting star) end it where they meet.
+      std::vector<std::pair<Fx, Fx>> sides;
+      for (const AEdge* e : active) sides.emplace_back(xAtPiece(*e, e->cur, y), xAtPiece(*e, e->cur, nextY));
+      std::sort(sides.begin(), sides.end());
+      Fx meet = nextY;
+      for (size_t i = 0; i + 1 < sides.size(); ++i) {
+        const Fx gapTop = sides[i + 1].first - sides[i].first, gapBottom = sides[i].second - sides[i + 1].second;
+        if (gapTop > 0 && gapBottom > 0) meet = std::min(meet, y + static_cast<Fx>(static_cast<double>(nextY - y) * gapTop / (gapTop + gapBottom)));
+      }
+      if (meet > y + 256 && meet < nextY) nextY = meet;
+    }
     const int fullAlpha = fixedToAlpha(nextY - y);
     cr.clear();
     // A strip crossed by more edges than any real shape has (hostile input) is skipped to keep the work bounded.
