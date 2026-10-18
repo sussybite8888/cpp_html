@@ -1,0 +1,95 @@
+// gfx-effects-layers: Chrome's pixels for blur, canvas/box/text/drop shadows, CSS filter functions, blend modes and
+// Porter-Duff operators, captured from CanvasRenderingContext2D (the same Skia code paths as the CSS features).
+// Shadows are drawn "alone": the shape is painted 10000px to the left and its shadow offset by 10000px.
+// Row samples are straight RGBA bytes; the C++ test compares premultiplied channels within tolerance 4.
+const OFF = 10000;
+function ctx2d(w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  return c.getContext('2d', { willReadFrequently: true });
+}
+function sample(ctx, w, h, rows, cols) {
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const o = { rows: {}, cols: {} };
+  for (const y of rows) o.rows[y] = Array.from(d.subarray(y * w * 4, (y + 1) * w * 4));
+  for (const x of cols) {
+    const col = [];
+    for (let y = 0; y < h; y++) col.push(d[(y * w + x) * 4], d[(y * w + x) * 4 + 1], d[(y * w + x) * 4 + 2], d[(y * w + x) * 4 + 3]);
+    o.cols[x] = col;
+  }
+  return o;
+}
+const S = 320, ROWS = [60, 105, 112, 160, 215], COLS = [160, 112];
+const out = { size: S, rows: ROWS, cols: COLS };
+const BLURS = [1, 4, 20, 60];
+
+// filter: blur(L): opaque red square on transparent.
+out.blur = {};
+for (const L of BLURS) {
+  const c = ctx2d(S, S);
+  c.filter = `blur(${L}px)`;
+  c.fillStyle = 'rgb(200,40,40)';
+  c.fillRect(110, 110, 100, 100);
+  out.blur[L] = sample(c, S, S, ROWS, COLS);
+}
+
+// Shadow of a rect / rounded rect / circle; blur radius B gives sigma B/2. Shape box (110,110,100,100), offset (6,8).
+function shadowOnly(B, drawShape, ox = 6, oy = 8, color = 'rgba(20,30,200,0.7)') {
+  const c = ctx2d(S, S);
+  c.shadowColor = color; c.shadowBlur = B; c.shadowOffsetX = OFF + ox; c.shadowOffsetY = oy;
+  c.fillStyle = 'black';
+  drawShape(c);
+  return sample(c, S, S, ROWS, COLS);
+}
+out.rectShadow = {}; out.roundShadow = {}; out.spreadShadow = {}; out.circleShadow = {}; out.insetShadow = {};
+for (const B of BLURS) {
+  out.rectShadow[B] = shadowOnly(B, (c) => c.fillRect(110 - OFF, 110, 100, 100));
+  out.roundShadow[B] = shadowOnly(B, (c) => { c.beginPath(); c.roundRect(110 - OFF, 110, 100, 100, 24); c.fill(); });
+  // spread 8 with radius 24 -> adjusted radius 32 (r >= s: r + s)
+  out.spreadShadow[B] = shadowOnly(B, (c) => { c.beginPath(); c.roundRect(102 - OFF, 102, 116, 116, 32); c.fill(); });
+  out.circleShadow[B] = shadowOnly(B, (c) => { c.beginPath(); c.arc(160 - OFF, 160, 40, 0, Math.PI * 2); c.fill(); });
+  // inset: clipped to the rounded box; frame = huge rect minus hole (box shrunk by spread 4, offset (6,8)).
+  const c = ctx2d(S, S);
+  c.beginPath(); c.roundRect(110, 110, 100, 100, 24); c.clip();
+  c.shadowColor = 'rgba(20,30,200,0.7)'; c.shadowBlur = B; c.shadowOffsetX = OFF + 6; c.shadowOffsetY = 8;
+  c.beginPath(); c.rect(-1000 - OFF, -1000, 4000, 4000); c.roundRect(114 - OFF, 114, 92, 92, 20); c.fill('evenodd');
+  out.insetShadow[B] = sample(c, S, S, ROWS, COLS);
+}
+
+// filter: drop-shadow(5px 6px B colour) on a translucent green square.
+out.dropShadow = {};
+for (const B of BLURS) {
+  const c = ctx2d(S, S);
+  c.filter = `drop-shadow(5px 6px ${B}px rgba(0,0,0,0.6))`;
+  c.fillStyle = 'rgba(30,160,60,0.8)';
+  c.fillRect(110, 110, 100, 100);
+  out.dropShadow[B] = sample(c, S, S, ROWS, COLS);
+}
+
+// Colour filter functions on single colours.
+const COLORS = [[255,0,0,255],[0,255,0,255],[0,0,255,255],[200,120,40,255],[30,60,90,255],[255,255,255,255],[0,0,0,255],
+                [128,128,128,255],[200,120,40,128],[20,200,220,200]];
+const FILTERS = ['brightness(0.5)','brightness(1.7)','contrast(0.5)','contrast(1.6)','grayscale(1)','grayscale(0.4)',
+                 'hue-rotate(90deg)','hue-rotate(200deg)','invert(1)','invert(0.3)','opacity(0.4)','saturate(0.3)',
+                 'saturate(2.5)','sepia(1)','sepia(0.5)'];
+out.filters = [];
+for (const f of FILTERS) for (const col of COLORS) {
+  const c = ctx2d(8, 8);
+  c.filter = f; c.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${col[3] / 255})`; c.fillRect(0, 0, 8, 8);
+  out.filters.push({ filter: f, color: col, px: Array.from(c.getImageData(4, 4, 1, 1).data) });
+}
+
+// Blend modes and Porter-Duff operators: source drawn over a backdrop pixel.
+const BACK = [[200,100,50,255],[30,200,120,255],[90,90,90,128],[240,240,10,255]];
+const SRC = [[100,150,200,255],[250,20,60,200],[10,10,10,255],[255,255,255,128]];
+const MODES = ['multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference',
+               'exclusion','hue','saturation','color','luminosity','plus-lighter','source-over','source-in','source-out','source-atop',
+               'destination-over','destination-in','destination-out','destination-atop','lighter','copy','xor'];
+out.blend = [];
+for (const m of MODES) for (const b of BACK) for (const s of SRC) {
+  const c = ctx2d(4, 4);
+  c.fillStyle = `rgba(${b[0]},${b[1]},${b[2]},${b[3] / 255})`; c.fillRect(0, 0, 4, 4);
+  c.globalCompositeOperation = m;
+  c.fillStyle = `rgba(${s[0]},${s[1]},${s[2]},${s[3] / 255})`; c.fillRect(0, 0, 4, 4);
+  out.blend.push({ mode: m, back: b, src: s, px: Array.from(c.getImageData(2, 2, 1, 1).data) });
+}
+return out;
