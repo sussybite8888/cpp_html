@@ -232,6 +232,7 @@ inline void storeSample(uint8_t* d, const unsigned p[4], bool opaque, float cov)
 RefPtr<Bitmap> renderAxisAligned(Chain& chain, const Rect& src, const Rect& dev, bool flipX, bool flipY, const IntRect& out,
                                  ImageSampling mode) {
   auto result = makeRef<Bitmap>(out.width, out.height);
+  if (result->width() != out.width || result->height() != out.height) return result;  // over the bitmap size cap
   const int level = levelFor(src.width / dev.width, src.height / dev.height, mode);
   const int actual = ensureLevel(chain, level);
   const Bitmap& lv = *chain.levels[actual];
@@ -298,6 +299,7 @@ std::optional<Homography> invertHomography(const double h[9]) {
 // clamp to its edge; the caller multiplies in the coverage of the destination shape.
 RefPtr<Bitmap> renderWarp(Chain& chain, const Homography& inv, const IntRect& out, ImageSampling mode) {
   auto result = makeRef<Bitmap>(out.width, out.height);
+  if (result->width() != out.width || result->height() != out.height) return result;  // over the bitmap size cap
   const double* h = inv.m;
   for (int y = 0; y < out.height; ++y) {
     uint8_t* d = result->row(y);

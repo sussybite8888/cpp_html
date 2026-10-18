@@ -335,6 +335,13 @@ GradientShader::GradientShader(const Gradient& g)
     out[2] = c.b;
     out[3] = c.a;
   };
+  if (stops.size() > kMaxStops) {
+    // Hostile stop counts: keep an even subsample (both ends included) so the tables stay a few MB.
+    std::vector<ColorStop> kept;
+    kept.reserve(kMaxStops);
+    for (size_t i = 0; i < kMaxStops; ++i) kept.push_back(stops[i * (stops.size() - 1) / (kMaxStops - 1)]);
+    stops = std::move(kept);
+  }
   store(stops.front().color, firstColor_);
   store(stops.back().color, lastColor_);
   tFirst_ = stops.front().offset;

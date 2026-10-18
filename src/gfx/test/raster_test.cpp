@@ -1951,6 +1951,67 @@ TEST(RasterRobustness, DrawingApisSurviveHostileArguments) {
   EXPECT_EQ(ext.layerDepth(), 0);
 }
 
+// Degenerate-but-finite input must cost bounded memory and time (the suite runs under memcap.sh -m 1024).
+TEST(RasterRobustness, DegenerateWorkIsBounded) {
+  ::Canvas canvas(64, 64);
+  ExtCanvas ext(canvas);
+  ext.clear(GC::white());
+  // 100,000 gradient stops: subsampled, still renders endpoints.
+  std::vector<ColorStop> many;
+  for (int i = 0; i < 100000; ++i) many.push_back(ColorStop{static_cast<float>(i) / 99999.f, i % 2 ? kRed : kBlue});
+  Gradient g = linearGradient(0, 0, 64, 0, many);
+  GradientShader shader(g);
+  EXPECT_FALSE(shader.isTransparent());
+  ext.fillRect(Rect(0, 0, 64, 8), gradientPaint(g));
+  EXPECT_NE(ext.readPixels(IntRect(0, 0, 64, 8))->pixel(32, 4), GC::white());
+  // Tiny dashes over very long paths are drawn solid, with every paint kind.
+  Path longLine;
+  longLine.moveTo(Point(-5e5f, 20));
+  longLine.lineTo(Point(5e5f, 20));
+  StrokeStyle dense;
+  dense.width = 4;
+  dense.dash = {1e-6f, 1e-6f};
+  ext.strokePath(longLine, solid(kBlack), dense);
+  EXPECT_EQ(ext.readPixels(IntRect(0, 0, 64, 64))->pixel(10, 20).a8(), 255);
+  Path longLine2;
+  longLine2.moveTo(Point(-5e5f, 40));
+  longLine2.lineTo(Point(5e5f, 40));
+  dense.dash = {1.f};
+  ext.strokePath(longLine2, gradientPaint(linearGradient(0, 0, 64, 0, {{0, kRed}, {1, kBlue}})), dense);
+  EXPECT_EQ(ext.readPixels(IntRect(0, 0, 64, 64))->pixel(10, 40).a8(), 255);
+  // Just under the dash cap (about 98,000 dashes) stays dashed and still bounded.
+  Path nearCap;
+  nearCap.moveTo(Point(0, 60));
+  nearCap.lineTo(Point(49000, 60));
+  StrokeStyle capped;
+  capped.width = 2;
+  capped.dash = {0.5f};
+  ext.strokePath(nearCap, solid(kBlack), capped);
+  // A sane dash still dashes.
+  Path shortLine;
+  shortLine.moveTo(Point(0, 55));
+  shortLine.lineTo(Point(64, 55));
+  StrokeStyle sane;
+  sane.width = 4;
+  sane.dash = {4, 4};
+  ext.strokePath(shortLine, solid(kBlack), sane);
+  auto row = ext.readPixels(IntRect(0, 0, 64, 64));
+  EXPECT_EQ(row->pixel(2, 55).a8(), 255);
+  EXPECT_EQ(row->pixel(6, 55), GC::white());
+  // Curves with absurd control points flatten to a bounded point count.
+  Path wild;
+  wild.moveTo(Point(0, 0));
+  wild.cubicTo(Point(1e9f, -1e9f), Point(-1e9f, 1e9f), Point(10, 10));
+  size_t points = 0;
+  for (const auto& poly : wild.flatten(1e-4f)) points += poly.size();
+  EXPECT_LE(points, 1000u);
+  // Oversized bitmaps are empty rather than allocated.
+  Bitmap huge(100000, 100000);
+  EXPECT_TRUE(huge.isEmpty());
+  Bitmap huge2(2147483647, 2147483647);
+  EXPECT_TRUE(huge2.isEmpty());
+}
+
 TEST(RasterRobustness, RandomPathsAndPaintsNeverCrash) {
   std::mt19937 rng(99);
   std::uniform_real_distribution<float> d(-60, 90);

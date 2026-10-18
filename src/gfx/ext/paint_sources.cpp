@@ -95,6 +95,28 @@ class PatternSampler {
   bool repeatX_, repeatY_, smooth_, valid_ = false, integer_ = false;
   AffineTransform inv_;
 };
+
+// Skia gives up on a dash effect with a million segments; a stroke that would produce this many dashes (tiny dashes
+// over a long path) is drawn solid instead, so hostile dash arrays cannot exhaust memory or time.
+constexpr double kMaxDashSegments = 100000;
+bool dashTooDense(const Path& p, const std::vector<float>& dash) {
+  double period = 0;
+  size_t n = 0;
+  for (float d : dash)
+    if (std::isfinite(d) && d > 0) {
+      period += d;
+      ++n;
+    }
+  if (n == 0) return false;
+  if (dash.size() % 2) period *= 2, n *= 2;
+  double length = 0;
+  for (const auto& poly : p.flatten(0.1f))
+    for (size_t i = 0; i + 1 < poly.size(); ++i) {
+      length += std::hypot(static_cast<double>(poly[i + 1].x) - poly[i].x, static_cast<double>(poly[i + 1].y) - poly[i].y);
+      if (!(length / period * static_cast<double>(n) <= kMaxDashSegments)) return true;  // also catches NaN
+    }
+  return false;
+}
 }  // namespace
 
 void ExtCanvas::fillCoverage(const CoverageMask& mask, const Paint& paint) {
@@ -212,6 +234,7 @@ void ExtCanvas::strokePath(const Path& p, const Paint& paint, const StrokeStyle&
   if (solid && paint.color.isTransparent()) return;
   // Stroke geometry beyond the limit of cpp_canvas's int conversions is not drawn (a stroke is never expanded by us).
   if (isHostileBounds(impl_->state.transform.mapRect(p.strokeBounds(style)))) return;
+  const bool solidLine = dashTooDense(p, style.dash);
   auto apply = [&](::Canvas& c) {
     c.setLineWidth(style.width);
     c.setLineCap(style.cap == LineCap::Round ? "round" : style.cap == LineCap::Square ? "square" : "butt");
@@ -220,7 +243,7 @@ void ExtCanvas::strokePath(const Path& p, const Paint& paint, const StrokeStyle&
     std::vector<float> dash;
     for (float d : style.dash) dash.push_back(std::isfinite(d) && d > 0 ? d : 0.f);
     bool anyPositive = std::any_of(dash.begin(), dash.end(), [](float d) { return d > 0; });
-    c.setLineDash(anyPositive ? dash : std::vector<float>{});
+    c.setLineDash(anyPositive && !solidLine ? dash : std::vector<float>{});
     c.setLineDashOffset(std::isfinite(style.dashOffset) ? style.dashOffset : 0.f);
   };
   if (solid) {

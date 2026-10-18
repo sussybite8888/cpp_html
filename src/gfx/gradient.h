@@ -66,6 +66,8 @@ Color interpolateColors(const Color& a, const Color& b, float t, ColorSpace spac
 // (two-circle radial gradients, which extend infinitely). Colours are sampled at pixel centres.
 class GradientShader {
  public:
+  // More stops than this are subsampled (each segment costs a 257-entry table).
+  static constexpr size_t kMaxStops = 1024;
   explicit GradientShader(const Gradient& g);
   // Straight-alpha RGBA8 for `count` pixels of row `y` starting at pixel `x`.
   void shadeRow(int x, int y, int count, uint8_t* rgba) const;

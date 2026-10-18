@@ -7,8 +7,9 @@
 namespace web::gfx {
 
 namespace {
-// Dimensions whose pixel buffer would exceed 1 GiB are treated as empty (untrusted sizes never allocate absurdly).
-bool tooLarge(int w, int h) { return static_cast<int64_t>(w) * h > (int64_t{1} << 28); }
+// Dimensions whose pixel buffer would exceed 256 MiB (64 Mpixels, beyond an 8K frame) are treated as empty:
+// untrusted sizes never allocate absurdly. Callers that size a bitmap from hostile input check isEmpty().
+bool tooLarge(int w, int h) { return static_cast<int64_t>(w) * h > (int64_t{1} << 26); }
 }  // namespace
 
 Bitmap::Bitmap(int width, int height) : width_(std::max(0, width)), height_(std::max(0, height)) {
