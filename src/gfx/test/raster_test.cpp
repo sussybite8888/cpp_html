@@ -486,17 +486,24 @@ TEST(RasterGlyphs, MatchesChromeText) {
     double minInk, minWhole;  // floors of the within-tolerance-8 fraction over the ink pixels and over the whole crop
   };
   // Crops are the text lines of tests/probes/gfx-raster-core/text.html (left 10 px, line boxes 20/20/40 px high).
-  const Line lines[] = {{16, 8, 34, 25, 0.42, 0.95}, {13, 38, 62, 54, 0.49, 0.96}, {32, 70, 118, 101, 0.46, 0.92}};
+  const Line lines[] = {{16, 8, 34, 25, 0.50, 0.95}, {13, 38, 62, 54, 0.60, 0.97}, {32, 70, 118, 101, 0.52, 0.92}};
   auto actual = render(420, 130, [&](ExtCanvas& c) {
     c.setTextContrast(ExtCanvas::kChromeTextGamma);
     for (const Line& ln : lines) {
       HelveticaRun run = helveticaRun("Hamburgefonstiv", ln.px);
       if (!run.ok) return;
+      c.setTextEmbolden(ExtCanvas::kChromeTextEmboldenPerEm * ln.px);
       c.drawGlyphs(run.draws(10, static_cast<float>(ln.baseline), static_cast<uint64_t>(ln.px * 1000)), solid(kBlack));
     }
   });
   if (inkSum(*actual, IntRect(0, 0, 420, 130)) == 0) return;  // no system Helvetica: nothing to compare
   dump("text", *actual);
+  if (std::getenv("GFX_TEST_DUMP")) {  // the plain-coverage rendering, for calibrating the contrast curve offline
+    auto plainAll = render(420, 130, [&](ExtCanvas& c) {
+      for (const Line& ln : lines) c.drawGlyphs(helveticaRun("Hamburgefonstiv", ln.px).draws(10, static_cast<float>(ln.baseline), static_cast<uint64_t>(ln.px * 1000) + 1), solid(kBlack));
+    });
+    dump("text_plain", *plainAll);
+  }
   for (const Line& ln : lines) {
     IntRect crop(0, ln.y0, 420, ln.y1 - ln.y0);
     Compare cmp = compare(*actual, *ref, crop, 8);
@@ -508,7 +515,7 @@ TEST(RasterGlyphs, MatchesChromeText) {
     EXPECT_GT(ratio, 0.85);
     EXPECT_LT(ratio, 1.1);
   }
-  // The hook calibrated against that crop: gamma 1.2 is closer to Chrome than the plain outline coverage at 16 px.
+  // The hook calibrated against that crop: the Chrome-like settings are closer to Chrome than the plain outline coverage at 16 px.
   HelveticaRun run = helveticaRun("Hamburgefonstiv", 16);
   auto plain = render(420, 130, [&](ExtCanvas& c) { c.drawGlyphs(run.draws(10, 25, 16000), solid(kBlack)); });
   Compare cp = compare(*plain, *ref, IntRect(0, 8, 420, 26), 8), cg = compare(*actual, *ref, IntRect(0, 8, 420, 26), 8);

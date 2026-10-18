@@ -204,14 +204,19 @@ class ExtCanvas {
   void setExactCoverage(bool on);
   bool exactCoverage() const;
   // The text contrast hook: glyph coverage c (0..1) becomes c^(1/gamma) before tinting. 1 is the identity (plain outline
-  // coverage); kChromeTextGamma = 1.2 minimises the mean absolute difference to Chrome's macOS text for Helvetica at
-  // 13 and 16 px (tests/probes/gfx-raster-core/text.ref.png), whose CoreText smoothing is about 10% heavier than the
-  // exact outline coverage (the sum of ink is 0.86 of Chrome's at gamma 1, 0.95 at 1.2). Chrome additionally hints
-  // glyph heights vertically on that platform, which no coverage curve reproduces.
+  // coverage). Chrome's macOS text (CoreText smoothing) is heavier than the exact outline coverage: its stems are
+  // thicker by about 0.004 em per side, and midtone edge coverage is lifted. kChromeTextGamma and
+  // kChromeTextEmboldenPerEm, used together, minimise the difference to Chrome for Helvetica at 13, 16 and 32 px
+  // (tests/probes/gfx-raster-core/text.ref.png); Chrome additionally hints glyph heights vertically on that platform,
+  // which neither reproduces (see the package report). The ink sum is 0.86-0.9 of Chrome's with the plain outline, 0.94-0.98
+  // with both.
   void setTextContrast(float gamma);
-  static constexpr float kChromeTextGamma = 1.2f;
-  // Stem thickening of glyph masks in device pixels (0 = the plain outline coverage).
+  static constexpr float kChromeTextGamma = 1.1f;
+  // Stem thickening of glyph masks in device pixels (0 = the plain outline coverage): the coverage gradient scaled by
+  // this many pixels is added, which moves every edge outward by that distance. Callers use
+  // kChromeTextEmboldenPerEm * the font size in device pixels.
   void setTextEmbolden(float devicePx);
+  static constexpr float kChromeTextEmboldenPerEm = 0.004f;
   // Draws `bitmap` repeated over `area`: tile `tile` (user space, its origin is the pattern origin) repeats with `spacing`
   // between tiles, clipped to `area`.
   void drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Rect& area, Size spacing = Size(),
