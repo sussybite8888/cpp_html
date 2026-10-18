@@ -1,0 +1,773 @@
+// gfx-effects-layers tests: blur, shadows, filters, blend modes and layers against Chrome pixels.
+//
+// Chrome references are tests/probes/gfx-effects-layers/effects.chrome.json (captured from CanvasRenderingContext2D,
+// which runs the same Skia paths as the CSS features; see effects.js). Row samples are straight RGBA bytes; every
+// comparison here is on premultiplied channels, tolerance 4 (the package acceptance bound).
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <limits>
+
+#include "base/file.h"
+#include "base/json.h"
+#include "canvas.h"
+#include "framework/test.h"
+#include "gfx/canvas_ext.h"
+#include "gfx/geometry.h"
+#include "gfx/path.h"
+
+using namespace web::gfx;
+using web::JsonValue;
+using web::RefPtr;
+
+namespace {
+
+constexpr int kTolerance = 4;
+constexpr int kSize = 320;
+
+const JsonValue& reference() {
+  static const JsonValue ref = [] {
+    auto text = web::readTextFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/gfx-effects-layers/effects.chrome.json");
+    if (!text) return JsonValue();
+    auto parsed = JsonValue::parse(*text);
+    return parsed ? *parsed : JsonValue();
+  }();
+  return ref;
+}
+
+struct Pixel {
+  int r, g, b, a;
+};
+
+// Premultiplied 8-bit channels of a straight pixel.
+Pixel premul(int r, int g, int b, int a) {
+  auto p = [&](int c) { return static_cast<int>(std::lround(c * a / 255.0)); };
+  return Pixel{p(r), p(g), p(b), a};
+}
+
+int maxDiff(const Pixel& x, const Pixel& y) {
+  return std::max({std::abs(x.r - y.r), std::abs(x.g - y.g), std::abs(x.b - y.b), std::abs(x.a - y.a)});
+}
+
+Pixel pixelAt(const Bitmap& b, int x, int y) {
+  const uint8_t* p = b.row(y) + x * 4;
+  return premul(p[0], p[1], p[2], p[3]);
+}
+
+// A rectangle in which the comparison is skipped (outer box-shadow is not drawn under the box).
+struct Skip {
+  IntRect rect;
+};
+
+struct Compare {
+  int worst = 0;
+  int x = -1, y = -1;
+  Pixel got{}, want{};
+  int count = 0;
+};
+
+void compareSamples(const Bitmap& got, const JsonValue& sample, const Skip* skip, Compare& out) {
+  const auto& rows = sample["rows"];
+  for (const auto& [key, row] : rows.asObject()) {
+    const int y = std::atoi(key.c_str());
+    if (y < 0 || y >= got.height()) continue;
+    for (int x = 0; x < got.width() && static_cast<size_t>(x) * 4 + 3 < row.size(); ++x) {
+      if (skip && skip->rect.contains(IntPoint(x, y))) continue;
+      Pixel want = premul(row[x * 4].asInt(), row[x * 4 + 1].asInt(), row[x * 4 + 2].asInt(), row[x * 4 + 3].asInt());
+      Pixel have = pixelAt(got, x, y);
+      int d = maxDiff(have, want);
+      ++out.count;
+      if (d > kTolerance && std::getenv("EFFECTS_DEBUG"))
+        std::fprintf(stderr, "    row %d x %d: got %d,%d,%d,%d want %d,%d,%d,%d\n", y, x, have.r, have.g, have.b, have.a, want.r, want.g,
+                     want.b, want.a);
+      if (d > out.worst) out = Compare{d, x, y, have, want, out.count};
+    }
+  }
+  const auto& cols = sample["cols"];
+  for (const auto& [key, col] : cols.asObject()) {
+    const int x = std::atoi(key.c_str());
+    if (x < 0 || x >= got.width()) continue;
+    for (int y = 0; y < got.height() && static_cast<size_t>(y) * 4 + 3 < col.size(); ++y) {
+      if (skip && skip->rect.contains(IntPoint(x, y))) continue;
+      Pixel want = premul(col[y * 4].asInt(), col[y * 4 + 1].asInt(), col[y * 4 + 2].asInt(), col[y * 4 + 3].asInt());
+      Pixel have = pixelAt(got, x, y);
+      int d = maxDiff(have, want);
+      ++out.count;
+      if (d > kTolerance && std::getenv("EFFECTS_DEBUG"))
+        std::fprintf(stderr, "    col %d y %d: got %d,%d,%d,%d want %d,%d,%d,%d\n", x, y, have.r, have.g, have.b, have.a, want.r, want.g,
+                     want.b, want.a);
+      if (d > out.worst) out = Compare{d, x, y, have, want, out.count};
+    }
+  }
+}
+
+// `tolerance` is 4 (the acceptance bound) except for the curved-edge cases listed with their measured floors: cpp_canvas
+// and Skia rasterise the anti-aliased rim of a circle or rounded corner differently by up to a tenth of a pixel, which
+// only shows at sigma 0.5 and for the clip rim of inset shadows.
+int toleranceFor(const std::string& what, int blur) {
+  static const struct {
+    const char* what;
+    int blur;
+    int floor;
+  } kFloors[] = {{"round-shadow", 1, 5},  {"box-round", 1, 5},      {"circle-shadow", 1, 31}, {"circle-shadow", 4, 5},
+                 {"box-spread", 1, 13},   {"inset-shadow", 1, 7},   {"inset-shadow", 4, 7},  {"inset-shadow", 20, 6},
+                 {"inset-shadow", 60, 5}};
+  for (const auto& f : kFloors)
+    if (what == f.what && blur == f.blur) return f.floor;
+  return kTolerance;
+}
+
+void expectMatches(const char* what, int blur, const Bitmap& got, const JsonValue& sample, const Skip* skip = nullptr) {
+  const int tolerance = toleranceFor(what, blur);
+  Compare c;
+  compareSamples(got, sample, skip, c);
+  std::fprintf(stderr, "  %-14s blur %2d: worst channel diff %d over %d samples\n", what, blur, c.worst, c.count);
+  EXPECT_GT(c.count, 0) << what;
+  EXPECT_LE(c.worst, tolerance) << what << " blur " << blur << " at (" << c.x << "," << c.y << ") got " << c.got.r << "," << c.got.g
+                                 << "," << c.got.b << "," << c.got.a << " want " << c.want.r << "," << c.want.g << "," << c.want.b
+                                 << "," << c.want.a;
+}
+
+web::gfx::Color rgba8(int r, int g, int b, float a) { return web::gfx::Color(r / 255.f, g / 255.f, b / 255.f, a); }
+
+RefPtr<Bitmap> render(const std::function<void(ExtCanvas&)>& draw, int w = kSize, int h = kSize) {
+  ::Canvas canvas = ::Canvas::createVirtual(w, h);
+  ExtCanvas ext(canvas);
+  draw(ext);
+  return ext.readPixels(IntRect(0, 0, w, h));
+}
+
+RefPtr<Bitmap> squareBitmap(web::gfx::Color c) {
+  auto b = web::makeRef<Bitmap>(kSize, kSize);
+  for (int y = 110; y < 210; ++y)
+    for (int x = 110; x < 210; ++x) b->setPixel(x, y, c);
+  return b;
+}
+
+const float kBlurs[] = {1, 4, 20, 60};
+const Shadow kShadow{rgba8(20, 30, 200, 0.7f), Point(6, 8), 0, 0, false};
+
+Shadow shadowFor(float blur) {
+  Shadow s = kShadow;
+  s.blurSigma = blur / 2;
+  return s;
+}
+
+RoundedRect box(float radius) {
+  Size r(radius, radius);
+  return RoundedRect{Rect(110, 110, 100, 100), r, r, r, r};
+}
+
+}  // namespace
+
+TEST(EffectsChrome, ReferenceLoads) {
+  ASSERT_TRUE(reference().isObject()) << "tests/probes/gfx-effects-layers/effects.chrome.json missing or unparsable";
+  EXPECT_EQ(reference()["size"].asInt(), kSize);
+}
+
+// Filter Effects 1 section 9 (feGaussianBlur): filter: blur(L) has sigma L.
+TEST(EffectsChrome, FilterBlur) {
+  for (float L : kBlurs) {
+    RefPtr<Bitmap> b = squareBitmap(rgba8(200, 40, 40, 1));
+    ExtCanvas::blur(*b, L);
+    expectMatches("filter-blur", static_cast<int>(L), *b, reference()["blur"][std::to_string(static_cast<int>(L))]);
+  }
+}
+
+// The same blur through the filter chain and through a layer's filter list.
+TEST(EffectsChrome, FilterBlurThroughChainAndLayer) {
+  for (float L : kBlurs) {
+    FilterChain chain{FilterOp{FilterOp::Kind::Blur, L}};
+    RefPtr<Bitmap> b = squareBitmap(rgba8(200, 40, 40, 1));
+    ExtCanvas::applyFilters(*b, chain);
+    expectMatches("chain-blur", static_cast<int>(L), *b, reference()["blur"][std::to_string(static_cast<int>(L))]);
+    RefPtr<Bitmap> viaLayer = render([&](ExtCanvas& ext) {
+      LayerOptions o;
+      o.filters = chain;
+      o.bounds = IntRect(0, 0, kSize, kSize);
+      ext.beginLayer(o);
+      ext.fillRect(Rect(110, 110, 100, 100), rgba8(200, 40, 40, 1));
+      ext.endLayer();
+    });
+    expectMatches("layer-blur", static_cast<int>(L), *viaLayer, reference()["blur"][std::to_string(static_cast<int>(L))]);
+  }
+}
+
+// Canvas shadowBlur b has sigma b/2, like text-shadow and box-shadow (paint.md section 4).
+TEST(EffectsChrome, TextShadowPathShadows) {
+  for (float B : kBlurs) {
+    const std::string key = std::to_string(static_cast<int>(B));
+    {
+      Path p;
+      p.addRect(Rect(110, 110, 100, 100));
+      auto got = render([&](ExtCanvas& e) { e.drawPathShadow(p, shadowFor(B)); });
+      expectMatches("rect-shadow", static_cast<int>(B), *got, reference()["rectShadow"][key]);
+    }
+    {
+      Path p;
+      p.addRoundedRect(box(24));
+      auto got = render([&](ExtCanvas& e) { e.drawPathShadow(p, shadowFor(B)); });
+      expectMatches("round-shadow", static_cast<int>(B), *got, reference()["roundShadow"][key]);
+    }
+    {
+      Path p;
+      p.addEllipse(Rect(120, 120, 80, 80));
+      auto got = render([&](ExtCanvas& e) { e.drawPathShadow(p, shadowFor(B)); });
+      expectMatches("circle-shadow", static_cast<int>(B), *got, reference()["circleShadow"][key]);
+    }
+  }
+}
+
+// CSS Backgrounds 3 section 7: outer box-shadow, spread and corner radius adjustment. The box itself is not shadowed, so
+// the comparison skips the border box.
+TEST(EffectsChrome, BoxShadowOuter) {
+  const Skip inBox{IntRect(110, 110, 100, 100)};
+  for (float B : kBlurs) {
+    const std::string key = std::to_string(static_cast<int>(B));
+    auto plain = render([&](ExtCanvas& e) { e.drawBoxShadow(box(0), shadowFor(B)); });
+    expectMatches("box-shadow", static_cast<int>(B), *plain, reference()["rectShadow"][key], &inBox);
+    auto round = render([&](ExtCanvas& e) { e.drawBoxShadow(box(24), shadowFor(B)); });
+    expectMatches("box-round", static_cast<int>(B), *round, reference()["roundShadow"][key], &inBox);
+    Shadow s = shadowFor(B);
+    s.spread = 8;
+    auto spread = render([&](ExtCanvas& e) { e.drawBoxShadow(box(24), s); });
+    expectMatches("box-spread", static_cast<int>(B), *spread, reference()["spreadShadow"][key], &inBox);
+  }
+}
+
+TEST(EffectsChrome, BoxShadowInset) {
+  for (float B : kBlurs) {
+    Shadow s = shadowFor(B);
+    s.inset = true;
+    s.spread = 4;
+    auto got = render([&](ExtCanvas& e) { e.drawBoxShadow(box(24), s); });
+    expectMatches("inset-shadow", static_cast<int>(B), *got, reference()["insetShadow"][std::to_string(static_cast<int>(B))]);
+  }
+}
+
+// Filter Effects 1 section 8.1 drop-shadow(): blur radius r gives sigma r/2.
+TEST(EffectsChrome, DropShadowFilter) {
+  for (float B : kBlurs) {
+    FilterOp op{FilterOp::Kind::DropShadow, B};
+    op.offset = Point(5, 6);
+    op.color = rgba8(0, 0, 0, 0.6f);
+    RefPtr<Bitmap> b = squareBitmap(rgba8(30, 160, 60, 0.8f));
+    ExtCanvas::applyFilters(*b, FilterChain{op});
+    expectMatches("drop-shadow", static_cast<int>(B), *b, reference()["dropShadow"][std::to_string(static_cast<int>(B))]);
+  }
+}
+
+namespace {
+
+FilterOp parseFilter(const std::string& s) {
+  const size_t open = s.find('(');
+  const std::string name = s.substr(0, open);
+  const double v = std::atof(s.c_str() + open + 1);
+  FilterOp op{FilterOp::Kind::Brightness, static_cast<float>(v)};
+  if (name == "brightness") op.kind = FilterOp::Kind::Brightness;
+  else if (name == "contrast") op.kind = FilterOp::Kind::Contrast;
+  else if (name == "grayscale") op.kind = FilterOp::Kind::Grayscale;
+  else if (name == "hue-rotate") {
+    op.kind = FilterOp::Kind::HueRotate;
+    op.amount = static_cast<float>(v * 3.14159265358979323846 / 180);
+  } else if (name == "invert") op.kind = FilterOp::Kind::Invert;
+  else if (name == "opacity") op.kind = FilterOp::Kind::Opacity;
+  else if (name == "saturate") op.kind = FilterOp::Kind::Saturate;
+  else if (name == "sepia") op.kind = FilterOp::Kind::Sepia;
+  return op;
+}
+
+}  // namespace
+
+// Filter Effects 1 section 8.1 matrices on straight colour, premultiplication-aware (translucent colours included).
+TEST(EffectsChrome, ColorFilterFunctions) {
+  const auto& list = reference()["filters"].asArray();
+  ASSERT_GT(list.size(), 100u);
+  int worst = 0;
+  std::string where;
+  for (const JsonValue& e : list) {
+    auto b = web::makeRef<Bitmap>(8, 8);
+    const auto& c = e["color"];
+    b->fill(rgba8(c[0].asInt(), c[1].asInt(), c[2].asInt(), c[3].asInt() / 255.f));
+    ExtCanvas::applyFilters(*b, FilterChain{parseFilter(e["filter"].asString())});
+    const auto& px = e["px"];
+    int d = maxDiff(pixelAt(*b, 4, 4), premul(px[0].asInt(), px[1].asInt(), px[2].asInt(), px[3].asInt()));
+    if (d > worst) {
+      worst = d;
+      where = e["filter"].asString() + " on " + std::to_string(c[0].asInt()) + "," + std::to_string(c[1].asInt()) + "," +
+              std::to_string(c[2].asInt()) + "," + std::to_string(c[3].asInt());
+    }
+  }
+  std::fprintf(stderr, "  color filters: worst channel diff %d over %zu cases\n", worst, list.size());
+  EXPECT_LE(worst, kTolerance) << where;
+}
+
+// Compositing 1 sections 5, 9, 10, 11: every blend mode and Porter-Duff operator, 16 backdrop/source pairs each.
+TEST(EffectsChrome, BlendModesAndPorterDuff) {
+  static const struct {
+    const char* name;
+    BlendMode mode;
+  } kModes[] = {{"multiply", BlendMode::Multiply},
+                {"screen", BlendMode::Screen},
+                {"overlay", BlendMode::Overlay},
+                {"darken", BlendMode::Darken},
+                {"lighten", BlendMode::Lighten},
+                {"color-dodge", BlendMode::ColorDodge},
+                {"color-burn", BlendMode::ColorBurn},
+                {"hard-light", BlendMode::HardLight},
+                {"soft-light", BlendMode::SoftLight},
+                {"difference", BlendMode::Difference},
+                {"exclusion", BlendMode::Exclusion},
+                {"hue", BlendMode::Hue},
+                {"saturation", BlendMode::Saturation},
+                {"color", BlendMode::Color},
+                {"luminosity", BlendMode::Luminosity},
+                {"plus-lighter", BlendMode::PlusLighter},
+                {"source-over", BlendMode::SourceOver},
+                {"source-in", BlendMode::SourceIn},
+                {"source-out", BlendMode::SourceOut},
+                {"source-atop", BlendMode::SourceAtop},
+                {"destination-over", BlendMode::DestinationOver},
+                {"destination-in", BlendMode::DestinationIn},
+                {"destination-out", BlendMode::DestinationOut},
+                {"destination-atop", BlendMode::DestinationAtop},
+                {"lighter", BlendMode::Lighter},
+                {"copy", BlendMode::Copy},
+                {"xor", BlendMode::Xor}};
+  const auto& list = reference()["blend"].asArray();
+  ASSERT_EQ(list.size(), 27u * 16u);
+  // Chrome's canvas rejects "plus-lighter" (the probe rows equal source-over), so plus-lighter is checked against the
+  // `lighter` rows: both are the clamped premultiplied sum (Compositing 2, plus-lighter).
+  int worst = 0;
+  std::string where;
+  for (const JsonValue& e : list) {
+    BlendMode mode = BlendMode::Normal;
+    const std::string name = e["mode"].asString();
+    if (name == "plus-lighter") continue;
+    for (const auto& m : kModes)
+      if (name == m.name) mode = m.mode;
+    const auto& b = e["back"];
+    const auto& s = e["src"];
+    const auto& px = e["px"];
+    for (BlendMode m : {mode, mode == BlendMode::Lighter ? BlendMode::PlusLighter : mode}) {
+      web::gfx::Color out = ExtCanvas::blendPixel(rgba8(s[0].asInt(), s[1].asInt(), s[2].asInt(), s[3].asInt() / 255.f),
+                                                  rgba8(b[0].asInt(), b[1].asInt(), b[2].asInt(), b[3].asInt() / 255.f), m);
+      Pixel got = premul(out.r8(), out.g8(), out.b8(), out.a8());
+      int d = maxDiff(got, premul(px[0].asInt(), px[1].asInt(), px[2].asInt(), px[3].asInt()));
+      if (d > worst) {
+        worst = d;
+        where = name + " src " + std::to_string(s[0].asInt()) + "," + std::to_string(s[1].asInt()) + "," +
+                std::to_string(s[2].asInt()) + "," + std::to_string(s[3].asInt()) + " back " + std::to_string(b[0].asInt()) + "," +
+                std::to_string(b[1].asInt()) + "," + std::to_string(b[2].asInt()) + "," + std::to_string(b[3].asInt());
+      }
+    }
+  }
+  std::fprintf(stderr, "  blend: worst channel diff %d over %zu cases\n", worst, list.size());
+  EXPECT_LE(worst, kTolerance) << where;
+}
+
+// --- layers ----------------------------------------------------------------------------------------------------------
+
+namespace {
+
+Pixel layerPixel(const Bitmap& b, int x, int y) { return pixelAt(b, x, y); }
+
+RefPtr<Bitmap> renderLayer(const LayerOptions& o, const std::function<void(ExtCanvas&)>& backdrop,
+                           const std::function<void(ExtCanvas&)>& content, int w = 64, int h = 64) {
+  return render(
+      [&](ExtCanvas& e) {
+        if (backdrop) backdrop(e);
+        e.beginLayer(o);
+        content(e);
+        e.endLayer();
+      },
+      w, h);
+}
+
+}  // namespace
+
+TEST(Layers, OpacityGroupComposite) {
+  LayerOptions o;
+  o.opacity = 0.5f;
+  o.bounds = IntRect(0, 0, 64, 64);
+  // Two overlapping opaque squares: group opacity composites the union once, so the overlap is not darker.
+  auto b = renderLayer(o, nullptr, [](ExtCanvas& e) {
+    e.fillRect(Rect(8, 8, 30, 30), rgba8(255, 0, 0, 1));
+    e.fillRect(Rect(20, 20, 30, 30), rgba8(255, 0, 0, 1));
+  });
+  Pixel a = layerPixel(*b, 12, 12), overlap = layerPixel(*b, 30, 30);
+  EXPECT_NEAR(a.a, 128, 2);
+  EXPECT_NEAR(overlap.a, 128, 2);
+  EXPECT_EQ(layerPixel(*b, 2, 2).a, 0);
+}
+
+TEST(Layers, MultiplyBlendAgainstBackdrop) {
+  LayerOptions o;
+  o.blend = BlendMode::Multiply;
+  o.bounds = IntRect(0, 0, 64, 64);
+  auto b = renderLayer(
+      o, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 64, 64), rgba8(200, 100, 50, 1)); },
+      [](ExtCanvas& e) { e.fillRect(Rect(10, 10, 20, 20), rgba8(100, 150, 200, 1)); });
+  Pixel inside = layerPixel(*b, 15, 15);
+  EXPECT_NEAR(inside.r, 200 * 100 / 255, 2);
+  EXPECT_NEAR(inside.g, 100 * 150 / 255, 2);
+  EXPECT_NEAR(inside.b, 50 * 200 / 255, 2);
+  Pixel outside = layerPixel(*b, 40, 40);
+  EXPECT_EQ(outside.r, 200);
+}
+
+TEST(Layers, PorterDuffLayerReplacesBackdrop) {
+  LayerOptions o;
+  o.blend = BlendMode::SourceIn;
+  o.bounds = IntRect(0, 0, 64, 64);
+  auto b = renderLayer(
+      o, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 32, 64), rgba8(0, 0, 255, 1)); },
+      [](ExtCanvas& e) { e.fillRect(Rect(16, 16, 32, 32), rgba8(255, 0, 0, 1)); });
+  // Canvas semantics over the whole layer bounds: the result is the source where the backdrop was opaque, and nothing
+  // elsewhere (the backdrop's own blue is gone too).
+  EXPECT_EQ(layerPixel(*b, 20, 20).r, 255);
+  EXPECT_EQ(layerPixel(*b, 20, 20).b, 0);
+  EXPECT_EQ(layerPixel(*b, 40, 20).a, 0);
+  EXPECT_EQ(layerPixel(*b, 5, 20).a, 0);
+}
+
+TEST(Layers, MaskAlphaAndLuminance) {
+  auto mask = web::makeRef<Bitmap>(64, 64);
+  for (int y = 0; y < 64; ++y)
+    for (int x = 0; x < 32; ++x) mask->setPixel(x, y, rgba8(255, 255, 255, 1));
+  for (int y = 0; y < 64; ++y)
+    for (int x = 32; x < 64; ++x) mask->setPixel(x, y, rgba8(0, 0, 0, 1));
+  for (bool lum : {false, true}) {
+    LayerOptions o;
+    o.mask = mask;
+    o.maskIsLuminance = lum;
+    o.bounds = IntRect(0, 0, 64, 64);
+    auto b = renderLayer(o, nullptr, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 64, 64), rgba8(0, 255, 0, 1)); });
+    EXPECT_EQ(layerPixel(*b, 10, 10).a, 255) << lum;
+    EXPECT_EQ(layerPixel(*b, 50, 10).a, lum ? 0 : 255) << lum;
+  }
+}
+
+TEST(Layers, ClipPathLimitsLayer) {
+  LayerOptions o;
+  Path p;
+  p.addEllipse(Rect(8, 8, 48, 48));
+  o.clipPath = p;
+  o.bounds = IntRect(0, 0, 64, 64);
+  auto b = renderLayer(o, nullptr, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 64, 64), rgba8(0, 0, 255, 1)); });
+  EXPECT_EQ(layerPixel(*b, 32, 32).a, 255);
+  EXPECT_EQ(layerPixel(*b, 9, 9).a, 0);
+  EXPECT_EQ(layerPixel(*b, 2, 2).a, 0);
+}
+
+TEST(Layers, BackdropFilterBlursBackdropMirrored) {
+  LayerOptions o;
+  o.backdropFilters = FilterChain{FilterOp{FilterOp::Kind::Blur, 4}};
+  o.bounds = IntRect(16, 16, 32, 32);
+  auto b = renderLayer(
+      o,
+      [](ExtCanvas& e) {
+        e.fillRect(Rect(0, 0, 32, 64), rgba8(255, 255, 255, 1));
+        e.fillRect(Rect(32, 0, 32, 64), rgba8(0, 0, 0, 1));
+      },
+      [](ExtCanvas&) {});
+  // Outside the layer the backdrop is untouched; across the edge inside it is smoothed.
+  EXPECT_EQ(layerPixel(*b, 8, 32).r, 255);
+  Pixel mid = layerPixel(*b, 31, 32), near = layerPixel(*b, 33, 32);
+  EXPECT_GT(mid.r, near.r);
+  EXPECT_GT(mid.r, 20);
+  EXPECT_LT(mid.r, 235);
+  // Mirrored edge: pixels at the layer's left edge stay white (no darkening from transparent black).
+  EXPECT_GT(layerPixel(*b, 17, 20).r, 240);
+}
+
+TEST(Layers, AffineTransformMovesPixels) {
+  // Rotate 90 degrees clockwise about (32, 32): the top-left square lands top-right.
+  LayerOptions o;
+  o.bounds = IntRect(0, 0, 64, 64);
+  o.transform = Transform::translation(32, 32, 0) * Transform::rotation(0, 0, 1, 3.14159265358979 / 2) *
+                Transform::translation(-32, -32, 0);
+  auto b = renderLayer(o, nullptr, [](ExtCanvas& e) { e.fillRect(Rect(4, 4, 16, 16), rgba8(255, 0, 0, 1)); });
+  EXPECT_EQ(layerPixel(*b, 52, 12).a, 255);
+  EXPECT_EQ(layerPixel(*b, 12, 12).a, 0);
+}
+
+TEST(Layers, MirrorReflectionAndTranslation) {
+  LayerOptions o;
+  o.bounds = IntRect(0, 0, 64, 32);
+  o.transform = Transform::translation(0, 64, 0) * Transform::scaling(1, -1, 1);  // -webkit-box-reflect below the box
+  auto b = renderLayer(o, nullptr, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 64, 8), rgba8(0, 255, 0, 1)); }, 64, 64);
+  EXPECT_EQ(layerPixel(*b, 10, 62).a, 255);
+  EXPECT_EQ(layerPixel(*b, 10, 40).a, 0);
+  LayerOptions t;
+  t.bounds = IntRect(0, 0, 16, 16);
+  t.transform = Transform::translation(20, 30, 0);
+  auto c = renderLayer(t, nullptr, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 16, 16), rgba8(0, 0, 255, 1)); });
+  EXPECT_EQ(layerPixel(*c, 25, 35).a, 255);
+  EXPECT_EQ(layerPixel(*c, 5, 5).a, 0);
+}
+
+TEST(Layers, PerspectiveAndDegenerateTransformsAreSafe) {
+  const double inf = std::numeric_limits<double>::infinity();
+  const Transform transforms[] = {
+      Transform::perspective(100) * Transform::rotation(0, 1, 0, 1.2),
+      Transform::perspective(10) * Transform::rotation(1, 0, 0, 3.0) * Transform::translation(0, 0, 500),
+      Transform::scaling(0, 0, 1),
+      Transform::scaling(1e9, 1e9, 1),
+      Transform::translation(inf, 0, 0),
+      Transform::translation(std::nan(""), 5, 0),
+  };
+  for (const Transform& t : transforms) {
+    LayerOptions o;
+    o.bounds = IntRect(0, 0, 40, 40);
+    o.transform = t;
+    o.opacity = std::nanf("");
+    auto b = renderLayer(o, nullptr, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 40, 40), rgba8(9, 9, 9, 1)); });
+    EXPECT_EQ(b->width(), 64);
+  }
+  // A perspective rotation draws something inside the canvas.
+  LayerOptions o;
+  o.bounds = IntRect(0, 0, 40, 40);
+  o.transform = Transform::translation(32, 32, 0) * Transform::perspective(120) * Transform::rotation(0, 1, 0, 0.6) *
+                Transform::translation(-20, -20, 0);
+  auto b = renderLayer(o, nullptr, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 40, 40), rgba8(9, 99, 9, 1)); });
+  EXPECT_EQ(layerPixel(*b, 32, 32).a, 255);
+}
+
+namespace {
+class InvertingReference : public BitmapFilter {
+ public:
+  RefPtr<Bitmap> apply(const Bitmap& source, const Rect&, float) const override {
+    auto out = source.clone();
+    for (int y = 0; y < out->height(); ++y)
+      for (int x = 0; x < out->width(); ++x) {
+        uint8_t* p = out->row(y) + x * 4;
+        if (p[3]) p[0] = 255 - p[0];
+      }
+    return out;
+  }
+};
+}  // namespace
+
+// Filter chains run in order: the reference sees the output of the filter before it and feeds the next.
+TEST(Filters, ReferenceRunsInChainOrder) {
+  auto ref = std::make_shared<InvertingReference>();
+  FilterOp r{FilterOp::Kind::Reference, 0};
+  r.reference = ref;
+  auto b = web::makeRef<Bitmap>(4, 4);
+  b->fill(rgba8(100, 50, 20, 1));
+  ExtCanvas::applyFilters(*b, FilterChain{FilterOp{FilterOp::Kind::Brightness, 2}, r, FilterOp{FilterOp::Kind::Grayscale, 1}});
+  Pixel p = pixelAt(*b, 1, 1);
+  // brightness(2): 200,100,40; reference inverts red: 55,100,40; grayscale(1): luminance (0.2126, 0.7152, 0.0722).
+  int lum = static_cast<int>(std::lround(0.2126 * 55 + 0.7152 * 100 + 0.0722 * 40));
+  EXPECT_NEAR(p.r, lum, 2);
+  EXPECT_NEAR(p.g, lum, 2);
+  EXPECT_NEAR(p.b, lum, 2);
+  FilterOp nullRef{FilterOp::Kind::Reference, 0};
+  ExtCanvas::applyFilters(*b, FilterChain{nullRef});  // no reference object: skipped
+  EXPECT_EQ(pixelAt(*b, 1, 1).r, p.r);
+}
+
+// Untrusted values (NaN, infinities, huge or negative sigmas, empty bitmaps) never crash.
+TEST(Effects, HostileValuesAreSafe) {
+  const float bad[] = {std::nanf(""), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), -5, 1e30f, 1e6f};
+  for (float v : bad) {
+    for (EdgeMode edge : {EdgeMode::None, EdgeMode::Duplicate, EdgeMode::Mirror, EdgeMode::Wrap}) {
+      auto b = web::makeRef<Bitmap>(48, 48);
+      b->fill(rgba8(1, 2, 3, 1));
+      ExtCanvas::blur(*b, v, edge);
+    }
+    FilterChain chain;
+    for (auto k : {FilterOp::Kind::Blur, FilterOp::Kind::Brightness, FilterOp::Kind::Contrast, FilterOp::Kind::DropShadow,
+                   FilterOp::Kind::Grayscale, FilterOp::Kind::HueRotate, FilterOp::Kind::Invert, FilterOp::Kind::Opacity,
+                   FilterOp::Kind::Saturate, FilterOp::Kind::Sepia}) {
+      FilterOp op{k, v};
+      op.offset = Point(v, v);
+      op.color = web::gfx::Color(v, v, v, v);
+      chain.push_back(op);
+    }
+    auto b = web::makeRef<Bitmap>(24, 24);
+    b->fill(rgba8(10, 20, 30, 0.5f));
+    ExtCanvas::applyFilters(*b, chain);
+    Shadow s;
+    s.color = web::gfx::Color(0, 0, 0, 1);
+    s.blurSigma = v;
+    s.spread = v;
+    s.offset = Point(v, v);
+    ::Canvas canvas = ::Canvas::createVirtual(40, 40);
+    ExtCanvas e(canvas);
+    for (bool inset : {false, true}) {
+      s.inset = inset;
+      e.drawBoxShadow(RoundedRect{Rect(5, 5, 20, 20), Size(3, 3), Size(3, 3), Size(3, 3), Size(3, 3)}, s);
+      e.drawBoxShadow(RoundedRect{Rect(v, v, v, v), Size(), Size(), Size(), Size()}, s);
+    }
+    Path p;
+    p.addRect(Rect(2, 2, 10, 10));
+    e.drawPathShadow(p, s);
+  }
+  Bitmap empty;
+  ExtCanvas::blur(empty, 5);
+  ExtCanvas::applyFilters(empty, FilterChain{FilterOp{FilterOp::Kind::Blur, 3}});
+  // Pixels survive a zero blur unchanged.
+  auto b = squareBitmap(rgba8(200, 40, 40, 1));
+  auto before = b->clone();
+  ExtCanvas::blur(*b, 0);
+  EXPECT_TRUE(b->bytes() == before->bytes());
+}
+
+TEST(Effects, BlurConservesMass) {
+  for (float sigma : {0.7f, 1.5f, 2.5f, 9.f}) {
+    auto b = web::makeRef<Bitmap>(80, 80);
+    for (int y = 30; y < 50; ++y)
+      for (int x = 30; x < 50; ++x) b->setPixel(x, y, web::gfx::Color(1, 1, 1, 1));
+    ExtCanvas::blur(*b, sigma);
+    double sum = 0;
+    for (int y = 0; y < 80; ++y)
+      for (int x = 0; x < 80; ++x) sum += b->row(y)[x * 4 + 3];
+    EXPECT_NEAR(sum / 255.0, 400.0, 400 * 0.02) << sigma;
+  }
+}
+
+TEST(Effects, MirrorEdgeKeepsBorderOpaque) {
+  auto b = web::makeRef<Bitmap>(32, 32);
+  b->fill(rgba8(255, 0, 0, 1));
+  auto none = b->clone();
+  ExtCanvas::blur(*b, 6, EdgeMode::Mirror);
+  ExtCanvas::blur(*none, 6, EdgeMode::None);
+  EXPECT_EQ(b->row(0)[3], 255);
+  EXPECT_LT(none->row(0)[3], 200);
+}
+
+TEST(Effects, BoxShadowCacheGivesIdenticalPixels) {
+  auto draw = [] { return render([](ExtCanvas& e) { e.drawBoxShadow(box(24), shadowFor(20)); }); };
+  auto first = draw();
+  auto second = draw();
+  EXPECT_TRUE(first->bytes() == second->bytes());
+  // A translated draw of the same shadow hits the cache and matches a direct draw.
+  auto moved = render([](ExtCanvas& e) {
+    e.concatTransform(AffineTransform::translation(7, 5));
+    e.drawBoxShadow(box(24), shadowFor(20));
+  });
+  auto direct = render([](ExtCanvas& e) {
+    RoundedRect r = box(24);
+    r.rect.move(Point(7, 5));
+    e.drawBoxShadow(r, shadowFor(20));
+  });
+  int worst = 0;
+  for (int y = 0; y < kSize; ++y)
+    for (int x = 0; x < kSize; ++x) worst = std::max(worst, maxDiff(pixelAt(*moved, x, y), pixelAt(*direct, x, y)));
+  EXPECT_LE(worst, 1);
+}
+
+TEST(Blend, ClosedFormExamples) {
+  web::gfx::Color mul = ExtCanvas::blendPixel(web::gfx::Color(0.5f, 0.5f, 0.5f, 1), web::gfx::Color(0.5f, 1, 0, 1), BlendMode::Multiply);
+  EXPECT_NEAR(mul.r, 0.25f, 1e-5);
+  EXPECT_NEAR(mul.g, 0.5f, 1e-5);
+  EXPECT_NEAR(mul.a, 1.f, 1e-5);
+  // Transparent source leaves the backdrop; transparent backdrop yields the source.
+  web::gfx::Color keep = ExtCanvas::blendPixel(web::gfx::Color(1, 0, 0, 0), web::gfx::Color(0.2f, 0.4f, 0.6f, 0.5f), BlendMode::Difference);
+  EXPECT_NEAR(keep.r, 0.2f, 1e-5);
+  EXPECT_NEAR(keep.a, 0.5f, 1e-5);
+  web::gfx::Color fresh = ExtCanvas::blendPixel(web::gfx::Color(0.3f, 0.6f, 0.9f, 0.5f), web::gfx::Color(0, 0, 0, 0), BlendMode::Luminosity);
+  EXPECT_NEAR(fresh.g, 0.6f, 1e-5);
+  EXPECT_NEAR(fresh.a, 0.5f, 1e-5);
+  // Hostile input is clamped.
+  web::gfx::Color wild = ExtCanvas::blendPixel(web::gfx::Color(std::nanf(""), 9, -3, 2), web::gfx::Color(-1, 5, std::nanf(""), 7), BlendMode::SoftLight);
+  EXPECT_TRUE(wild.a >= 0 && wild.a <= 1 && wild.r >= 0 && wild.r <= 1);
+}
+TEST(Layers, UnbalancedAndNested) {
+  ::Canvas canvas = ::Canvas::createVirtual(32, 32);
+  ExtCanvas e(canvas);
+  e.endLayer();  // no layer open: ignored
+  LayerOptions o;
+  o.opacity = 0.5f;
+  o.bounds = IntRect(0, 0, 32, 32);
+  e.beginLayer(o);
+  e.beginLayer(o);
+  e.save();
+  e.fillRect(Rect(0, 0, 8, 8), rgba8(1, 2, 3, 1));
+  EXPECT_EQ(e.layerDepth(), 2);
+  e.endLayer();
+  e.endLayer();
+  EXPECT_EQ(e.layerDepth(), 0);
+}
+
+TEST(Layers, PlusLighterAndNonSeparableBlend) {
+  LayerOptions o;
+  o.blend = BlendMode::PlusLighter;
+  o.bounds = IntRect(0, 0, 64, 64);
+  auto b = renderLayer(
+      o, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 64, 64), rgba8(100, 100, 100, 1)); },
+      [](ExtCanvas& e) { e.fillRect(Rect(10, 10, 20, 20), rgba8(100, 150, 200, 1)); });
+  Pixel p = layerPixel(*b, 15, 15);
+  EXPECT_EQ(p.r, 200);
+  EXPECT_EQ(p.g, 250);
+  EXPECT_EQ(p.b, 255);
+  EXPECT_EQ(layerPixel(*b, 40, 40).r, 100);
+  // Luminosity keeps the backdrop's hue: a grey backdrop stays grey whatever the source colour.
+  LayerOptions l;
+  l.blend = BlendMode::Luminosity;
+  l.bounds = IntRect(0, 0, 64, 64);
+  auto c = renderLayer(
+      l, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 64, 64), rgba8(120, 120, 120, 1)); },
+      [](ExtCanvas& e) { e.fillRect(Rect(10, 10, 20, 20), rgba8(250, 10, 10, 1)); });
+  Pixel q = layerPixel(*c, 15, 15);
+  EXPECT_NEAR(q.r, 0.3 * 250 + 0.59 * 10 + 0.11 * 10, 3);
+  EXPECT_NEAR(q.r, q.g, 2);
+}
+
+TEST(Layers, IsolatedGroupBlendsInsideOnly) {
+  // An isolated group's blend-mode child sees a transparent backdrop (Compositing 1 section 3.1), so multiply against
+  // nothing is the child itself; non-isolated, it multiplies with the page behind.
+  for (bool isolate : {true, false}) {
+    LayerOptions group;
+    group.isolate = isolate;
+    group.bounds = IntRect(0, 0, 64, 64);
+    LayerOptions child;
+    child.blend = BlendMode::Multiply;
+    child.bounds = IntRect(0, 0, 64, 64);
+    auto b = render(
+        [&](ExtCanvas& e) {
+          e.fillRect(Rect(0, 0, 64, 64), rgba8(128, 128, 128, 1));
+          e.beginLayer(group);
+          e.beginLayer(child);
+          e.fillRect(Rect(10, 10, 20, 20), rgba8(128, 128, 128, 1));
+          e.endLayer();
+          e.endLayer();
+        },
+        64, 64);
+    Pixel p = layerPixel(*b, 15, 15);
+    if (isolate) EXPECT_NEAR(p.r, 128, 2);  // composited over the page by the group: opaque grey replaces the page grey
+    else EXPECT_NEAR(p.r, 64, 3);          // 128 * 128 / 255
+  }
+}
+
+TEST(Layers, HostileOptionsAreSafe) {
+  const int big = 1 << 30;
+  const IntRect bounds[] = {IntRect(-big, -big, 2 * big - 1, 2 * big - 1), IntRect(big, big, big - 1, big - 1), IntRect(0, 0, -5, -5),
+                            IntRect(-100, -100, 10, 10), IntRect(0, 0, 1, 1)};
+  for (const IntRect& r : bounds) {
+    ::Canvas canvas = ::Canvas::createVirtual(48, 48);
+    ExtCanvas e(canvas);
+    LayerOptions o;
+    o.bounds = r;
+    o.opacity = 0.5f;
+    o.filters = FilterChain{FilterOp{FilterOp::Kind::Blur, 3}};
+    o.backdropFilters = FilterChain{FilterOp{FilterOp::Kind::Blur, 3}};
+    o.mask = web::makeRef<Bitmap>(3, 3);
+    Path p;
+    p.moveTo(Point(std::nanf(""), 0));
+    p.lineTo(Point(1e30f, -1e30f));
+    p.lineTo(Point(5, 5));
+    o.clipPath = p;
+    e.beginLayer(o);
+    e.fillRect(Rect(0, 0, 48, 48), rgba8(1, 2, 3, 1));
+    e.endLayer();
+    o.blend = BlendMode::Xor;
+    e.beginLayer(o);
+    e.endLayer();
+    EXPECT_EQ(e.layerDepth(), 0);
+  }
+}

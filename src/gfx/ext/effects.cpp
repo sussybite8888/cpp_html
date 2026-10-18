@@ -5,8 +5,10 @@
 //   equivalents), section 9 (feGaussianBlur box-blur approximation, edge modes), drop-shadow().
 //   CSS Backgrounds and Borders 3 section 7 (box-shadow: shadow shape, spread, inset, the clip that keeps an outer
 //   shadow out of the border box); CSS Text Decoration 3 (text-shadow).
-//   Blur sigma per feature (docs/design/paint.md section 4): box-shadow / text-shadow / drop-shadow radius r gives
-//   sigma r / 2, `filter: blur(L)` gives sigma L. Callers pass sigmas (Shadow::blurSigma, FilterOp::amount).
+//   Blur sigma per feature (docs/design/paint.md section 4, corrected by Chrome's pixels): box-shadow and text-shadow
+//   radius r give sigma r / 2, `filter: blur(L)` gives sigma L, and drop-shadow()'s blur length is also the standard
+//   deviation (Filter Effects 1), not r / 2 as the paint.md table says. Callers pass sigmas (Shadow::blurSigma,
+//   FilterOp::amount).
 //
 // Everything here uses only cpp_canvas' public API (virtual canvases, fill, getImageData, putImageData, drawCanvas), so
 // the native and emscripten backends render the same pixels. Shared helpers for layers.cpp live in `effects_detail`.
@@ -24,7 +26,7 @@ namespace effects_detail {
 
 namespace {
 
-constexpr float kMaxSigma = 1024;               // bounds the padded line buffers (sigma is in device px)
+constexpr float kMaxSigma = 256;                // bounds the work area (Skia clamps mask-blur sigma at 135); device px
 constexpr int64_t kMaxMaskPixels = 1 << 26;     // 256 MB of RGBA; larger work areas are refused, never allocated
 constexpr int64_t kMaxCachedPixels = 1 << 20;   // masks up to this many pixels are cached
 
@@ -102,15 +104,19 @@ void gaussianPass(float* line, int n, int C, float sigma, EdgeMode edge, std::ve
   }
 }
 
-void blurLine(float* line, int n, int C, float sigma, EdgeMode edge, std::vector<float>& padded) {
-  if (sigma < 2) {
-    gaussianPass(line, n, C, sigma, edge, padded);
-    return;
-  }
+// Blur flavours. Skia (hence Chrome) blurs images (`filter: blur()`, drop-shadow(), backdrop-filter) with the three-box
+// approximation at every sigma (measured: sigma 1 gives the kernel [1 3 4 3 1] / 12), but blurs shadow masks below
+// sigma 2 with a true Gaussian kernel (SkMaskBlurFilter), so `Flavor::Mask` keeps the Gaussian there.
+enum class Flavor { Image, Mask };
+
+void blurLine(float* line, int n, int C, float sigma, EdgeMode edge, Flavor flavor, std::vector<float>& padded) {
   // d = floor(s * 3 * sqrt(2 pi) / 4 + 0.5); odd d: three centred boxes; even d: two offset boxes of size d and a
   // centred box of size d + 1 (Filter Effects 1 section 9).
   int d = static_cast<int>(std::floor(sigma * 3.f * std::sqrt(2.f * 3.14159265358979f) / 4.f + 0.5f));
-  d = std::max(d, 1);
+  if (d <= 1 || (flavor == Flavor::Mask && sigma < 2)) {  // a one pixel box is the identity: use the Gaussian instead
+    gaussianPass(line, n, C, sigma, edge, padded);
+    return;
+  }
   if (d % 2 == 1) {
     for (int p = 0; p < 3; ++p) boxPass(line, n, C, d / 2, d / 2, edge, padded);
   } else {
@@ -121,17 +127,17 @@ void blurLine(float* line, int n, int C, float sigma, EdgeMode edge, std::vector
 }
 
 // Blurs an interleaved w*h image of C channels in place (premultiplied for colour).
-void blurImage(std::vector<float>& px, int w, int h, int C, float sx, float sy, EdgeMode edge) {
+void blurImage(std::vector<float>& px, int w, int h, int C, float sx, float sy, EdgeMode edge, Flavor flavor) {
   if (w <= 0 || h <= 0) return;
   std::vector<float> padded;
   if (sx >= 0.05f) {
-    for (int y = 0; y < h; ++y) blurLine(&px[static_cast<size_t>(y) * w * C], w, C, sx, edge, padded);
+    for (int y = 0; y < h; ++y) blurLine(&px[static_cast<size_t>(y) * w * C], w, C, sx, edge, flavor, padded);
   }
   if (sy >= 0.05f) {
     std::vector<float> col(static_cast<size_t>(h) * C);
     for (int x = 0; x < w; ++x) {
       for (int y = 0; y < h; ++y) std::memcpy(&col[static_cast<size_t>(y) * C], &px[(static_cast<size_t>(y) * w + x) * C], sizeof(float) * C);
-      blurLine(col.data(), h, C, sy, edge, padded);
+      blurLine(col.data(), h, C, sy, edge, flavor, padded);
       for (int y = 0; y < h; ++y) std::memcpy(&px[(static_cast<size_t>(y) * w + x) * C], &col[static_cast<size_t>(y) * C], sizeof(float) * C);
     }
   }
@@ -170,7 +176,7 @@ void blurBitmap(Bitmap& bitmap, float sx, float sy, EdgeMode edge) {
   if (bitmap.isEmpty() || (sx < 0.05f && sy < 0.05f)) return;
   if (area(IntRect(0, 0, bitmap.width(), bitmap.height())) > kMaxMaskPixels) return;
   std::vector<float> px = toPremultipliedFloat(bitmap);
-  blurImage(px, bitmap.width(), bitmap.height(), 4, sx, sy, edge);
+  blurImage(px, bitmap.width(), bitmap.height(), 4, sx, sy, edge, Flavor::Image);
   fromPremultipliedFloat(px, bitmap);
 }
 
@@ -201,6 +207,56 @@ std::vector<float> rectCoverage(const Rect& r, const IntRect& region) {
     cy[y] = std::clamp(std::min(r.bottom(), region.y + y + 1.f) - std::max(r.y, static_cast<float>(region.y + y)), 0.f, 1.f);
   for (int y = 0; y < region.height; ++y)
     for (int x = 0; x < region.width; ++x) plane[static_cast<size_t>(y) * region.width + x] = cx[x] * cy[y];
+  return plane;
+}
+
+// Skia's analytic rectangle blur (SkBlurMask::BlurRect): the exact rectangle convolved with the cubic B-spline that Skia
+// uses for the Gaussian (three unit boxes, support +-3 sigma). `d` is the distance of a pixel centre inside an edge.
+// Skia's profile table is 255 for the pixels at least half its length (ceil(6 sigma) / 2) deep, which makes the first
+// pixel inside a sigma-0.5 edge fully opaque.
+float rectEdgeResponse(float d, float sigma, int center) {
+  if (d >= static_cast<float>(center) - 0.5f) return 1.f;
+  const float x = d / (2 * sigma);
+  if (x > 1.5f) return 1.f;
+  if (x < -1.5f) return 0.f;
+  const float x2 = x * x, x3 = x2 * x;
+  float g;  // integral of the cubic from x to infinity
+  if (x > 0.5f) g = 0.5625f - (x3 / 6.f - 0.75f * x2 + 1.125f * x);
+  else if (x > -0.5f) g = 0.5f - (0.75f * x - x3 / 3.f);
+  else g = 0.4375f + (-x3 / 6.f - 0.75f * x2 - 1.125f * x);
+  return 1.f - g;
+}
+
+// Skia evaluates the profile table only when the rectangle is at least as wide as the table (ceil(6 sigma)) on every
+// blurred axis; narrower rectangles take a different branch that Chrome's pixels show to behave like the three-box blur
+// (measured at sigma 30 on a 100 px square), so they go through the generic mask blur instead.
+bool analyticRectApplies(const Rect& r, float sx, float sy) {
+  return (sx < 0.05f || r.width >= std::ceil(6 * sx)) && (sy < 0.05f || r.height >= std::ceil(6 * sy));
+}
+
+std::vector<float> axisProfile(float lo, float hi, int origin, int n, float sigma) {
+  std::vector<float> out(n);
+  const int center = static_cast<int>(std::ceil(6 * sigma)) >> 1;
+  for (int i = 0; i < n; ++i) {
+    const float c = origin + i + 0.5f;
+    out[i] = std::clamp(rectEdgeResponse(c - lo, sigma, center) + rectEdgeResponse(hi - c, sigma, center) - 1.f, 0.f, 1.f);
+  }
+  return out;
+}
+
+std::vector<float> blurredRect(const Rect& r, const IntRect& region, float sx, float sy) {
+  std::vector<float> plane(static_cast<size_t>(std::max<int64_t>(0, area(region))));
+  if (plane.empty() || area(region) > kMaxMaskPixels) return plane;
+  std::vector<float> px = sx >= 0.05f ? axisProfile(r.x, r.right(), region.x, region.width, sx) : std::vector<float>();
+  std::vector<float> py = sy >= 0.05f ? axisProfile(r.y, r.bottom(), region.y, region.height, sy) : std::vector<float>();
+  if (px.empty() || py.empty()) {  // one axis unblurred: exact coverage on that axis
+    std::vector<float> ex = rectCoverage(Rect(r.x, 0, r.width, 1), IntRect(region.x, 0, region.width, 1));
+    std::vector<float> ey = rectCoverage(Rect(0, r.y, 1, r.height), IntRect(0, region.y, 1, region.height));
+    if (px.empty()) px = ex;
+    if (py.empty()) py = ey;
+  }
+  for (int y = 0; y < region.height; ++y)
+    for (int x = 0; x < region.width; ++x) plane[static_cast<size_t>(y) * region.width + x] = px[x] * py[y];
   return plane;
 }
 
@@ -274,10 +330,15 @@ std::shared_ptr<const std::vector<uint8_t>> renderMask(const MaskJob& job) {
       }
     }
   }
-  std::vector<float> plane = job.rect ? rectCoverage(*job.rect, job.region) : rasterizeCoverage(job.path, job.rule, job.region);
-  if (job.invert)
-    for (float& v : plane) v = 1.f - v;
-  blurImage(plane, job.region.width, job.region.height, 1, job.sx, job.sy, job.edge);
+  std::vector<float> plane;
+  if (job.rect && !job.invert && (job.sx >= 0.05f || job.sy >= 0.05f) && analyticRectApplies(*job.rect, job.sx, job.sy)) {
+    plane = blurredRect(*job.rect, job.region, job.sx, job.sy);
+  } else {
+    plane = job.rect ? rectCoverage(*job.rect, job.region) : rasterizeCoverage(job.path, job.rule, job.region);
+    if (job.invert)
+      for (float& v : plane) v = 1.f - v;
+    blurImage(plane, job.region.width, job.region.height, 1, job.sx, job.sy, job.edge, Flavor::Mask);
+  }
   auto alpha = std::make_shared<std::vector<uint8_t>>(plane.size());
   for (size_t i = 0; i < plane.size(); ++i) (*alpha)[i] = static_cast<uint8_t>(std::clamp(plane[i], 0.f, 1.f) * 255.f + 0.5f);
   if (cacheable) {
@@ -419,7 +480,7 @@ void applyDropShadow(Bitmap& bitmap, const FilterOp& op) {
   const uint8_t* s = bitmap.data();
   for (size_t i = 0; i < alpha.size(); ++i) alpha[i] = s[i * 4 + 3] / 255.f;
   float sigma = sanitizeSigma(op.amount);
-  blurImage(alpha, w, h, 1, sigma, sigma, EdgeMode::None);
+  blurImage(alpha, w, h, 1, sigma, sigma, EdgeMode::None, Flavor::Image);
   float dx = std::isfinite(op.offset.x) ? std::clamp(op.offset.x, -1e6f, 1e6f) : 0.f;
   float dy = std::isfinite(op.offset.y) ? std::clamp(op.offset.y, -1e6f, 1e6f) : 0.f;
   if (dx != 0 || dy != 0) alpha = shiftPlane(alpha, w, h, dx, dy);
@@ -518,6 +579,35 @@ RoundedRect shadowShape(const RoundedRect& box, float spread, Point offset) {
   return r;
 }
 
+// True when `p` is exactly one axis-aligned rectangle (Move, up to four Lines, optional Close); Skia routes such paths
+// through its analytic rectangle blur, so the shadow of fillRect() and of a rect path look the same.
+bool asAxisAlignedRect(const Path& p, Rect& out) {
+  const auto& el = p.elements();
+  if (el.size() < 4 || el.size() > 6 || el[0].verb != Path::Verb::Move) return false;
+  Point pts[5];
+  int n = 0;
+  for (size_t i = 0; i < el.size(); ++i) {
+    if (el[i].verb == Path::Verb::Close) {
+      if (i + 1 != el.size()) return false;
+    } else if (el[i].verb == (i == 0 ? Path::Verb::Move : Path::Verb::Line)) {
+      if (n == 5) return false;
+      pts[n++] = el[i].points[0];
+    } else {
+      return false;
+    }
+  }
+  if (n == 5 && pts[4] == pts[0]) n = 4;
+  if (n != 4) return false;
+  const bool horizontalFirst = pts[0].y == pts[1].y && pts[1].x == pts[2].x && pts[2].y == pts[3].y && pts[3].x == pts[0].x;
+  const bool verticalFirst = pts[0].x == pts[1].x && pts[1].y == pts[2].y && pts[2].x == pts[3].x && pts[3].y == pts[0].y;
+  if (!horizontalFirst && !verticalFirst) return false;
+  float x0 = std::min(pts[0].x, pts[2].x), x1 = std::max(pts[0].x, pts[2].x);
+  float y0 = std::min(pts[0].y, pts[2].y), y1 = std::max(pts[0].y, pts[2].y);
+  if (!std::isfinite(x0 + x1 + y0 + y1) || x1 <= x0 || y1 <= y0) return false;
+  out = Rect::fromEdges(x0, y0, x1, y1);
+  return true;
+}
+
 bool finite(const Rect& r) { return std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height); }
 
 }  // namespace
@@ -610,6 +700,8 @@ void ExtCanvas::drawPathShadow(const Path& p, const Shadow& shadow, FillRule rul
   MaskJob job;
   job.path = p.transformed(T * AffineTransform::translation(dx, dy));
   job.rule = rule;
+  Rect rectShape;
+  if (asAxisAlignedRect(job.path, rectShape)) job.rect = rectShape;
   job.sx = static_cast<float>(sigma * T.xScale());
   job.sy = static_cast<float>(sigma * T.yScale());
   const int pad = static_cast<int>(std::ceil(3 * std::max(job.sx, job.sy))) + 2;
