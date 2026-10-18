@@ -4,6 +4,7 @@
 // which runs the same Skia paths as the CSS features; see effects.js). Row samples are straight RGBA bytes; every
 // comparison here is on premultiplied channels, tolerance 4 (the package acceptance bound).
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +57,30 @@ Pixel pixelAt(const Bitmap& b, int x, int y) {
   return premul(p[0], p[1], p[2], p[3]);
 }
 
+// Probe encodings: samples are hex RGBA strings; filter and blend cases are "a|b,c,d,e|..." strings.
+int hexByte(const std::string& h, size_t index) {
+  auto digit = [&](char c) { return c >= 'a' ? c - 'a' + 10 : c - '0'; };
+  return index * 2 + 1 < h.size() ? digit(h[index * 2]) * 16 + digit(h[index * 2 + 1]) : 0;
+}
+
+std::vector<std::string> splitOn(const std::string& s, char sep) {
+  std::vector<std::string> out;
+  size_t start = 0;
+  for (;;) {
+    size_t at = s.find(sep, start);
+    out.push_back(s.substr(start, at == std::string::npos ? std::string::npos : at - start));
+    if (at == std::string::npos) return out;
+    start = at + 1;
+  }
+}
+
+std::array<int, 4> parseRgba(const std::string& s) {
+  std::array<int, 4> v{};
+  auto parts = splitOn(s, ',');
+  for (size_t i = 0; i < 4 && i < parts.size(); ++i) v[i] = std::atoi(parts[i].c_str());
+  return v;
+}
+
 // A rectangle in which the comparison is skipped (outer box-shadow is not drawn under the box).
 struct Skip {
   IntRect rect;
@@ -73,9 +98,10 @@ void compareSamples(const Bitmap& got, const JsonValue& sample, const Skip* skip
   for (const auto& [key, row] : rows.asObject()) {
     const int y = std::atoi(key.c_str());
     if (y < 0 || y >= got.height()) continue;
-    for (int x = 0; x < got.width() && static_cast<size_t>(x) * 4 + 3 < row.size(); ++x) {
+    const std::string& hex = row.asString();
+    for (int x = 0; x < got.width() && static_cast<size_t>(x) * 4 + 3 < hex.size() / 2; ++x) {
       if (skip && skip->rect.contains(IntPoint(x, y))) continue;
-      Pixel want = premul(row[x * 4].asInt(), row[x * 4 + 1].asInt(), row[x * 4 + 2].asInt(), row[x * 4 + 3].asInt());
+      Pixel want = premul(hexByte(hex, x * 4), hexByte(hex, x * 4 + 1), hexByte(hex, x * 4 + 2), hexByte(hex, x * 4 + 3));
       Pixel have = pixelAt(got, x, y);
       int d = maxDiff(have, want);
       ++out.count;
@@ -89,9 +115,10 @@ void compareSamples(const Bitmap& got, const JsonValue& sample, const Skip* skip
   for (const auto& [key, col] : cols.asObject()) {
     const int x = std::atoi(key.c_str());
     if (x < 0 || x >= got.width()) continue;
-    for (int y = 0; y < got.height() && static_cast<size_t>(y) * 4 + 3 < col.size(); ++y) {
+    const std::string& hex = col.asString();
+    for (int y = 0; y < got.height() && static_cast<size_t>(y) * 4 + 3 < hex.size() / 2; ++y) {
       if (skip && skip->rect.contains(IntPoint(x, y))) continue;
-      Pixel want = premul(col[y * 4].asInt(), col[y * 4 + 1].asInt(), col[y * 4 + 2].asInt(), col[y * 4 + 3].asInt());
+      Pixel want = premul(hexByte(hex, y * 4), hexByte(hex, y * 4 + 1), hexByte(hex, y * 4 + 2), hexByte(hex, y * 4 + 3));
       Pixel have = pixelAt(got, x, y);
       int d = maxDiff(have, want);
       ++out.count;
@@ -288,16 +315,17 @@ TEST(EffectsChrome, ColorFilterFunctions) {
   int worst = 0;
   std::string where;
   for (const JsonValue& e : list) {
+    const auto parts = splitOn(e.asString(), '|');  // filter | colour | result
+    ASSERT_EQ(parts.size(), 3u);
     auto b = web::makeRef<Bitmap>(8, 8);
-    const auto& c = e["color"];
-    b->fill(rgba8(c[0].asInt(), c[1].asInt(), c[2].asInt(), c[3].asInt() / 255.f));
-    ExtCanvas::applyFilters(*b, FilterChain{parseFilter(e["filter"].asString())});
-    const auto& px = e["px"];
-    int d = maxDiff(pixelAt(*b, 4, 4), premul(px[0].asInt(), px[1].asInt(), px[2].asInt(), px[3].asInt()));
+    const auto c = parseRgba(parts[1]);
+    b->fill(rgba8(c[0], c[1], c[2], c[3] / 255.f));
+    ExtCanvas::applyFilters(*b, FilterChain{parseFilter(parts[0])});
+    const auto px = parseRgba(parts[2]);
+    int d = maxDiff(pixelAt(*b, 4, 4), premul(px[0], px[1], px[2], px[3]));
     if (d > worst) {
       worst = d;
-      where = e["filter"].asString() + " on " + std::to_string(c[0].asInt()) + "," + std::to_string(c[1].asInt()) + "," +
-              std::to_string(c[2].asInt()) + "," + std::to_string(c[3].asInt());
+      where = parts[0] + " on " + parts[1];
     }
   }
   std::fprintf(stderr, "  color filters: worst channel diff %d over %zu cases\n", worst, list.size());
@@ -343,24 +371,23 @@ TEST(EffectsChrome, BlendModesAndPorterDuff) {
   int worst = 0;
   std::string where;
   for (const JsonValue& e : list) {
+    const auto parts = splitOn(e.asString(), '|');  // mode | backdrop | source | result
+    ASSERT_EQ(parts.size(), 4u);
     BlendMode mode = BlendMode::Normal;
-    const std::string name = e["mode"].asString();
+    const std::string& name = parts[0];
     if (name == "plus-lighter") continue;
     for (const auto& m : kModes)
       if (name == m.name) mode = m.mode;
-    const auto& b = e["back"];
-    const auto& s = e["src"];
-    const auto& px = e["px"];
+    const auto b = parseRgba(parts[1]);
+    const auto s = parseRgba(parts[2]);
+    const auto px = parseRgba(parts[3]);
     for (BlendMode m : {mode, mode == BlendMode::Lighter ? BlendMode::PlusLighter : mode}) {
-      web::gfx::Color out = ExtCanvas::blendPixel(rgba8(s[0].asInt(), s[1].asInt(), s[2].asInt(), s[3].asInt() / 255.f),
-                                                  rgba8(b[0].asInt(), b[1].asInt(), b[2].asInt(), b[3].asInt() / 255.f), m);
+      web::gfx::Color out = ExtCanvas::blendPixel(rgba8(s[0], s[1], s[2], s[3] / 255.f), rgba8(b[0], b[1], b[2], b[3] / 255.f), m);
       Pixel got = premul(out.r8(), out.g8(), out.b8(), out.a8());
-      int d = maxDiff(got, premul(px[0].asInt(), px[1].asInt(), px[2].asInt(), px[3].asInt()));
+      int d = maxDiff(got, premul(px[0], px[1], px[2], px[3]));
       if (d > worst) {
         worst = d;
-        where = name + " src " + std::to_string(s[0].asInt()) + "," + std::to_string(s[1].asInt()) + "," +
-                std::to_string(s[2].asInt()) + "," + std::to_string(s[3].asInt()) + " back " + std::to_string(b[0].asInt()) + "," +
-                std::to_string(b[1].asInt()) + "," + std::to_string(b[2].asInt()) + "," + std::to_string(b[3].asInt());
+        where = name + " back " + parts[1] + " src " + parts[2];
       }
     }
   }

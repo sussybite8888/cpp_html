@@ -1,25 +1,26 @@
 // gfx-effects-layers: Chrome's pixels for blur, canvas/box/text/drop shadows, CSS filter functions, blend modes and
 // Porter-Duff operators, captured from CanvasRenderingContext2D (the same Skia code paths as the CSS features).
 // Shadows are drawn "alone": the shape is painted 10000px to the left and its shadow offset by 10000px.
-// Row samples are straight RGBA bytes; the C++ test compares premultiplied channels within tolerance 4.
+// Samples are straight RGBA bytes packed as hex strings (compact: pretty-printed number arrays cost one line each); the C++ test compares premultiplied channels within tolerance 4.
 const OFF = 10000;
 function ctx2d(w, h) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   return c.getContext('2d', { willReadFrequently: true });
 }
+function hex(bytes) { return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''); }
 function sample(ctx, w, h, rows, cols) {
   const d = ctx.getImageData(0, 0, w, h).data;
   const o = { rows: {}, cols: {} };
-  for (const y of rows) o.rows[y] = Array.from(d.subarray(y * w * 4, (y + 1) * w * 4));
+  for (const y of rows) o.rows[y] = hex(d.subarray(y * w * 4, (y + 1) * w * 4));
   for (const x of cols) {
     const col = [];
     for (let y = 0; y < h; y++) col.push(d[(y * w + x) * 4], d[(y * w + x) * 4 + 1], d[(y * w + x) * 4 + 2], d[(y * w + x) * 4 + 3]);
-    o.cols[x] = col;
+    o.cols[x] = hex(col);
   }
   return o;
 }
 const S = 320, ROWS = [60, 105, 112, 160, 215], COLS = [160, 112];
-const out = { size: S, rows: ROWS, cols: COLS };
+const out = { size: S, rows: ROWS.join(','), cols: COLS.join(','), format: 'filters: "filter|r,g,b,a|px"; blend: "mode|back|src|px"; samples: hex RGBA' };
 const BLURS = [1, 4, 20, 60];
 
 // filter: blur(L): opaque red square on transparent.
@@ -75,7 +76,7 @@ out.filters = [];
 for (const f of FILTERS) for (const col of COLORS) {
   const c = ctx2d(8, 8);
   c.filter = f; c.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${col[3] / 255})`; c.fillRect(0, 0, 8, 8);
-  out.filters.push({ filter: f, color: col, px: Array.from(c.getImageData(4, 4, 1, 1).data) });
+  out.filters.push(`${f}|${col.join(',')}|${Array.from(c.getImageData(4, 4, 1, 1).data).join(',')}`);
 }
 
 // Blend modes and Porter-Duff operators: source drawn over a backdrop pixel.
@@ -90,6 +91,6 @@ for (const m of MODES) for (const b of BACK) for (const s of SRC) {
   c.fillStyle = `rgba(${b[0]},${b[1]},${b[2]},${b[3] / 255})`; c.fillRect(0, 0, 4, 4);
   c.globalCompositeOperation = m;
   c.fillStyle = `rgba(${s[0]},${s[1]},${s[2]},${s[3] / 255})`; c.fillRect(0, 0, 4, 4);
-  out.blend.push({ mode: m, back: b, src: s, px: Array.from(c.getImageData(2, 2, 1, 1).data) });
+  out.blend.push(`${m}|${b.join(',')}|${s.join(',')}|${Array.from(c.getImageData(2, 2, 1, 1).data).join(',')}`);
 }
 return out;
