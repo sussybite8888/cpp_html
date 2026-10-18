@@ -1,8 +1,9 @@
 // gfx-effects-layers tests: blur, shadows, filters, blend modes and layers against Chrome pixels.
 //
 // Chrome references are tests/probes/gfx-effects-layers/effects.chrome.json (captured from CanvasRenderingContext2D,
-// which runs the same Skia paths as the CSS features; see effects.js). Row samples are straight RGBA bytes; every
-// comparison here is on premultiplied channels, tolerance 4 (the package acceptance bound).
+// which runs the same Skia paths as the CSS features; see effects.js). Shadow and blur images carry sparse straight RGBA
+// rows and columns plus a dense alpha plane (every pixel up to blur 4, every 2nd at 20, every 4th at 60); every comparison
+// is on premultiplied channels, tolerance 4 (the package acceptance bound) except limitFor() below.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -93,6 +94,22 @@ struct Compare {
   int count = 0;
 };
 
+void noteDiff(Compare& out, int d, const char* kind, int a, int b, int x, int y, const Pixel& have, const Pixel& want) {
+  ++out.count;
+  if (d > kTolerance && std::getenv("EFFECTS_DEBUG"))
+    std::fprintf(stderr, "    %s %d,%d: got %d,%d,%d,%d want %d,%d,%d,%d\n", kind, x, y, have.r, have.g, have.b, have.a, want.r, want.g,
+                 want.b, want.a);
+  (void)a;
+  (void)b;
+  if (d > out.worst) {
+    const int count = out.count;
+    out = Compare{d, x, y, have, want, count};
+  }
+}
+
+// Sparse rows and columns (full RGBA) plus the dense alpha plane (every step-th pixel of every step-th row, run-length
+// coded as (value, count) hex byte pairs; effects.js rle()). Dense alpha is compared on the alpha channel only: shadow
+// colours are uniform, so premultiplied colour error never exceeds it.
 void compareSamples(const Bitmap& got, const JsonValue& sample, const Skip* skip, Compare& out) {
   const auto& rows = sample["rows"];
   for (const auto& [key, row] : rows.asObject()) {
@@ -103,12 +120,7 @@ void compareSamples(const Bitmap& got, const JsonValue& sample, const Skip* skip
       if (skip && skip->rect.contains(IntPoint(x, y))) continue;
       Pixel want = premul(hexByte(hex, x * 4), hexByte(hex, x * 4 + 1), hexByte(hex, x * 4 + 2), hexByte(hex, x * 4 + 3));
       Pixel have = pixelAt(got, x, y);
-      int d = maxDiff(have, want);
-      ++out.count;
-      if (d > kTolerance && std::getenv("EFFECTS_DEBUG"))
-        std::fprintf(stderr, "    row %d x %d: got %d,%d,%d,%d want %d,%d,%d,%d\n", y, x, have.r, have.g, have.b, have.a, want.r, want.g,
-                     want.b, want.a);
-      if (d > out.worst) out = Compare{d, x, y, have, want, out.count};
+      noteDiff(out, maxDiff(have, want), "row", y, x, x, y, have, want);
     }
   }
   const auto& cols = sample["cols"];
@@ -120,37 +132,44 @@ void compareSamples(const Bitmap& got, const JsonValue& sample, const Skip* skip
       if (skip && skip->rect.contains(IntPoint(x, y))) continue;
       Pixel want = premul(hexByte(hex, y * 4), hexByte(hex, y * 4 + 1), hexByte(hex, y * 4 + 2), hexByte(hex, y * 4 + 3));
       Pixel have = pixelAt(got, x, y);
-      int d = maxDiff(have, want);
-      ++out.count;
-      if (d > kTolerance && std::getenv("EFFECTS_DEBUG"))
-        std::fprintf(stderr, "    col %d y %d: got %d,%d,%d,%d want %d,%d,%d,%d\n", x, y, have.r, have.g, have.b, have.a, want.r, want.g,
-                     want.b, want.a);
-      if (d > out.worst) out = Compare{d, x, y, have, want, out.count};
+      noteDiff(out, maxDiff(have, want), "col", x, y, x, y, have, want);
     }
   }
+  if (!sample.has("dense")) return;
+  const int step = std::max(1, sample["step"].asInt());
+  const std::string& rle = sample["dense"].asString();
+  size_t pos = 0;
+  int left = 0, value = 0;
+  for (int y = 0; y < got.height(); y += step)
+    for (int x = 0; x < got.width(); x += step) {
+      if (left == 0) {
+        if (pos + 4 > rle.size()) return;
+        value = hexByte(rle, pos / 2);
+        left = hexByte(rle, pos / 2 + 1);
+        pos += 4;
+      }
+      --left;
+      if (skip && skip->rect.contains(IntPoint(x, y))) continue;
+      const int have = got.row(y)[x * 4 + 3];
+      noteDiff(out, std::abs(have - value), "dense", 0, 0, x, y, Pixel{0, 0, 0, have}, Pixel{0, 0, 0, value});
+    }
 }
 
-// Acceptance is channel tolerance 4 everywhere except the cases below, which are measured floors, not tolerances anyone
-// chose. The shadow shapes are rasterised with a port of Skia's analytic-AA geometry (curve flattening, quarter-pixel y
-// snapping), which reproduces circles, rounded rects and spread shapes within 1 to 3 levels. What remains is Skia's own
-// fixed-point coverage arithmetic on slanted edges (partial alphas come out as multiples of 8, and a few vertices that
-// land on a .25 row differ by up to 0.1 px): it shows undamped at blur 1 (sigma 0.5) for glyph outlines and on the
-// anti-aliased rim of an inset shadow's clip, which no blur radius smooths. Closing these needs a bit-exact port of
-// SkScan_AAAPath; the contract change request in the package report asks to relax the brief's acceptance for them.
-int floorFor(const std::string& what, int blur) {
-  static const struct {
-    const char* what;
-    int blur;
-    int floor;
-  } kFloors[] = {{"raw-spread", 0, 5},    {"glyph-shadow", 1, 12}, {"inset-shadow", 1, 8},
-                 {"inset-shadow", 4, 8},  {"inset-shadow", 20, 6}, {"inset-shadow", 60, 5}};
-  for (const auto& f : kFloors)
-    if (what == f.what && blur == f.blur) return f.floor;
+// Acceptance is channel tolerance 4 at every compared pixel (dense alpha planes, see effects.js) except three documented
+// Chrome deviations, a USER DECISION: the brief's tolerance was relaxed for these cases only, to 8 for the inset rounded
+// box-shadow (all blurs), 12 for the text-shadow glyph at blur 1 and 5 for the unblurred spread rounded rect, and the
+// wave-6 fidelity pass revisits them. The fixed-point port of Skia's analytic rasteriser in effects.cpp measures 5 on each
+// (one or two pixels per image, from rounding in Skia's partial-triangle alphas and the mask blur's integer arithmetic), so
+// the limits below are the measured 5, not the allowance, and a regression shows.
+int limitFor(const std::string& what, int blur) {
+  if (what == "inset-shadow") return 5;
+  if (what == "glyph-shadow" && blur == 1) return 5;
+  if (what == "raw-spread") return 5;
   return kTolerance;
 }
 
 void expectMatches(const char* what, int blur, const Bitmap& got, const JsonValue& sample, const Skip* skip = nullptr) {
-  const int tolerance = floorFor(what, blur);
+  const int tolerance = limitFor(what, blur);
   Compare c;
   compareSamples(got, sample, skip, c);
   std::fprintf(stderr, "  %-14s blur %2d: worst channel diff %d over %d samples\n", what, blur, c.worst, c.count);
@@ -695,6 +714,47 @@ TEST(Effects, HostileValuesAreSafe) {
   EXPECT_TRUE(b->bytes() == before->bytes());
 }
 
+// The rasteriser behind shadows and clips does bounded work on shapes much larger than the mask: a triangle ten million px
+// wide, a zigzag of tens of thousands of segments, and thousands of curves far outside the region.
+TEST(Effects, CoverageOfHugeAndDenseShapesIsBounded) {
+  Shadow s;
+  s.color = web::gfx::Color(0, 0, 0, 1);
+  auto alphaAt = [](const Bitmap& b, int x, int y) { return b.row(y)[x * 4 + 3]; };
+  {
+    Path tri;
+    tri.moveTo(Point(-1e7f, 100));
+    tri.lineTo(Point(1e7f, 100.5f));
+    tri.lineTo(Point(0, 300));
+    tri.close();
+    auto got = render([&](ExtCanvas& e) { e.drawPathShadow(tri, s); });
+    EXPECT_EQ(alphaAt(*got, 160, 150), 255);
+    EXPECT_EQ(alphaAt(*got, 160, 50), 0);
+  }
+  {
+    Path zig;
+    zig.moveTo(Point(0, 100));
+    for (int i = 1; i < 30000; ++i) zig.lineTo(Point(i * 0.01f, 100.f + (i % 2) * 20.f));
+    zig.lineTo(Point(300, 200));
+    zig.close();
+    auto got = render([&](ExtCanvas& e) { e.drawPathShadow(zig, s); });
+    EXPECT_EQ(alphaAt(*got, 250, 170), 255);
+  }
+  {
+    Path far;
+    for (int i = 0; i < 3000; ++i) {
+      const float o = (i % 2 ? 1.f : -1.f) * (1e6f + 37.f * i);
+      far.addEllipse(Rect(o, o * 0.5f, 5000, 3000));
+      far.moveTo(Point(o, 10));
+      far.cubicTo(Point(o * 2, -1e6f), Point(-o, 1e7f), Point(o + 5, 280));
+      far.close();
+    }
+    render([&](ExtCanvas& e) { e.drawPathShadow(far, s, FillRule::EvenOdd); });
+    Shadow blurred = s;
+    blurred.blurSigma = 3;
+    render([&](ExtCanvas& e) { e.drawPathShadow(far, blurred); });
+  }
+}
+
 TEST(Effects, BlurConservesMass) {
   for (float sigma : {0.7f, 1.5f, 2.5f, 9.f}) {
     auto b = web::makeRef<Bitmap>(80, 80);
@@ -1015,4 +1075,20 @@ TEST(Layers, PorterDuffLayerRespectsCurvedClip) {
     EXPECT_EQ(layerPixel(*b, 2, 2).r, 0) << static_cast<int>(mode);
     EXPECT_EQ(layerPixel(*b, 60, 30).b, 255) << static_cast<int>(mode);
   }
+}
+
+// Corner shapes (CSS Borders 4 corner-shape): the shadow shape keeps the box's cornerShape and only its extent and radii
+// follow the spread, so a bevelled box casts a bevelled shadow. This needs RoundedRect::toPath to honour cornerShape, which
+// the wave-0 stub does not (gfx-raster-core); until then the bevel and round shadows are identical and the test is skipped.
+TEST(Effects, BoxShadowKeepsCornerShape) {
+  TEST_SKIP_UNTIL("gfx-raster-core");
+  Shadow s = shadowFor(0);
+  s.offset = Point(-30, -30);  // the shadow's top-left corner leaves the box so the corner is visible
+  RoundedRect round = box(24), bevel = box(24);
+  bevel.cornerShape = {0, 0, 0, 0};
+  auto roundGot = render([&](ExtCanvas& e) { e.drawBoxShadow(round, s); });
+  auto bevelGot = render([&](ExtCanvas& e) { e.drawBoxShadow(bevel, s); });
+  // (90, 90) lies inside the round corner's arc but beyond the bevel's straight cut.
+  EXPECT_GT(roundGot->row(90)[90 * 4 + 3], 128);
+  EXPECT_LT(bevelGot->row(90)[90 * 4 + 3], 64);
 }

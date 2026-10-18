@@ -189,238 +189,21 @@ void blurBitmap(Bitmap& bitmap, float sx, float sy, EdgeMode edge) {
 
 // --- Skia-compatible analytic coverage --------------------------------------------------------------------------------
 //
-// Chrome rasterises a shadow's source shape with Skia's analytic anti-aliasing (SkScan_AAAPath). To reproduce its pixels
-// the shape is converted to edges the way Skia's edge builder does it, and the exact area under those edges is summed:
-//   * circular quarter arcs (cubics with the 4/3 (sqrt 2 - 1) handles, which is how Path stores arcs and rounded corners)
-//     become conics of weight sqrt(1/2) again, then 2^k quads with the conic tolerance 1/4 (SkAutoConicToQuads);
-//   * quads and cubics are chopped at their y extrema and flattened into 2^shift lines, where the shift comes from
-//     Skia's fixed point "distance of the curve from its chord" estimate (diff_to_shift);
-//   * every vertex y is snapped to a quarter pixel; a vertex of a curve step taller than 2 px snaps to a whole pixel and
-//     slides along its edge (SkAnalyticQuadraticEdge::updateQuadratic); the start point of a curve is snapped first and
-//     its offset carries to the whole curve; segments that become horizontal after snapping are dropped.
-// Because all edge ends lie on quarter pixel rows, the area is accumulated per quarter row (signed-area accumulation, as in
-// font rasterisers), with non-zero or even-odd decided per quarter row from the edges' order in x.
-struct AaEdge {
-  float x;       // x at quarter row yq0
-  int yq0, yq1;  // covers quarter rows [yq0, yq1)
-  float dxdq;    // x change per quarter row
-  int dir;       // +1 when the path runs downwards along this edge
-};
-
+// Chrome rasterises a shadow's source shape (and the clip of an inset shadow) with Skia's analytic anti-aliasing,
+// SkScan_AAAPath. To reproduce its partial alphas, not just the exact area, this is a fixed point port of it:
+//   * edge setup (SkAnalyticEdge): coordinates truncated to 1/256 px, y snapped to a quarter pixel, slopes by quick_div;
+//   * arcs and rounded corners (cubics in Path, recognised again) become 2^k quads (SkAutoConicToQuads, tolerance 1/4);
+//     quads and cubics are cut at their y extrema and walked by forward differencing, each step being one line piece
+//     (updateQuadratic / updateCubic); in non-convex paths every cubic step restarts from the end of the previous line piece
+//     (keepContinuous), which pulls long cubic edges slightly inwards;
+//   * convex single-contour paths are filled like aaa_walk_convex_edges (x snapped to 1/16, a rectangle fast path, "smooth"
+//     curve pieces merged into whole rows), other paths strip by strip like aaa_walk_edges (no x snapping, quarter and half
+//     row strips at fractional ends);
+//   * every strip becomes a trapezoid row (blit_trapezoid_row) with Skia's fixed point partial-triangle and trapezoid alphas.
+// Measured against Chrome pixel by pixel: lines and rectangles exact, curves within 3 to 5 levels (tests/probes). Not ported:
+// Skia's edge clipper (clipEdgesToBand bounds the work instead), the "smooth jump" of aaa_walk_edges (strips end at every
+// piece), and SkPath::isConvex proper (isConvexPath is a simplified test).
 int clz32(uint32_t v) { return v == 0 ? 32 : __builtin_clz(v); }
-
-// Skia's diff_to_shift for distances in 1/256 px (AA scale 2).
-int diffToShift(int64_t dx, int64_t dy) {
-  dx = std::llabs(dx);
-  dy = std::llabs(dy);
-  int64_t dist = dx > dy ? dx + (dy >> 1) : dy + (dx >> 1);
-  dist = (dist + 16) >> 5;
-  return (32 - clz32(static_cast<uint32_t>(std::min<int64_t>(dist, 0x7fffffff)))) >> 1;
-}
-
-int64_t toFDot8(double v) { return static_cast<int64_t>(std::clamp(v, -1e7, 1e7) * 256.0); }  // truncating, like Skia
-
-int64_t cubicDeltaFromLine(int64_t a, int64_t b, int64_t c, int64_t d) {
-  const int64_t oneThird = ((a * 8 - b * 15 + 6 * c + d) * 19) >> 9;
-  const int64_t twoThird = ((a + 6 * b - c * 15 + d * 8) * 19) >> 9;
-  return std::max(std::llabs(oneThird), std::llabs(twoThird));
-}
-
-struct DPoint {
-  double x = 0, y = 0;
-};
-DPoint lerpPoint(DPoint a, DPoint b, double t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; }
-
-class AaEdgeBuilder {
- public:
-  AaEdgeBuilder(double ox, double oy) : ox_(ox), oy_(oy) {}
-  std::vector<AaEdge> edges;
-
-  DPoint map(Point p) const {
-    auto fix = [](double v) { return std::isfinite(v) ? std::clamp(v, -1e7, 1e7) : 0.0; };
-    return {fix(static_cast<double>(p.x) - ox_), fix(static_cast<double>(p.y) - oy_)};
-  }
-
-  void line(DPoint a, DPoint b) { emit(a.x, snapQuarter(a.y), b.x, snapQuarter(b.y)); }
-
-  void quad(DPoint p0, DPoint p1, DPoint p2) {
-    // Chop at the y extremum so each piece is monotonic; the shared control y is flattened to the extremum.
-    const double ab = p0.y - p1.y;
-    double bc = p1.y - p2.y;
-    const double sgn = ab < 0 ? -1 : 1;
-    if (ab == 0 || bc * sgn < 0) {
-      const double denom = p0.y - 2 * p1.y + p2.y;
-      const double t = denom != 0 ? ab / denom : -1;
-      if (t > 0 && t < 1) {
-        DPoint a = lerpPoint(p0, p1, t), b = lerpPoint(p1, p2, t), m = lerpPoint(a, b, t);
-        a.y = b.y = m.y;
-        monoQuad(p0, a, m);
-        monoQuad(m, b, p2);
-        return;
-      }
-      p1.y = std::fabs(ab) < std::fabs(bc) ? p0.y : p2.y;
-    }
-    monoQuad(p0, p1, p2);
-  }
-
-  void conic(DPoint p0, DPoint p1, DPoint p2, double w) {
-    // SkConic::computeQuadPOW2 with tolerance 1/4, then repeated midpoint chops (SkConic::chopIntoQuadsPOW2).
-    const double a = w - 1, k = a / (4 * (2 + a));
-    double err = std::hypot(k * (p0.x - 2 * p1.x + p2.x), k * (p0.y - 2 * p1.y + p2.y));
-    int pow2 = 0;
-    while (pow2 < 5 && err > 0.25) {
-      err *= 0.25;
-      ++pow2;
-    }
-    conicChop(p0, p1, p2, w, pow2);
-  }
-
-  void cubic(DPoint p0, DPoint p1, DPoint p2, DPoint p3) {
-    // Chop at the y extrema (roots of the derivative inside (0, 1)).
-    const double a = p0.y, b = p1.y, c = p2.y, d = p3.y;
-    const double qa = d - a + 3 * (b - c), qb = 2 * (a - b - b + c), qc = b - a;
-    double roots[2];
-    int n = 0;
-    auto unitRoot = [&](double t) {
-      if (t > 0 && t < 1) roots[n++] = t;
-    };
-    if (qa == 0) {
-      if (qb != 0) unitRoot(-qc / qb);
-    } else {
-      const double disc = qb * qb - 4 * qa * qc;
-      if (disc >= 0) {
-        const double sq = std::sqrt(disc);
-        const double q = qb < 0 ? -(qb - sq) / 2 : -(qb + sq) / 2;
-        if (q != 0) unitRoot(qc / q);
-        unitRoot(q / qa);
-        if (n == 2 && roots[0] > roots[1]) std::swap(roots[0], roots[1]);
-        if (n == 2 && roots[0] == roots[1]) n = 1;
-      }
-    }
-    if (n == 0) {
-      monoCubic(p0, p1, p2, p3);
-      return;
-    }
-    DPoint piece[4] = {p0, p1, p2, p3};
-    double consumed = 0;
-    for (int i = 0; i < n; ++i) {
-      const double t = (roots[i] - consumed) / (1 - consumed);
-      DPoint ab = lerpPoint(piece[0], piece[1], t), bc = lerpPoint(piece[1], piece[2], t), cd = lerpPoint(piece[2], piece[3], t);
-      DPoint abc = lerpPoint(ab, bc, t), bcd = lerpPoint(bc, cd, t), m = lerpPoint(abc, bcd, t);
-      abc.y = bcd.y = m.y;  // flatten around the extremum
-      monoCubic(piece[0], ab, abc, m);
-      piece[0] = m;
-      piece[1] = bcd;
-      piece[2] = cd;
-      consumed = roots[i];
-    }
-    monoCubic(piece[0], piece[1], piece[2], piece[3]);
-  }
-
- private:
-  double ox_, oy_;
-  int flip_ = 1;
-
-  static int snapQuarter(double y) { return static_cast<int>(std::floor(std::clamp(y, -1e7, 1e7) * 4 + 0.5)); }
-
-  void emit(double xa, int qa, double xb, int qb) {
-    if (qa == qb) return;
-    AaEdge e;
-    if (qa < qb) {
-      e = AaEdge{static_cast<float>(xa), qa, qb, static_cast<float>((xb - xa) / (qb - qa)), flip_};
-    } else {
-      e = AaEdge{static_cast<float>(xb), qb, qa, static_cast<float>((xa - xb) / (qa - qb)), -flip_};
-    }
-    edges.push_back(e);
-  }
-
-  void conicChop(DPoint p0, DPoint p1, DPoint p2, double w, int level) {
-    if (level == 0) {
-      quad(p0, p1, p2);
-      return;
-    }
-    const double scale = 1 / (1 + w), nw = std::sqrt(0.5 + w * 0.5);
-    const DPoint wp1{w * p1.x, w * p1.y};
-    const DPoint m{(p0.x + 2 * wp1.x + p2.x) * scale * 0.5, (p0.y + 2 * wp1.y + p2.y) * scale * 0.5};
-    const DPoint a{(p0.x + wp1.x) * scale, (p0.y + wp1.y) * scale}, b{(wp1.x + p2.x) * scale, (wp1.y + p2.y) * scale};
-    conicChop(p0, a, m, nw, level - 1);
-    conicChop(m, b, p2, nw, level - 1);
-  }
-
-  // Walks a y-monotonic curve from its top to its bottom in 2^shift steps, applying Skia's snapping rules.
-  template <class PointAt>
-  void walk(PointAt at, int shift, DPoint top, DPoint bottom) {
-    const double startY = snapQuarter(top.y) / 4.0, lastY = snapQuarter(bottom.y) / 4.0;
-    if (startY == lastY) return;
-    const double carry = startY - top.y;
-    double snX = top.x, snY = startY, oldY = startY;
-    const int steps = 1 << shift;
-    for (int k = 1; k <= steps; ++k) {
-      double nsX, nsY;
-      if (k < steps) {
-        DPoint c = at(static_cast<double>(k) / steps);
-        c.y = std::min(c.y + carry, lastY);
-        const bool tall = std::fabs(c.y - oldY) >= 2;
-        oldY = c.y;
-        if (tall) {
-          const double dy = c.y - snY;
-          if (dy == 0) continue;
-          const double slope = (c.x - snX) / dy;
-          nsY = std::min(lastY, std::floor(c.y + 0.5));
-          nsX = c.x - slope * (c.y - nsY);
-        } else {
-          nsY = std::min(lastY, snapQuarter(c.y) / 4.0);
-          nsX = c.x;
-        }
-      } else {
-        nsX = bottom.x;
-        nsY = lastY;
-      }
-      if (nsY == snY) continue;
-      emit(snX, static_cast<int>(std::lround(snY * 4)), nsX, static_cast<int>(std::lround(nsY * 4)));
-      snX = nsX;
-      snY = nsY;
-    }
-  }
-
-  void monoQuad(DPoint p0, DPoint p1, DPoint p2) {
-    const int saved = flip_;
-    if (p0.y > p2.y) {
-      std::swap(p0, p2);
-      flip_ = -flip_;
-    }
-    const int64_t x0 = toFDot8(p0.x), y0 = toFDot8(p0.y), x1 = toFDot8(p1.x), y1 = toFDot8(p1.y), x2 = toFDot8(p2.x), y2 = toFDot8(p2.y);
-    int shift = diffToShift((x1 * 2 - x0 - x2) >> 2, (y1 * 2 - y0 - y2) >> 2);
-    shift = std::clamp(shift, 1, 6);
-    walk(
-        [&](double t) {
-          const double u = 1 - t;
-          return DPoint{u * u * p0.x + 2 * t * u * p1.x + t * t * p2.x, u * u * p0.y + 2 * t * u * p1.y + t * t * p2.y};
-        },
-        shift, p0, p2);
-    flip_ = saved;
-  }
-
-  void monoCubic(DPoint p0, DPoint p1, DPoint p2, DPoint p3) {
-    const int saved = flip_;
-    if (p0.y > p3.y) {
-      std::swap(p0, p3);
-      std::swap(p1, p2);
-      flip_ = -flip_;
-    }
-    const int64_t x0 = toFDot8(p0.x), y0 = toFDot8(p0.y), x1 = toFDot8(p1.x), y1 = toFDot8(p1.y), x2 = toFDot8(p2.x), y2 = toFDot8(p2.y),
-                  x3 = toFDot8(p3.x), y3 = toFDot8(p3.y);
-    int shift = diffToShift(cubicDeltaFromLine(x0, x1, x2, x3), cubicDeltaFromLine(y0, y1, y2, y3)) + 1;
-    shift = std::clamp(shift, 1, 6);
-    walk(
-        [&](double t) {
-          const double u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
-          return DPoint{a * p0.x + b * p1.x + c * p2.x + d * p3.x, a * p0.y + b * p1.y + c * p2.y + d * p3.y};
-        },
-        shift, p0, p3);
-    flip_ = saved;
-  }
-};
 
 // True when the cubic is the standard 4/3 (sqrt 2 - 1) approximation of an elliptical quarter arc (in any affine image);
 // `corner` is then the control point of the equivalent conic of weight sqrt(1/2).
@@ -436,9 +219,840 @@ bool quarterArcCorner(Point p0, Point p1, Point p2, Point p3, Point& corner) {
   return true;
 }
 
-std::vector<AaEdge> buildAaEdges(const Path& path, const IntRect& region) {
-  AaEdgeBuilder b(region.x, region.y);
-  DPoint cur, start;
+using Fx = int64_t;
+constexpr Fx kFxOne = 65536;
+constexpr Fx kMaxS32 = INT32_MAX;
+inline Fx fxMul(Fx a, Fx b) { return (a * b) >> 16; }
+inline int fxFloor(Fx x) { return static_cast<int>(x >> 16); }
+inline int fxCeil(Fx x) { return static_cast<int>((x + 65535) >> 16); }
+inline Fx fxCeilToFixed(Fx x) { return (x + 65535) & ~Fx(65535); }
+inline Fx snapY(Fx y) { return (y + 8192) >> 14 << 14; }
+// SkFDot6Div: (a << 16) / b.
+inline Fx fdot6DivExact(Fx a, Fx b) { return (a * 65536) / b; }
+// Skia's quick_div for FDot6 operands: a * (2^24 / |b|) >> 8 from the inverse table when 8 <= |b| < 1024 (magnitude
+// truncated, sign restored), exact division otherwise.
+inline Fx fdot6Div(Fx a, Fx b) {
+  Fx ab = b < 0 ? -b : b;
+  if (ab < 8 || ab >= 1024) return (a * 65536) / b;
+  const Fx inv = (Fx(1) << 24) / ab;
+  const Fx aa = b < 0 ? -a : a;
+  const Fx r = ((aa < 0 ? -aa : aa) * inv) >> 8;
+  return aa < 0 ? -r : r;
+}
+
+int diffToShift2(Fx dx, Fx dy) {
+  dx = std::llabs(dx);
+  dy = std::llabs(dy);
+  Fx dist = dx > dy ? dx + (dy >> 1) : dy + (dx >> 1);
+  dist = (dist + 16) >> 5;
+  return (32 - clz32(static_cast<uint32_t>(std::min<Fx>(dist, 0x7fffffff)))) >> 1;
+}
+
+struct Piece {
+  Fx x0, y0, y1;  // fUpperX, fUpperY, fLowerY
+  Fx dx, dy;      // fDX (slope), fDY (|1/slope|)
+  bool smooth;    // curve pieces: Skia's is_smooth_enough state after producing this piece
+  bool last = true;  // the piece that exhausts its curve (fCurveCount == 0): smoothness then follows the line rule
+};
+
+struct AEdge {
+  std::vector<Piece> pieces;
+  int winding = 1;
+  bool curve = false;
+  // walker state
+  size_t cur = 0;
+  Fx x = 0, y = 0;  // fX, fY
+  const Piece& p() const { return pieces[cur]; }
+  Fx upperY() const { return pieces[cur].y0; }
+  Fx lowerY() const { return pieces[cur].y1; }
+  Fx dX() const { return pieces[cur].dx; }
+  Fx dY() const { return pieces[cur].dy; }
+  void reset() {
+    cur = 0;
+    x = pieces[0].x0;
+    y = pieces[0].y0;
+  }
+  bool update() {
+    if (cur + 1 >= pieces.size()) return false;
+    ++cur;
+    x = pieces[cur].x0;
+    y = pieces[cur].y0;
+    return true;
+  }
+  void goY(Fx ny) {
+    if (ny == y + kFxOne) {
+      x += dX();
+      y = ny;
+    } else if (ny != y) {
+      x = pieces[cur].x0 + fxMul(dX(), ny - pieces[cur].y0);
+      y = ny;
+    }
+  }
+};
+
+// Bounds the memory of the edge list: a path with more line pieces than this (hostile input) is cut off, not rasterised
+// whole. Real shapes need a few hundred.
+constexpr size_t kMaxPieces = 1 << 17;
+constexpr size_t kMaxActiveEdges = 8192;  // edges crossing one strip; a denser strip is left out
+
+class EdgeBuilder {
+ public:
+  EdgeBuilder(float ox, float oy, bool reanchor) : ox_(ox), oy_(oy), reanchor_(reanchor) {}
+  std::vector<AEdge> edges;
+
+  struct P {
+    float x = 0, y = 0;
+  };
+  P map(Point p) const {
+    auto fix = [](float v) { return std::isfinite(v) ? std::clamp(v, -1e7f, 1e7f) : 0.f; };
+    return {fix(p.x - ox_), fix(p.y - oy_)};
+  }
+
+  static Piece linePiece(Fx x0, Fx y0, Fx x1, Fx y1, Fx slope) {
+    const Fx dx6 = (x1 - x0) >> 10, dy6 = (y1 - y0) >> 10;
+    Fx dy = (dx6 == 0 || slope == 0) ? kMaxS32 : std::llabs(fdot6Div(dy6, dx6));
+    return Piece{x0, y0, y1, slope, dy, false};
+  }
+
+  void line(P a, P b) {
+    if (pieces_ >= kMaxPieces) return;
+    Fx x0 = toFd8(a.x) << 8, y0 = snapY(toFd8(a.y) << 8), x1 = toFd8(b.x) << 8, y1 = snapY(toFd8(b.y) << 8);
+    int winding = 1;
+    if (y0 > y1) {
+      std::swap(x0, x1);
+      std::swap(y0, y1);
+      winding = -1;
+    }
+    const Fx dy6 = (y1 - y0) >> 10;
+    if (dy6 == 0) return;
+    const Fx dx6 = (x1 - x0) >> 10;
+    AEdge e;
+    e.winding = winding;
+    e.pieces.push_back(linePiece(x0, y0, x1, y1, fdot6Div(dx6, dy6)));
+    ++pieces_;
+    edges.push_back(std::move(e));
+  }
+
+  void quad(P p0, P p1, P p2) {
+    float a = p0.y, b = p1.y, c = p2.y;
+    auto notMonotonic = [](float a, float b, float c) {
+      float ab = a - b, bc = b - c;
+      if (ab < 0) bc = -bc;
+      return ab == 0 || bc < 0;
+    };
+    if (notMonotonic(a, b, c)) {
+      const float num = a - b, den = a - b - b + c;
+      float t = -1;
+      if (den != 0 && num != 0 && (num < 0) == (den < 0) && std::fabs(num) < std::fabs(den)) t = num / den;
+      if (t > 0 && t < 1) {
+        P p01{p0.x + (p1.x - p0.x) * t, p0.y + (p1.y - p0.y) * t}, p12{p1.x + (p2.x - p1.x) * t, p1.y + (p2.y - p1.y) * t};
+        P m{p01.x + (p12.x - p01.x) * t, p01.y + (p12.y - p01.y) * t};
+        p01.y = p12.y = m.y;
+        monoQuad(p0, p01, m);
+        monoQuad(m, p12, p2);
+        return;
+      }
+      b = std::fabs(a - b) < std::fabs(b - c) ? a : c;
+      p1.y = b;
+    }
+    monoQuad(p0, p1, p2);
+  }
+
+  void conic(P p0, P p1, P p2, float w) {
+    const float a = w - 1, k = a / (4 * (2 + a));
+    const float x = k * (p0.x - 2 * p1.x + p2.x), y = k * (p0.y - 2 * p1.y + p2.y);
+    float err = std::sqrt(x * x + y * y);
+    int pow2 = 0;
+    for (; pow2 < 5; ++pow2) {
+      if (err <= 0.25f) break;
+      err *= 0.25f;
+    }
+    conicChop(p0, p1, p2, w, pow2);
+  }
+
+  void cubic(P p0, P p1, P p2, P p3) {
+    const float a = p0.y, b = p1.y, c = p2.y, d = p3.y;
+    const float qa = d - a + 3 * (b - c), qb = 2 * (a - b - b + c), qc = b - a;
+    float roots[2];
+    int n = 0;
+    auto unitRoot = [&](float t) {
+      if (t > 0 && t < 1) roots[n++] = t;
+    };
+    if (qa == 0) {
+      if (qb != 0) unitRoot(-qc / qb);
+    } else {
+      const float disc = qb * qb - 4 * qa * qc;
+      if (disc >= 0) {
+        const float sq = std::sqrt(disc);
+        const float q = qb < 0 ? -(qb - sq) / 2 : -(qb + sq) / 2;
+        if (q != 0) unitRoot(qc / q);
+        unitRoot(q / qa);
+        if (n == 2 && roots[0] > roots[1]) std::swap(roots[0], roots[1]);
+        if (n == 2 && roots[0] == roots[1]) n = 1;
+      }
+    }
+    if (n == 0) {
+      monoCubic(p0, p1, p2, p3);
+      return;
+    }
+    P piece[4] = {p0, p1, p2, p3};
+    float consumed = 0;
+    auto lerp = [](P u, P v, float t) { return P{u.x + (v.x - u.x) * t, u.y + (v.y - u.y) * t}; };
+    for (int i = 0; i < n; ++i) {
+      const float t = (roots[i] - consumed) / (1 - consumed);
+      P ab = lerp(piece[0], piece[1], t), bc = lerp(piece[1], piece[2], t), cd = lerp(piece[2], piece[3], t);
+      P abc = lerp(ab, bc, t), bcd = lerp(bc, cd, t), m = lerp(abc, bcd, t);
+      abc.y = bcd.y = m.y;
+      monoCubic(piece[0], ab, abc, m);
+      piece[0] = m;
+      piece[1] = bcd;
+      piece[2] = cd;
+      consumed = roots[i];
+    }
+    monoCubic(piece[0], piece[1], piece[2], piece[3]);
+  }
+
+ private:
+  float ox_, oy_;
+  bool reanchor_;
+  size_t pieces_ = 0;
+
+  static Fx toFd8(float v) { return static_cast<Fx>(static_cast<int64_t>(v * 256.f)); }  // scaled FDot6 (x4)
+
+  void conicChop(P p0, P p1, P p2, float w, int level) {
+    if (level == 0) {
+      quad(p0, p1, p2);
+      return;
+    }
+    const float scale = 1 / (1 + w), nw = std::sqrt(0.5f + w * 0.5f);
+    const P wp1{w * p1.x, w * p1.y};
+    const P m{(p0.x + 2 * wp1.x + p2.x) * scale * 0.5f, (p0.y + 2 * wp1.y + p2.y) * scale * 0.5f};
+    const P a{(p0.x + wp1.x) * scale, (p0.y + wp1.y) * scale}, b{(wp1.x + p2.x) * scale, (wp1.y + p2.y) * scale};
+    conicChop(p0, a, m, nw, level - 1);
+    conicChop(m, b, p2, nw, level - 1);
+  }
+
+  void monoQuad(P q0, P q1, P q2) {
+    if (pieces_ >= kMaxPieces) return;
+    Fx x0 = toFd8(q0.x), y0 = toFd8(q0.y), x1 = toFd8(q1.x), y1 = toFd8(q1.y), x2 = toFd8(q2.x), y2 = toFd8(q2.y);
+    int winding = 1;
+    if (y0 > y2) {
+      std::swap(x0, x2);
+      std::swap(y0, y2);
+      winding = -1;
+    }
+    if (((y0 + 32) >> 6) == ((y2 + 32) >> 6)) return;
+    int shift = diffToShift2(((x1 * 2) - x0 - x2) >> 2, ((y1 * 2) - y0 - y2) >> 2);
+    if (shift <= 0) shift = 1;
+    else if (shift > 6) shift = 6;
+    Fx Ax = (x0 - x1 - x1 + x2) << 9, Bx = (x1 - x0) << 10;
+    Fx Ay = (y0 - y1 - y1 + y2) << 9, By = (y1 - y0) << 10;
+    Fx qx = (x0 << 10) >> 2, qy = snapY((y0 << 10) >> 2);
+    Fx qdx = (Bx + (Ax >> shift)) >> 2, qdy = (By + (Ay >> shift)) >> 2;
+    Fx qddx = (Ax >> (shift - 1)) >> 2, qddy = (Ay >> (shift - 1)) >> 2;
+    Fx lastX = (x2 << 10) >> 2, lastY = snapY((y2 << 10) >> 2);
+    Fx snX = qx, snY = qy;
+    int count = 1 << shift;
+    Fx oldx = qx, oldy = qy, dx = qdx, dy = qdy;
+    AEdge e;
+    e.winding = winding;
+    e.curve = true;
+    for (;;) {
+      Fx slope, newx, newy, nsx, nsy;
+      if (--count > 0) {
+        newx = oldx + (dx >> (shift - 1));
+        newy = oldy + (dy >> (shift - 1));
+        if (std::llabs(dy >> (shift - 1)) >= kFxOne * 2) {
+          const Fx diffY = (newy - snY) >> 10;
+          slope = diffY ? fdot6Div((newx - snX) >> 10, diffY) : kMaxS32;
+          nsy = std::min<Fx>(lastY, (newy + 32768) >> 16 << 16);
+          nsx = newx - fxMul(slope, newy - nsy);
+        } else {
+          nsy = std::min(lastY, snapY(newy));
+          nsx = newx;
+          Fx diffY = (nsy - snY) >> 10;
+          slope = diffY ? fdot6Div((newx - snX) >> 10, diffY) : kMaxS32;
+        }
+        dx += qddx;
+        dy += qddy;
+      } else {
+        newx = lastX;
+        newy = lastY;
+        nsy = newy;
+        nsx = newx;
+        Fx diffY = (newy - snY) >> 10;
+        slope = diffY ? fdot6Div((newx - snX) >> 10, diffY) : kMaxS32;
+      }
+      const bool smooth = (std::llabs(dx) >> 1) >= std::llabs(qddx) && (std::llabs(dy) >> 1) >= std::llabs(qddy) &&
+                          ((dy - qddy) >> (shift - 1)) >= kFxOne;
+      bool success = false;
+      if (slope < kMaxS32) {
+        Fx ax = snX, ay = snY, bx = nsx, by = nsy;
+        // SkAnalyticEdge::updateLine: pieces always run downwards for monotonic edges
+        if (by > ay && ((by - ay) >> 10) != 0) {
+          Piece pc = linePiece(ax, ay, bx, by, slope);
+          pc.smooth = smooth;
+          pc.last = count <= 0;
+          e.pieces.push_back(pc);
+          success = true;
+        }
+      }
+      oldx = newx;
+      oldy = newy;
+      if (success || count <= 0) {
+        snX = nsx;
+        snY = nsy;
+      }
+      if (count <= 0) break;
+    }
+    pieces_ += e.pieces.size();
+    if (!e.pieces.empty()) edges.push_back(std::move(e));
+  }
+
+  void monoCubic(P q0, P q1, P q2, P q3) {
+    if (pieces_ >= kMaxPieces) return;
+    Fx x0 = toFd8(q0.x), y0 = toFd8(q0.y), x1 = toFd8(q1.x), y1 = toFd8(q1.y), x2 = toFd8(q2.x), y2 = toFd8(q2.y), x3 = toFd8(q3.x),
+       y3 = toFd8(q3.y);
+    int winding = 1;
+    if (y0 > y3) {
+      std::swap(x0, x3);
+      std::swap(x1, x2);
+      std::swap(y0, y3);
+      std::swap(y1, y2);
+      winding = -1;
+    }
+    if (((y0 + 32) >> 6) == ((y3 + 32) >> 6)) return;
+    auto cubicDelta = [](Fx a, Fx b, Fx c, Fx d) {
+      const Fx oneThird = ((a * 8 - b * 15 + 6 * c + d) * 19) >> 9;
+      const Fx twoThird = ((a + 6 * b - c * 15 + d * 8) * 19) >> 9;
+      return std::max(std::llabs(oneThird), std::llabs(twoThird));
+    };
+    int shift = diffToShift2(cubicDelta(x0, x1, x2, x3), cubicDelta(y0, y1, y2, y3)) + 1;
+    if (shift > 6) shift = 6;
+    int upShift = 6, downShift = shift + upShift - 10;
+    if (downShift < 0) {
+      downShift = 0;
+      upShift = 10 - shift;
+    }
+    auto coeffs = [&](Fx c0, Fx c1, Fx c2, Fx c3, Fx& cx0, Fx& d1, Fx& d2, Fx& d3) {
+      const Fx B = (3 * (c1 - c0)) << upShift, C = (3 * (c0 - c1 - c1 + c2)) << upShift, D = (c3 + 3 * (c1 - c2) - c0) << upShift;
+      cx0 = c0 << 10;
+      d1 = B + (C >> shift) + (D >> (2 * shift));
+      d2 = 2 * C + ((3 * D) >> (shift - 1));
+      d3 = (3 * D) >> (shift - 1);
+    };
+    Fx cx, cdx, cddx, cdddx, cy, cdy, cddy, cdddy;
+    coeffs(x0, x1, x2, x3, cx, cdx, cddx, cdddx);
+    coeffs(y0, y1, y2, y3, cy, cdy, cddy, cdddy);
+    cx >>= 2; cy >>= 2; cdx >>= 2; cdy >>= 2; cddx >>= 2; cddy >>= 2; cdddx >>= 2; cdddy >>= 2;
+    const Fx lastX = (x3 << 10) >> 2;
+    const Fx lastY = snapY((y3 << 10) >> 2);
+    cy = snapY(cy);
+    Fx snY = cy;
+    int count = -(1 << shift);
+    Fx oldx = cx, oldy = cy;
+    AEdge e;
+    e.winding = winding;
+    e.curve = true;
+    for (;;) {
+      Fx newx, newy;
+      if (++count < 0) {
+        newx = oldx + (cdx >> downShift);
+        cdx += cddx >> shift;
+        cddx += cdddx;
+        newy = oldy + (cdy >> downShift);
+        cdy += cddy >> shift;
+        cddy += cdddy;
+      } else {
+        newx = lastX;
+        newy = lastY;
+      }
+      if (newy < oldy) newy = oldy;
+      Fx nsy = snapY(newy);
+      if (lastY < nsy) {
+        nsy = lastY;
+        count = 0;
+      }
+      const Fx d6 = (nsy - snY) >> 10;
+      Fx slope = d6 == 0 ? kMaxS32 : fdot6DivExact((newx - oldx) >> 10, d6);
+      const bool smooth = (std::llabs(cdx) >> 1) >= (std::llabs(cddx) >> shift) && (std::llabs(cdy) >> 1) >= (std::llabs(cddy) >> shift) &&
+                          ((cdy - (cddy >> shift)) >> downShift) >= kFxOne;
+      if (slope < kMaxS32 && d6 != 0) {
+        Piece pc = linePiece(oldx, snY, newx, nsy, slope);
+        pc.smooth = smooth;
+        pc.last = count >= 0;
+        e.pieces.push_back(pc);
+        // aaa_walk_edges calls keepContinuous() before each updateCubic(): the next step starts from where the line piece
+        // actually ends (its slope was truncated), not from the curve.
+        if (reanchor_) newx = pc.x0 + fxMul(pc.dx, pc.y1 - pc.y0);
+      }
+      oldx = newx;
+      oldy = newy;
+      snY = nsy;
+      if (count >= 0) break;
+    }
+    pieces_ += e.pieces.size();
+    if (!e.pieces.empty()) edges.push_back(std::move(e));
+  }
+};
+
+// ---- alpha plane (the additive blitter) --------------------------------------------------------------------------------
+
+struct AlphaPlane {
+  int w, h;
+  std::vector<uint8_t> a;
+  AlphaPlane(int w_, int h_) : w(w_), h(h_), a(static_cast<size_t>(w_) * h_, 0) {}
+  void add(int x, int y, int d) {
+    if (x < 0 || y < 0 || x >= w || y >= h || d <= 0) return;
+    uint8_t& v = a[static_cast<size_t>(y) * w + x];
+    int t = v + d;
+    t -= t >> 8;
+    v = static_cast<uint8_t>(std::min(t, 255));
+  }
+  void addH(int x, int y, int len, int alpha) {
+    if (y < 0 || y >= h) return;
+    const int64_t lo = std::max<int64_t>(x, 0), hi = std::min<int64_t>(static_cast<int64_t>(x) + len, w);
+    for (int64_t i = lo; i < hi; ++i) add(static_cast<int>(i), y, alpha);
+  }
+  void addRect(int x, int y, int width, int height, int leftAlpha, int rightAlpha) {
+    const int j0 = std::max(y, 0), j1 = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(y) + height, h));
+    for (int j = j0; j < j1; ++j) {
+      add(x, j, leftAlpha);
+      addH(x + 1, j, width, 255);
+      add(x + 1 + width, j, rightAlpha);
+    }
+  }
+};
+
+inline int partialAlpha(int alpha, Fx pm) { return static_cast<int>((alpha * static_cast<int64_t>(pm) + 0x8000) >> 16); }
+inline int partialAlphaA(int alpha, int full) { return (alpha * full) >> 8; }
+inline int fixedToAlpha(Fx f) { return partialAlpha(255, f); }
+inline int trapezoidToAlpha(Fx l1, Fx l2) { return static_cast<int>((static_cast<int64_t>(l1) + l2) / 2 >> 8); }
+inline int partialTriangleToAlpha(Fx a, Fx b) {
+  int64_t r = static_cast<int64_t>(a >> 11) * (a >> 11) * (static_cast<int64_t>(b) >> 11) >> 8;
+  return static_cast<int>(std::min<int64_t>(r, 255));
+}
+
+void computeAlphaAboveLine(int* alphas, Fx l, Fx r, Fx dY, int fullAlpha) {
+  int R = fxCeil(r);
+  if (R == 0) return;
+  if (R == 1) {
+    alphas[0] = partialAlphaA(static_cast<int>(((static_cast<int64_t>(R) << 17) - l - r) >> 9), fullAlpha);
+  } else {
+    Fx first = kFxOne - l;
+    Fx last = r - ((R - 1) << 16);
+    Fx firstH = fxMul(first, dY);
+    alphas[0] = fxMul(first, firstH) >> 9;
+    int64_t alpha16 = static_cast<int64_t>(firstH) + (dY >> 1);
+    for (int i = 1; i < R - 1; ++i) {
+      alphas[i] = static_cast<int>((alpha16 >> 8) & 0xFF);
+      alpha16 += dY;
+    }
+    alphas[R - 1] = fullAlpha - partialTriangleToAlpha(last, dY);
+  }
+}
+
+void computeAlphaBelowLine(int* alphas, Fx l, Fx r, Fx dY, int fullAlpha) {
+  int R = fxCeil(r);
+  if (R == 0) return;
+  if (R == 1) {
+    alphas[0] = partialAlphaA(trapezoidToAlpha(l, r), fullAlpha);
+  } else {
+    Fx first = kFxOne - l;
+    Fx last = r - ((R - 1) << 16);
+    Fx lastH = fxMul(last, dY);
+    alphas[R - 1] = fxMul(last, lastH) >> 9;
+    int64_t alpha16 = static_cast<int64_t>(lastH) + (dY >> 1);
+    for (int i = R - 2; i > 0; --i) {
+      alphas[i] = static_cast<int>((alpha16 >> 8) & 0xFF);
+      alpha16 += dY;
+    }
+    alphas[0] = fullAlpha - partialTriangleToAlpha(first, dY);
+  }
+}
+
+void blitAaaTrapezoidRow(AlphaPlane& pl, int y, Fx ul, Fx ur, Fx ll, Fx lr, Fx lDY, Fx rDY, int fullAlpha) {
+  int L = fxFloor(ul), R = fxCeil(lr);
+  int len = R - L;
+  if (len <= 0) return;
+  if (len == 1) {
+    int alpha = trapezoidToAlpha(ur - ul, lr - ll);
+    pl.add(L, y, partialAlphaA(alpha, fullAlpha));
+    if (fullAlpha == 255) pl.add(L, y, alpha - partialAlphaA(alpha, fullAlpha));
+    return;
+  }
+  std::vector<int> alphas(len + 1, fullAlpha), temp(len + 1, 0);
+  int uL = fxFloor(ul), lL = fxCeil(ll);
+  if (uL + 2 == lL) {
+    Fx first = (static_cast<Fx>(uL) << 16) + kFxOne - ul;
+    Fx second = ll - ul - first;
+    int a1 = fullAlpha - partialTriangleToAlpha(first, lDY);
+    int a2 = partialTriangleToAlpha(second, lDY);
+    alphas[0] = alphas[0] > a1 ? alphas[0] - a1 : 0;
+    alphas[1] = alphas[1] > a2 ? alphas[1] - a2 : 0;
+  } else {
+    std::fill(temp.begin(), temp.end(), 0);
+    computeAlphaBelowLine(temp.data() + uL - L, ul - (static_cast<Fx>(uL) << 16), ll - (static_cast<Fx>(uL) << 16), lDY, fullAlpha);
+    for (int i = uL; i < lL; ++i) alphas[i - L] = alphas[i - L] > temp[i - L] ? alphas[i - L] - temp[i - L] : 0;
+  }
+  int uR = fxFloor(ur), lR = fxCeil(lr);
+  if (uR + 2 == lR) {
+    Fx first = (static_cast<Fx>(uR) << 16) + kFxOne - ur;
+    Fx second = lr - ur - first;
+    int a1 = partialTriangleToAlpha(first, rDY);
+    int a2 = fullAlpha - partialTriangleToAlpha(second, rDY);
+    if (len >= 2) {
+      alphas[len - 2] = alphas[len - 2] > a1 ? alphas[len - 2] - a1 : 0;
+      alphas[len - 1] = alphas[len - 1] > a2 ? alphas[len - 1] - a2 : 0;
+    }
+  } else {
+    std::fill(temp.begin(), temp.end(), 0);
+    computeAlphaAboveLine(temp.data() + uR - L, ur - (static_cast<Fx>(uR) << 16), lr - (static_cast<Fx>(uR) << 16), rDY, fullAlpha);
+    for (int i = uR; i < lR; ++i) alphas[i - L] = alphas[i - L] > temp[i - L] ? alphas[i - L] - temp[i - L] : 0;
+  }
+  for (int i = 0; i < len; ++i) pl.add(L + i, y, alphas[i]);
+}
+
+// Skia's blit_trapezoid_row. (lt, rt) are the left and right edge x at the top of the strip, (lb, rb) at the bottom.
+void blitTrapezoidRow(AlphaPlane& pl, int y, Fx lt, Fx rt, Fx lb, Fx rb, Fx lDY, Fx rDY, int fullAlpha) {
+  if (lt > rt) return;
+  if (lb > rb) lb = rb = (lb + rb) >> 1;
+  const Fx ul = std::min(lt, lb), ll = std::max(lt, lb), ur = std::min(rt, rb), lr = std::max(rt, rb);
+  if (ul == ur && ll == lr) return;
+  int joinLeft = fxCeil(ll), joinRite = fxFloor(ur);
+  if (joinLeft <= joinRite) {
+    if (ul < ll || fxFloor(ul) < joinLeft) blitAaaTrapezoidRow(pl, y, ul, static_cast<Fx>(joinLeft) << 16, ll, static_cast<Fx>(joinLeft) << 16, lDY, kMaxS32, fullAlpha);
+    if (joinLeft < joinRite) pl.addH(joinLeft, y, joinRite - joinLeft, fullAlpha);
+    if (ur < lr || fxCeil(lr) > joinRite) blitAaaTrapezoidRow(pl, y, static_cast<Fx>(joinRite) << 16, ur, static_cast<Fx>(joinRite) << 16, lr, kMaxS32, rDY, fullAlpha);
+  } else {
+    blitAaaTrapezoidRow(pl, y, ul, ur, ll, lr, lDY, rDY, fullAlpha);
+  }
+}
+
+// Edges far outside the mask region matter only through their winding. Pieces entirely left or right of the band
+// [xmin, xmax] become vertical walls at its border and pieces crossing it are cut there, so no trapezoid row is wider than
+// the band (the work and memory of a row stay bounded whatever the input).
+void clipEdgesToBand(std::vector<AEdge>& edges, Fx xmin, Fx xmax) {
+  for (AEdge& e : edges) {
+    bool needed = false;
+    for (const Piece& p : e.pieces) {
+      const Fx xe = p.x0 + fxMul(p.dx, p.y1 - p.y0);
+      if (std::min(p.x0, xe) < xmin || std::max(p.x0, xe) > xmax) {
+        needed = true;
+        break;
+      }
+    }
+    if (!needed) continue;
+    std::vector<Piece> out;
+    for (const Piece& p : e.pieces) {
+      const Fx xe = p.x0 + fxMul(p.dx, p.y1 - p.y0);
+      if (std::min(p.x0, xe) >= xmin && std::max(p.x0, xe) <= xmax) {
+        out.push_back(p);
+        continue;
+      }
+      Fx cuts[4];
+      int n = 0;
+      cuts[n++] = p.y0;
+      if (p.dx != 0) {
+        Fx inner[2];
+        int m = 0;
+        for (Fx b : {xmin, xmax}) {
+          const Fx yb = snapY(p.y0 + ((b - p.x0) * kFxOne) / p.dx);
+          if (yb > p.y0 && yb < p.y1) inner[m++] = yb;
+        }
+        if (m == 2 && inner[0] > inner[1]) std::swap(inner[0], inner[1]);
+        for (int i = 0; i < m; ++i) cuts[n++] = inner[i];
+      }
+      cuts[n++] = p.y1;
+      for (int i = 0; i + 1 < n; ++i) {
+        const Fx ya = cuts[i], yb = cuts[i + 1];
+        if (yb <= ya) continue;
+        const Fx xm = p.x0 + fxMul(p.dx, (ya + yb) / 2 - p.y0);
+        Piece q = p;
+        q.y0 = ya;
+        q.y1 = yb;
+        q.last = p.last && i + 2 == n;
+        if (xm < xmin || xm > xmax) {
+          q.x0 = xm < xmin ? xmin : xmax;
+          q.dx = 0;
+          q.dy = kMaxS32;
+          q.smooth = false;
+        } else {
+          q.x0 = p.x0 + fxMul(p.dx, ya - p.y0);
+        }
+        out.push_back(q);
+      }
+    }
+    if (out.empty()) out.push_back(Piece{xmin, e.pieces.front().y0, e.pieces.front().y0 + 1, 0, kMaxS32, false});
+    e.pieces = std::move(out);
+  }
+}
+
+// ---- smoothness (Skia is_smooth_enough) ------------------------------------------------------------------------------------
+
+bool smoothEnough(const AEdge& thisE, const AEdge& nextE) {
+  if (thisE.curve && !thisE.p().last) return thisE.p().smooth;
+  return std::llabs(nextE.dX() - thisE.dX()) <= kFxOne && nextE.lowerY() - nextE.upperY() >= kFxOne;
+}
+
+bool smoothEnough(const AEdge& l, const AEdge& r, const AEdge& cur, const AEdge& cur2, int stopY) {
+  if (cur.upperY() >= (static_cast<Fx>(stopY) << 16)) return false;
+  if (l.lowerY() + kFxOne < r.lowerY()) return smoothEnough(l, cur);
+  if (l.lowerY() > r.lowerY() + kFxOne) return smoothEnough(r, cur);
+  return smoothEnough(l, cur) && smoothEnough(r, cur2);
+}
+
+inline int mulLow(Fx a, Fx b) { return static_cast<int>((a >> 8) * (b >> 8)); }
+
+// ---- convex walker (aaa_walk_convex_edges) -------------------------------------------------------------------------------
+
+void walkConvex(AlphaPlane& pl, std::vector<AEdge*>& list, int stopY, Fx leftBound, Fx riteBound) {
+  // list ends with sentinel edges that start below every row, so `at` never runs off the end.
+  auto at = [&](size_t i) -> AEdge* { return list[std::min(i, list.size() - 1)]; };
+  size_t next = 2;
+  AEdge* leftE = list[0];
+  AEdge* riteE = list[1];
+  AEdge* currE = at(next);
+  Fx y = std::max(leftE->upperY(), riteE->upperY());
+  for (;;) {
+    while (leftE->lowerY() <= y) {
+      if (!leftE->update()) {
+        if (fxFloor(currE->upperY()) >= stopY) return;
+        leftE = currE;
+        currE = at(++next);
+      }
+    }
+    while (riteE->lowerY() <= y) {
+      if (!riteE->update()) {
+        if (fxFloor(currE->upperY()) >= stopY) return;
+        riteE = currE;
+        currE = at(++next);
+      }
+    }
+    if (fxFloor(y) >= stopY) break;
+    if (y < 0) {  // rows above the region are never drawn: jump to its top or the next piece end
+      y = std::min({leftE->lowerY(), riteE->lowerY(), Fx(0)});
+      leftE->goY(y);
+      riteE->goY(y);
+      continue;
+    }
+    leftE->goY(y);
+    riteE->goY(y);
+    if (leftE->x > riteE->x || (leftE->x == riteE->x && leftE->dX() > riteE->dX())) std::swap(leftE, riteE);
+
+    Fx localBot = std::min(leftE->lowerY(), riteE->lowerY());
+    if (smoothEnough(*leftE, *riteE, *currE, *at(next + 1), stopY)) localBot = fxCeilToFixed(localBot);
+    localBot = std::min(localBot, static_cast<Fx>(stopY) << 16);
+
+    Fx left = std::max(leftBound, leftE->x);
+    const Fx dLeft = leftE->dX();
+    Fx rite = std::min(riteBound, riteE->x);
+    const Fx dRite = riteE->dX();
+    if ((dLeft | dRite) == 0) {
+      int fullLeft = fxCeil(left), fullRite = fxFloor(rite);
+      Fx partialLeft = (static_cast<Fx>(fullLeft) << 16) - left, partialRite = rite - (static_cast<Fx>(fullRite) << 16);
+      int fullTop = fxCeil(y), fullBot = fxFloor(localBot);
+      Fx partialTop = (static_cast<Fx>(fullTop) << 16) - y, partialBot = localBot - (static_cast<Fx>(fullBot) << 16);
+      if (fullTop > fullBot) {
+        partialTop -= (kFxOne - partialBot);
+        partialBot = 0;
+      }
+      if (fullRite >= fullLeft) {
+        if (partialTop > 0) {
+          if (partialLeft > 0) pl.add(fullLeft - 1, fullTop - 1, fixedToAlpha(mulLow(partialTop, partialLeft)));
+          pl.addH(fullLeft, fullTop - 1, fullRite - fullLeft, fixedToAlpha(partialTop));
+          if (partialRite > 0) pl.add(fullRite, fullTop - 1, fixedToAlpha(mulLow(partialTop, partialRite)));
+        }
+        if (fullBot > fullTop && (partialLeft > 0 || partialRite > 0 || fullRite > fullLeft))
+          pl.addRect(fullLeft - 1, fullTop, fullRite - fullLeft, fullBot - fullTop, fixedToAlpha(partialLeft), fixedToAlpha(partialRite));
+        if (partialBot > 0) {
+          if (partialLeft > 0) pl.add(fullLeft - 1, fullBot, fixedToAlpha(mulLow(partialBot, partialLeft)));
+          pl.addH(fullLeft, fullBot, fullRite - fullLeft, fixedToAlpha(partialBot));
+          if (partialRite > 0) pl.add(fullRite, fullBot, fixedToAlpha(mulLow(partialBot, partialRite)));
+        }
+      } else {
+        if (partialTop > 0) pl.add(fullLeft - 1, fullTop - 1, fixedToAlpha(mulLow(partialTop, rite - left)));
+        if (fullBot > fullTop)
+          for (int j = fullTop; j < fullBot; ++j) pl.add(fullLeft - 1, j, fixedToAlpha(rite - left));
+        if (partialBot > 0) pl.add(fullLeft - 1, fullBot, fixedToAlpha(mulLow(partialBot, rite - left)));
+      }
+      y = localBot;
+    } else {
+      constexpr Fx kSnapDigit = kFxOne >> 4, kSnapHalf = kSnapDigit >> 1, kSnapMask = ~(kSnapDigit - 1);
+      left += kSnapHalf;
+      rite += kSnapHalf;
+      int count = fxCeil(localBot) - fxFloor(y);
+      if (count > 1) {
+        if ((y & 0xFFFF) != 0) {
+          --count;
+          const Fx nextY = fxCeilToFixed(y + 1), dY = nextY - y;
+          const Fx nextLeft = left + fxMul(dLeft, dY), nextRite = rite + fxMul(dRite, dY);
+          blitTrapezoidRow(pl, fxFloor(y), left & kSnapMask, rite & kSnapMask, nextLeft & kSnapMask, nextRite & kSnapMask, leftE->dY(), riteE->dY(),
+                           partialAlpha(255, dY));
+          left = nextLeft;
+          rite = nextRite;
+          y = nextY;
+        }
+        while (count > 1) {
+          --count;
+          const Fx nextY = y + kFxOne;
+          const Fx nextLeft = left + dLeft, nextRite = rite + dRite;
+          blitTrapezoidRow(pl, fxFloor(y), left & kSnapMask, rite & kSnapMask, nextLeft & kSnapMask, nextRite & kSnapMask, leftE->dY(), riteE->dY(), 255);
+          left = nextLeft;
+          rite = nextRite;
+          y = nextY;
+        }
+      }
+      if (count > 0) {
+        const Fx dY = localBot - y;
+        const Fx nextLeft = left + fxMul(dLeft, dY), nextRite = rite + fxMul(dRite, dY);
+        blitTrapezoidRow(pl, fxFloor(y), left & kSnapMask, rite & kSnapMask, nextLeft & kSnapMask, nextRite & kSnapMask, leftE->dY(), riteE->dY(),
+                         partialAlpha(255, dY));
+        left = nextLeft;
+        rite = nextRite;
+        y = localBot;
+      }
+      left -= kSnapHalf;
+      rite -= kSnapHalf;
+    }
+    leftE->x = left;
+    riteE->x = rite;
+    leftE->y = riteE->y = y;
+  }
+}
+
+// ---- Skia's convexity test, simplified -----------------------------------------------------------------------------------
+
+bool isConvexPath(const Path& path) {
+  std::vector<Point> pts;
+  int moves = 0;
+  for (const Path::Element& e : path.elements()) {
+    switch (e.verb) {
+      case Path::Verb::Move:
+        if (++moves > 1) return false;
+        pts.push_back(e.points[0]);
+        break;
+      case Path::Verb::Line: pts.push_back(e.points[0]); break;
+      case Path::Verb::Quad: pts.push_back(e.points[0]); pts.push_back(e.points[1]); break;
+      case Path::Verb::Cubic: pts.push_back(e.points[0]); pts.push_back(e.points[1]); pts.push_back(e.points[2]); break;
+      case Path::Verb::Close: break;
+    }
+  }
+  if (pts.size() < 3) return false;
+  std::vector<Point> p;
+  for (const Point& q : pts)
+    if (p.empty() || q.x != p.back().x || q.y != p.back().y) p.push_back(q);
+  while (p.size() > 1 && p.front().x == p.back().x && p.front().y == p.back().y) p.pop_back();
+  const size_t n = p.size();
+  if (n < 3) return false;
+  int signCross = 0, xFlips = 0, yFlips = 0;
+  int lastSx = 0, lastSy = 0, firstSx = 0, firstSy = 0;
+  for (size_t i = 0; i < n; ++i) {
+    const Point& a = p[i];
+    const Point& b = p[(i + 1) % n];
+    const Point& c = p[(i + 2) % n];
+    const double abx = b.x - a.x, aby = b.y - a.y, bcx = c.x - b.x, bcy = c.y - b.y;
+    const double cross = abx * bcy - aby * bcx;
+    if (cross != 0) {
+      const int s = cross > 0 ? 1 : -1;
+      if (signCross != 0 && s != signCross) return false;
+      signCross = s;
+    }
+    const int sx = abx > 0 ? 1 : abx < 0 ? -1 : 0, sy = aby > 0 ? 1 : aby < 0 ? -1 : 0;
+    if (sx != 0) {
+      if (lastSx != 0 && sx != lastSx) ++xFlips;
+      if (firstSx == 0) firstSx = sx;
+      lastSx = sx;
+    }
+    if (sy != 0) {
+      if (lastSy != 0 && sy != lastSy) ++yFlips;
+      if (firstSy == 0) firstSy = sy;
+      lastSy = sy;
+    }
+  }
+  if (firstSx != 0 && lastSx != firstSx) ++xFlips;
+  if (firstSy != 0 && lastSy != firstSy) ++yFlips;
+  return xFlips <= 2 && yFlips <= 2;
+}
+
+// ---- strip walker for non-convex paths (aaa_walk_edges) -------------------------------------------------------------------
+//
+// The active edges are kept in x order; each strip runs from y to the earliest end of a current line piece (or the next
+// edge start, or the next whole row) and is cut into quarter / half row strips where the end is not on a whole row, as
+// Skia does. Edge x at the strip top and bottom come from the piece covering that y. No x snapping happens here.
+
+Fx xAtPiece(const AEdge& e, size_t idx, Fx y) { return e.pieces[idx].x0 + fxMul(e.pieces[idx].dx, y - e.pieces[idx].y0); }
+
+void walkGeneric(AlphaPlane& pl, std::vector<AEdge*>& pending, FillRule rule, int stopY) {
+  std::vector<AEdge*> active;
+  size_t nextPending = 0;
+  Fx y = pending.empty() ? 0 : pending[0]->upperY();
+  struct Cross { AEdge* e; Fx xt, xb; };
+  std::vector<Cross> cr;
+  while ((!active.empty() || nextPending < pending.size()) && fxFloor(y) < stopY) {
+    while (nextPending < pending.size() && pending[nextPending]->upperY() <= y) {
+      AEdge* e = pending[nextPending++];
+      e->reset();
+      active.push_back(e);
+    }
+    if (active.empty()) {
+      y = pending[nextPending]->upperY();
+      continue;
+    }
+    if (y < 0) {  // rows above the region are never drawn: bring every edge to the top row at once
+      while (nextPending < pending.size() && pending[nextPending]->upperY() <= 0) {
+        AEdge* e = pending[nextPending++];
+        e->reset();
+        active.push_back(e);
+      }
+      for (size_t i = 0; i < active.size();) {
+        AEdge* e = active[i];
+        while (e->pieces[e->cur].y1 <= 0 && e->update()) {
+        }
+        if (e->pieces[e->cur].y1 <= 0) active.erase(active.begin() + i);
+        else ++i;
+      }
+      y = 0;
+      continue;
+    }
+    Fx nextY = fxCeilToFixed(y + 1);
+    if (nextPending < pending.size()) nextY = std::min(nextY, pending[nextPending]->upperY());
+    for (const AEdge* e : active) nextY = std::min(nextY, e->lowerY());
+    if (nextY <= y) nextY = y + 1;
+    if (((nextY - y) & (kFxOne >> 2)) != 0) nextY = y + (kFxOne >> 2);
+    else if (((nextY - y) & (kFxOne >> 1)) != 0) nextY = y + (kFxOne >> 1);
+    const int fullAlpha = fixedToAlpha(nextY - y);
+    cr.clear();
+    // A strip crossed by more edges than any real shape has (hostile input) is skipped to keep the work bounded.
+    if (active.size() <= kMaxActiveEdges) {
+      for (AEdge* e : active) cr.push_back(Cross{e, xAtPiece(*e, e->cur, y), xAtPiece(*e, e->cur, nextY)});
+      std::sort(cr.begin(), cr.end(), [](const Cross& p, const Cross& q) { return p.xt + p.xb < q.xt + q.xb; });
+    }
+    int winding = 0;
+    const Cross* leftC = nullptr;
+    for (const Cross& c : cr) {
+      bool was, is;
+      if (rule == FillRule::EvenOdd) { was = winding & 1; winding += 1; is = winding & 1; }
+      else { was = winding != 0; winding += c.e->winding; is = winding != 0; }
+      if (!was && is) leftC = &c;
+      else if (was && !is && leftC) blitTrapezoidRow(pl, fxFloor(y), leftC->xt, c.xt, leftC->xb, c.xb, leftC->e->dY(), c.e->dY(), fullAlpha);
+    }
+    for (size_t i = 0; i < active.size();) {
+      AEdge* e = active[i];
+      while (e->pieces[e->cur].y1 <= nextY && e->update()) {
+      }
+      if (e->pieces[e->cur].y1 <= nextY) active.erase(active.begin() + i);
+      else ++i;
+    }
+    y = nextY;
+  }
+}
+
+// Builds the edge objects of a device-space path whose origin is the region's.
+std::vector<AEdge> buildEdgeObjects(const Path& path, const IntRect& region, bool reanchor) {
+  EdgeBuilder b(static_cast<float>(region.x), static_cast<float>(region.y), reanchor);
+  using P = EdgeBuilder::P;
+  P cur, start;
   Point curRaw;
   bool open = false;
   auto closeSub = [&] {
@@ -454,24 +1068,24 @@ std::vector<AaEdge> buildAaEdges(const Path& path, const IntRect& region) {
         open = true;
         break;
       case Path::Verb::Line: {
-        DPoint to = b.map(e.points[0]);
+        P to = b.map(e.points[0]);
         b.line(cur, to);
         cur = to;
         curRaw = e.points[0];
         break;
       }
       case Path::Verb::Quad: {
-        DPoint c = b.map(e.points[0]), to = b.map(e.points[1]);
+        P c = b.map(e.points[0]), to = b.map(e.points[1]);
         b.quad(cur, c, to);
         cur = to;
         curRaw = e.points[1];
         break;
       }
       case Path::Verb::Cubic: {
-        DPoint c1 = b.map(e.points[0]), c2 = b.map(e.points[1]), to = b.map(e.points[2]);
+        P c1 = b.map(e.points[0]), c2 = b.map(e.points[1]), to = b.map(e.points[2]);
         Point corner;
         if (quarterArcCorner(curRaw, e.points[0], e.points[1], e.points[2], corner))
-          b.conic(cur, b.map(corner), to, 0.70710678118654752);
+          b.conic(cur, b.map(corner), to, 0.70710678f);
         else
           b.cubic(cur, c1, c2, to);
         cur = to;
@@ -487,91 +1101,58 @@ std::vector<AaEdge> buildAaEdges(const Path& path, const IntRect& region) {
   return std::move(b.edges);
 }
 
-// Adds the area to the right of a segment (x from xs to xe over a quarter row) to the row accumulator; `d` is its signed height.
-void accumulateSegment(float* row, int width, float xs, float xe, float d) {
-  float xa = std::clamp(std::min(xs, xe), 0.f, static_cast<float>(width)), xb = std::clamp(std::max(xs, xe), 0.f, static_cast<float>(width));
-  const float x0f = std::floor(xa);
-  const int x0i = static_cast<int>(x0f), x1i = static_cast<int>(std::ceil(xb));
-  if (x1i <= x0i + 1) {
-    const float xmf = 0.5f * (xa + xb) - x0f;
-    row[x0i] += d - d * xmf;
-    row[x0i + 1] += d * xmf;
-    return;
-  }
-  const float s = 1.f / (xb - xa), xa0 = xa - x0f;
-  const float a0 = 0.5f * s * (1 - xa0) * (1 - xa0);
-  const float xb1 = xb - static_cast<float>(x1i) + 1;
-  const float am = 0.5f * s * xb1 * xb1;
-  row[x0i] += d * a0;
-  if (x1i == x0i + 2) {
-    row[x0i + 1] += d * (1 - a0 - am);
-  } else {
-    const float a1 = s * (1.5f - xa0);
-    row[x0i + 1] += d * (a1 - a0);
-    for (int xi = x0i + 2; xi < x1i - 1; ++xi) row[xi] += d * s;
-    const float a2 = a1 + static_cast<float>(x1i - x0i - 3) * s;
-    row[x1i - 1] += d * (1 - a2 - am);
-  }
-  row[x1i] += d * am;
-}
-
-// Coverage (0..1) of `devicePath` over `region` (device px), with Skia's analytic anti-aliasing geometry.
 std::vector<float> rasterizeCoverage(const Path& devicePath, FillRule rule, const IntRect& region) {
   std::vector<float> plane(static_cast<size_t>(std::max<int64_t>(0, area(region))), 0.f);
   if (plane.empty() || area(region) > kMaxMaskPixels || devicePath.isEmpty()) return plane;
-  std::vector<AaEdge> edges = buildAaEdges(devicePath, region);
+  const bool convexPath = isConvexPath(devicePath) && rule == FillRule::NonZero;
+  std::vector<AEdge> edges = buildEdgeObjects(devicePath, region, !convexPath);
   if (edges.empty()) return plane;
-  std::sort(edges.begin(), edges.end(), [](const AaEdge& a, const AaEdge& b) { return a.yq0 < b.yq0; });
-  const int W = region.width, H = region.height;
-  std::vector<float> acc(static_cast<size_t>(W) + 2);
-  struct Cross {
-    float mid, xs, xe;
-    int dir;
-  };
-  std::vector<Cross> crossings;
-  std::vector<const AaEdge*> active;
-  size_t next = 0;
-  int firstQ = std::max(0, edges.front().yq0);
-  for (int y = firstQ / 4; y < H; ++y) {
-    std::fill(acc.begin(), acc.end(), 0.f);
-    bool touched = false;
-    for (int q = 0; q < 4; ++q) {
-      const int yq = y * 4 + q;
-      while (next < edges.size() && edges[next].yq0 <= yq) active.push_back(&edges[next++]);
-      active.erase(std::remove_if(active.begin(), active.end(), [&](const AaEdge* e) { return e->yq1 <= yq; }), active.end());
-      if (active.empty()) continue;
-      crossings.clear();
-      for (const AaEdge* e : active) {
-        const float xs = e->x + e->dxdq * static_cast<float>(yq - e->yq0);
-        crossings.push_back(Cross{xs + 0.5f * e->dxdq, xs, xs + e->dxdq, e->dir});
-      }
-      std::sort(crossings.begin(), crossings.end(), [](const Cross& a, const Cross& b) { return a.mid < b.mid; });
-      int winding = 0;
-      for (const Cross& c : crossings) {
-        bool was, is;
-        if (rule == FillRule::EvenOdd) {
-          was = winding & 1;
-          winding += 1;
-          is = winding & 1;
-        } else {
-          was = winding != 0;
-          winding += c.dir;
-          is = winding != 0;
-        }
-        if (was != is) accumulateSegment(acc.data(), W, c.xs, c.xe, is ? 0.25f : -0.25f);
-      }
-      touched = true;
-    }
-    if (touched) {
-      float run = 0;
-      float* out = &plane[static_cast<size_t>(y) * W];
-      for (int x = 0; x < W; ++x) {
-        run += acc[x];
-        out[x] = std::clamp(run, 0.f, 1.f);
+  clipEdgesToBand(edges, -(Fx(8) << 16), (Fx(region.width) + 8) << 16);
+  AlphaPlane pl(region.width, region.height);
+  const bool convex = convexPath && edges.size() >= 2;
+  if (convex) {
+    Fx minX = INT64_MAX, maxX = INT64_MIN, maxY = INT64_MIN;
+    std::vector<AEdge*> list;
+    for (AEdge& e : edges) {
+      e.reset();
+      list.push_back(&e);
+      for (const Piece& p : e.pieces) {
+        minX = std::min(minX, std::min(p.x0, p.x0 + fxMul(p.dx, p.y1 - p.y0)));
+        maxX = std::max(maxX, std::max(p.x0, p.x0 + fxMul(p.dx, p.y1 - p.y0)));
+        maxY = std::max(maxY, p.y1);
       }
     }
-    if (active.empty() && next >= edges.size()) break;
+    std::stable_sort(list.begin(), list.end(), [](const AEdge* a, const AEdge* b) {
+      if (a->upperY() != b->upperY()) return a->upperY() < b->upperY();
+      if (a->x != b->x) return a->x < b->x;
+      return a->dX() < b->dX();
+    });
+    AEdge tail;
+    tail.pieces.push_back(Piece{0, kMaxS32, kMaxS32, 0, kMaxS32, false});
+    tail.reset();
+    list.push_back(&tail);
+    list.push_back(&tail);
+    list.push_back(&tail);
+    const int stopY = std::min<int>(region.height, fxCeil(maxY));
+    walkConvex(pl, list, stopY, (minX >> 16) << 16, static_cast<Fx>(fxCeil(maxX)) << 16);
+  } else {
+    {
+    std::vector<AEdge*> pend;
+    for (AEdge& e : edges) {
+      e.reset();
+      pend.push_back(&e);
+    }
+    std::stable_sort(pend.begin(), pend.end(), [](const AEdge* a, const AEdge* b) {
+      if (a->upperY() != b->upperY()) return a->upperY() < b->upperY();
+      if (a->x != b->x) return a->x < b->x;
+      return a->dX() < b->dX();
+    });
+    Fx maxY = 0;
+    for (const AEdge& e : edges) maxY = std::max(maxY, e.pieces.back().y1);
+    walkGeneric(pl, pend, rule, std::min<int>(region.height, fxCeil(maxY)));
   }
+  }
+  for (size_t i = 0; i < plane.size(); ++i) plane[i] = pl.a[i] / 255.f;
   return plane;
 }
 
@@ -956,6 +1537,9 @@ float adjustedRadius(float r, float s) {
   return std::max(0.f, r + s);
 }
 
+// The copy keeps the box's cornerShape: a bevel, squircle or notch corner stays that shape and only its extent and radius
+// follow the spread (the radius rule above is the round-corner one; Backgrounds 3 does not define it for other shapes, and
+// RoundedRect::toPath honours cornerShape only once gfx-raster-core lands, see the skipped BoxShadowKeepsCornerShape test).
 RoundedRect shadowShape(const RoundedRect& box, float spread, Point offset) {
   RoundedRect r = box;
   r.rect.inflate(spread, spread);
@@ -1064,8 +1648,17 @@ void ExtCanvas::drawBoxShadow(const RoundedRect& box, const Shadow& shadow) {
   job.edge = EdgeMode::Duplicate;
   if (hole.rect.width > 0 && hole.rect.height > 0) {
     hole.constrainRadii();
-    if (!hole.isRounded() && T.preservesAxisAlignment()) job.rect = T.mapRect(hole.rect);
-    else job.path = hole.toPath().transformed(T);
+    if (!hole.isRounded() && T.preservesAxisAlignment()) {
+      job.rect = T.mapRect(hole.rect);
+    } else {
+      // Chrome fills "outer rectangle minus hole" even-odd, which Skia rasterises as a non-convex path; the rectangle only
+      // has to reach past the mask region.
+      const IntRect reach = natural.inflated(2, 2);
+      job.path.addRect(Rect(static_cast<float>(reach.x), static_cast<float>(reach.y), static_cast<float>(reach.width), static_cast<float>(reach.height)));
+      job.path.addPath(hole.toPath().transformed(T));
+      job.rule = FillRule::EvenOdd;
+      job.invert = false;
+    }
   } else {
     job.rect = Rect(0, 0, 0, 0);  // empty hole: everything inside the box is shadow
   }

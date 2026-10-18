@@ -8,9 +8,24 @@ function ctx2d(w, h) {
   return c.getContext('2d', { willReadFrequently: true });
 }
 function hex(bytes) { return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''); }
-function sample(ctx, w, h, rows, cols) {
+// Dense alpha plane: every step-th pixel of every step-th row, run-length coded as (value, count) hex byte pairs.
+// Shadow colours are uniform, so alpha carries the whole difference; step is 1 up to blur 4 (every pixel through every
+// edge and corner), 2 at blur 20 and 4 at blur 60, where the field is smooth.
+function rle(d, w, h, step) {
+  const out = [];
+  let run = -1, n = 0;
+  const flush = () => { if (n) out.push(run.toString(16).padStart(2, '0') + n.toString(16).padStart(2, '0')); };
+  for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) {
+    const a = d[(y * w + x) * 4 + 3];
+    if (a === run && n < 255) n++; else { flush(); run = a; n = 1; }
+  }
+  flush();
+  return out.join('');
+}
+const STEP = { 0: 1, 1: 1, 4: 1, 20: 2, 60: 4 };
+function sample(ctx, w, h, rows, cols, B = 0) {
   const d = ctx.getImageData(0, 0, w, h).data;
-  const o = { rows: {}, cols: {} };
+  const o = { rows: {}, cols: {}, step: STEP[B], dense: rle(d, w, h, STEP[B]) };
   for (const y of rows) o.rows[y] = hex(d.subarray(y * w * 4, (y + 1) * w * 4));
   for (const x of cols) {
     const col = [];
@@ -30,7 +45,7 @@ for (const L of BLURS) {
   c.filter = `blur(${L}px)`;
   c.fillStyle = 'rgb(200,40,40)';
   c.fillRect(110, 110, 100, 100);
-  out.blur[L] = sample(c, S, S, ROWS, COLS);
+  out.blur[L] = sample(c, S, S, ROWS, COLS, L);
 }
 
 // Shadow of a rect / rounded rect / circle; blur radius B gives sigma B/2. Shape box (110,110,100,100), offset (6,8).
@@ -39,7 +54,7 @@ function shadowOnly(B, drawShape, ox = 6, oy = 8, color = 'rgba(20,30,200,0.7)')
   c.shadowColor = color; c.shadowBlur = B; c.shadowOffsetX = OFF + ox; c.shadowOffsetY = oy;
   c.fillStyle = 'black';
   drawShape(c);
-  return sample(c, S, S, ROWS, COLS);
+  return sample(c, S, S, ROWS, COLS, B);
 }
 out.rectShadow = {}; out.roundShadow = {}; out.spreadShadow = {}; out.circleShadow = {}; out.insetShadow = {};
 for (const B of BLURS) {
@@ -53,7 +68,7 @@ for (const B of BLURS) {
   c.beginPath(); c.roundRect(110, 110, 100, 100, 24); c.clip();
   c.shadowColor = 'rgba(20,30,200,0.7)'; c.shadowBlur = B; c.shadowOffsetX = OFF + 6; c.shadowOffsetY = 8;
   c.beginPath(); c.rect(-1000 - OFF, -1000, 4000, 4000); c.roundRect(114 - OFF, 114, 92, 92, 20); c.fill('evenodd');
-  out.insetShadow[B] = sample(c, S, S, ROWS, COLS);
+  out.insetShadow[B] = sample(c, S, S, ROWS, COLS, B);
 }
 
 // The unblurred shadow shapes (blur 0): Skia's anti-aliased fill of a circle, a rounded rect and the spread rounded rect.
@@ -84,7 +99,7 @@ for (const B of BLURS) {
   c.filter = `drop-shadow(5px 6px ${B}px rgba(0,0,0,0.6))`;
   c.fillStyle = 'rgba(30,160,60,0.8)';
   c.fillRect(110, 110, 100, 100);
-  out.dropShadow[B] = sample(c, S, S, ROWS, COLS);
+  out.dropShadow[B] = sample(c, S, S, ROWS, COLS, B);
 }
 
 // Colour filter functions on single colours.
