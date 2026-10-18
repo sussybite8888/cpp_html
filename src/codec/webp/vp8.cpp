@@ -18,6 +18,9 @@ namespace web::codec::webp {
 namespace {
 
 constexpr int kBps = 32;  // stride of the per-macroblock work buffers
+// Deliberate deviation: images over 2^26 pixels (about 67 MP, e.g. 8193x8193) are rejected although the formats
+// allow 16383x16383. The whole image is decoded up front into 4 bytes per pixel (plus YUV/ARGB work buffers), so
+// this bounds one decode to well under 1 GB on the 8 GB target machine.
 constexpr size_t kMaxPixels = size_t{1} << 26;
 
 // Sub-block / macroblock prediction modes, in the order of kBModeProba.

@@ -1,5 +1,6 @@
 // WebP: RIFF container (WebP container specification), still images (VP8,
-// VP8L, VP8X with ALPH), animations (ANIM/ANMF) and EXIF orientation. Frames
+// VP8L, VP8X with ALPH) and animations (ANIM/ANMF). EXIF orientation is ignored for
+// WebP, as in Chrome 155 (unlike JPEG). Frames
 // are composited onto the canvas the way libwebp's WebPAnimDecoder (and so
 // Chrome) does, and every frame is handed out as a full-canvas bitmap.
 #include "codec/webp.h"
@@ -67,7 +68,6 @@ struct Container {
   int canvasWidth = 0, canvasHeight = 0;
   int loopCount = 0;
   ImageData image;  // still image
-  ByteSpan exif;
   std::vector<FrameInfo> frames;
 };
 
@@ -138,8 +138,6 @@ bool parseContainer(ByteSpan data, Container& c) {
       if (f.x + f.width > c.canvasWidth || f.y + f.height > c.canvasHeight) break;
       c.frames.push_back(f);
       if (chunk.truncated) break;
-    } else if (chunk.tag == fourcc("EXIF")) {
-      c.exif = chunk.payload;
     } else if (!c.animated && !sawImage && (chunk.tag == fourcc("ALPH") || chunk.tag == fourcc("VP8 ") || chunk.tag == fourcc("VP8L"))) {
       collectImage(data.subspan(chunkStart), c.image);  // picks up ALPH together with its VP8 sibling
       sawImage = c.image.valid();
@@ -156,58 +154,6 @@ bool parseContainer(ByteSpan data, Container& c) {
   c.canvasHeight = h;
   c.alphaFlag = c.vp8x ? (c.alphaFlag || alpha) : alpha;
   return true;
-}
-
-// EXIF 2.3 / TIFF 6.0: the Orientation tag (0x0112) of the first IFD, 1..8, else 1.
-int exifOrientation(ByteSpan exif) {
-  if (exif.size() >= 6 && memcmp(exif.data(), "Exif\0\0", 6) == 0) exif = exif.subspan(6);
-  if (exif.size() < 8) return 1;
-  const bool little = exif[0] == 'I' && exif[1] == 'I';
-  if (!little && !(exif[0] == 'M' && exif[1] == 'M')) return 1;
-  auto u16 = [&](size_t at) -> uint32_t {
-    if (at + 2 > exif.size()) return 0;
-    return little ? exif[at] | (exif[at + 1] << 8) : (exif[at] << 8) | exif[at + 1];
-  };
-  auto u32 = [&](size_t at) -> uint32_t { return little ? u16(at) | (u16(at + 2) << 16) : (u16(at) << 16) | u16(at + 2); };
-  if (u16(2) != 42) return 1;
-  const size_t ifd = u32(4);
-  const uint32_t count = u16(ifd);
-  for (uint32_t i = 0; i < count && i < 256; ++i) {
-    const size_t entry = ifd + 2 + static_cast<size_t>(i) * 12;
-    if (entry + 12 > exif.size()) break;
-    if (u16(entry) == 0x0112) {
-      const uint32_t v = u16(entry + 8);
-      return v >= 1 && v <= 8 ? static_cast<int>(v) : 1;
-    }
-  }
-  return 1;
-}
-
-// Applies an EXIF orientation (1..8) to RGBA pixels, returning the new dimensions.
-Bytes orientPixels(const Bytes& src, int& w, int& h, int orientation) {
-  if (orientation <= 1) return src;
-  const int ow = w, oh = h;
-  const bool swap = orientation >= 5;
-  const int nw = swap ? oh : ow, nh = swap ? ow : oh;
-  Bytes dst(src.size());
-  for (int y = 0; y < oh; ++y) {
-    for (int x = 0; x < ow; ++x) {
-      int dx, dy;
-      switch (orientation) {
-        case 2: dx = ow - 1 - x, dy = y; break;
-        case 3: dx = ow - 1 - x, dy = oh - 1 - y; break;
-        case 4: dx = x, dy = oh - 1 - y; break;
-        case 5: dx = y, dy = x; break;
-        case 6: dx = oh - 1 - y, dy = x; break;
-        case 7: dx = oh - 1 - y, dy = ow - 1 - x; break;
-        default: dx = y, dy = ow - 1 - x; break;  // 8
-      }
-      memcpy(&dst[(static_cast<size_t>(dy) * nw + dx) * 4], &src[(static_cast<size_t>(y) * ow + x) * 4], 4);
-    }
-  }
-  w = nw;
-  h = nh;
-  return dst;
 }
 
 // Decodes one VP8 / VP8L (+ ALPH) image to straight RGBA. Data that ends early
@@ -233,8 +179,9 @@ bool decodeImage(const ImageData& d, int& w, int& h, Bytes& rgba) {
   rgba.assign(static_cast<size_t>(w) * h * 4, 0);
   yuvToRgba(yuv, yuv.rowsDecoded, rgba.data());
   std::vector<uint8_t> alpha;
-  if (!d.alph.empty() && decodeAlphaPlane(d.alph, w, h, alpha)) {
-    for (size_t i = 0, n = static_cast<size_t>(yuv.rowsDecoded) * w; i < n; ++i) rgba[i * 4 + 3] = alpha[i];
+  int alphaRows = 0;
+  if (!d.alph.empty() && decodeAlphaPlane(d.alph, w, h, alpha, &alphaRows)) {
+    for (size_t i = 0, n = static_cast<size_t>(std::min(yuv.rowsDecoded, alphaRows)) * w; i < n; ++i) rgba[i * 4 + 3] = alpha[i];
   }
   return true;
 }
@@ -258,7 +205,7 @@ void blendRow(uint8_t* src, const uint8_t* dst, int count) {
     if (src[i * 4 + 3] != 255) blendPixel(src + i * 4, dst + i * 4);
 }
 
-RefPtr<gfx::BitmapImage> decodeAnimation(const Container& c, int orientation) {
+RefPtr<gfx::BitmapImage> decodeAnimation(const Container& c) {
   const int cw = c.canvasWidth, ch = c.canvasHeight;
   const size_t canvasBytes = static_cast<size_t>(cw) * ch * 4;
   Bytes canvas(canvasBytes), prevDisposed(canvasBytes, 0);
@@ -313,9 +260,9 @@ RefPtr<gfx::BitmapImage> decodeAnimation(const Container& c, int orientation) {
       for (int y = 0; y < f.height; ++y)
         memset(&prevDisposed[(static_cast<size_t>(f.y + y) * cw + f.x) * 4], 0, static_cast<size_t>(f.width) * 4);
     }
-    int ow = cw, oh = ch;
-    Bytes oriented = orientPixels(canvas, ow, oh, orientation);
-    out.push_back({makeRef<gfx::Bitmap>(ow, oh, std::move(oriented)), f.durationMs / 1000.0});
+    // Chrome (Blink's DeferredImageDecoder) raises frame delays of 10 ms or less to 100 ms, as for GIF.
+    const int ms = f.durationMs <= 10 ? 100 : f.durationMs;
+    out.push_back({makeRef<gfx::Bitmap>(cw, ch, Bytes(canvas)), ms / 1000.0});
     prev = &f;
     prevWasKey = key;
   }
@@ -335,19 +282,16 @@ std::optional<ImageHeader> readWebPHeader(ByteSpan data) {
   h.height = c.canvasHeight;
   h.animated = c.animated && c.frames.size() > 1;
   h.hasAlpha = c.alphaFlag;
-  if (exifOrientation(c.exif) >= 5) std::swap(h.width, h.height);
   return h;
 }
 
 RefPtr<gfx::BitmapImage> decodeWebP(ByteSpan data) {
   Container c;
   if (!parseContainer(data, c)) return nullptr;
-  const int orientation = exifOrientation(c.exif);
-  if (c.animated) return decodeAnimation(c, orientation);
+  if (c.animated) return decodeAnimation(c);
   int w = 0, h = 0;
   Bytes rgba;
   if (!decodeImage(c.image, w, h, rgba)) return nullptr;
-  rgba = orientPixels(rgba, w, h, orientation);
   return gfx::BitmapImage::create(makeRef<gfx::Bitmap>(w, h, std::move(rgba)));
 }
 

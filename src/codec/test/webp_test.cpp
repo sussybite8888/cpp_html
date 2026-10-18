@@ -7,12 +7,16 @@
 // ll = lossless, pal<N> = N-color palette, parts = token partitions).
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <random>
 #include <sstream>
 
+#include "base/base64.h"
+#include "base/json.h"
 #include "codec/image_decoder.h"
 #include "codec/webp.h"
+#include "codec/webp/alpha.h"
 #include "framework/test.h"
 
 using namespace web;
@@ -127,6 +131,40 @@ TEST(WebPAlpha, CompressionAndFilters) {
     expectMatches(n);
 }
 
+// Chrome 155's own decode of every still image (tests/probes/codec-webp/decode.chrome.json, made by
+// tools/chrome/chrome_ref.mjs --probe decode.js). Canvas readback is premultiplied, so translucent
+// pixels may be off by a little; pixels with alpha >= 128 must be within 2.
+TEST(WebPChrome, StillImagesMatchChromeReadback) {
+  std::string path = std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/codec-webp/decode.chrome.json";
+  Bytes raw = readFile(path);
+  ASSERT_FALSE(raw.empty());
+  std::string error;
+  auto json = JsonValue::parse(std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size()), &error);
+  ASSERT_TRUE(json.has_value()) << error;
+  ASSERT_GT(json->size(), 40u);
+  size_t checked = 0;
+  for (const auto& [name, entry] : json->asObject()) {
+    auto file = readFile(dataPath(name + ".webp"));
+    ASSERT_FALSE(file.empty()) << name;
+    auto image = decodeWebP(file);
+    ASSERT_TRUE(image != nullptr) << name;
+    const gfx::Bitmap& bmp = image->firstFrame();
+    ASSERT_EQ(bmp.width(), entry["w"].asInt()) << name;
+    ASSERT_EQ(bmp.height(), entry["h"].asInt()) << name;
+    auto chrome = base64Decode(entry["rgba"].asString());
+    ASSERT_TRUE(chrome.has_value()) << name;
+    ASSERT_EQ(chrome->size(), bmp.bytes().size()) << name;
+    int worst = 0;
+    for (size_t i = 0; i < chrome->size(); i += 4) {
+      if ((*chrome)[i + 3] < 128) continue;
+      for (int c = 0; c < 4; ++c) worst = std::max(worst, std::abs(int(bmp.bytes()[i + c]) - int((*chrome)[i + c])));
+    }
+    EXPECT_LE(worst, 2) << name;
+    ++checked;
+  }
+  EXPECT_GE(checked, 45u);
+}
+
 TEST(WebPHeader, ReportsSizeAndAlpha) {
   auto opaque = readWebPHeader(readFile(dataPath("lossy_q75.webp")));
   ASSERT_TRUE(opaque.has_value());
@@ -239,25 +277,49 @@ TEST(WebPAnimation, PlaysTheRightFrameAtGivenTimes) {
   EXPECT_EQ(compare(*last, ref.frames[4].second).maxError, 0);
 }
 
-TEST(WebPAnimation, ZeroDurationFramesStayStatic) {
+// Chrome raises frame delays of 10 ms or less to 100 ms, so zero-duration frames still animate.
+TEST(WebPAnimation, ZeroDurationFramesBecome100ms) {
   auto image = decodeWebP(readFile(dataPath("anim_zero_dur.webp")));
   ASSERT_TRUE(image != nullptr);
-  EXPECT_EQ(image->frameCount(), 2u);
+  ASSERT_EQ(image->frameCount(), 2u);
   AnimRef ref = readAnim("anim_zero_dur");
-  auto got = image->frameAt(5.0);
-  ASSERT_TRUE(got != nullptr);
-  EXPECT_EQ(compare(*got, ref.frames[0].second).maxError, 0);
+  struct { double t; int frame; } checks[] = {{0.0, 0}, {0.05, 0}, {0.15, 1}, {0.25, 0}, {0.35, 1}};
+  for (auto& c : checks) {
+    auto got = image->frameAt(c.t);
+    ASSERT_TRUE(got != nullptr);
+    EXPECT_EQ(compare(*got, ref.frames[c.frame].second).maxError, 0) << "t=" << c.t << " expected frame " << c.frame;
+  }
 }
 
-TEST(WebPOrientation, ExifOrientationIsApplied) {
+// Chrome 155 ignores EXIF orientation in WebP (unlike JPEG): the stored 30x20 pixels are used as they are.
+TEST(WebPOrientation, ExifOrientationIsIgnored) {
   for (int o : {2, 3, 6, 8}) {
     std::string name = "orient_" + std::to_string(o);
     expectMatches(name);
   }
   auto header = readWebPHeader(readFile(dataPath("orient_6.webp")));
   ASSERT_TRUE(header.has_value());
-  EXPECT_EQ(header->width, 20);  // 30x20 stored, rotated 90 degrees
-  EXPECT_EQ(header->height, 30);
+  EXPECT_EQ(header->width, 30);
+  EXPECT_EQ(header->height, 20);
+}
+
+// A VP8L-compressed ALPH plane cut short leaves the rows it never produced opaque and un-unfiltered.
+TEST(WebPAlpha, TruncatedCompressedPlaneKeepsMissingRowsOpaque) {
+  Bytes file = readFile(dataPath("lossy_alpha_gradfilter.webp"));
+  size_t at = 0;
+  for (; at + 8 < file.size(); ++at)
+    if (memcmp(&file[at], "ALPH", 4) == 0) break;
+  ASSERT_LT(at + 8, file.size());
+  const size_t size = file[at + 4] | (file[at + 5] << 8) | (file[at + 6] << 16) | (size_t(file[at + 7]) << 24);
+  ASSERT_GT(size, 40u);
+  ASSERT_EQ(file[at + 8] & 3, 1);  // compressed
+  Pam ref = readPam("lossy_alpha_gradfilter.pam");
+  std::vector<uint8_t> plane;
+  int rows = -1;
+  ByteSpan chunk(&file[at + 8], size / 2);
+  if (!webp::decodeAlphaPlane(chunk, ref.width, ref.height, plane, &rows)) return;  // rejecting is fine too
+  EXPECT_LE(rows, ref.height);
+  for (size_t i = static_cast<size_t>(rows) * ref.width; i < plane.size(); ++i) ASSERT_EQ(plane[i], 255) << i;
 }
 
 namespace {
