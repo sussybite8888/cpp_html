@@ -284,8 +284,9 @@ struct ImageCell {
 };
 // Floors are the achieved values rounded down. Cells 0-5, 7, 8 and 11-14 are pixel-exact (Skia's 4-bit bilinear weights,
 // float32 sample positions, the truncating mip chain and, for odd sizes, the ceil(n / 2) pre-scale are reproduced); cell 6
-// differs at two sample-tie columns of its third mip level, cell 9 (rotation) and 10 (perspective) at anti-aliased quad
-// edges.
+// differs at two sample-tie columns of its third mip level (weights one sixteenth apart; a 16.16 step was tried and is worse),
+// cell 9 (rotation, Skia's 4-bit sampler) at the quad edge and a few ties, cell 10 (perspective, full-precision weights) at the
+// quad edge. Supersampled quad-edge coverage (SkScan_AntiPath) was tried for both and did not improve either.
 const ImageCell kImageCells[] = {
     {0, 64, 10, 10, 20, 20, "", 2, 0.999},
     {1, 64, 40, 10, 32, 32, "", 2, 0.999},
@@ -296,8 +297,8 @@ const ImageCell kImageCells[] = {
     {6, 256, 500, 10, 40, 40, "", 2, 0.96},
     {7, 256, 550, 10, 100, 100, "", 2, 0.999},
     {8, 255, 660, 10, 100, 100, "", 2, 0.999},
-    {9, 64, 28, 168, 64, 64, "rotate", 14, 0.90},
-    {10, 64, 140, 130, 100, 100, "perspective", 8, 0.98},
+    {9, 64, 28, 168, 64, 64, "rotate", 14, 0.97},
+    {10, 64, 140, 130, 100, 100, "perspective", 8, 0.985},
     {11, 64, 250, 130, 64, 64, "", 2, 0.999},
     {12, 64, 330, 130, 21, 37, "", 2, 0.999},
     {13, 16, 390, 130, 48, 48, "pixelated", 2, 0.999},
@@ -340,6 +341,45 @@ TEST(RasterImage, MatchesChromeCells) {
     Compare cmp = compare(*actual, *ref, window, 3);
     std::printf("image cell %2d (%-11s %3dx%-3d -> %3dx%-3d): within tol 3 %.4f, max %d, mean %.3f\n", cell.id, cell.style, cell.n, cell.n,
                 cell.w, cell.h, cmp.fraction(), cmp.maxDiff, cmp.meanAbs);
+    EXPECT_GE(cmp.fraction(), cell.minFraction);
+  }
+}
+
+namespace {
+// Mirrors the cells of tests/probes/gfx-raster-core/tiles.html: CSS background tiles in 120x90 boxes.
+struct TileCell {
+  int n, x, y;
+  float size, offX, offY, spaceX, spaceY;
+  bool pixelated;
+  double minFraction;  // floor of the fraction within channel tolerance 3 (measured, rounded down)
+};
+// Cells 0, 2, 4 and 6 are pixel-exact (Skia's 4-bit bilinear weights, wrap-around at tile edges, nearest ties to the earlier
+// texel). Cells 1, 3 and 5 differ only on columns and rows where a sample lands exactly on a texel boundary (float32 ties).
+const TileCell kTileCells[] = {
+    {16, 10, 10, 32, 0, 0, 0, 0, false, 0.999},          {16, 140, 10, 21.5f, 0, 0, 0, 0, false, 0.99},
+    {16, 270, 10, 21.5f, 3.25f, 5.5f, 0, 0, false, 0.999}, {64, 400, 10, 30, 0, 0, 0, 0, false, 0.94},
+    {16, 530, 10, 40, 0, 0, 0, 0, true, 0.999},          {64, 10, 110, 21.5f, 0, 0, 0, 0, false, 0.97},
+    {16, 140, 110, 32, 0, 0, 12, 26, false, 0.999},
+};
+}  // namespace
+
+TEST(RasterImage, TiledMatchesChromeBackgrounds) {
+  auto ref = loadReference("tiles.ref.png");
+  ASSERT_OR_RETURN(ref);
+  auto actual = render(660, 210, [&](ExtCanvas& c) {
+    for (const TileCell& cell : kTileCells) {
+      auto img = makeTestImage(cell.n);
+      Rect area(static_cast<float>(cell.x), static_cast<float>(cell.y), 120, 90);
+      c.drawBitmapTiled(*img, Rect(cell.x + cell.offX, cell.y + cell.offY, cell.size, cell.size), area, Size(cell.spaceX, cell.spaceY),
+                        cell.pixelated ? ImageSampling::Nearest : ImageSampling::HighQuality);
+    }
+  });
+  dump("tiles", *actual);
+  int i = 0;
+  for (const TileCell& cell : kTileCells) {
+    Compare cmp = compare(*actual, *ref, IntRect(cell.x, cell.y, 120, 90), 3);
+    std::printf("tile cell %d (%dpx source, tile %.2f): within tol 3 %.4f, max %d, mean %.3f\n", i++, cell.n, cell.size, cmp.fraction(),
+                cmp.maxDiff, cmp.meanAbs);
     EXPECT_GE(cmp.fraction(), cell.minFraction);
   }
 }
@@ -1711,6 +1751,18 @@ TEST(RasterPath, ArcsAndConstruction) {
   Path noStart;
   noStart.arcToTangent(Point(3, 3), Point(9, 9), 2);
   EXPECT_EQ(noStart.elements()[0].verb, Path::Verb::Move);
+  // SVG arcs with tiny radii: the radius correction scales them up, so the path still reaches the endpoint.
+  for (float r : {1e-6f, 1e-20f, 1e-30f, 1e-40f}) {
+    Path tiny;
+    tiny.moveTo(Point(0, 0));
+    tiny.arcTo(Size(r, r), 0, true, true, Point(5, 5));
+    EXPECT_NEAR(tiny.currentPoint().x, 5, 1e-4) << r;
+    EXPECT_NEAR(tiny.currentPoint().y, 5, 1e-4) << r;
+    tiny.lineTo(Point(10, 0));
+    Rect b = tiny.bounds();
+    EXPECT_GE(b.width, 9.99f) << r;
+    EXPECT_GE(b.height, 4.99f) << r;
+  }
   // After close(), a new segment starts at the subpath start (HTML §4.12.5.1.2).
   Path c;
   c.moveTo(Point(5, 5));

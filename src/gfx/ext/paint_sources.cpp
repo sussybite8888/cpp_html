@@ -46,7 +46,9 @@ class PatternSampler {
         continue;
       }
       if (integer_ || !smooth_) {
-        int ix = static_cast<int>(std::floor(std::clamp(u, -1e9, 1e9))), iy = static_cast<int>(std::floor(std::clamp(v, -1e9, 1e9)));
+        // A sample exactly on a texel boundary takes the earlier texel (Chrome's nearest tiles: 16 px at 2.5x, measured).
+        const double bias = integer_ ? 0 : 1e-6;
+        int ix = static_cast<int>(std::floor(std::clamp(u, -1e9, 1e9) - bias)), iy = static_cast<int>(std::floor(std::clamp(v, -1e9, 1e9) - bias));
         if (!wrap(ix, w, repeatX_) || !wrap(iy, h, repeatY_)) {
           out[0] = out[1] = out[2] = out[3] = 0;
           continue;
@@ -57,27 +59,40 @@ class PatternSampler {
       u = std::clamp(u, -1e9, 1e9) - 0.5;
       v = std::clamp(v, -1e9, 1e9) - 0.5;
       double fu = std::floor(u), fv = std::floor(v);
-      float fx = static_cast<float>(u - fu), fy = static_cast<float>(v - fv);
-      float sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+      // Skia's low-quality sampler (what Chrome's image shaders use): bilinear weights are the top four fractional bits, the
+      // products truncate, and the filter runs on premultiplied texels (measured against Chrome tiles: tiles.ref.png).
+      const unsigned wx = static_cast<unsigned>((u - fu) * 16), wy = static_cast<unsigned>((v - fv) * 16);
+      unsigned px4[2][2][4];
+      bool any = false;
       for (int ty = 0; ty < 2; ++ty)
         for (int tx = 0; tx < 2; ++tx) {
           int ix = static_cast<int>(fu) + tx, iy = static_cast<int>(fv) + ty;
-          if (!wrap(ix, w, repeatX_) || !wrap(iy, h, repeatY_)) continue;
-          float wgt = (tx ? fx : 1 - fx) * (ty ? fy : 1 - fy);
+          unsigned* q = px4[ty][tx];
+          if (!wrap(ix, w, repeatX_) || !wrap(iy, h, repeatY_)) {
+            q[0] = q[1] = q[2] = q[3] = 0;
+            continue;
+          }
           const uint8_t* px = img_->row(iy) + ix * 4;
-          float a = wgt * px[3];
-          sumA += a;
-          sumR += a * px[0];
-          sumG += a * px[1];
-          sumB += a * px[2];
+          q[3] = px[3];
+          for (int c = 0; c < 3; ++c) q[c] = px[3] == 255 ? px[c] : (px[c] * px[3] + 127) / 255;
+          any = true;
         }
-      if (sumA <= 0) {
+      if (!any) {
         out[0] = out[1] = out[2] = out[3] = 0;
+        continue;
+      }
+      unsigned r[4];
+      for (int c = 0; c < 4; ++c) {
+        unsigned top = px4[0][0][c] * (16 - wx) + px4[0][1][c] * wx, bot = px4[1][0][c] * (16 - wx) + px4[1][1][c] * wx;
+        r[c] = (top * (16 - wy) + bot * wy) >> 8;
+      }
+      if (r[3] == 0) {
+        out[0] = out[1] = out[2] = out[3] = 0;
+      } else if (r[3] == 255) {
+        for (int c = 0; c < 4; ++c) out[c] = static_cast<uint8_t>(r[c]);
       } else {
-        out[0] = static_cast<uint8_t>(std::min(255.f, sumR / sumA + 0.5f));
-        out[1] = static_cast<uint8_t>(std::min(255.f, sumG / sumA + 0.5f));
-        out[2] = static_cast<uint8_t>(std::min(255.f, sumB / sumA + 0.5f));
-        out[3] = static_cast<uint8_t>(std::min(255.f, sumA + 0.5f));
+        for (int c = 0; c < 3; ++c) out[c] = static_cast<uint8_t>(std::min(255u, (r[c] * 255 + r[3] / 2) / r[3]));
+        out[3] = static_cast<uint8_t>(r[3]);
       }
     }
   }

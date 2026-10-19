@@ -317,7 +317,7 @@ std::optional<Homography> invertHomography(const double h[9]) {
 // Resamples `chain` for every device pixel of `out` by inverse mapping pixel centres through `inv`; the level comes
 // from the screen-space derivative (floor of log2 of the footprint, HighQuality only). Positions outside the source
 // clamp to its edge; the caller multiplies in the coverage of the destination shape.
-RefPtr<Bitmap> renderWarp(Chain& chain, const Homography& inv, const IntRect& out, ImageSampling mode) {
+RefPtr<Bitmap> renderWarp(Chain& chain, const Homography& inv, const IntRect& out, ImageSampling mode, bool quantised) {
   auto result = makeRef<Bitmap>(out.width, out.height);
   if (result->width() != out.width || result->height() != out.height) return result;  // over the bitmap size cap
   const double* h = inv.m;
@@ -339,37 +339,32 @@ RefPtr<Bitmap> renderWarp(Chain& chain, const Homography& inv, const IntRect& ou
       const Bitmap& lv = *chain.levels[actual];
       double pu = u * lv.width() / chain.levels[0]->width(), pv = v * lv.height() / chain.levels[0]->height();
       if (!std::isfinite(pu) || !std::isfinite(pv)) continue;
-      float p[4];
+      unsigned p[4];
       if (mode == ImageSampling::Nearest) {
         int ix = std::clamp(static_cast<int>(std::floor(std::clamp(pu, -1e9, 1e9))), 0, lv.width() - 1);
         int iy = std::clamp(static_cast<int>(std::floor(std::clamp(pv, -1e9, 1e9))), 0, lv.height() - 1);
         const uint8_t* px = lv.row(iy) + ix * 4;
         for (int c = 0; c < 4; ++c) p[c] = px[c];
       } else {
+        // Affine warps use Skia's sampler (4-bit bilinear weights, truncating products: cell 9 of images.ref.png); Chrome's
+        // perspective images match full-precision weights better (cell 10).
         double qu = std::clamp(pu, -1e9, 1e9) - 0.5, qv = std::clamp(pv, -1e9, 1e9) - 0.5;
         double fu = std::floor(qu), fv = std::floor(qv);
-        float wx = static_cast<float>(qu - fu), wy = static_cast<float>(qv - fv);
+        const double kw = quantised ? 16 : 256;
+        unsigned wx = static_cast<unsigned>((qu - fu) * kw), wy = static_cast<unsigned>((qv - fv) * kw);
         int x0 = std::clamp(static_cast<int>(fu), 0, lv.width() - 1), x1 = std::clamp(static_cast<int>(fu) + 1, 0, lv.width() - 1);
         int y0 = std::clamp(static_cast<int>(fv), 0, lv.height() - 1), y1 = std::clamp(static_cast<int>(fv) + 1, 0, lv.height() - 1);
         const uint8_t* a = lv.row(y0) + x0 * 4;
         const uint8_t* b = lv.row(y0) + x1 * 4;
         const uint8_t* c = lv.row(y1) + x0 * 4;
         const uint8_t* e = lv.row(y1) + x1 * 4;
-        for (int ch = 0; ch < 4; ++ch)
-          p[ch] = (a[ch] * (1 - wx) + b[ch] * wx) * (1 - wy) + (c[ch] * (1 - wx) + e[ch] * wx) * wy;
+        const unsigned one = quantised ? 16 : 256, shift = quantised ? 8 : 16;
+        for (int ch = 0; ch < 4; ++ch) {
+          unsigned top = a[ch] * (one - wx) + b[ch] * wx, bot = c[ch] * (one - wx) + e[ch] * wx;
+          p[ch] = (top * (one - wy) + bot * wy) >> shift;
+        }
       }
-      if (chain.opaque) {
-        d[0] = static_cast<uint8_t>(p[0] + 0.5f);
-        d[1] = static_cast<uint8_t>(p[1] + 0.5f);
-        d[2] = static_cast<uint8_t>(p[2] + 0.5f);
-        d[3] = 255;
-      } else if (p[3] > 0.f) {
-        float k = 255.f / p[3];
-        d[0] = static_cast<uint8_t>(std::min(255.f, p[0] * k + 0.5f));
-        d[1] = static_cast<uint8_t>(std::min(255.f, p[1] * k + 0.5f));
-        d[2] = static_cast<uint8_t>(std::min(255.f, p[2] * k + 0.5f));
-        d[3] = static_cast<uint8_t>(std::min(255.f, p[3] + 0.5f));
-      }
+      storeSample(d, p, chain.opaque, 1.f);
     }
   }
   return result;
@@ -498,7 +493,7 @@ void ExtCanvas::drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& s
                           AffineTransform::scaling(s.width / d.width, s.height / d.height) * AffineTransform::translation(-d.x, -d.y) * *inv;
   Homography h{{toSrc.a, toSrc.c, toSrc.e, toSrc.b, toSrc.d, toSrc.f, 0, 0, 1}};
   std::shared_ptr<Chain> chain = chainFor(bitmap, region);
-  RefPtr<Bitmap> out = renderWarp(*chain, h, mask.rect, sampling);
+  RefPtr<Bitmap> out = renderWarp(*chain, h, mask.rect, sampling, true);
   applyMask(*out, mask.rect, mask);
   emit(*out, IntPoint(mask.rect.x, mask.rect.y));
 }
@@ -538,7 +533,7 @@ void ExtCanvas::drawBitmapProjective(const Bitmap& bitmap, const Transform& tran
   CoverageMask mask = rasterizeCoverage({poly}, FillRule::NonZero, impl_->state.clipBounds.intersection(IntRect(0, 0, width(), height())));
   if (mask.isEmpty()) return;
   std::shared_ptr<Chain> chain = chainFor(bitmap, IntRect(0, 0, bitmap.width(), bitmap.height()));
-  RefPtr<Bitmap> out = renderWarp(*chain, *inv, mask.rect, sampling);
+  RefPtr<Bitmap> out = renderWarp(*chain, *inv, mask.rect, sampling, false);
   applyMask(*out, mask.rect, mask);
   compositeDevice(*out, IntPoint(mask.rect.x, mask.rect.y), opacity);
 }
@@ -558,7 +553,10 @@ void ExtCanvas::drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Re
   // goes through the general path, whose cost is bounded by the visible area (drawBitmap renders only the clipped part).
   bool smallTile = false;
   IntRect visInt;
-  if (axis && integral(tw) && integral(th) && integral(sx) && integral(sy) && integral(t.a * tile.x + t.e) && integral(t.d * tile.y + t.f)) {
+  // Replicating resampled integer tiles is exact only for 1:1 tiles or spaced ones; a scaled tile without spacing goes to the
+  // pattern path, which wraps the bilinear footprint across tile edges like Chrome.
+  const bool replicable = (spacing.width != 0 || spacing.height != 0) || (tw == bitmap.width() && th == bitmap.height());
+  if (replicable && axis && integral(tw) && integral(th) && integral(sx) && integral(sy) && integral(t.a * tile.x + t.e) && integral(t.d * tile.y + t.f)) {
     Rect devArea0 = t.mapRect(area);
     visInt = enclosingIntRect(devArea0).intersection(impl_->state.clipBounds).intersection(canvasRect);
     if (visInt.isEmpty()) return;
@@ -635,9 +633,33 @@ void ExtCanvas::drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Re
   }
   const int pw = static_cast<int>(std::clamp(std::llround(std::min(periodX, kMaxPatternDim)), 1ll, 4096ll));
   const int ph = static_cast<int>(std::clamp(std::llround(std::min(periodY, kMaxPatternDim)), 1ll, 4096ll));
+  Paint paint;
+  paint.kind = Paint::Kind::Image;
+  paint.repeatX = paint.repeatY = true;
+  paint.smooth = sampling != ImageSampling::Nearest;
+  // Without spacing the pattern is the mip level Skia would pick for the period (level 0 when magnifying), sampled once by
+  // the image paint: bilinear with wrap-around at the tile edges, as Chrome's repeating image shader does. Resampling to the
+  // rounded period first would filter a fractional tile twice.
+  if (spacing.width == 0 && spacing.height == 0) {
+    std::shared_ptr<Chain> chain = chainFor(bitmap, IntRect(0, 0, bitmap.width(), bitmap.height()));
+    const int level = ensureLevel(*chain, levelFor(bitmap.width() / periodX, bitmap.height() / periodY, sampling));
+    RefPtr<Bitmap> lv = chain->levels[level]->clone();
+    if (!lv || lv->width() != chain->levels[level]->width()) return;
+    if (!chain->opaque) lv->unpremultiply();
+    paint.image = lv;
+    paint.imageTransform = t * AffineTransform::translation(tile.x, tile.y) *
+                           AffineTransform::scaling(static_cast<double>(tile.width) / lv->width(), static_cast<double>(tile.height) / lv->height());
+    Path rect;
+    rect.addRect(area);
+    fillPath(rect, paint);
+    return;
+  }
   // Resample the tile once to its share of the pattern period (spacing stays transparent), at device resolution.
-  const int ptw = std::clamp(static_cast<int>(std::lround(pw * static_cast<double>(tile.width) / stepX)), 1, pw);
-  const int pth = std::clamp(static_cast<int>(std::lround(ph * static_cast<double>(tile.height) / stepY)), 1, ph);
+  int ptw = std::clamp(static_cast<int>(std::lround(pw * static_cast<double>(tile.width) / stepX)), 1, pw);
+  int pth = std::clamp(static_cast<int>(std::lround(ph * static_cast<double>(tile.height) / stepY)), 1, ph);
+  // A small spacing must not round away: keep at least one transparent pixel of it.
+  if (spacing.width > 0 && ptw >= pw && pw > 1) ptw = pw - 1;
+  if (spacing.height > 0 && pth >= ph && ph > 1) pth = ph - 1;
   RefPtr<Bitmap> pattern = makeRef<Bitmap>(pw, ph);
   if (pattern->width() != pw || pattern->height() != ph) return;
   RefPtr<Bitmap> one;
@@ -650,11 +672,7 @@ void ExtCanvas::drawBitmapTiled(const Bitmap& bitmap, const Rect& tile, const Re
   }
   if (!one || one->width() != ptw || one->height() != pth) return;
   for (int y = 0; y < pth; ++y) std::copy(one->row(y), one->row(y) + static_cast<size_t>(ptw) * 4, pattern->row(y));
-  Paint paint;
-  paint.kind = Paint::Kind::Image;
   paint.image = pattern;
-  paint.repeatX = paint.repeatY = true;
-  paint.smooth = sampling != ImageSampling::Nearest;
   // pattern pixel -> tile period (user space) -> device
   paint.imageTransform = t * AffineTransform::translation(tile.x, tile.y) * AffineTransform::scaling(stepX / pw, stepY / ph);
   Path rect;

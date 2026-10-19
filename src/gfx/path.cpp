@@ -174,37 +174,53 @@ void Path::arcTo(Size radii, float xAxisRotationDegrees, bool largeArc, bool swe
   }
   Point p0 = current_;
   if (p0 == end) return;
-  float rx = std::fabs(radii.width), ry = std::fabs(radii.height);
+  double rx = std::fabs(static_cast<double>(radii.width)), ry = std::fabs(static_cast<double>(radii.height));
   if (rx == 0 || ry == 0) {
     lineTo(end);
     return;
   }
-  float phi = xAxisRotationDegrees * kPi / 180;
-  float cp = std::cos(phi), sp = std::sin(phi);
-  float dx2 = (p0.x - end.x) / 2, dy2 = (p0.y - end.y) / 2;
-  float x1 = cp * dx2 + sp * dy2, y1 = -sp * dx2 + cp * dy2;
-  float lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
+  // The centre computation runs in double: float squares of tiny radii (1e-20) underflow to zero and would drop the
+  // segment, and huge radii overflow.
+  const double phi = static_cast<double>(xAxisRotationDegrees) * M_PI / 180;
+  const double cp = std::cos(phi), sp = std::sin(phi);
+  const double dx2 = (static_cast<double>(p0.x) - end.x) / 2, dy2 = (static_cast<double>(p0.y) - end.y) / 2;
+  const double x1 = cp * dx2 + sp * dy2, y1 = -sp * dx2 + cp * dy2;
+  const double lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
   if (lambda > 1) {
-    float s = std::sqrt(lambda);
+    double s = std::sqrt(lambda);
     rx *= s;
     ry *= s;
   }
-  float num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
-  float den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
-  float coef = (largeArc != sweep ? 1.f : -1.f) * std::sqrt(std::max(0.f, num / den));
-  float cx1 = coef * rx * y1 / ry, cy1 = -coef * ry * x1 / rx;
-  float cx = cp * cx1 - sp * cy1 + (p0.x + end.x) / 2, cy = sp * cx1 + cp * cy1 + (p0.y + end.y) / 2;
-  auto angle = [](float ux, float uy, float vx, float vy) {
-    float dot = ux * vx + uy * vy, len = std::sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy));
-    float a = std::acos(std::max(-1.f, std::min(1.f, dot / len)));
+  const double num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
+  const double den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+  const double coef = (largeArc != sweep ? 1.0 : -1.0) * std::sqrt(std::max(0.0, num / den));
+  const double cx1 = coef * rx * y1 / ry, cy1 = -coef * ry * x1 / rx;
+  const double cx = cp * cx1 - sp * cy1 + (static_cast<double>(p0.x) + end.x) / 2;
+  const double cy = sp * cx1 + cp * cy1 + (static_cast<double>(p0.y) + end.y) / 2;
+  auto angle = [](double ux, double uy, double vx, double vy) {
+    double dot = ux * vx + uy * vy, len = std::sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy));
+    double a = std::acos(std::max(-1.0, std::min(1.0, dot / len)));
     return (ux * vy - uy * vx < 0) ? -a : a;
   };
-  float theta1 = angle(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry);
-  float dtheta = angle((x1 - cx1) / rx, (y1 - cy1) / ry, (-x1 - cx1) / rx, (-y1 - cy1) / ry);
-  if (!sweep && dtheta > 0) dtheta -= kTau;
-  else if (sweep && dtheta < 0) dtheta += kTau;
+  const double theta1 = angle(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry);
+  double dtheta = angle((x1 - cx1) / rx, (y1 - cy1) / ry, (-x1 - cx1) / rx, (-y1 - cy1) / ry);
+  if (!sweep && dtheta > 0) dtheta -= 2 * M_PI;
+  else if (sweep && dtheta < 0) dtheta += 2 * M_PI;
+  const float frx = static_cast<float>(rx), fry = static_cast<float>(ry);
+  const float fcx = static_cast<float>(cx), fcy = static_cast<float>(cy);
+  if (!std::isfinite(theta1) || !std::isfinite(dtheta) || !std::isfinite(frx) || !std::isfinite(fry) ||
+      !std::isfinite(fcx) || !std::isfinite(fcy) || frx <= 0 || fry <= 0) {
+    lineTo(end);  // degenerate after correction: a straight segment still reaches the endpoint
+    return;
+  }
   resumeAfterClose();
-  appendArc(*this, Point(cx, cy), Size(rx, ry), phi, theta1, dtheta, false);
+  const size_t before = elements_.size();
+  appendArc(*this, Point(fcx, fcy), Size(frx, fry), static_cast<float>(phi), static_cast<float>(theta1),
+            static_cast<float>(dtheta), false);
+  if (elements_.size() == before) {
+    lineTo(end);
+    return;
+  }
   if (elements_.back().verb == Verb::Cubic) elements_.back().points[2] = end;  // land exactly on the endpoint
   current_ = end;
 }

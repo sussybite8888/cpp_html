@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>gfx-raster-core tiled image references</title>
+<style>
+  html, body { margin: 0; background: #fff; }
+  div { position: absolute; width: 120px; height: 90px; }
+</style>
+<body>
+<script>
+// Same source image as images.html (mirrored in src/gfx/test/raster_test.cpp makeTestImage).
+function source(n) {
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d');
+  const id = g.createImageData(n, n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = (y * n + x) * 4;
+    id.data[i] = Math.floor(255 * x / (n - 1));
+    id.data[i + 1] = Math.floor(255 * y / (n - 1));
+    id.data[i + 2] = (((x >> 3) + (y >> 3)) & 1) ? 220 : 40;
+    id.data[i + 3] = (x + y < n / 8) ? 128 : 255;
+    if (x === y) { id.data[i] = id.data[i + 1] = id.data[i + 2] = 0; }
+  }
+  g.putImageData(id, 0, 0);
+  return c.toDataURL('image/png');
+}
+const urls = {};
+// id, source size, x, y, tile size, background-position, extra style
+const cells = [
+  [0, 16, 10, 10, '32px', '0 0', ''],
+  [1, 16, 140, 10, '21.5px', '0 0', ''],
+  [2, 16, 270, 10, '21.5px', '3.25px 5.5px', ''],
+  [3, 64, 400, 10, '30px', '0 0', ''],
+  [4, 16, 530, 10, '40px', '0 0', 'image-rendering: pixelated'],
+  [5, 64, 10, 110, '21.5px', '0 0', ''],
+  [6, 16, 140, 110, '32px', '0 0', 'background-repeat: space'],
+];
+for (const [id, n, x, y, size, pos, st] of cells) {
+  urls[n] = urls[n] || source(n);
+  const d = document.createElement('div');
+  d.style.cssText = `left:${x}px;top:${y}px;background-image:url(${urls[n]});background-size:${size} ${size};background-position:${pos};${st}`;
+  document.body.appendChild(d);
+}
+</script>
