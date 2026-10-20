@@ -249,6 +249,7 @@ bool slotAccepts(Type t, bool hue) { return hue ? (t == Type::Number || t == Typ
 struct Parser {
   const ParserContext& ctx;
   bool quirky;
+  CSSColor::SerializeMode mode;
 
   std::optional<CSSColor> parseOne(TokenRange& r, int depth);
   std::optional<CSSColor> parseFunction(const Token& fn, TokenRange body, int depth);
@@ -277,7 +278,8 @@ bool parseList(TokenRange r, const ExprEnv& env, std::array<ExprPtr, 3>& c, Expr
 
 // Builds the absolute color from evaluated components (CSS Color 4 §7-§10). hsl() and hwb() convert to sRGB here;
 // legacy-named sRGB functions clamp to the gamut and treat `none` as 0.
-std::optional<CSSColor> buildAbsolute(CssColorSpace space, bool colorFn, const std::array<Value, 3>& v, const Value* alpha) {
+std::optional<CSSColor> buildAbsolute(CssColorSpace space, bool colorFn, const std::array<Value, 3>& v, const Value* alpha,
+                                      bool chromeClamp) {
   const ColorFunctionInfo& info = colorFunctionInfo(space, colorFn);
   CSSColor c;
   c.space = space;
@@ -310,6 +312,11 @@ std::optional<CSSColor> buildAbsolute(CssColorSpace space, bool colorFn, const s
     c.components = comp;
     c.alpha = (none & 8) ? 0 : a;
     return c;   // none components are 0 in legacy colors
+  }
+  if (chromeClamp && !colorFn) {   // Chrome clamps these when parsing (CSS Color 4 §9.2-§9.4: lightness range, chroma >= 0)
+    if (space == CssColorSpace::Lab || space == CssColorSpace::Lch) comp[0] = std::clamp(comp[0], 0.0, 100.0);
+    if (space == CssColorSpace::Oklab || space == CssColorSpace::Oklch) comp[0] = std::clamp(comp[0], 0.0, 1.0);
+    if (space == CssColorSpace::Lch || space == CssColorSpace::Oklch) comp[1] = std::max(comp[1], 0.0);
   }
   c.legacySyntax = false;
   c.components = comp;
@@ -351,7 +358,7 @@ std::optional<CSSColor> Parser::parseLegacyFunction(CssColorSpace space, TokenRa
   } else {                              // hsl: hue number|angle, saturation and lightness percentages
     if (!slotAccepts(vals[0].type, true) || vals[1].type != Type::Percent || vals[2].type != Type::Percent) return std::nullopt;
   }
-  return buildAbsolute(space, false, vals, hasAlpha ? &alphaValue : nullptr);
+  return buildAbsolute(space, false, vals, hasAlpha ? &alphaValue : nullptr, false);
 }
 
 std::optional<CSSColor> Parser::parseComponentFunction(const std::string& name, TokenRange body, int depth) {
@@ -420,7 +427,7 @@ std::optional<CSSColor> Parser::parseComponentFunction(const std::string& name, 
       alphaValue = alpha->evaluate(relative ? dummy : nullptr);
       if (!alphaValue.valid || (!alphaValue.none && !slotAccepts(alphaValue.type, false))) return std::nullopt;
     }
-    if (!relative) return buildAbsolute(space, colorFn, vals, alpha ? &alphaValue : nullptr);
+    if (!relative) return buildAbsolute(space, colorFn, vals, alpha ? &alphaValue : nullptr, mode == CSSColor::SerializeMode::Chrome);
     CSSColor out;
     out.form = CSSColor::Form::Relative;
     out.space = space;
@@ -593,18 +600,27 @@ std::optional<CSSColor> Parser::parseOne(TokenRange& r, int depth) {
     TokenRange body = r.consumeBlock();
     color = parseFunction(fn, body, depth);
   }
+  if (color) color->cssTextMode = mode;
   return color;
+}
+
+RefPtr<const CSSColorValue> parseColorAs(TokenRange& range, const ParserContext& ctx, bool quirkyHashless, CSSColor::SerializeMode mode) {
+  TokenRange r = range;
+  Parser p{ctx, quirkyHashless, mode};
+  std::optional<CSSColor> color = p.parseOne(r, 0);
+  if (!color) return nullptr;
+  range = r;
+  return CSSColorValue::create(std::move(*color));
 }
 
 }  // namespace
 
 RefPtr<const CSSColorValue> parseColor(TokenRange& range, const ParserContext& ctx, bool quirkyHashless) {
-  TokenRange r = range;
-  Parser p{ctx, quirkyHashless};
-  std::optional<CSSColor> color = p.parseOne(r, 0);
-  if (!color) return nullptr;
-  range = r;
-  return CSSColorValue::create(std::move(*color));
+  return parseColorAs(range, ctx, quirkyHashless, CSSColor::SerializeMode::Chrome);
+}
+
+RefPtr<const CSSColorValue> parseColor(TokenRange& range, const ParserContext& ctx) {
+  return parseColorAs(range, ctx, false, CSSColor::SerializeMode::Spec);
 }
 
 RefPtr<const CSSColorValue> parseColorText(StringView text, const ParserContext& ctx, bool quirkyHashless) {

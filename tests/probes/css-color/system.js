@@ -13,4 +13,4 @@ for (const n of names) {
   out.push([n, l, d].join('\t'));
 }
 // One tab-separated row per name: name, light, dark (empty cells when Chrome rejects the name).
-return out;
+return out.join('\n');   // newline-separated rows, so the reference file is data rather than lines of code

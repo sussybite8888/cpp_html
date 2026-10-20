@@ -24,9 +24,17 @@ RefPtr<const CSSColorValue> parse(const std::string& text, bool quirky = false) 
   return parseColorText(String::fromUtf8(text).view(), ParserContext{}, quirky);
 }
 
+// The context-free parse (two-argument parseColor): serializes per CSS Color 4 §15 exactly.
+RefPtr<const CSSColorValue> parseSpec(const std::string& text) {
+  auto tokens = TokenizedText::tokenize(String::fromUtf8(text).view(), TokenizerOptions{});
+  TokenRange r = tokens->range();
+  auto c = parseColor(r, ParserContext{});
+  r.consumeWhitespace();
+  return c && r.atEnd() ? c : nullptr;
+}
 std::string spec(const std::string& text) {
-  auto c = parse(text);
-  return c ? c->color().serialize(Mode::Spec).toUtf8() : "<invalid>";
+  auto c = parseSpec(text);
+  return c ? c->cssText().toUtf8() : "<invalid>";
 }
 std::string chrome(const std::string& text) {
   auto c = parse(text);
@@ -51,20 +59,24 @@ gfx::Color resolved(const std::string& text, gfx::Color current = gfx::Color::bl
 }
 bool accepts(const std::string& text) { return parse(text) != nullptr; }
 
-// The rows of a probe in tests/probes/css-color: each a JSON string of tab-separated cells.
+// The rows of a probe in tests/probes/css-color: the file is one JSON string, a line per row, cells separated by tabs.
 std::vector<std::vector<std::string>> probeRows(const char* file) {
   std::vector<std::vector<std::string>> rows;
   auto text = readTextFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/css-color/" + file);
   auto json = text ? JsonValue::parse(*text) : std::nullopt;
-  if (!json || !json->isArray()) return rows;
-  for (const JsonValue& row : json->asArray()) {
-    std::vector<std::string> cells(1);
-    for (char c : row.asString()) {
-      if (c == '\t') cells.emplace_back();
-      else cells.back() += c;
+  if (!json || !json->isString()) return rows;
+  std::vector<std::string> cells(1);
+  for (char c : json->asString()) {
+    if (c == '\n') {
+      rows.push_back(std::move(cells));
+      cells.assign(1, std::string());
+    } else if (c == '\t') {
+      cells.emplace_back();
+    } else {
+      cells.back() += c;
     }
-    rows.push_back(std::move(cells));
   }
+  if (cells.size() > 1) rows.push_back(std::move(cells));
   return rows;
 }
 
@@ -155,11 +167,29 @@ TEST(CssColorChrome, SystemColorsMatchProbe) {
   EXPECT_GE(checked, 44);
 }
 
+TEST(CssColorSpec, SerializationStyleFollowsTheEntryPoint) {
+  RefPtr<const TokenizedText> t = TokenizedText::tokenize(u"#0f08");
+  TokenRange engine = t->range(), conformance = t->range();
+  // The engine's three-argument parse (property parsing, consume::color) serializes like Chrome ...
+  EXPECT_EQ(parseColor(engine, ParserContext{}, false)->cssText(), String("rgba(0, 255, 0, 0.533)"));
+  // ... the context-free two-argument parse keeps Color 4's full precision (what the css-parsing-tests corpus expects).
+  EXPECT_EQ(parseColor(conformance, ParserContext{})->cssText(), String("rgba(0, 255, 0, 0.533333)"));
+  EXPECT_EQ(parse("#0f08")->cssText(), String("rgba(0, 255, 0, 0.533)"));
+  EXPECT_EQ(spec("hsl(210 40 50)"), "rgb(76.5, 127.5, 178.5)");
+  EXPECT_EQ(chrome("hsl(210 40 50)"), "rgb(77, 128, 179)");
+  EXPECT_EQ(spec("lch(50 -10 30)"), "lch(50 -10 30)");     // kept as written
+  EXPECT_EQ(chrome("lch(50 -10 30)"), "lch(50 0 30)");     // clamped like Chrome
+  EXPECT_EQ(spec("red"), "rgb(255, 0, 0)");
+  EXPECT_EQ(chrome("red"), "red");
+  // The mode is not part of equality.
+  EXPECT_TRUE(parse("#0f08")->color() == parseSpec("#0f08")->color());
+}
+
 TEST(CssColorSpec, HexAndNamed) {
   EXPECT_EQ(spec("#f00"), "rgb(255, 0, 0)");
   EXPECT_EQ(spec("#F00A"), "rgba(255, 0, 0, 0.666667)");
-  EXPECT_EQ(chrome("#F00A"), "rgba(255, 0, 0, 0.667)");
   EXPECT_EQ(spec("#12345678"), "rgba(18, 52, 86, 0.470588)");
+  EXPECT_EQ(chrome("#F00A"), "rgba(255, 0, 0, 0.667)");
   EXPECT_EQ(spec("RebeccaPurple"), "rgb(102, 51, 153)");
   EXPECT_EQ(chrome("RebeccaPurple"), "rebeccapurple");
   EXPECT_EQ(chrome("transparent"), "transparent");
@@ -215,7 +245,7 @@ TEST(CssColorSpec, HslHwb) {
 
 TEST(CssColorSpec, LabFamilyAndColorFunction) {
   EXPECT_EQ(chrome("lab(110 0 0)"), "lab(100 0 0)");
-  EXPECT_EQ(spec("lab(110 0 0)"), "lab(110 0 0)");
+  EXPECT_EQ(spec("lab(110 0 0)"), "lab(110 0 0)");     // the corpus keeps out-of-range lightness
   EXPECT_EQ(chrome("lch(50% 80 -30)"), "lch(50 80 330)");
   EXPECT_EQ(chrome("lch(50% -10 30)"), "lch(50 0 30)");
   EXPECT_EQ(chrome("oklab(1.5 0 0)"), "oklab(1 0 0)");

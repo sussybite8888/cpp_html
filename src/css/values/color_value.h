@@ -10,6 +10,7 @@
 // Deliberate deviations from the contract written in wave 0 (recorded in the css-color report):
 //   * `space` is gfx::CssColorSpace, the full CSS set; gfx::ColorSpace (gradient.h) cannot name a98-rgb, prophoto-rgb,
 //     rec2020 or xyz-d50.
+//   * cssText() follows the style the color was parsed for (SerializeMode); see CSSColor::SerializeMode.
 //   * components/alpha are double: the css-parsing-tests corpus serializes hsl()/hwb() results with six decimals of the
 //     0..255 value, which float cannot hold.
 #pragma once
@@ -95,10 +96,14 @@ double colorSlotComponent(const ColorExpr::Value&, int slot, const ColorFunction
 struct CSSColor {
   enum class Form : uint8_t { Absolute, CurrentColor, System, LightDark, Mix, Relative, Contrast };
   // Serialization style. Spec follows CSS Color 4 §15 as the css-parsing-tests corpus encodes it (legacy rgb() keeps six
-  // decimals, no clamping of lab()/oklab() lightness or lch() chroma, named colors serialize as rgb()); Chrome follows
+  // decimals, lab()/oklab() lightness and lch() chroma are not clamped, named colors serialize as rgb()); Chrome follows
   // Chrome 155's CSSOM (legacy colors rounded to 8 bits, alpha as the shortest of 2 or 3 decimals that round-trips,
-  // lab/lch/oklab/oklch clamped, named colors kept as the keyword, six significant digits). cssText() uses Spec.
+  // lab/lch/oklab/oklch clamped when parsed, named colors kept as the keyword, six significant digits). The two cannot
+  // both be cssText(): a color serializes in the style it was parsed for, Chrome for the engine (the three-argument
+  // parseColor, parseColorText) and Spec for the two-argument parseColor, the context-free entry point the
+  // conformance runner uses.
   enum class SerializeMode : uint8_t { Spec, Chrome };
+  SerializeMode cssTextMode = SerializeMode::Chrome;   // what serialize() and CSSColorValue::cssText() produce; not part of ==
   static constexpr uint8_t kTransparentKeyword = 255;   // `namedColor` marker for the `transparent` keyword
 
   Form form = Form::Absolute;
@@ -122,7 +127,8 @@ struct CSSColor {
 
   static CSSColor fromSrgb(const gfx::Color&, bool legacy = true);
   static CSSColor currentColor();
-  String serialize(SerializeMode mode = SerializeMode::Spec) const;   // CSS Color 4 §15
+  String serialize() const { return serialize(cssTextMode); }   // CSS Color 4 §15
+  String serialize(SerializeMode mode) const;
   bool operator==(const CSSColor&) const;
   bool isAbsolute() const { return form == Form::Absolute; }
   // CSS Color 4 §12.1 "legacy color syntax" (hex, named, rgb(), hsl(), hwb(), currentcolor, system colors, and light-dark()

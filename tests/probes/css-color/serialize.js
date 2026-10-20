@@ -121,4 +121,4 @@ for (const v of inputs) {
   out.push([v, specified, computed, dark, CSS.supports('color', v) ? 1 : 0].join('\t'));
 }
 // One tab-separated row per input: input, specified, computed (light), computed (dark), CSS.supports (1/0).
-return out;
+return out.join('\n');   // newline-separated rows, so the reference file is data rather than lines of code

@@ -12,8 +12,12 @@ namespace web::css {
 
 // Consumes one <color> at the cursor (leading whitespace skipped). Null (and
 // the cursor unchanged) when the tokens are not a color. `quirkyHashless`
-// accepts quirks-mode hashless hex ("ff0000", 3- or 6-digit numbers/dimensions).
-RefPtr<const CSSColorValue> parseColor(TokenRange&, const ParserContext&, bool quirkyHashless = false);
+// accepts quirks-mode hashless hex ("ff0000", 3- or 6-digit numbers/dimensions). The result serializes like Chrome
+// (CSSColor::SerializeMode::Chrome) and lab/lch/oklab/oklch components are clamped as Chrome clamps them.
+RefPtr<const CSSColorValue> parseColor(TokenRange&, const ParserContext&, bool quirkyHashless);
+// The context-free entry point (conformance harnesses): the same grammar, but the result serializes per CSS Color 4 §15
+// exactly (CSSColor::SerializeMode::Spec) and keeps out-of-range lab()/lch()/oklab()/oklch() components as written.
+RefPtr<const CSSColorValue> parseColor(TokenRange&, const ParserContext&);
 
 // Parses a whole string that must be exactly one <color> (surrounding whitespace allowed): canvas fillStyle, SVG and
 // presentation attributes, `CSS.supports`. Null when it is not one.
