@@ -1,5 +1,7 @@
 // Selector parsing (Selectors 4 §17 grammar, CSS Nesting 1 §3, CSS Paged
-// Media 3 @page selectors). Owned later by css-selectors.
+// Media 3 @page selectors). `nested`: the selector of a nested style rule
+// (absolutized with "&"); `relative`: a <relative-selector-list>; `forgiving`:
+// drop invalid items (Selectors 4 §3.4) instead of failing the list.
 #pragma once
 
 #include "base/ref_counted.h"

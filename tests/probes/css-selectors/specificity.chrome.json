@@ -1,0 +1,23 @@
+{
+  ":-webkit-any(#t) vs .t.u": "R",
+  ":-webkit-any(#t) vs .t": "R",
+  ":-webkit-any(.t) vs div": "S",
+  ":is(#t) vs .t.u.v": "S",
+  ":where(#t) vs div": "R",
+  ":not(#x) vs .t.u.v": "S",
+  ":has(#s) vs .t.u.v": "S",
+  ":nth-child(1 of #t) vs #t": "S",
+  ":nth-child(1 of #t) vs #t.t": "R",
+  ":nth-child(1) vs .t": "R",
+  ":nth-child(1) vs div": "S",
+  "& vs html": "R",
+  "& #t vs #t": "R",
+  ":scope vs html": "S",
+  "& #t vs #t.t": "R",
+  "#t vs #t": "R",
+  ":is(#t, .t) vs #t": "R",
+  "div:is(.t) vs .t.u": "R",
+  "div:is(.t) vs .t": "S",
+  ":not(.x, #y) vs .t.u": "S",
+  ":not(.x, #y) vs #t": "R"
+}
