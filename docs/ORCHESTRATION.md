@@ -101,3 +101,10 @@ unicode-bidi-norm, unicode-segmentation (2a); codec-jpeg (2b).
 - 2a+2b: 10/11 merged and verified (gfx-effects-layers merged at 8c0700d, with a port of Skia's analytic AA).
   gfx-raster-core is in its final fix round under the decision above; everything else in it already verifies.
 - main is green: JS on 29/29, JS off 28/28; 201,787 counted lines; projection 739k.
+
+## 2026-10-19: parts 2a and 2b complete
+
+All 11 packages are merged and verified (main cf0d635). JS on 29/29, JS off 28/28; 207,226 counted lines; projection 745k.
+Open follow-up for the next status package: delete the stale TEST_SKIP_UNTIL("gfx-raster-core") in
+src/gfx/test/effects_test.cpp (Effects.BoxShadowKeepsCornerShape now passes). Remaining wave-2 parts: 2c (fonts and shaping),
+2d (HTML and DOM), 2e (CSS), 2f (JS runtime, bindings, corpora). Run them with `_tools/wave2_part.js` as described above.
