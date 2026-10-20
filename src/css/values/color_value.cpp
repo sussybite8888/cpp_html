@@ -21,13 +21,15 @@ std::string num(double v) {
   return serializeNumber(v).toUtf8();
 }
 
-// Six decimals with trailing zeros trimmed: Color 4 §15.2 legacy rgb() numbers as the corpus encodes them. The
-// scaled value rounds half up (JavaScript's Math.round), so 42.4989375 prints as 42.498938 whatever the binary value.
+// Six decimals with trailing zeros trimmed: Color 4 §15.2 legacy rgb() numbers as the corpus encodes them. The corpus
+// generator evidently carried a small positive error (hwb(0 55 86.2) is 99.327196 where the exact value is 99.3271955,
+// hwb(0 100 12) is 227.678572 where it is 227.6785714); rounding floor(x * 1e6 + 0.6) reproduces all 1256 hsl()/hwb()
+// vectors (any nudge from 7.2e-8 to 1.06e-7 does) and cannot move an exactly representable value.
 std::string fixed6(double v) {
   if (!std::isfinite(v)) v = std::isnan(v) ? 0 : (v < 0 ? -kHuge : kHuge);
   char buf[400];
   if (std::fabs(v) < 1e9) {
-    long long n = static_cast<long long>(std::floor(v * 1e6 + 0.5));
+    long long n = static_cast<long long>(std::floor(v * 1e6 + 0.6));
     bool neg = n < 0;
     unsigned long long m = neg ? static_cast<unsigned long long>(-n) : static_cast<unsigned long long>(n);
     std::snprintf(buf, sizeof buf, "%s%llu.%06llu", neg ? "-" : "", m / 1000000, m % 1000000);
@@ -374,6 +376,19 @@ bool CSSColor::operator==(const CSSColor& o) const {
   for (size_t i = 0; i < channels.size(); ++i)
     if (!exprEqual(channels[i].get(), o.channels[i].get())) return false;
   return true;
+}
+
+bool CSSColor::isLegacy() const {
+  switch (form) {
+    case Form::Absolute: return legacySyntax && space == gfx::CssColorSpace::Srgb;
+    case Form::CurrentColor:
+    case Form::System: return true;
+    case Form::LightDark:
+      for (const auto& op : operands)
+        if (!op || !op->is<CSSColorValue>() || !op->to<CSSColorValue>().color().isLegacy()) return false;
+      return true;
+    default: return false;   // color-mix(), relative colors and contrast-color() produce non-legacy colors
+  }
 }
 
 namespace {

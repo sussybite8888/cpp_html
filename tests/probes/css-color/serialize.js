@@ -1,4 +1,5 @@
-// css-color: Chrome's accepted <color> syntax and serialization. For each input: the specified serialization
+// css-color: Chrome's accepted <color> syntax and serialization (rows are tab-separated strings to keep the reference
+// file one line per input). For each input: the specified serialization
 // (element.style.color after assignment, "" when rejected), the computed color (currentcolor = rgb(1, 2, 3) via the
 // parent's color, light scheme), and the dark-scheme computed color.
 const host = document.createElement('div');
@@ -78,6 +79,30 @@ const inputs = [
   'rgb(1e2 2 3)', 'rgb(+1 2 3)', 'rgb(.5 .5 .5)', 'rgb(1. 2 3)', 'rgb(0x10 2 3)', 'rgb(1 2 3 / 1e-1)',
   'rgb(0 0 0 / 0.5)', 'rgba(0 0 0 / 0.5)', 'rgb(from)', 'rgb()', 'hsl()', 'color()', 'color-mix()', 'light-dark()',
   'inherit', 'initial', 'unset', 'revert', 'none', 'auto', 'url(x)', '1', 'foo', 'transparent !important', 'red blue', '#fff #000',
+  // Powerless and missing components through mixing and relative colors.
+  'color-mix(in oklch, red, white)', 'color-mix(in lch, white, black)', 'color-mix(in hsl, white, black)', 'color-mix(in hsl, gray, red)',
+  'color-mix(in oklab, white, black)', 'color-mix(in srgb, red, transparent)', 'color-mix(in hwb, red, white)', 'color-mix(in hwb, red, gray)',
+  'color-mix(in oklch, oklch(0.5 0.2 none), oklch(0.6 0.1 100))', 'color-mix(in oklch, oklch(0.5 0.2 none), oklch(0.6 0.1 none))',
+  'color-mix(in srgb, color(srgb 1 none 0), color(srgb 0 1 0))', 'color-mix(in lab, lab(50 none 20), lab(50 10 none))',
+  'color-mix(in srgb, color(srgb 1 0 0 / none), color(srgb 0 1 0))', 'color-mix(in srgb, red 30%, blue 30%)',
+  'color-mix(in srgb, color(display-p3 1 0 0), color(display-p3 0 1 0))', 'color-mix(in display-p3, red, lab(50 40 20))',
+  'color-mix(in oklab, oklch(0.5 0.1 90 / 0.5), lab(50 10 10 / 0.25))', 'color-mix(in lch longer hue, lch(50 40 20), lch(50 40 80))',
+  'color-mix(in hsl, hsl(0 100% 50%), hsl(120 100% 50%))', 'color-mix(in hsl, hsl(0 100% 50% / 0.2), hsl(240 100% 50% / 0.8))',
+  'color-mix(in srgb, white 20%, black)', 'color-mix(in srgb, canvastext 40%, canvas)', 'color-mix(in lab, 30% red, 30% blue)',
+  'hsl(from gray h s l)', 'oklch(from white l c h)', 'lch(from black l c h)', 'rgb(from lab(50 none 20) r g b)', 'rgb(from transparent r g b / alpha)',
+  'hsl(from hwb(120 none 20%) h s l)', 'hwb(from red h w b)', 'hwb(from gray h w b)', 'lab(from oklch(0.5 0 none) l a b)',
+  'oklch(from gray l c h)', 'oklch(from red l c h / alpha)', 'oklch(from rgb(0 0 0 / 0.5) l c h / alpha)',
+  'rgb(from hsl(120 50% 50% / 0.3) r g b / alpha)', 'rgb(from red r g b / 25%)', 'rgb(from red r g b / calc(alpha * 0.5))',
+  'color(from color(display-p3 0.5 0.4 0.3) display-p3 r g b)', 'color(from lab(50 40 20) lab l a b)', 'color(from red srgb 50% 25% 10%)',
+  'lab(from red calc(l + 10) a b)', 'lab(from red 50% a b)', 'lab(from red l 50% b)', 'lch(from red l 50% h)', 'oklab(from red l 50% b)', 'oklch(from red 50% c h)',
+  'hsl(from red 120deg s l)', 'hsl(from red 0.5turn s l)', 'hsl(from red h 50% l)', 'hsl(from red h s 50%)', 'rgb(from red 50% g b)',
+  'rgb(from red calc(r) calc(g) calc(b))', 'rgb(from red r g b / 0)', 'hsl(0 100% 50% / none)', 'hsl(none none none / none)',
+  'rgb(0 0 0 / 0)', 'rgba(1, 2, 3, 0)', 'lab(50 40 59.5 / 0)', 'color(srgb 1 0 0 / 0)', 'oklch(0.5 0 0)', 'lch(0 0 0)', 'lab(100 0 0)',
+  'light-dark(canvastext, canvas)', 'light-dark(color-mix(in srgb, red, blue), lab(50 0 0))', 'color-mix(in srgb, light-dark(white, black), red)',
+  'contrast-color(rgb(0 0 0 / 0.5))', 'contrast-color(color(display-p3 1 1 0))', 'contrast-color(lab(50 0 0))', 'contrast-color(#808080)',
+  'rgb(1 2 3 / 50%)', 'rgb(255 255 255 / 0.999)', 'rgb(0.4 0.5 0.6)', 'rgb(254.6 0 0)', 'hsl(0.9turn 70% 40%)', 'hsl(359.99 100% 50%)',
+  'hwb(0 0% 0% / 50%)', 'hwb(30 20% 40%)', 'hwb(210 10% 10%)', 'lab(20 -30 40)', 'lch(80 100 300)', 'oklab(0.9 -0.1 0.1)', 'oklch(0.8 0.3 250)',
+  'color(display-p3 0.2 0.8 0.4)', 'color(rec2020 0.2 0.8 0.4)', 'color(a98-rgb 0.2 0.8 0.4)', 'color(prophoto-rgb 0.2 0.8 0.4)', 'color(xyz-d50 0.2 0.8 0.4)',
   'ButtonBorder', 'Menu', 'InfoText', 'Window', 'WindowText', 'ActiveBorder', 'AppWorkspace', 'Background', 'CaptionText', 'InactiveCaption',
   'ThreeDShadow', 'VisitedText', 'Scrollbar', 'Highlight', 'HighlightText', 'MarkText', 'SelectedItemText', 'AccentColorText', 'ButtonText',
 ];
@@ -93,7 +118,7 @@ for (const v of inputs) {
     dark = getComputedStyle(el).color;
     host.style.colorScheme = '';
   }
-  out.push([v, specified, computed, dark, CSS.supports('color', v)]);
+  out.push([v, specified, computed, dark, CSS.supports('color', v) ? 1 : 0].join('\t'));
 }
-// Resolved background-color through a gradient-free path: used-value of the accent/contrast forms in both schemes.
+// One tab-separated row per input: input, specified, computed (light), computed (dark), CSS.supports (1/0).
 return out;

@@ -4,13 +4,13 @@ const names = ['AccentColor','AccentColorText','ActiveText','ButtonBorder','Butt
 '-webkit-link','-webkit-activelink','-webkit-focus-ring-color','-webkit-text','-internal-quirk-inherit','-webkit-control-background','-internal-light-dark'];
 const host = document.createElement('div'); document.body.appendChild(host);
 const el = document.createElement('div'); host.appendChild(el);
-const out = {};
+const out = [];
 for (const n of names) {
   el.style.color = ''; el.style.color = n;
-  if (el.style.color === '') { out[n] = null; continue; }
+  if (el.style.color === '') { out.push(n + '\t\t'); continue; }   // not a color: empty cells
   host.style.colorScheme = 'light'; const l = getComputedStyle(el).color;
   host.style.colorScheme = 'dark'; const d = getComputedStyle(el).color;
-  out[n] = [l, d];
+  out.push([n, l, d].join('\t'));
 }
-// forced-colors is not emulated here. Also the default (light-dark) page background/canvas text.
+// One tab-separated row per name: name, light, dark (empty cells when Chrome rejects the name).
 return out;

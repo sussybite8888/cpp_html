@@ -64,7 +64,10 @@ CSSColor hexColor(const gfx::Color& c) {
 
 struct ExprEnv {
   const ColorFunctionInfo* info = nullptr;   // channel keywords of a relative color; null: none allowed
+  mutable int nodes = 0;                     // expression nodes built so far (the tree is evaluated recursively)
 };
+constexpr int kMaxExprNodes = 256;
+bool charge(const ExprEnv& env) { return ++env.nodes <= kMaxExprNodes; }
 
 std::optional<double> angleToDegrees(const Token& t) {
   if (identEquals(t.unit, "deg")) return t.number;
@@ -127,12 +130,13 @@ ExprPtr parseMathFunction(const Token& fn, TokenRange inner, const ExprEnv& env,
     break;
   }
   if (!inner.atEnd()) return nullptr;
+  if (!charge(env)) return nullptr;
   return ColorExpr::call(entry->fn, std::move(args), rounding);
 }
 
 ExprPtr parseValue(TokenRange& r, const ExprEnv& env, int depth) {
   r.consumeWhitespace();
-  if (depth > kMaxDepth) return nullptr;
+  if (depth > kMaxDepth || !charge(env)) return nullptr;
   const Token& t = r.peek();
   switch (t.type) {
     case TokenType::Number: r.consume(); return ColorExpr::number(t.number);
@@ -184,6 +188,7 @@ ExprPtr parseProduct(TokenRange& r, const ExprEnv& env, int depth) {
     probe.consume();
     ExprPtr right = parseValue(probe, env, depth);
     if (!right) return nullptr;
+    if (!charge(env)) return nullptr;
     left = ColorExpr::binary(op.isDelim('*') ? ColorExpr::Kind::Mul : ColorExpr::Kind::Div, left, right);
     r = probe;
   }
@@ -203,6 +208,7 @@ ExprPtr parseSum(TokenRange& r, const ExprEnv& env, int depth) {
     if (!probe.peek().is(TokenType::Whitespace)) return nullptr;
     ExprPtr right = parseProduct(probe, env, depth);
     if (!right) return nullptr;
+    if (!charge(env)) return nullptr;
     left = ColorExpr::binary(op.isDelim('+') ? ColorExpr::Kind::Add : ColorExpr::Kind::Sub, left, right);
     r = probe;
   }

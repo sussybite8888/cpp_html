@@ -1,186 +1,51 @@
-{
-  "AccentColor": [
-    "rgb(0, 117, 255)",
-    "rgb(0, 117, 255)"
-  ],
-  "AccentColorText": [
-    "rgb(255, 255, 255)",
-    "rgb(255, 255, 255)"
-  ],
-  "ActiveText": [
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)"
-  ],
-  "ButtonBorder": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "ButtonFace": [
-    "rgb(239, 239, 239)",
-    "rgb(107, 107, 107)"
-  ],
-  "ButtonText": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "Canvas": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "CanvasText": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "Field": [
-    "rgb(255, 255, 255)",
-    "rgb(59, 59, 59)"
-  ],
-  "FieldText": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "GrayText": [
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)"
-  ],
-  "Highlight": [
-    "rgba(128, 188, 254, 0.6)",
-    "rgba(179, 215, 255, 0.8)"
-  ],
-  "HighlightText": [
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)"
-  ],
-  "LinkText": [
-    "rgb(0, 0, 238)",
-    "rgb(158, 158, 255)"
-  ],
-  "Mark": [
-    "rgb(255, 255, 0)",
-    "rgb(255, 255, 0)"
-  ],
-  "MarkText": [
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)"
-  ],
-  "SelectedItem": [
-    "rgb(179, 215, 255)",
-    "rgb(153, 200, 255)"
-  ],
-  "SelectedItemText": [
-    "rgb(0, 0, 0)",
-    "rgb(59, 59, 59)"
-  ],
-  "VisitedText": [
-    "rgb(85, 26, 139)",
-    "rgb(208, 173, 240)"
-  ],
-  "ActiveBorder": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "ActiveCaption": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "AppWorkspace": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "Background": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "ButtonHighlight": [
-    "rgb(239, 239, 239)",
-    "rgb(107, 107, 107)"
-  ],
-  "ButtonShadow": [
-    "rgb(239, 239, 239)",
-    "rgb(107, 107, 107)"
-  ],
-  "CaptionText": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "InactiveBorder": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "InactiveCaption": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "InactiveCaptionText": [
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)"
-  ],
-  "InfoBackground": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "InfoText": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "Menu": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "MenuText": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "Scrollbar": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "ThreeDDarkShadow": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "ThreeDFace": [
-    "rgb(239, 239, 239)",
-    "rgb(107, 107, 107)"
-  ],
-  "ThreeDHighlight": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "ThreeDLightShadow": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "ThreeDShadow": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "Window": [
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)"
-  ],
-  "WindowFrame": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "WindowText": [
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)"
-  ],
-  "-webkit-link": [
-    "rgb(0, 0, 238)",
-    "rgb(158, 158, 255)"
-  ],
-  "-webkit-activelink": [
-    "rgb(255, 0, 0)",
-    "rgb(255, 158, 158)"
-  ],
-  "-webkit-focus-ring-color": [
-    "rgb(0, 95, 204)",
-    "rgb(153, 200, 255)"
-  ],
-  "-webkit-text": null,
-  "-internal-quirk-inherit": null,
-  "-webkit-control-background": null,
-  "-internal-light-dark": null
-}
+[
+  "AccentColor\trgb(0, 117, 255)\trgb(0, 117, 255)",
+  "AccentColorText\trgb(255, 255, 255)\trgb(255, 255, 255)",
+  "ActiveText\trgb(255, 0, 0)\trgb(255, 0, 0)",
+  "ButtonBorder\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "ButtonFace\trgb(239, 239, 239)\trgb(107, 107, 107)",
+  "ButtonText\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "Canvas\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "CanvasText\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "Field\trgb(255, 255, 255)\trgb(59, 59, 59)",
+  "FieldText\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "GrayText\trgb(128, 128, 128)\trgb(128, 128, 128)",
+  "Highlight\trgba(128, 188, 254, 0.6)\trgba(179, 215, 255, 0.8)",
+  "HighlightText\trgb(0, 0, 0)\trgb(0, 0, 0)",
+  "LinkText\trgb(0, 0, 238)\trgb(158, 158, 255)",
+  "Mark\trgb(255, 255, 0)\trgb(255, 255, 0)",
+  "MarkText\trgb(0, 0, 0)\trgb(0, 0, 0)",
+  "SelectedItem\trgb(179, 215, 255)\trgb(153, 200, 255)",
+  "SelectedItemText\trgb(0, 0, 0)\trgb(59, 59, 59)",
+  "VisitedText\trgb(85, 26, 139)\trgb(208, 173, 240)",
+  "ActiveBorder\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "ActiveCaption\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "AppWorkspace\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "Background\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "ButtonHighlight\trgb(239, 239, 239)\trgb(107, 107, 107)",
+  "ButtonShadow\trgb(239, 239, 239)\trgb(107, 107, 107)",
+  "CaptionText\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "InactiveBorder\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "InactiveCaption\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "InactiveCaptionText\trgb(128, 128, 128)\trgb(128, 128, 128)",
+  "InfoBackground\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "InfoText\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "Menu\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "MenuText\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "Scrollbar\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "ThreeDDarkShadow\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "ThreeDFace\trgb(239, 239, 239)\trgb(107, 107, 107)",
+  "ThreeDHighlight\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "ThreeDLightShadow\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "ThreeDShadow\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "Window\trgb(255, 255, 255)\trgb(18, 18, 18)",
+  "WindowFrame\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "WindowText\trgb(0, 0, 0)\trgb(255, 255, 255)",
+  "-webkit-link\trgb(0, 0, 238)\trgb(158, 158, 255)",
+  "-webkit-activelink\trgb(255, 0, 0)\trgb(255, 158, 158)",
+  "-webkit-focus-ring-color\trgb(0, 95, 204)\trgb(153, 200, 255)",
+  "-webkit-text\t\t",
+  "-internal-quirk-inherit\t\t",
+  "-webkit-control-background\t\t",
+  "-internal-light-dark\t\t"
+]

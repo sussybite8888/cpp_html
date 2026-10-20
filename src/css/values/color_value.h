@@ -125,6 +125,9 @@ struct CSSColor {
   String serialize(SerializeMode mode = SerializeMode::Spec) const;   // CSS Color 4 §15
   bool operator==(const CSSColor&) const;
   bool isAbsolute() const { return form == Form::Absolute; }
+  // CSS Color 4 §12.1 "legacy color syntax" (hex, named, rgb(), hsl(), hwb(), currentcolor, system colors, and light-dark()
+  // of those): decides the default interpolation space of a gradient (sRGB when every stop is legacy, otherwise Oklab).
+  bool isLegacy() const;
 };
 
 class CSSColorValue final : public CSSValue {

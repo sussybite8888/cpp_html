@@ -1,2536 +1,452 @@
 [
-  [
-    "red",
-    "red",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "RED",
-    "red",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rebeccapurple",
-    "rebeccapurple",
-    "rgb(102, 51, 153)",
-    "rgb(102, 51, 153)",
-    true
-  ],
-  [
-    "transparent",
-    "transparent",
-    "rgba(0, 0, 0, 0)",
-    "rgba(0, 0, 0, 0)",
-    true
-  ],
-  [
-    "currentcolor",
-    "currentcolor",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "CurrentColor",
-    "currentcolor",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "canvas",
-    "canvas",
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)",
-    true
-  ],
-  [
-    "CanvasText",
-    "canvastext",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "LinkText",
-    "linktext",
-    "rgb(0, 0, 238)",
-    "rgb(158, 158, 255)",
-    true
-  ],
-  [
-    "ButtonFace",
-    "buttonface",
-    "rgb(239, 239, 239)",
-    "rgb(107, 107, 107)",
-    true
-  ],
-  [
-    "Highlight",
-    "highlight",
-    "rgba(128, 188, 254, 0.6)",
-    "rgba(179, 215, 255, 0.8)",
-    true
-  ],
-  [
-    "AccentColor",
-    "accentcolor",
-    "rgb(0, 117, 255)",
-    "rgb(0, 117, 255)",
-    true
-  ],
-  [
-    "Mark",
-    "mark",
-    "rgb(255, 255, 0)",
-    "rgb(255, 255, 0)",
-    true
-  ],
-  [
-    "GrayText",
-    "graytext",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    true
-  ],
-  [
-    "ActiveText",
-    "activetext",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "Field",
-    "field",
-    "rgb(255, 255, 255)",
-    "rgb(59, 59, 59)",
-    true
-  ],
-  [
-    "FieldText",
-    "fieldtext",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "SelectedItem",
-    "selecteditem",
-    "rgb(179, 215, 255)",
-    "rgb(153, 200, 255)",
-    true
-  ],
-  [
-    "ThreeDFace",
-    "threedface",
-    "rgb(239, 239, 239)",
-    "rgb(107, 107, 107)",
-    true
-  ],
-  [
-    "#f00",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "#F00A",
-    "rgba(255, 0, 0, 0.667)",
-    "rgba(255, 0, 0, 0.667)",
-    "rgba(255, 0, 0, 0.667)",
-    true
-  ],
-  [
-    "#ff0000",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "#ff000080",
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    true
-  ],
-  [
-    "#1c61c631",
-    "rgba(28, 97, 198, 0.192)",
-    "rgba(28, 97, 198, 0.192)",
-    "rgba(28, 97, 198, 0.192)",
-    true
-  ],
-  [
-    "#abcd",
-    "rgba(170, 187, 204, 0.867)",
-    "rgba(170, 187, 204, 0.867)",
-    "rgba(170, 187, 204, 0.867)",
-    true
-  ],
-  [
-    "#abcde",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "#abcdefg",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "#ff00",
-    "rgba(255, 255, 0, 0)",
-    "rgba(255, 255, 0, 0)",
-    "rgba(255, 255, 0, 0)",
-    true
-  ],
-  [
-    "#12",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "ff0000",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    false
-  ],
-  [
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rgb(255 0 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rgb(255 0 0 / 50%)",
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    true
-  ],
-  [
-    "rgb(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    true
-  ],
-  [
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    "rgba(255, 0, 0, 0.5)",
-    true
-  ],
-  [
-    "rgba(255 0 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rgb(100%, 0%, 0%)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rgb(100% 0% 0% / 0.25)",
-    "rgba(255, 0, 0, 0.25)",
-    "rgba(255, 0, 0, 0.25)",
-    "rgba(255, 0, 0, 0.25)",
-    true
-  ],
-  [
-    "rgb(100%, 0, 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(1.5, 2.5, 3.5)",
-    "rgb(2, 3, 4)",
-    "rgb(2, 3, 4)",
-    "rgb(2, 3, 4)",
-    true
-  ],
-  [
-    "rgb(300 -5 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rgb(0.5 127.5 254.5)",
-    "rgb(1, 128, 255)",
-    "rgb(1, 128, 255)",
-    "rgb(1, 128, 255)",
-    true
-  ],
-  [
-    "rgb(none 0 0)",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    true
-  ],
-  [
-    "rgb(none none none / none)",
-    "rgba(0, 0, 0, 0)",
-    "rgba(0, 0, 0, 0)",
-    "rgba(0, 0, 0, 0)",
-    true
-  ],
-  [
-    "rgb(255, none, 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(255, 0, 0 / 0.5)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(255 0, 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(255,0,0,)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(calc(100 + 155) 0 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rgb(calc(50% * 2) 0 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rgb(0 0 0 / calc(0.25 * 2))",
-    "rgba(0, 0, 0, 0.5)",
-    "rgba(0, 0, 0, 0.5)",
-    "rgba(0, 0, 0, 0.5)",
-    true
-  ],
-  [
-    "rgb(min(300, 255) 0 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 0.1234567)",
-    "rgba(1, 2, 3, 0.12)",
-    "rgba(1, 2, 3, 0.12)",
-    "rgba(1, 2, 3, 0.12)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 0.2)",
-    "rgba(1, 2, 3, 0.2)",
-    "rgba(1, 2, 3, 0.2)",
-    "rgba(1, 2, 3, 0.2)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 0.501)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 0.005)",
-    "rgba(1, 2, 3, 0.004)",
-    "rgba(1, 2, 3, 0.004)",
-    "rgba(1, 2, 3, 0.004)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 0.999)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 1.5)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / -1)",
-    "rgba(1, 2, 3, 0)",
-    "rgba(1, 2, 3, 0)",
-    "rgba(1, 2, 3, 0)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 0.12)",
-    "rgba(1, 2, 3, 0.12)",
-    "rgba(1, 2, 3, 0.12)",
-    "rgba(1, 2, 3, 0.12)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 0.13)",
-    "rgba(1, 2, 3, 0.13)",
-    "rgba(1, 2, 3, 0.13)",
-    "rgba(1, 2, 3, 0.13)",
-    true
-  ],
-  [
-    "rgba(1, 2, 3, 0.3)",
-    "rgba(1, 2, 3, 0.3)",
-    "rgba(1, 2, 3, 0.3)",
-    "rgba(1, 2, 3, 0.3)",
-    true
-  ],
-  [
-    "rgba(1, 2, 3, 30%)",
-    "rgba(1, 2, 3, 0.3)",
-    "rgba(1, 2, 3, 0.3)",
-    "rgba(1, 2, 3, 0.3)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / 99.9%)",
-    "rgba(1, 2, 3, 1)",
-    "rgba(1, 2, 3, 1)",
-    "rgba(1, 2, 3, 1)",
-    true
-  ],
-  [
-    "hsl(120, 100%, 50%)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    true
-  ],
-  [
-    "hsl(120 100% 50%)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    true
-  ],
-  [
-    "hsl(120deg 100% 50% / 0.5)",
-    "rgba(0, 255, 0, 0.5)",
-    "rgba(0, 255, 0, 0.5)",
-    "rgba(0, 255, 0, 0.5)",
-    true
-  ],
-  [
-    "hsl(0.5turn 100% 50%)",
-    "rgb(0, 255, 255)",
-    "rgb(0, 255, 255)",
-    "rgb(0, 255, 255)",
-    true
-  ],
-  [
-    "hsl(2rad 50% 50%)",
-    "rgb(75, 191, 64)",
-    "rgb(75, 191, 64)",
-    "rgb(75, 191, 64)",
-    true
-  ],
-  [
-    "hsl(200grad 50% 50%)",
-    "rgb(64, 191, 191)",
-    "rgb(64, 191, 191)",
-    "rgb(64, 191, 191)",
-    true
-  ],
-  [
-    "hsl(120, 100, 50)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "hsl(120 100 50)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    true
-  ],
-  [
-    "hsl(none 100 50)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "hsl(120 none 50)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    true
-  ],
-  [
-    "hsl(120 50% none)",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    true
-  ],
-  [
-    "hsl(-120 100% 50%)",
-    "rgb(0, 0, 255)",
-    "rgb(0, 0, 255)",
-    "rgb(0, 0, 255)",
-    true
-  ],
-  [
-    "hsl(480 100% 50%)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    true
-  ],
-  [
-    "hsl(120 150% 50%)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    true
-  ],
-  [
-    "hsl(120 -50% 50%)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    true
-  ],
-  [
-    "hsl(120 50% 150%)",
-    "rgb(255, 255, 255)",
-    "rgb(255, 255, 255)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "hsla(120, 100%, 50%, 0.3)",
-    "rgba(0, 255, 0, 0.3)",
-    "rgba(0, 255, 0, 0.3)",
-    "rgba(0, 255, 0, 0.3)",
-    true
-  ],
-  [
-    "hsl(120 100% 50% / 50%)",
-    "rgba(0, 255, 0, 0.5)",
-    "rgba(0, 255, 0, 0.5)",
-    "rgba(0, 255, 0, 0.5)",
-    true
-  ],
-  [
-    "hsl(120, 100%, 50%, 0.3)",
-    "rgba(0, 255, 0, 0.3)",
-    "rgba(0, 255, 0, 0.3)",
-    "rgba(0, 255, 0, 0.3)",
-    true
-  ],
-  [
-    "hsl(33.3 66.6% 44.4%)",
-    "rgb(189, 122, 38)",
-    "rgb(189, 122, 38)",
-    "rgb(189, 122, 38)",
-    true
-  ],
-  [
-    "hsl(calc(60 * 2) 100% 50%)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    true
-  ],
-  [
-    "hsl(120 calc(50% + 50%) 50%)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    true
-  ],
-  [
-    "hwb(120 0% 0%)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    "rgb(0, 255, 0)",
-    true
-  ],
-  [
-    "hwb(120 10% 20%)",
-    "rgb(26, 204, 26)",
-    "rgb(26, 204, 26)",
-    "rgb(26, 204, 26)",
-    true
-  ],
-  [
-    "hwb(120 50% 50%)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    true
-  ],
-  [
-    "hwb(120 80% 80%)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    true
-  ],
-  [
-    "hwb(120 0 0 / 0.5)",
-    "rgba(0, 255, 0, 0.5)",
-    "rgba(0, 255, 0, 0.5)",
-    "rgba(0, 255, 0, 0.5)",
-    true
-  ],
-  [
-    "hwb(none 0% 0%)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    "rgb(255, 0, 0)",
-    true
-  ],
-  [
-    "hwb(120, 0%, 0%)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "hwb(0 100% 100%)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    "rgb(128, 128, 128)",
-    true
-  ],
-  [
-    "hwb(190.7 0 0)",
-    "rgb(0, 210, 255)",
-    "rgb(0, 210, 255)",
-    "rgb(0, 210, 255)",
-    true
-  ],
-  [
-    "lab(50% 40 59.5)",
-    "lab(50 40 59.5)",
-    "lab(50 40 59.5)",
-    "lab(50 40 59.5)",
-    true
-  ],
-  [
-    "lab(50 40 59.5)",
-    "lab(50 40 59.5)",
-    "lab(50 40 59.5)",
-    "lab(50 40 59.5)",
-    true
-  ],
-  [
-    "lab(50% 100% -100%)",
-    "lab(50 125 -125)",
-    "lab(50 125 -125)",
-    "lab(50 125 -125)",
-    true
-  ],
-  [
-    "lab(50% 40 59.5 / 0.5)",
-    "lab(50 40 59.5 / 0.5)",
-    "lab(50 40 59.5 / 0.5)",
-    "lab(50 40 59.5 / 0.5)",
-    true
-  ],
-  [
-    "lab(none 40 59.5)",
-    "lab(none 40 59.5)",
-    "lab(none 40 59.5)",
-    "lab(none 40 59.5)",
-    true
-  ],
-  [
-    "lab(110 0 0)",
-    "lab(100 0 0)",
-    "lab(100 0 0)",
-    "lab(100 0 0)",
-    true
-  ],
-  [
-    "lab(-10 0 0)",
-    "lab(0 0 0)",
-    "lab(0 0 0)",
-    "lab(0 0 0)",
-    true
-  ],
-  [
-    "lab(29.2345% 39.3825 20.0664)",
-    "lab(29.2345 39.3825 20.0664)",
-    "lab(29.2345 39.3825 20.0664)",
-    "lab(29.2345 39.3825 20.0664)",
-    true
-  ],
-  [
-    "lab(50% 0.123456789 0.5)",
-    "lab(50 0.123457 0.5)",
-    "lab(50 0.123457 0.5)",
-    "lab(50 0.123457 0.5)",
-    true
-  ],
-  [
-    "lab(50 40)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "lab(50, 40, 59.5)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "lab(calc(25 * 2) 0 0)",
-    "lab(calc(50) 0 0)",
-    "lab(50 0 0)",
-    "lab(50 0 0)",
-    true
-  ],
-  [
-    "lch(50% 80 30)",
-    "lch(50 80 30)",
-    "lch(50 80 30)",
-    "lch(50 80 30)",
-    true
-  ],
-  [
-    "lch(50% 80 30deg)",
-    "lch(50 80 30)",
-    "lch(50 80 30)",
-    "lch(50 80 30)",
-    true
-  ],
-  [
-    "lch(50% 80 0.5turn)",
-    "lch(50 80 180)",
-    "lch(50 80 180)",
-    "lch(50 80 180)",
-    true
-  ],
-  [
-    "lch(50% 80 -30)",
-    "lch(50 80 330)",
-    "lch(50 80 330)",
-    "lch(50 80 330)",
-    true
-  ],
-  [
-    "lch(50% 80 390)",
-    "lch(50 80 30)",
-    "lch(50 80 30)",
-    "lch(50 80 30)",
-    true
-  ],
-  [
-    "lch(50% 100% 30)",
-    "lch(50 150 30)",
-    "lch(50 150 30)",
-    "lch(50 150 30)",
-    true
-  ],
-  [
-    "lch(50% -10 30)",
-    "lch(50 0 30)",
-    "lch(50 0 30)",
-    "lch(50 0 30)",
-    true
-  ],
-  [
-    "lch(none none none)",
-    "lch(none none none)",
-    "lch(none none none)",
-    "lch(none none none)",
-    true
-  ],
-  [
-    "lch(50% 80 none / 0.5)",
-    "lch(50 80 none / 0.5)",
-    "lch(50 80 none / 0.5)",
-    "lch(50 80 none / 0.5)",
-    true
-  ],
-  [
-    "lch(29.2345% 44.2 27)",
-    "lch(29.2345 44.2 27)",
-    "lch(29.2345 44.2 27)",
-    "lch(29.2345 44.2 27)",
-    true
-  ],
-  [
-    "lch(50% 0 30)",
-    "lch(50 0 30)",
-    "lch(50 0 30)",
-    "lch(50 0 30)",
-    true
-  ],
-  [
-    "oklab(50% 0.1 0.1)",
-    "oklab(0.5 0.1 0.1)",
-    "oklab(0.5 0.1 0.1)",
-    "oklab(0.5 0.1 0.1)",
-    true
-  ],
-  [
-    "oklab(0.5 0.1 0.1)",
-    "oklab(0.5 0.1 0.1)",
-    "oklab(0.5 0.1 0.1)",
-    "oklab(0.5 0.1 0.1)",
-    true
-  ],
-  [
-    "oklab(50% 100% -100%)",
-    "oklab(0.5 0.4 -0.4)",
-    "oklab(0.5 0.4 -0.4)",
-    "oklab(0.5 0.4 -0.4)",
-    true
-  ],
-  [
-    "oklab(0.5 0.1 0.1 / 0.5)",
-    "oklab(0.5 0.1 0.1 / 0.5)",
-    "oklab(0.5 0.1 0.1 / 0.5)",
-    "oklab(0.5 0.1 0.1 / 0.5)",
-    true
-  ],
-  [
-    "oklab(none none none)",
-    "oklab(none none none)",
-    "oklab(none none none)",
-    "oklab(none none none)",
-    true
-  ],
-  [
-    "oklab(1.5 0 0)",
-    "oklab(1 0 0)",
-    "oklab(1 0 0)",
-    "oklab(1 0 0)",
-    true
-  ],
-  [
-    "oklab(0.62796 0.22486 0.12585)",
-    "oklab(0.62796 0.22486 0.12585)",
-    "oklab(0.62796 0.22486 0.12585)",
-    "oklab(0.62796 0.22486 0.12585)",
-    true
-  ],
-  [
-    "oklab(0.123456789 0.0123456789 -0.0123456789)",
-    "oklab(0.123457 0.0123457 -0.0123457)",
-    "oklab(0.123457 0.0123457 -0.0123457)",
-    "oklab(0.123457 0.0123457 -0.0123457)",
-    true
-  ],
-  [
-    "oklch(50% 0.2 30)",
-    "oklch(0.5 0.2 30)",
-    "oklch(0.5 0.2 30)",
-    "oklch(0.5 0.2 30)",
-    true
-  ],
-  [
-    "oklch(0.5 0.2 30deg)",
-    "oklch(0.5 0.2 30)",
-    "oklch(0.5 0.2 30)",
-    "oklch(0.5 0.2 30)",
-    true
-  ],
-  [
-    "oklch(50% 50% 30)",
-    "oklch(0.5 0.2 30)",
-    "oklch(0.5 0.2 30)",
-    "oklch(0.5 0.2 30)",
-    true
-  ],
-  [
-    "oklch(50% 0.2 -30)",
-    "oklch(0.5 0.2 330)",
-    "oklch(0.5 0.2 330)",
-    "oklch(0.5 0.2 330)",
-    true
-  ],
-  [
-    "oklch(0.62796 0.25768 29.2339)",
-    "oklch(0.62796 0.25768 29.2339)",
-    "oklch(0.62796 0.25768 29.2339)",
-    "oklch(0.62796 0.25768 29.2339)",
-    true
-  ],
-  [
-    "oklch(0.5 0 none)",
-    "oklch(0.5 0 none)",
-    "oklch(0.5 0 none)",
-    "oklch(0.5 0 none)",
-    true
-  ],
-  [
-    "oklch(70% 0.1 120 / 20%)",
-    "oklch(0.7 0.1 120 / 0.2)",
-    "oklch(0.7 0.1 120 / 0.2)",
-    "oklch(0.7 0.1 120 / 0.2)",
-    true
-  ],
-  [
-    "oklch(1 0 0)",
-    "oklch(1 0 0)",
-    "oklch(1 0 0)",
-    "oklch(1 0 0)",
-    true
-  ],
-  [
-    "oklch(0 0 0)",
-    "oklch(0 0 0)",
-    "oklch(0 0 0)",
-    "oklch(0 0 0)",
-    true
-  ],
-  [
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "color(srgb 100% 0% 0%)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "color(srgb 1 0 0 / 0.5)",
-    "color(srgb 1 0 0 / 0.5)",
-    "color(srgb 1 0 0 / 0.5)",
-    "color(srgb 1 0 0 / 0.5)",
-    true
-  ],
-  [
-    "color(srgb 1.5 -0.5 0)",
-    "color(srgb 1.5 -0.5 0)",
-    "color(srgb 1.5 -0.5 0)",
-    "color(srgb 1.5 -0.5 0)",
-    true
-  ],
-  [
-    "color(srgb none 0 0)",
-    "color(srgb none 0 0)",
-    "color(srgb none 0 0)",
-    "color(srgb none 0 0)",
-    true
-  ],
-  [
-    "color(srgb-linear 0.5 0.5 0.5)",
-    "color(srgb-linear 0.5 0.5 0.5)",
-    "color(srgb-linear 0.5 0.5 0.5)",
-    "color(srgb-linear 0.5 0.5 0.5)",
-    true
-  ],
-  [
-    "color(display-p3 1 0 0)",
-    "color(display-p3 1 0 0)",
-    "color(display-p3 1 0 0)",
-    "color(display-p3 1 0 0)",
-    true
-  ],
-  [
-    "color(display-p3 0.5 0.25 0.125 / 0.5)",
-    "color(display-p3 0.5 0.25 0.125 / 0.5)",
-    "color(display-p3 0.5 0.25 0.125 / 0.5)",
-    "color(display-p3 0.5 0.25 0.125 / 0.5)",
-    true
-  ],
-  [
-    "color(a98-rgb 0.5 0.25 0.125)",
-    "color(a98-rgb 0.5 0.25 0.125)",
-    "color(a98-rgb 0.5 0.25 0.125)",
-    "color(a98-rgb 0.5 0.25 0.125)",
-    true
-  ],
-  [
-    "color(prophoto-rgb 0.5 0.25 0.125)",
-    "color(prophoto-rgb 0.5 0.25 0.125)",
-    "color(prophoto-rgb 0.5 0.25 0.125)",
-    "color(prophoto-rgb 0.5 0.25 0.125)",
-    true
-  ],
-  [
-    "color(rec2020 0.5 0.25 0.125)",
-    "color(rec2020 0.5 0.25 0.125)",
-    "color(rec2020 0.5 0.25 0.125)",
-    "color(rec2020 0.5 0.25 0.125)",
-    true
-  ],
-  [
-    "color(xyz 0.5 0.25 0.125)",
-    "color(xyz-d65 0.5 0.25 0.125)",
-    "color(xyz-d65 0.5 0.25 0.125)",
-    "color(xyz-d65 0.5 0.25 0.125)",
-    true
-  ],
-  [
-    "color(xyz-d65 0.5 0.25 0.125)",
-    "color(xyz-d65 0.5 0.25 0.125)",
-    "color(xyz-d65 0.5 0.25 0.125)",
-    "color(xyz-d65 0.5 0.25 0.125)",
-    true
-  ],
-  [
-    "color(xyz-d50 0.5 0.25 0.125)",
-    "color(xyz-d50 0.5 0.25 0.125)",
-    "color(xyz-d50 0.5 0.25 0.125)",
-    "color(xyz-d50 0.5 0.25 0.125)",
-    true
-  ],
-  [
-    "color(srgb 0.1234567 0.7654321 0.5)",
-    "color(srgb 0.123457 0.765432 0.5)",
-    "color(srgb 0.123457 0.765432 0.5)",
-    "color(srgb 0.123457 0.765432 0.5)",
-    true
-  ],
-  [
-    "color(srgb 1 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color(srgb 1 0 0 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color(foo 1 0 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color(srgb, 1, 0, 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color(srgb)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color(SRGB 1 0 0)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "color(srgb calc(0.5 * 2) 0 0)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "color(display-p3 calc(50%) 0 0)",
-    "color(display-p3 0.5 0 0)",
-    "color(display-p3 0.5 0 0)",
-    "color(display-p3 0.5 0 0)",
-    true
-  ],
-  [
-    "color(--custom 1 0 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "device-cmyk(0 0 0 0)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color(from red srgb r g b)",
-    "color(from red srgb r g b)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red, blue)",
-    "color-mix(in srgb, red, blue)",
-    "color(srgb 0.5 0 0.5)",
-    "color(srgb 0.5 0 0.5)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red 25%, blue)",
-    "color-mix(in srgb, red 25%, blue 75%)",
-    "color(srgb 0.25 0 0.75)",
-    "color(srgb 0.25 0 0.75)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red 25%, blue 25%)",
-    "color-mix(in srgb, red 25%, blue 25%)",
-    "color(srgb 0.5 0 0.5 / 0.5)",
-    "color(srgb 0.5 0 0.5 / 0.5)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red 60%, blue 60%)",
-    "color-mix(in srgb, red 60%, blue 60%)",
-    "color(srgb 0.5 0 0.5)",
-    "color(srgb 0.5 0 0.5)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red 0%, blue 0%)",
-    "color-mix(in srgb, red 0%, blue 0%)",
-    "color(srgb 0.5 0 0.5 / 0)",
-    "color(srgb 0.5 0 0.5 / 0)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red, blue 0%)",
-    "color-mix(in srgb, red 100%, blue 0%)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red 150%, blue)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color-mix(in srgb, red -10%, blue)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color-mix(in srgb, red)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color-mix(in srgb red, blue)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color-mix(red, blue)",
-    "color-mix(red, blue)",
-    "oklab(0.539974 0.0962086 -0.0928316)",
-    "oklab(0.539974 0.0962086 -0.0928316)",
-    true
-  ],
-  [
-    "color-mix(in foo, red, blue)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color-mix(in srgb-linear, red, blue)",
-    "color-mix(in srgb-linear, red, blue)",
-    "color(srgb-linear 0.5 -6.85395e-9 0.5)",
-    "color(srgb-linear 0.5 -6.85395e-9 0.5)",
-    true
-  ],
-  [
-    "color-mix(in lab, red, blue)",
-    "color-mix(in lab, red, blue)",
-    "lab(41.9277 74.5607 -21.0676)",
-    "lab(41.9277 74.5607 -21.0676)",
-    true
-  ],
-  [
-    "color-mix(in oklab, red, blue)",
-    "color-mix(red, blue)",
-    "oklab(0.539974 0.0962086 -0.0928316)",
-    "oklab(0.539974 0.0962086 -0.0928316)",
-    true
-  ],
-  [
-    "color-mix(in xyz, red, blue)",
-    "color-mix(in xyz-d65, red, blue)",
-    "color(xyz-d65 0.296439 0.142411 0.484861)",
-    "color(xyz-d65 0.296439 0.142411 0.484861)",
-    true
-  ],
-  [
-    "color-mix(in xyz-d50, red, blue)",
-    "color-mix(in xyz-d50, red, blue)",
-    "color(xyz-d50 0.289566 0.141548 0.364006)",
-    "color(xyz-d50 0.289566 0.141548 0.364006)",
-    true
-  ],
-  [
-    "color-mix(in xyz-d65, red, blue)",
-    "color-mix(in xyz-d65, red, blue)",
-    "color(xyz-d65 0.296439 0.142411 0.484861)",
-    "color(xyz-d65 0.296439 0.142411 0.484861)",
-    true
-  ],
-  [
-    "color-mix(in display-p3, red, blue)",
-    "color-mix(in display-p3, red, blue)",
-    "color(display-p3 0.458734 0.100055 0.549017)",
-    "color(display-p3 0.458734 0.100055 0.549017)",
-    true
-  ],
-  [
-    "color-mix(in a98-rgb, red, blue)",
-    "color-mix(in a98-rgb, red, blue)",
-    "color(a98-rgb 0.426364 -0.00755272 0.487894)",
-    "color(a98-rgb 0.426364 -0.00755272 0.487894)",
-    true
-  ],
-  [
-    "color-mix(in prophoto-rgb, red, blue)",
-    "color-mix(in prophoto-rgb, red, blue)",
-    "color(prophoto-rgb 0.519249 0.206658 0.513153)",
-    "color(prophoto-rgb 0.519249 0.206658 0.513153)",
-    true
-  ],
-  [
-    "color-mix(in rec2020, red, blue)",
-    "color-mix(in rec2020, red, blue)",
-    "color(rec2020 0.480177 0.141018 0.510213)",
-    "color(rec2020 0.480177 0.141018 0.510213)",
-    true
-  ],
-  [
-    "color-mix(in hsl, red, blue)",
-    "color-mix(in hsl, red, blue)",
-    "color(srgb 1 0 1)",
-    "color(srgb 1 0 1)",
-    true
-  ],
-  [
-    "color-mix(in hwb, red, blue)",
-    "color-mix(in hwb, red, blue)",
-    "color(srgb 1 0 1)",
-    "color(srgb 1 0 1)",
-    true
-  ],
-  [
-    "color-mix(in lch, red, blue)",
-    "color-mix(in lch, red, blue)",
-    "lch(41.9277 119.034 351.112)",
-    "lch(41.9277 119.034 351.112)",
-    true
-  ],
-  [
-    "color-mix(in oklch, red, blue)",
-    "color-mix(in oklch, red, blue)",
-    "oklch(0.539974 0.285457 326.643)",
-    "oklch(0.539974 0.285457 326.643)",
-    true
-  ],
-  [
-    "color-mix(in hsl shorter hue, red, blue)",
-    "color-mix(in hsl, red, blue)",
-    "color(srgb 1 0 1)",
-    "color(srgb 1 0 1)",
-    true
-  ],
-  [
-    "color-mix(in hsl longer hue, red, blue)",
-    "color-mix(in hsl longer hue, red, blue)",
-    "color(srgb 0 1 0)",
-    "color(srgb 0 1 0)",
-    true
-  ],
-  [
-    "color-mix(in hsl increasing hue, red, blue)",
-    "color-mix(in hsl increasing hue, red, blue)",
-    "color(srgb 0 1 0)",
-    "color(srgb 0 1 0)",
-    true
-  ],
-  [
-    "color-mix(in hsl decreasing hue, red, blue)",
-    "color-mix(in hsl decreasing hue, red, blue)",
-    "color(srgb 1 0 1)",
-    "color(srgb 1 0 1)",
-    true
-  ],
-  [
-    "color-mix(in oklch longer hue, red, lime)",
-    "color-mix(in oklch longer hue, red, lime)",
-    "oklch(0.7472 0.276248 265.862)",
-    "oklch(0.7472 0.276248 265.862)",
-    true
-  ],
-  [
-    "color-mix(in srgb shorter hue, red, blue)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color-mix(in oklch, oklch(0.5 0.2 350), oklch(0.5 0.2 10))",
-    "color-mix(in oklch, oklch(0.5 0.2 350), oklch(0.5 0.2 10))",
-    "oklch(0.5 0.2 0)",
-    "oklch(0.5 0.2 0)",
-    true
-  ],
-  [
-    "color-mix(in oklch longer hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))",
-    "color-mix(in oklch longer hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))",
-    "oklch(0.5 0.2 180)",
-    "oklch(0.5 0.2 180)",
-    true
-  ],
-  [
-    "color-mix(in oklch increasing hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))",
-    "color-mix(in oklch increasing hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))",
-    "oklch(0.5 0.2 0)",
-    "oklch(0.5 0.2 0)",
-    true
-  ],
-  [
-    "color-mix(in oklch decreasing hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))",
-    "color-mix(in oklch decreasing hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))",
-    "oklch(0.5 0.2 180)",
-    "oklch(0.5 0.2 180)",
-    true
-  ],
-  [
-    "color-mix(in lch, lch(50 50 none), lch(50 50 100))",
-    "color-mix(in lch, lch(50 50 none), lch(50 50 100))",
-    "lch(50 50 100)",
-    "lch(50 50 100)",
-    true
-  ],
-  [
-    "color-mix(in srgb, rgb(none 0 0), rgb(0 255 0))",
-    "color-mix(in srgb, rgb(0, 0, 0), rgb(0, 255, 0))",
-    "color(srgb 0 0.5 0)",
-    "color(srgb 0 0.5 0)",
-    true
-  ],
-  [
-    "color-mix(in srgb, transparent, red)",
-    "color-mix(in srgb, transparent, red)",
-    "color(srgb 1 0 0 / 0.5)",
-    "color(srgb 1 0 0 / 0.5)",
-    true
-  ],
-  [
-    "color-mix(in srgb, rgba(255,0,0,0.5), rgba(0,0,255,0.5))",
-    "color-mix(in srgb, rgba(255, 0, 0, 0.5), rgba(0, 0, 255, 0.5))",
-    "color(srgb 0.5 0 0.5 / 0.501961)",
-    "color(srgb 0.5 0 0.5 / 0.501961)",
-    true
-  ],
-  [
-    "color-mix(in srgb, rgba(255,0,0,0.2), blue 50%)",
-    "color-mix(in srgb, rgba(255, 0, 0, 0.2), blue)",
-    "color(srgb 0.166667 0 0.833333 / 0.6)",
-    "color(srgb 0.166667 0 0.833333 / 0.6)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red, currentcolor)",
-    "color-mix(in srgb, red, currentcolor)",
-    "color(srgb 0.501961 0.00392157 0.00588235)",
-    "color(srgb 0.501961 0.00392157 0.00588235)",
-    true
-  ],
-  [
-    "color-mix(in oklab, currentcolor 30%, white)",
-    "color-mix(currentcolor 30%, white 70%)",
-    "oklab(0.724688 -0.00114482 -0.00208865)",
-    "oklab(0.724688 -0.00114482 -0.00208865)",
-    true
-  ],
-  [
-    "color-mix(in srgb, canvas, red)",
-    "color-mix(in srgb, canvas, red)",
-    "color(srgb 1 0.5 0.5)",
-    "color(srgb 0.535294 0.0352941 0.0352941)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red, color-mix(in srgb, blue, lime))",
-    "color-mix(in srgb, red, color-mix(in srgb, blue, lime))",
-    "color(srgb 0.5 0.25 0.25)",
-    "color(srgb 0.5 0.25 0.25)",
-    true
-  ],
-  [
-    "color-mix(in srgb, color(display-p3 1 0 0), blue)",
-    "color-mix(in srgb, color(display-p3 1 0 0), blue)",
-    "color(srgb 0.546509 -0.113345 0.424963)",
-    "color(srgb 0.546509 -0.113345 0.424963)",
-    true
-  ],
-  [
-    "color-mix(in lab, lab(50 40 20 / 0.5), lab(30 -40 20))",
-    "color-mix(in lab, lab(50 40 20 / 0.5), lab(30 -40 20))",
-    "lab(36.6667 -13.3333 20 / 0.75)",
-    "lab(36.6667 -13.3333 20 / 0.75)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red calc(30% + 20%), blue)",
-    "color-mix(in srgb, red calc(50%), blue)",
-    "color(srgb 0.5 0 0.5)",
-    "color(srgb 0.5 0 0.5)",
-    true
-  ],
-  [
-    "color-mix(in srgb , red , blue)",
-    "color-mix(in srgb, red, blue)",
-    "color(srgb 0.5 0 0.5)",
-    "color(srgb 0.5 0 0.5)",
-    true
-  ],
-  [
-    "color-mix(in  oklab,red,blue)",
-    "color-mix(red, blue)",
-    "oklab(0.539974 0.0962086 -0.0928316)",
-    "oklab(0.539974 0.0962086 -0.0928316)",
-    true
-  ],
-  [
-    "color-mix(in srgb, red 30%, 70% blue)",
-    "color-mix(in srgb, red 30%, blue 70%)",
-    "color(srgb 0.3 0 0.7)",
-    "color(srgb 0.3 0 0.7)",
-    true
-  ],
-  [
-    "light-dark(red, blue)",
-    "light-dark(red, blue)",
-    "rgb(255, 0, 0)",
-    "rgb(0, 0, 255)",
-    true
-  ],
-  [
-    "light-dark(rgb(1 2 3), #fff)",
-    "light-dark(rgb(1, 2, 3), rgb(255, 255, 255))",
-    "rgb(1, 2, 3)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "light-dark(red)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "light-dark(red, blue, green)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "light-dark(currentcolor, canvas)",
-    "light-dark(currentcolor, canvas)",
-    "rgb(1, 2, 3)",
-    "rgb(18, 18, 18)",
-    true
-  ],
-  [
-    "light-dark(light-dark(red, blue), green)",
-    "light-dark(light-dark(red, blue), green)",
-    "rgb(255, 0, 0)",
-    "rgb(0, 128, 0)",
-    true
-  ],
-  [
-    "light-dark(1, 2)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "contrast-color(white)",
-    "contrast-color(white)",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    true
-  ],
-  [
-    "contrast-color(black)",
-    "contrast-color(black)",
-    "rgb(255, 255, 255)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "contrast-color(#777)",
-    "contrast-color(rgb(119, 119, 119))",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    true
-  ],
-  [
-    "contrast-color(yellow)",
-    "contrast-color(yellow)",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    true
-  ],
-  [
-    "contrast-color(blue)",
-    "contrast-color(blue)",
-    "rgb(255, 255, 255)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "contrast-color(currentcolor)",
-    "contrast-color(currentcolor)",
-    "rgb(255, 255, 255)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "rgb(from red r g b)",
-    "rgb(from red r g b)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "rgb(from red r g b / alpha)",
-    "rgb(from red r g b / alpha)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "rgb(from rgb(10 20 30 / 0.5) calc(r + 10) g b / alpha)",
-    "rgb(from rgba(10, 20, 30, 0.5) calc(10 + r) g b / alpha)",
-    "color(srgb 0.0784314 0.0784314 0.117647 / 0.5)",
-    "color(srgb 0.0784314 0.0784314 0.117647 / 0.5)",
-    true
-  ],
-  [
-    "rgb(from red 0 g b)",
-    "rgb(from red 0 g b)",
-    "color(srgb 0 0 0)",
-    "color(srgb 0 0 0)",
-    true
-  ],
-  [
-    "rgb(from #123456 r g 255)",
-    "rgb(from rgb(18, 52, 86) r g 255)",
-    "color(srgb 0.0705882 0.203922 1)",
-    "color(srgb 0.0705882 0.203922 1)",
-    true
-  ],
-  [
-    "rgb(from red calc(r / 2) calc(g + 100) b)",
-    "rgb(from red calc(0.5 * r) calc(100 + g) b)",
-    "color(srgb 0.5 0.392157 0)",
-    "color(srgb 0.5 0.392157 0)",
-    true
-  ],
-  [
-    "rgb(from hsl(120 100% 50%) r g b)",
-    "rgb(from rgb(0, 255, 0) r g b)",
-    "color(srgb 0 1 0)",
-    "color(srgb 0 1 0)",
-    true
-  ],
-  [
-    "rgb(from red h s l)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(from currentcolor r g b)",
-    "rgb(from currentcolor r g b)",
-    "color(srgb 0.00392157 0.00784314 0.0117647)",
-    "color(srgb 0.00392157 0.00784314 0.0117647)",
-    true
-  ],
-  [
-    "rgb(from red r g b / 50%)",
-    "rgb(from red r g b / 50%)",
-    "color(srgb 1 0 0 / 0.5)",
-    "color(srgb 1 0 0 / 0.5)",
-    true
-  ],
-  [
-    "rgb(from red r g b / calc(alpha / 2))",
-    "rgb(from red r g b / calc(0.5 * alpha))",
-    "color(srgb 1 0 0 / 0.5)",
-    "color(srgb 1 0 0 / 0.5)",
-    true
-  ],
-  [
-    "rgb(from red none g b)",
-    "rgb(from red none g b)",
-    "color(srgb none 0 0)",
-    "color(srgb none 0 0)",
-    true
-  ],
-  [
-    "rgb(from red r r r)",
-    "rgb(from red r r r)",
-    "color(srgb 1 1 1)",
-    "color(srgb 1 1 1)",
-    true
-  ],
-  [
-    "rgb(from red calc(r * 2) g b)",
-    "rgb(from red calc(2 * r) g b)",
-    "color(srgb 2 0 0)",
-    "color(srgb 2 0 0)",
-    true
-  ],
-  [
-    "rgb(from var(--x) r g b)",
-    "rgb(from var(--x) r g b)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "rgb(from red)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(from red r g)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "hsl(from red h s l)",
-    "hsl(from red h s l)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "hsl(from red calc(h + 120) s l)",
-    "hsl(from red calc(120 + h) s l)",
-    "color(srgb 0 1 0)",
-    "color(srgb 0 1 0)",
-    true
-  ],
-  [
-    "hsl(from red h calc(s / 2) l)",
-    "hsl(from red h calc(0.5 * s) l)",
-    "color(srgb 0.75 0.25 0.25)",
-    "color(srgb 0.75 0.25 0.25)",
-    true
-  ],
-  [
-    "hsl(from red h s l / 0.5)",
-    "hsl(from red h s l / 0.5)",
-    "color(srgb 1 0 0 / 0.5)",
-    "color(srgb 1 0 0 / 0.5)",
-    true
-  ],
-  [
-    "hsl(from blue h 50 50)",
-    "hsl(from blue h 50 50)",
-    "color(srgb 0.25 0.25 0.75)",
-    "color(srgb 0.25 0.25 0.75)",
-    true
-  ],
-  [
-    "hsl(from rgb(0 128 255) h s l)",
-    "hsl(from rgb(0, 128, 255) h s l)",
-    "color(srgb 0 0.501961 1)",
-    "color(srgb 0 0.501961 1)",
-    true
-  ],
-  [
-    "hsl(from red r g b)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "hwb(from red h w b)",
-    "hwb(from red h w b)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "hwb(from red calc(h + 120) w b)",
-    "hwb(from red calc(120 + h) w b)",
-    "color(srgb 0 1 0)",
-    "color(srgb 0 1 0)",
-    true
-  ],
-  [
-    "lab(from red l a b)",
-    "lab(from red l a b)",
-    "lab(54.29 80.8198 69.8997)",
-    "lab(54.29 80.8198 69.8997)",
-    true
-  ],
-  [
-    "lab(from red calc(l / 2) a b)",
-    "lab(from red calc(0.5 * l) a b)",
-    "lab(27.145 80.8198 69.8997)",
-    "lab(27.145 80.8198 69.8997)",
-    true
-  ],
-  [
-    "lab(from red l calc(a * 0.5) b / alpha)",
-    "lab(from red l calc(0.5 * a) b / alpha)",
-    "lab(54.29 40.4099 69.8997)",
-    "lab(54.29 40.4099 69.8997)",
-    true
-  ],
-  [
-    "lch(from red l c h)",
-    "lch(from red l c h)",
-    "lch(54.29 106.854 40.856)",
-    "lch(54.29 106.854 40.856)",
-    true
-  ],
-  [
-    "lch(from red l c calc(h + 90))",
-    "lch(from red l c calc(90 + h))",
-    "lch(54.29 106.854 130.856)",
-    "lch(54.29 106.854 130.856)",
-    true
-  ],
-  [
-    "lch(from red 50 c h)",
-    "lch(from red 50 c h)",
-    "lch(50 106.854 40.856)",
-    "lch(50 106.854 40.856)",
-    true
-  ],
-  [
-    "oklab(from red l a b)",
-    "oklab(from red l a b)",
-    "oklab(0.627966 0.22488 0.125859)",
-    "oklab(0.627966 0.22488 0.125859)",
-    true
-  ],
-  [
-    "oklab(from red 0.5 a b)",
-    "oklab(from red 0.5 a b)",
-    "oklab(0.5 0.22488 0.125859)",
-    "oklab(0.5 0.22488 0.125859)",
-    true
-  ],
-  [
-    "oklab(from red calc(l * 0.5) a b)",
-    "oklab(from red calc(0.5 * l) a b)",
-    "oklab(0.313983 0.22488 0.125859)",
-    "oklab(0.313983 0.22488 0.125859)",
-    true
-  ],
-  [
-    "oklch(from red l c h)",
-    "oklch(from red l c h)",
-    "oklch(0.627966 0.257704 29.2346)",
-    "oklch(0.627966 0.257704 29.2346)",
-    true
-  ],
-  [
-    "oklch(from red l c calc(h + 180))",
-    "oklch(from red l c calc(180 + h))",
-    "oklch(0.627966 0.257704 209.235)",
-    "oklch(0.627966 0.257704 209.235)",
-    true
-  ],
-  [
-    "oklch(from red calc(l - 0.1) c h)",
-    "oklch(from red calc(-0.1 + l) c h)",
-    "oklch(0.527966 0.257704 29.2346)",
-    "oklch(0.527966 0.257704 29.2346)",
-    true
-  ],
-  [
-    "oklch(from #0000ff l c h / 0.5)",
-    "oklch(from rgb(0, 0, 255) l c h / 0.5)",
-    "oklch(0.451981 0.31321 264.051 / 0.5)",
-    "oklch(0.451981 0.31321 264.051 / 0.5)",
-    true
-  ],
-  [
-    "color(from red srgb r g b)",
-    "color(from red srgb r g b)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "color(from red srgb calc(r / 2) g b)",
-    "color(from red srgb calc(0.5 * r) g b)",
-    "color(srgb 0.5 0 0)",
-    "color(srgb 0.5 0 0)",
-    true
-  ],
-  [
-    "color(from red display-p3 r g b)",
-    "color(from red display-p3 r g b)",
-    "color(display-p3 0.91753 0.200241 0.138502)",
-    "color(display-p3 0.91753 0.200241 0.138502)",
-    true
-  ],
-  [
-    "color(from red xyz x y z)",
-    "color(from red xyz-d65 x y z)",
-    "color(xyz-d65 0.412426 0.212648 0.0193173)",
-    "color(xyz-d65 0.412426 0.212648 0.0193173)",
-    true
-  ],
-  [
-    "color(from red xyz-d50 x y z)",
-    "color(from red xyz-d50 x y z)",
-    "color(xyz-d50 0.436066 0.222488 0.013916)",
-    "color(xyz-d50 0.436066 0.222488 0.013916)",
-    true
-  ],
-  [
-    "color(from red srgb-linear r g b)",
-    "color(from red srgb-linear r g b)",
-    "color(srgb-linear 1 -1.55705e-8 5.58794e-9)",
-    "color(srgb-linear 1 -1.55705e-8 5.58794e-9)",
-    true
-  ],
-  [
-    "color(from red a98-rgb r g b)",
-    "color(from red a98-rgb r g b)",
-    "color(a98-rgb 0.858664 -0.00641248 -0.0053992)",
-    "color(a98-rgb 0.858664 -0.00641248 -0.0053992)",
-    true
-  ],
-  [
-    "color(from red rec2020 r g b)",
-    "color(from red rec2020 r g b)",
-    "color(rec2020 0.792016 0.230956 0.0737053)",
-    "color(rec2020 0.792016 0.230956 0.0737053)",
-    true
-  ],
-  [
-    "color(from red prophoto-rgb r g b)",
-    "color(from red prophoto-rgb r g b)",
-    "color(prophoto-rgb 0.702296 0.275702 0.103508)",
-    "color(prophoto-rgb 0.702296 0.275702 0.103508)",
-    true
-  ],
-  [
-    "color(from color(display-p3 1 0 0) srgb r g b)",
-    "color(from color(display-p3 1 0 0) srgb r g b)",
-    "color(srgb 1.09302 -0.22669 -0.150073)",
-    "color(srgb 1.09302 -0.22669 -0.150073)",
-    true
-  ],
-  [
-    "color(from lab(50 40 20) xyz-d50 x y z)",
-    "color(from lab(50 40 20) xyz-d50 x y z)",
-    "color(xyz-d50 0.263531 0.184187 0.0850999)",
-    "color(xyz-d50 0.263531 0.184187 0.0850999)",
-    true
-  ],
-  [
-    "color(from red srgb r g b / alpha)",
-    "color(from red srgb r g b / alpha)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "rgb(from red calc(r + g) 0 0)",
-    "rgb(from red calc(r + g) 0 0)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "rgb(from red min(r, 100) g b)",
-    "rgb(from red min(r, 100) g b)",
-    "color(srgb 0.392157 0 0)",
-    "color(srgb 0.392157 0 0)",
-    true
-  ],
-  [
-    "rgb(from red max(r, 100) g b)",
-    "rgb(from red max(r, 100) g b)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "rgb(from red clamp(0, r, 100) g b)",
-    "rgb(from red clamp(0, r, 100) g b)",
-    "color(srgb 0.392157 0 0)",
-    "color(srgb 0.392157 0 0)",
-    true
-  ],
-  [
-    "rgb(from red round(r / 3) g b)",
-    "rgb(from red round(0.333333 * r) g b)",
-    "color(srgb 0.333333 0 0)",
-    "color(srgb 0.333333 0 0)",
-    true
-  ],
-  [
-    "rgb(from red abs(r - 300) g b)",
-    "rgb(from red abs(-300 + r) g b)",
-    "color(srgb 0.176471 0 0)",
-    "color(srgb 0.176471 0 0)",
-    true
-  ],
-  [
-    "rgb(from red sqrt(r) g b)",
-    "rgb(from red calc(sqrt(r)) g b)",
-    "color(srgb 0.0626224 0 0)",
-    "color(srgb 0.0626224 0 0)",
-    true
-  ],
-  [
-    "rgb(from red pow(r, 0.5) g b)",
-    "rgb(from red calc(pow(r, 0.5)) g b)",
-    "color(srgb 0.0626224 0 0)",
-    "color(srgb 0.0626224 0 0)",
-    true
-  ],
-  [
-    "rgb(from red hypot(r, g) g b)",
-    "rgb(from red hypot(r, g) g b)",
-    "color(srgb 1 0 0)",
-    "color(srgb 1 0 0)",
-    true
-  ],
-  [
-    "rgb(from red sin(30deg) g b)",
-    "rgb(from red calc(0.5) g b)",
-    "color(srgb 0.00196078 0 0)",
-    "color(srgb 0.00196078 0 0)",
-    true
-  ],
-  [
-    "rgb(from red calc(r * sin(30deg)) g b)",
-    "rgb(from red calc(0.5 * r) g b)",
-    "color(srgb 0.5 0 0)",
-    "color(srgb 0.5 0 0)",
-    true
-  ],
-  [
-    "rgb(from red calc(pi * 10) g b)",
-    "rgb(from red calc(31.4159) g b)",
-    "color(srgb 0.1232 0 0)",
-    "color(srgb 0.1232 0 0)",
-    true
-  ],
-  [
-    "rgb(from red calc(e * 10) g b)",
-    "rgb(from red calc(27.1828) g b)",
-    "color(srgb 0.106599 0 0)",
-    "color(srgb 0.106599 0 0)",
-    true
-  ],
-  [
-    "rgb(from red calc(infinity) g b)",
-    "rgb(from red calc(infinity) g b)",
-    "color(srgb 1.33444e+36 0 0)",
-    "color(srgb 1.33444e+36 0 0)",
-    true
-  ],
-  [
-    "rgb(from red calc(NaN) g b)",
-    "rgb(from red calc(NaN) g b)",
-    "color(srgb 0 0 0)",
-    "color(srgb 0 0 0)",
-    true
-  ],
-  [
-    "rgb(from red mod(r, 100) g b)",
-    "rgb(from red mod(r, 100) g b)",
-    "color(srgb 0.215686 0 0)",
-    "color(srgb 0.215686 0 0)",
-    true
-  ],
-  [
-    "rgb(from red rem(r, 100) g b)",
-    "rgb(from red rem(r, 100) g b)",
-    "color(srgb 0.215686 0 0)",
-    "color(srgb 0.215686 0 0)",
-    true
-  ],
-  [
-    "rgb(from red sign(g - 1) g b)",
-    "rgb(from red sign(-1 + g) g b)",
-    "color(srgb -0.00392157 0 0)",
-    "color(srgb -0.00392157 0 0)",
-    true
-  ],
-  [
-    "rgb(from red log(100) g b)",
-    "rgb(from red calc(4.60517) g b)",
-    "color(srgb 0.0180595 0 0)",
-    "color(srgb 0.0180595 0 0)",
-    true
-  ],
-  [
-    "rgb(from red exp(1) g b)",
-    "rgb(from red calc(2.71828) g b)",
-    "color(srgb 0.0106599 0 0)",
-    "color(srgb 0.0106599 0 0)",
-    true
-  ],
-  [
-    "rgb(from color(display-p3 1 0 0) r g b)",
-    "rgb(from color(display-p3 1 0 0) r g b)",
-    "color(srgb 1.09302 -0.22669 -0.150073)",
-    "color(srgb 1.09302 -0.22669 -0.150073)",
-    true
-  ],
-  [
-    "rgb(from lab(50 40 20) r g b)",
-    "rgb(from lab(50 40 20) r g b)",
-    "color(srgb 0.726248 0.345561 0.343048)",
-    "color(srgb 0.726248 0.345561 0.343048)",
-    true
-  ],
-  [
-    "rgb(from oklch(0.5 0.2 30) r g b)",
-    "rgb(from oklch(0.5 0.2 30) r g b)",
-    "color(srgb 0.730943 0.0524306 0.00289917)",
-    "color(srgb 0.730943 0.0524306 0.00289917)",
-    true
-  ],
-  [
-    "calc(1)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(calc(1) 2 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "rgb(1 2 3 / calc(1))",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "rgb(1px 2 3)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(1deg 2 3)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "hsl(1 2 3 4)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "hsl(1px 2% 3%)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "lab(1% 2% 3%)",
-    "lab(1 2.5 3.75)",
-    "lab(1 2.5 3.75)",
-    "lab(1 2.5 3.75)",
-    true
-  ],
-  [
-    "lab(1deg 2 3)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb( 1  2   3 )",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "rgb(1 2 3/0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    true
-  ],
-  [
-    "rgb(1 2 3 /0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    true
-  ],
-  [
-    "rgb(1 2 3/ 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    true
-  ],
-  [
-    "rgb(1,2,3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "RGB(1 2 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "Rgb(1 2 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "rGbA(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    "rgba(1, 2, 3, 0.5)",
-    true
-  ],
-  [
-    "HSL(0 0% 0%)",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    true
-  ],
-  [
-    "rgb(1e2 2 3)",
-    "rgb(100, 2, 3)",
-    "rgb(100, 2, 3)",
-    "rgb(100, 2, 3)",
-    true
-  ],
-  [
-    "rgb(+1 2 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "rgb(.5 .5 .5)",
-    "rgb(1, 1, 1)",
-    "rgb(1, 1, 1)",
-    "rgb(1, 1, 1)",
-    true
-  ],
-  [
-    "rgb(1. 2 3)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(0x10 2 3)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb(1 2 3 / 1e-1)",
-    "rgba(1, 2, 3, 0.1)",
-    "rgba(1, 2, 3, 0.1)",
-    "rgba(1, 2, 3, 0.1)",
-    true
-  ],
-  [
-    "rgb(0 0 0 / 0.5)",
-    "rgba(0, 0, 0, 0.5)",
-    "rgba(0, 0, 0, 0.5)",
-    "rgba(0, 0, 0, 0.5)",
-    true
-  ],
-  [
-    "rgba(0 0 0 / 0.5)",
-    "rgba(0, 0, 0, 0.5)",
-    "rgba(0, 0, 0, 0.5)",
-    "rgba(0, 0, 0, 0.5)",
-    true
-  ],
-  [
-    "rgb(from)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "rgb()",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "hsl()",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color()",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "color-mix()",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "light-dark()",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "inherit",
-    "inherit",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "initial",
-    "initial",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "unset",
-    "unset",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "revert",
-    "revert",
-    "rgb(1, 2, 3)",
-    "rgb(1, 2, 3)",
-    true
-  ],
-  [
-    "none",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "auto",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "url(x)",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "1",
-    "rgb(0, 0, 1)",
-    "rgb(0, 0, 1)",
-    "rgb(0, 0, 1)",
-    false
-  ],
-  [
-    "foo",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "transparent !important",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "red blue",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "#fff #000",
-    "",
-    "",
-    "",
-    false
-  ],
-  [
-    "ButtonBorder",
-    "buttonborder",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "Menu",
-    "menu",
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)",
-    true
-  ],
-  [
-    "InfoText",
-    "infotext",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "Window",
-    "window",
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)",
-    true
-  ],
-  [
-    "WindowText",
-    "windowtext",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "ActiveBorder",
-    "activeborder",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "AppWorkspace",
-    "appworkspace",
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)",
-    true
-  ],
-  [
-    "Background",
-    "background",
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)",
-    true
-  ],
-  [
-    "CaptionText",
-    "captiontext",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "InactiveCaption",
-    "inactivecaption",
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)",
-    true
-  ],
-  [
-    "ThreeDShadow",
-    "threedshadow",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "VisitedText",
-    "visitedtext",
-    "rgb(85, 26, 139)",
-    "rgb(208, 173, 240)",
-    true
-  ],
-  [
-    "Scrollbar",
-    "scrollbar",
-    "rgb(255, 255, 255)",
-    "rgb(18, 18, 18)",
-    true
-  ],
-  [
-    "Highlight",
-    "highlight",
-    "rgba(128, 188, 254, 0.6)",
-    "rgba(179, 215, 255, 0.8)",
-    true
-  ],
-  [
-    "HighlightText",
-    "highlighttext",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    true
-  ],
-  [
-    "MarkText",
-    "marktext",
-    "rgb(0, 0, 0)",
-    "rgb(0, 0, 0)",
-    true
-  ],
-  [
-    "SelectedItemText",
-    "selecteditemtext",
-    "rgb(0, 0, 0)",
-    "rgb(59, 59, 59)",
-    true
-  ],
-  [
-    "AccentColorText",
-    "accentcolortext",
-    "rgb(255, 255, 255)",
-    "rgb(255, 255, 255)",
-    true
-  ],
-  [
-    "ButtonText",
-    "buttontext",
-    "rgb(0, 0, 0)",
-    "rgb(255, 255, 255)",
-    true
-  ]
+  "red\tred\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "RED\tred\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rebeccapurple\trebeccapurple\trgb(102, 51, 153)\trgb(102, 51, 153)\t1",
+  "transparent\ttransparent\trgba(0, 0, 0, 0)\trgba(0, 0, 0, 0)\t1",
+  "currentcolor\tcurrentcolor\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "CurrentColor\tcurrentcolor\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "canvas\tcanvas\trgb(255, 255, 255)\trgb(18, 18, 18)\t1",
+  "CanvasText\tcanvastext\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "LinkText\tlinktext\trgb(0, 0, 238)\trgb(158, 158, 255)\t1",
+  "ButtonFace\tbuttonface\trgb(239, 239, 239)\trgb(107, 107, 107)\t1",
+  "Highlight\thighlight\trgba(128, 188, 254, 0.6)\trgba(179, 215, 255, 0.8)\t1",
+  "AccentColor\taccentcolor\trgb(0, 117, 255)\trgb(0, 117, 255)\t1",
+  "Mark\tmark\trgb(255, 255, 0)\trgb(255, 255, 0)\t1",
+  "GrayText\tgraytext\trgb(128, 128, 128)\trgb(128, 128, 128)\t1",
+  "ActiveText\tactivetext\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "Field\tfield\trgb(255, 255, 255)\trgb(59, 59, 59)\t1",
+  "FieldText\tfieldtext\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "SelectedItem\tselecteditem\trgb(179, 215, 255)\trgb(153, 200, 255)\t1",
+  "ThreeDFace\tthreedface\trgb(239, 239, 239)\trgb(107, 107, 107)\t1",
+  "#f00\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "#F00A\trgba(255, 0, 0, 0.667)\trgba(255, 0, 0, 0.667)\trgba(255, 0, 0, 0.667)\t1",
+  "#ff0000\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "#ff000080\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\t1",
+  "#1c61c631\trgba(28, 97, 198, 0.192)\trgba(28, 97, 198, 0.192)\trgba(28, 97, 198, 0.192)\t1",
+  "#abcd\trgba(170, 187, 204, 0.867)\trgba(170, 187, 204, 0.867)\trgba(170, 187, 204, 0.867)\t1",
+  "#abcde\t\t\t\t0",
+  "#abcdefg\t\t\t\t0",
+  "#ff00\trgba(255, 255, 0, 0)\trgba(255, 255, 0, 0)\trgba(255, 255, 0, 0)\t1",
+  "#12\t\t\t\t0",
+  "ff0000\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t0",
+  "rgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rgb(255 0 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rgb(255 0 0 / 50%)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\t1",
+  "rgb(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\t1",
+  "rgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\t1",
+  "rgba(255 0 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rgb(100%, 0%, 0%)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rgb(100% 0% 0% / 0.25)\trgba(255, 0, 0, 0.25)\trgba(255, 0, 0, 0.25)\trgba(255, 0, 0, 0.25)\t1",
+  "rgb(100%, 0, 0)\t\t\t\t0",
+  "rgb(1.5, 2.5, 3.5)\trgb(2, 3, 4)\trgb(2, 3, 4)\trgb(2, 3, 4)\t1",
+  "rgb(300 -5 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rgb(0.5 127.5 254.5)\trgb(1, 128, 255)\trgb(1, 128, 255)\trgb(1, 128, 255)\t1",
+  "rgb(none 0 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "rgb(none none none / none)\trgba(0, 0, 0, 0)\trgba(0, 0, 0, 0)\trgba(0, 0, 0, 0)\t1",
+  "rgb(255, none, 0)\t\t\t\t0",
+  "rgb(255, 0, 0 / 0.5)\t\t\t\t0",
+  "rgb(255 0, 0)\t\t\t\t0",
+  "rgb(255,0,0,)\t\t\t\t0",
+  "rgb(calc(100 + 155) 0 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rgb(calc(50% * 2) 0 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rgb(0 0 0 / calc(0.25 * 2))\trgba(0, 0, 0, 0.5)\trgba(0, 0, 0, 0.5)\trgba(0, 0, 0, 0.5)\t1",
+  "rgb(min(300, 255) 0 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "rgb(1 2 3 / 0.1234567)\trgba(1, 2, 3, 0.12)\trgba(1, 2, 3, 0.12)\trgba(1, 2, 3, 0.12)\t1",
+  "rgb(1 2 3 / 0.2)\trgba(1, 2, 3, 0.2)\trgba(1, 2, 3, 0.2)\trgba(1, 2, 3, 0.2)\t1",
+  "rgb(1 2 3 / 0.501)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\t1",
+  "rgb(1 2 3 / 0.005)\trgba(1, 2, 3, 0.004)\trgba(1, 2, 3, 0.004)\trgba(1, 2, 3, 0.004)\t1",
+  "rgb(1 2 3 / 0.999)\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "rgb(1 2 3 / 1.5)\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "rgb(1 2 3 / -1)\trgba(1, 2, 3, 0)\trgba(1, 2, 3, 0)\trgba(1, 2, 3, 0)\t1",
+  "rgb(1 2 3 / 0.12)\trgba(1, 2, 3, 0.12)\trgba(1, 2, 3, 0.12)\trgba(1, 2, 3, 0.12)\t1",
+  "rgb(1 2 3 / 0.13)\trgba(1, 2, 3, 0.13)\trgba(1, 2, 3, 0.13)\trgba(1, 2, 3, 0.13)\t1",
+  "rgba(1, 2, 3, 0.3)\trgba(1, 2, 3, 0.3)\trgba(1, 2, 3, 0.3)\trgba(1, 2, 3, 0.3)\t1",
+  "rgba(1, 2, 3, 30%)\trgba(1, 2, 3, 0.3)\trgba(1, 2, 3, 0.3)\trgba(1, 2, 3, 0.3)\t1",
+  "rgb(1 2 3 / 99.9%)\trgba(1, 2, 3, 1)\trgba(1, 2, 3, 1)\trgba(1, 2, 3, 1)\t1",
+  "hsl(120, 100%, 50%)\trgb(0, 255, 0)\trgb(0, 255, 0)\trgb(0, 255, 0)\t1",
+  "hsl(120 100% 50%)\trgb(0, 255, 0)\trgb(0, 255, 0)\trgb(0, 255, 0)\t1",
+  "hsl(120deg 100% 50% / 0.5)\trgba(0, 255, 0, 0.5)\trgba(0, 255, 0, 0.5)\trgba(0, 255, 0, 0.5)\t1",
+  "hsl(0.5turn 100% 50%)\trgb(0, 255, 255)\trgb(0, 255, 255)\trgb(0, 255, 255)\t1",
+  "hsl(2rad 50% 50%)\trgb(75, 191, 64)\trgb(75, 191, 64)\trgb(75, 191, 64)\t1",
+  "hsl(200grad 50% 50%)\trgb(64, 191, 191)\trgb(64, 191, 191)\trgb(64, 191, 191)\t1",
+  "hsl(120, 100, 50)\t\t\t\t0",
+  "hsl(120 100 50)\trgb(0, 255, 0)\trgb(0, 255, 0)\trgb(0, 255, 0)\t1",
+  "hsl(none 100 50)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "hsl(120 none 50)\trgb(128, 128, 128)\trgb(128, 128, 128)\trgb(128, 128, 128)\t1",
+  "hsl(120 50% none)\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "hsl(-120 100% 50%)\trgb(0, 0, 255)\trgb(0, 0, 255)\trgb(0, 0, 255)\t1",
+  "hsl(480 100% 50%)\trgb(0, 255, 0)\trgb(0, 255, 0)\trgb(0, 255, 0)\t1",
+  "hsl(120 150% 50%)\trgb(0, 255, 0)\trgb(0, 255, 0)\trgb(0, 255, 0)\t1",
+  "hsl(120 -50% 50%)\trgb(128, 128, 128)\trgb(128, 128, 128)\trgb(128, 128, 128)\t1",
+  "hsl(120 50% 150%)\trgb(255, 255, 255)\trgb(255, 255, 255)\trgb(255, 255, 255)\t1",
+  "hsla(120, 100%, 50%, 0.3)\trgba(0, 255, 0, 0.3)\trgba(0, 255, 0, 0.3)\trgba(0, 255, 0, 0.3)\t1",
+  "hsl(120 100% 50% / 50%)\trgba(0, 255, 0, 0.5)\trgba(0, 255, 0, 0.5)\trgba(0, 255, 0, 0.5)\t1",
+  "hsl(120, 100%, 50%, 0.3)\trgba(0, 255, 0, 0.3)\trgba(0, 255, 0, 0.3)\trgba(0, 255, 0, 0.3)\t1",
+  "hsl(33.3 66.6% 44.4%)\trgb(189, 122, 38)\trgb(189, 122, 38)\trgb(189, 122, 38)\t1",
+  "hsl(calc(60 * 2) 100% 50%)\trgb(0, 255, 0)\trgb(0, 255, 0)\trgb(0, 255, 0)\t1",
+  "hsl(120 calc(50% + 50%) 50%)\trgb(0, 255, 0)\trgb(0, 255, 0)\trgb(0, 255, 0)\t1",
+  "hwb(120 0% 0%)\trgb(0, 255, 0)\trgb(0, 255, 0)\trgb(0, 255, 0)\t1",
+  "hwb(120 10% 20%)\trgb(26, 204, 26)\trgb(26, 204, 26)\trgb(26, 204, 26)\t1",
+  "hwb(120 50% 50%)\trgb(128, 128, 128)\trgb(128, 128, 128)\trgb(128, 128, 128)\t1",
+  "hwb(120 80% 80%)\trgb(128, 128, 128)\trgb(128, 128, 128)\trgb(128, 128, 128)\t1",
+  "hwb(120 0 0 / 0.5)\trgba(0, 255, 0, 0.5)\trgba(0, 255, 0, 0.5)\trgba(0, 255, 0, 0.5)\t1",
+  "hwb(none 0% 0%)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "hwb(120, 0%, 0%)\t\t\t\t0",
+  "hwb(0 100% 100%)\trgb(128, 128, 128)\trgb(128, 128, 128)\trgb(128, 128, 128)\t1",
+  "hwb(190.7 0 0)\trgb(0, 210, 255)\trgb(0, 210, 255)\trgb(0, 210, 255)\t1",
+  "lab(50% 40 59.5)\tlab(50 40 59.5)\tlab(50 40 59.5)\tlab(50 40 59.5)\t1",
+  "lab(50 40 59.5)\tlab(50 40 59.5)\tlab(50 40 59.5)\tlab(50 40 59.5)\t1",
+  "lab(50% 100% -100%)\tlab(50 125 -125)\tlab(50 125 -125)\tlab(50 125 -125)\t1",
+  "lab(50% 40 59.5 / 0.5)\tlab(50 40 59.5 / 0.5)\tlab(50 40 59.5 / 0.5)\tlab(50 40 59.5 / 0.5)\t1",
+  "lab(none 40 59.5)\tlab(none 40 59.5)\tlab(none 40 59.5)\tlab(none 40 59.5)\t1",
+  "lab(110 0 0)\tlab(100 0 0)\tlab(100 0 0)\tlab(100 0 0)\t1",
+  "lab(-10 0 0)\tlab(0 0 0)\tlab(0 0 0)\tlab(0 0 0)\t1",
+  "lab(29.2345% 39.3825 20.0664)\tlab(29.2345 39.3825 20.0664)\tlab(29.2345 39.3825 20.0664)\tlab(29.2345 39.3825 20.0664)\t1",
+  "lab(50% 0.123456789 0.5)\tlab(50 0.123457 0.5)\tlab(50 0.123457 0.5)\tlab(50 0.123457 0.5)\t1",
+  "lab(50 40)\t\t\t\t0",
+  "lab(50, 40, 59.5)\t\t\t\t0",
+  "lab(calc(25 * 2) 0 0)\tlab(calc(50) 0 0)\tlab(50 0 0)\tlab(50 0 0)\t1",
+  "lch(50% 80 30)\tlch(50 80 30)\tlch(50 80 30)\tlch(50 80 30)\t1",
+  "lch(50% 80 30deg)\tlch(50 80 30)\tlch(50 80 30)\tlch(50 80 30)\t1",
+  "lch(50% 80 0.5turn)\tlch(50 80 180)\tlch(50 80 180)\tlch(50 80 180)\t1",
+  "lch(50% 80 -30)\tlch(50 80 330)\tlch(50 80 330)\tlch(50 80 330)\t1",
+  "lch(50% 80 390)\tlch(50 80 30)\tlch(50 80 30)\tlch(50 80 30)\t1",
+  "lch(50% 100% 30)\tlch(50 150 30)\tlch(50 150 30)\tlch(50 150 30)\t1",
+  "lch(50% -10 30)\tlch(50 0 30)\tlch(50 0 30)\tlch(50 0 30)\t1",
+  "lch(none none none)\tlch(none none none)\tlch(none none none)\tlch(none none none)\t1",
+  "lch(50% 80 none / 0.5)\tlch(50 80 none / 0.5)\tlch(50 80 none / 0.5)\tlch(50 80 none / 0.5)\t1",
+  "lch(29.2345% 44.2 27)\tlch(29.2345 44.2 27)\tlch(29.2345 44.2 27)\tlch(29.2345 44.2 27)\t1",
+  "lch(50% 0 30)\tlch(50 0 30)\tlch(50 0 30)\tlch(50 0 30)\t1",
+  "oklab(50% 0.1 0.1)\toklab(0.5 0.1 0.1)\toklab(0.5 0.1 0.1)\toklab(0.5 0.1 0.1)\t1",
+  "oklab(0.5 0.1 0.1)\toklab(0.5 0.1 0.1)\toklab(0.5 0.1 0.1)\toklab(0.5 0.1 0.1)\t1",
+  "oklab(50% 100% -100%)\toklab(0.5 0.4 -0.4)\toklab(0.5 0.4 -0.4)\toklab(0.5 0.4 -0.4)\t1",
+  "oklab(0.5 0.1 0.1 / 0.5)\toklab(0.5 0.1 0.1 / 0.5)\toklab(0.5 0.1 0.1 / 0.5)\toklab(0.5 0.1 0.1 / 0.5)\t1",
+  "oklab(none none none)\toklab(none none none)\toklab(none none none)\toklab(none none none)\t1",
+  "oklab(1.5 0 0)\toklab(1 0 0)\toklab(1 0 0)\toklab(1 0 0)\t1",
+  "oklab(0.62796 0.22486 0.12585)\toklab(0.62796 0.22486 0.12585)\toklab(0.62796 0.22486 0.12585)\toklab(0.62796 0.22486 0.12585)\t1",
+  "oklab(0.123456789 0.0123456789 -0.0123456789)\toklab(0.123457 0.0123457 -0.0123457)\toklab(0.123457 0.0123457 -0.0123457)\toklab(0.123457 0.0123457 -0.0123457)\t1",
+  "oklch(50% 0.2 30)\toklch(0.5 0.2 30)\toklch(0.5 0.2 30)\toklch(0.5 0.2 30)\t1",
+  "oklch(0.5 0.2 30deg)\toklch(0.5 0.2 30)\toklch(0.5 0.2 30)\toklch(0.5 0.2 30)\t1",
+  "oklch(50% 50% 30)\toklch(0.5 0.2 30)\toklch(0.5 0.2 30)\toklch(0.5 0.2 30)\t1",
+  "oklch(50% 0.2 -30)\toklch(0.5 0.2 330)\toklch(0.5 0.2 330)\toklch(0.5 0.2 330)\t1",
+  "oklch(0.62796 0.25768 29.2339)\toklch(0.62796 0.25768 29.2339)\toklch(0.62796 0.25768 29.2339)\toklch(0.62796 0.25768 29.2339)\t1",
+  "oklch(0.5 0 none)\toklch(0.5 0 none)\toklch(0.5 0 none)\toklch(0.5 0 none)\t1",
+  "oklch(70% 0.1 120 / 20%)\toklch(0.7 0.1 120 / 0.2)\toklch(0.7 0.1 120 / 0.2)\toklch(0.7 0.1 120 / 0.2)\t1",
+  "oklch(1 0 0)\toklch(1 0 0)\toklch(1 0 0)\toklch(1 0 0)\t1",
+  "oklch(0 0 0)\toklch(0 0 0)\toklch(0 0 0)\toklch(0 0 0)\t1",
+  "color(srgb 1 0 0)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "color(srgb 100% 0% 0%)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "color(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\t1",
+  "color(srgb 1.5 -0.5 0)\tcolor(srgb 1.5 -0.5 0)\tcolor(srgb 1.5 -0.5 0)\tcolor(srgb 1.5 -0.5 0)\t1",
+  "color(srgb none 0 0)\tcolor(srgb none 0 0)\tcolor(srgb none 0 0)\tcolor(srgb none 0 0)\t1",
+  "color(srgb-linear 0.5 0.5 0.5)\tcolor(srgb-linear 0.5 0.5 0.5)\tcolor(srgb-linear 0.5 0.5 0.5)\tcolor(srgb-linear 0.5 0.5 0.5)\t1",
+  "color(display-p3 1 0 0)\tcolor(display-p3 1 0 0)\tcolor(display-p3 1 0 0)\tcolor(display-p3 1 0 0)\t1",
+  "color(display-p3 0.5 0.25 0.125 / 0.5)\tcolor(display-p3 0.5 0.25 0.125 / 0.5)\tcolor(display-p3 0.5 0.25 0.125 / 0.5)\tcolor(display-p3 0.5 0.25 0.125 / 0.5)\t1",
+  "color(a98-rgb 0.5 0.25 0.125)\tcolor(a98-rgb 0.5 0.25 0.125)\tcolor(a98-rgb 0.5 0.25 0.125)\tcolor(a98-rgb 0.5 0.25 0.125)\t1",
+  "color(prophoto-rgb 0.5 0.25 0.125)\tcolor(prophoto-rgb 0.5 0.25 0.125)\tcolor(prophoto-rgb 0.5 0.25 0.125)\tcolor(prophoto-rgb 0.5 0.25 0.125)\t1",
+  "color(rec2020 0.5 0.25 0.125)\tcolor(rec2020 0.5 0.25 0.125)\tcolor(rec2020 0.5 0.25 0.125)\tcolor(rec2020 0.5 0.25 0.125)\t1",
+  "color(xyz 0.5 0.25 0.125)\tcolor(xyz-d65 0.5 0.25 0.125)\tcolor(xyz-d65 0.5 0.25 0.125)\tcolor(xyz-d65 0.5 0.25 0.125)\t1",
+  "color(xyz-d65 0.5 0.25 0.125)\tcolor(xyz-d65 0.5 0.25 0.125)\tcolor(xyz-d65 0.5 0.25 0.125)\tcolor(xyz-d65 0.5 0.25 0.125)\t1",
+  "color(xyz-d50 0.5 0.25 0.125)\tcolor(xyz-d50 0.5 0.25 0.125)\tcolor(xyz-d50 0.5 0.25 0.125)\tcolor(xyz-d50 0.5 0.25 0.125)\t1",
+  "color(srgb 0.1234567 0.7654321 0.5)\tcolor(srgb 0.123457 0.765432 0.5)\tcolor(srgb 0.123457 0.765432 0.5)\tcolor(srgb 0.123457 0.765432 0.5)\t1",
+  "color(srgb 1 0)\t\t\t\t0",
+  "color(srgb 1 0 0 0)\t\t\t\t0",
+  "color(foo 1 0 0)\t\t\t\t0",
+  "color(srgb, 1, 0, 0)\t\t\t\t0",
+  "color(srgb)\t\t\t\t0",
+  "color(SRGB 1 0 0)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "color(srgb calc(0.5 * 2) 0 0)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "color(display-p3 calc(50%) 0 0)\tcolor(display-p3 0.5 0 0)\tcolor(display-p3 0.5 0 0)\tcolor(display-p3 0.5 0 0)\t1",
+  "color(--custom 1 0 0)\t\t\t\t0",
+  "device-cmyk(0 0 0 0)\t\t\t\t0",
+  "color(from red srgb r g b)\tcolor(from red srgb r g b)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "color-mix(in srgb, red, blue)\tcolor-mix(in srgb, red, blue)\tcolor(srgb 0.5 0 0.5)\tcolor(srgb 0.5 0 0.5)\t1",
+  "color-mix(in srgb, red 25%, blue)\tcolor-mix(in srgb, red 25%, blue 75%)\tcolor(srgb 0.25 0 0.75)\tcolor(srgb 0.25 0 0.75)\t1",
+  "color-mix(in srgb, red 25%, blue 25%)\tcolor-mix(in srgb, red 25%, blue 25%)\tcolor(srgb 0.5 0 0.5 / 0.5)\tcolor(srgb 0.5 0 0.5 / 0.5)\t1",
+  "color-mix(in srgb, red 60%, blue 60%)\tcolor-mix(in srgb, red 60%, blue 60%)\tcolor(srgb 0.5 0 0.5)\tcolor(srgb 0.5 0 0.5)\t1",
+  "color-mix(in srgb, red 0%, blue 0%)\tcolor-mix(in srgb, red 0%, blue 0%)\tcolor(srgb 0.5 0 0.5 / 0)\tcolor(srgb 0.5 0 0.5 / 0)\t1",
+  "color-mix(in srgb, red, blue 0%)\tcolor-mix(in srgb, red 100%, blue 0%)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "color-mix(in srgb, red 150%, blue)\t\t\t\t0",
+  "color-mix(in srgb, red -10%, blue)\t\t\t\t0",
+  "color-mix(in srgb, red)\t\t\t\t0",
+  "color-mix(in srgb red, blue)\t\t\t\t0",
+  "color-mix(red, blue)\tcolor-mix(red, blue)\toklab(0.539974 0.0962086 -0.0928316)\toklab(0.539974 0.0962086 -0.0928316)\t1",
+  "color-mix(in foo, red, blue)\t\t\t\t0",
+  "color-mix(in srgb-linear, red, blue)\tcolor-mix(in srgb-linear, red, blue)\tcolor(srgb-linear 0.5 -6.85395e-9 0.5)\tcolor(srgb-linear 0.5 -6.85395e-9 0.5)\t1",
+  "color-mix(in lab, red, blue)\tcolor-mix(in lab, red, blue)\tlab(41.9277 74.5607 -21.0676)\tlab(41.9277 74.5607 -21.0676)\t1",
+  "color-mix(in oklab, red, blue)\tcolor-mix(red, blue)\toklab(0.539974 0.0962086 -0.0928316)\toklab(0.539974 0.0962086 -0.0928316)\t1",
+  "color-mix(in xyz, red, blue)\tcolor-mix(in xyz-d65, red, blue)\tcolor(xyz-d65 0.296439 0.142411 0.484861)\tcolor(xyz-d65 0.296439 0.142411 0.484861)\t1",
+  "color-mix(in xyz-d50, red, blue)\tcolor-mix(in xyz-d50, red, blue)\tcolor(xyz-d50 0.289566 0.141548 0.364006)\tcolor(xyz-d50 0.289566 0.141548 0.364006)\t1",
+  "color-mix(in xyz-d65, red, blue)\tcolor-mix(in xyz-d65, red, blue)\tcolor(xyz-d65 0.296439 0.142411 0.484861)\tcolor(xyz-d65 0.296439 0.142411 0.484861)\t1",
+  "color-mix(in display-p3, red, blue)\tcolor-mix(in display-p3, red, blue)\tcolor(display-p3 0.458734 0.100055 0.549017)\tcolor(display-p3 0.458734 0.100055 0.549017)\t1",
+  "color-mix(in a98-rgb, red, blue)\tcolor-mix(in a98-rgb, red, blue)\tcolor(a98-rgb 0.426364 -0.00755272 0.487894)\tcolor(a98-rgb 0.426364 -0.00755272 0.487894)\t1",
+  "color-mix(in prophoto-rgb, red, blue)\tcolor-mix(in prophoto-rgb, red, blue)\tcolor(prophoto-rgb 0.519249 0.206658 0.513153)\tcolor(prophoto-rgb 0.519249 0.206658 0.513153)\t1",
+  "color-mix(in rec2020, red, blue)\tcolor-mix(in rec2020, red, blue)\tcolor(rec2020 0.480177 0.141018 0.510213)\tcolor(rec2020 0.480177 0.141018 0.510213)\t1",
+  "color-mix(in hsl, red, blue)\tcolor-mix(in hsl, red, blue)\tcolor(srgb 1 0 1)\tcolor(srgb 1 0 1)\t1",
+  "color-mix(in hwb, red, blue)\tcolor-mix(in hwb, red, blue)\tcolor(srgb 1 0 1)\tcolor(srgb 1 0 1)\t1",
+  "color-mix(in lch, red, blue)\tcolor-mix(in lch, red, blue)\tlch(41.9277 119.034 351.112)\tlch(41.9277 119.034 351.112)\t1",
+  "color-mix(in oklch, red, blue)\tcolor-mix(in oklch, red, blue)\toklch(0.539974 0.285457 326.643)\toklch(0.539974 0.285457 326.643)\t1",
+  "color-mix(in hsl shorter hue, red, blue)\tcolor-mix(in hsl, red, blue)\tcolor(srgb 1 0 1)\tcolor(srgb 1 0 1)\t1",
+  "color-mix(in hsl longer hue, red, blue)\tcolor-mix(in hsl longer hue, red, blue)\tcolor(srgb 0 1 0)\tcolor(srgb 0 1 0)\t1",
+  "color-mix(in hsl increasing hue, red, blue)\tcolor-mix(in hsl increasing hue, red, blue)\tcolor(srgb 0 1 0)\tcolor(srgb 0 1 0)\t1",
+  "color-mix(in hsl decreasing hue, red, blue)\tcolor-mix(in hsl decreasing hue, red, blue)\tcolor(srgb 1 0 1)\tcolor(srgb 1 0 1)\t1",
+  "color-mix(in oklch longer hue, red, lime)\tcolor-mix(in oklch longer hue, red, lime)\toklch(0.7472 0.276248 265.862)\toklch(0.7472 0.276248 265.862)\t1",
+  "color-mix(in srgb shorter hue, red, blue)\t\t\t\t0",
+  "color-mix(in oklch, oklch(0.5 0.2 350), oklch(0.5 0.2 10))\tcolor-mix(in oklch, oklch(0.5 0.2 350), oklch(0.5 0.2 10))\toklch(0.5 0.2 0)\toklch(0.5 0.2 0)\t1",
+  "color-mix(in oklch longer hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))\tcolor-mix(in oklch longer hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))\toklch(0.5 0.2 180)\toklch(0.5 0.2 180)\t1",
+  "color-mix(in oklch increasing hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))\tcolor-mix(in oklch increasing hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))\toklch(0.5 0.2 0)\toklch(0.5 0.2 0)\t1",
+  "color-mix(in oklch decreasing hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))\tcolor-mix(in oklch decreasing hue, oklch(0.5 0.2 350), oklch(0.5 0.2 10))\toklch(0.5 0.2 180)\toklch(0.5 0.2 180)\t1",
+  "color-mix(in lch, lch(50 50 none), lch(50 50 100))\tcolor-mix(in lch, lch(50 50 none), lch(50 50 100))\tlch(50 50 100)\tlch(50 50 100)\t1",
+  "color-mix(in srgb, rgb(none 0 0), rgb(0 255 0))\tcolor-mix(in srgb, rgb(0, 0, 0), rgb(0, 255, 0))\tcolor(srgb 0 0.5 0)\tcolor(srgb 0 0.5 0)\t1",
+  "color-mix(in srgb, transparent, red)\tcolor-mix(in srgb, transparent, red)\tcolor(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\t1",
+  "color-mix(in srgb, rgba(255,0,0,0.5), rgba(0,0,255,0.5))\tcolor-mix(in srgb, rgba(255, 0, 0, 0.5), rgba(0, 0, 255, 0.5))\tcolor(srgb 0.5 0 0.5 / 0.501961)\tcolor(srgb 0.5 0 0.5 / 0.501961)\t1",
+  "color-mix(in srgb, rgba(255,0,0,0.2), blue 50%)\tcolor-mix(in srgb, rgba(255, 0, 0, 0.2), blue)\tcolor(srgb 0.166667 0 0.833333 / 0.6)\tcolor(srgb 0.166667 0 0.833333 / 0.6)\t1",
+  "color-mix(in srgb, red, currentcolor)\tcolor-mix(in srgb, red, currentcolor)\tcolor(srgb 0.501961 0.00392157 0.00588235)\tcolor(srgb 0.501961 0.00392157 0.00588235)\t1",
+  "color-mix(in oklab, currentcolor 30%, white)\tcolor-mix(currentcolor 30%, white 70%)\toklab(0.724688 -0.00114482 -0.00208865)\toklab(0.724688 -0.00114482 -0.00208865)\t1",
+  "color-mix(in srgb, canvas, red)\tcolor-mix(in srgb, canvas, red)\tcolor(srgb 1 0.5 0.5)\tcolor(srgb 0.535294 0.0352941 0.0352941)\t1",
+  "color-mix(in srgb, red, color-mix(in srgb, blue, lime))\tcolor-mix(in srgb, red, color-mix(in srgb, blue, lime))\tcolor(srgb 0.5 0.25 0.25)\tcolor(srgb 0.5 0.25 0.25)\t1",
+  "color-mix(in srgb, color(display-p3 1 0 0), blue)\tcolor-mix(in srgb, color(display-p3 1 0 0), blue)\tcolor(srgb 0.546509 -0.113345 0.424963)\tcolor(srgb 0.546509 -0.113345 0.424963)\t1",
+  "color-mix(in lab, lab(50 40 20 / 0.5), lab(30 -40 20))\tcolor-mix(in lab, lab(50 40 20 / 0.5), lab(30 -40 20))\tlab(36.6667 -13.3333 20 / 0.75)\tlab(36.6667 -13.3333 20 / 0.75)\t1",
+  "color-mix(in srgb, red calc(30% + 20%), blue)\tcolor-mix(in srgb, red calc(50%), blue)\tcolor(srgb 0.5 0 0.5)\tcolor(srgb 0.5 0 0.5)\t1",
+  "color-mix(in srgb , red , blue)\tcolor-mix(in srgb, red, blue)\tcolor(srgb 0.5 0 0.5)\tcolor(srgb 0.5 0 0.5)\t1",
+  "color-mix(in  oklab,red,blue)\tcolor-mix(red, blue)\toklab(0.539974 0.0962086 -0.0928316)\toklab(0.539974 0.0962086 -0.0928316)\t1",
+  "color-mix(in srgb, red 30%, 70% blue)\tcolor-mix(in srgb, red 30%, blue 70%)\tcolor(srgb 0.3 0 0.7)\tcolor(srgb 0.3 0 0.7)\t1",
+  "light-dark(red, blue)\tlight-dark(red, blue)\trgb(255, 0, 0)\trgb(0, 0, 255)\t1",
+  "light-dark(rgb(1 2 3), #fff)\tlight-dark(rgb(1, 2, 3), rgb(255, 255, 255))\trgb(1, 2, 3)\trgb(255, 255, 255)\t1",
+  "light-dark(red)\t\t\t\t0",
+  "light-dark(red, blue, green)\t\t\t\t0",
+  "light-dark(currentcolor, canvas)\tlight-dark(currentcolor, canvas)\trgb(1, 2, 3)\trgb(18, 18, 18)\t1",
+  "light-dark(light-dark(red, blue), green)\tlight-dark(light-dark(red, blue), green)\trgb(255, 0, 0)\trgb(0, 128, 0)\t1",
+  "light-dark(1, 2)\t\t\t\t0",
+  "contrast-color(white)\tcontrast-color(white)\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "contrast-color(black)\tcontrast-color(black)\trgb(255, 255, 255)\trgb(255, 255, 255)\t1",
+  "contrast-color(#777)\tcontrast-color(rgb(119, 119, 119))\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "contrast-color(yellow)\tcontrast-color(yellow)\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "contrast-color(blue)\tcontrast-color(blue)\trgb(255, 255, 255)\trgb(255, 255, 255)\t1",
+  "contrast-color(currentcolor)\tcontrast-color(currentcolor)\trgb(255, 255, 255)\trgb(255, 255, 255)\t1",
+  "rgb(from red r g b)\trgb(from red r g b)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "rgb(from red r g b / alpha)\trgb(from red r g b / alpha)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "rgb(from rgb(10 20 30 / 0.5) calc(r + 10) g b / alpha)\trgb(from rgba(10, 20, 30, 0.5) calc(10 + r) g b / alpha)\tcolor(srgb 0.0784314 0.0784314 0.117647 / 0.5)\tcolor(srgb 0.0784314 0.0784314 0.117647 / 0.5)\t1",
+  "rgb(from red 0 g b)\trgb(from red 0 g b)\tcolor(srgb 0 0 0)\tcolor(srgb 0 0 0)\t1",
+  "rgb(from #123456 r g 255)\trgb(from rgb(18, 52, 86) r g 255)\tcolor(srgb 0.0705882 0.203922 1)\tcolor(srgb 0.0705882 0.203922 1)\t1",
+  "rgb(from red calc(r / 2) calc(g + 100) b)\trgb(from red calc(0.5 * r) calc(100 + g) b)\tcolor(srgb 0.5 0.392157 0)\tcolor(srgb 0.5 0.392157 0)\t1",
+  "rgb(from hsl(120 100% 50%) r g b)\trgb(from rgb(0, 255, 0) r g b)\tcolor(srgb 0 1 0)\tcolor(srgb 0 1 0)\t1",
+  "rgb(from red h s l)\t\t\t\t0",
+  "rgb(from currentcolor r g b)\trgb(from currentcolor r g b)\tcolor(srgb 0.00392157 0.00784314 0.0117647)\tcolor(srgb 0.00392157 0.00784314 0.0117647)\t1",
+  "rgb(from red r g b / 50%)\trgb(from red r g b / 50%)\tcolor(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\t1",
+  "rgb(from red r g b / calc(alpha / 2))\trgb(from red r g b / calc(0.5 * alpha))\tcolor(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\t1",
+  "rgb(from red none g b)\trgb(from red none g b)\tcolor(srgb none 0 0)\tcolor(srgb none 0 0)\t1",
+  "rgb(from red r r r)\trgb(from red r r r)\tcolor(srgb 1 1 1)\tcolor(srgb 1 1 1)\t1",
+  "rgb(from red calc(r * 2) g b)\trgb(from red calc(2 * r) g b)\tcolor(srgb 2 0 0)\tcolor(srgb 2 0 0)\t1",
+  "rgb(from var(--x) r g b)\trgb(from var(--x) r g b)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "rgb(from red)\t\t\t\t0",
+  "rgb(from red r g)\t\t\t\t0",
+  "hsl(from red h s l)\thsl(from red h s l)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "hsl(from red calc(h + 120) s l)\thsl(from red calc(120 + h) s l)\tcolor(srgb 0 1 0)\tcolor(srgb 0 1 0)\t1",
+  "hsl(from red h calc(s / 2) l)\thsl(from red h calc(0.5 * s) l)\tcolor(srgb 0.75 0.25 0.25)\tcolor(srgb 0.75 0.25 0.25)\t1",
+  "hsl(from red h s l / 0.5)\thsl(from red h s l / 0.5)\tcolor(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\t1",
+  "hsl(from blue h 50 50)\thsl(from blue h 50 50)\tcolor(srgb 0.25 0.25 0.75)\tcolor(srgb 0.25 0.25 0.75)\t1",
+  "hsl(from rgb(0 128 255) h s l)\thsl(from rgb(0, 128, 255) h s l)\tcolor(srgb 0 0.501961 1)\tcolor(srgb 0 0.501961 1)\t1",
+  "hsl(from red r g b)\t\t\t\t0",
+  "hwb(from red h w b)\thwb(from red h w b)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "hwb(from red calc(h + 120) w b)\thwb(from red calc(120 + h) w b)\tcolor(srgb 0 1 0)\tcolor(srgb 0 1 0)\t1",
+  "lab(from red l a b)\tlab(from red l a b)\tlab(54.29 80.8198 69.8997)\tlab(54.29 80.8198 69.8997)\t1",
+  "lab(from red calc(l / 2) a b)\tlab(from red calc(0.5 * l) a b)\tlab(27.145 80.8198 69.8997)\tlab(27.145 80.8198 69.8997)\t1",
+  "lab(from red l calc(a * 0.5) b / alpha)\tlab(from red l calc(0.5 * a) b / alpha)\tlab(54.29 40.4099 69.8997)\tlab(54.29 40.4099 69.8997)\t1",
+  "lch(from red l c h)\tlch(from red l c h)\tlch(54.29 106.854 40.856)\tlch(54.29 106.854 40.856)\t1",
+  "lch(from red l c calc(h + 90))\tlch(from red l c calc(90 + h))\tlch(54.29 106.854 130.856)\tlch(54.29 106.854 130.856)\t1",
+  "lch(from red 50 c h)\tlch(from red 50 c h)\tlch(50 106.854 40.856)\tlch(50 106.854 40.856)\t1",
+  "oklab(from red l a b)\toklab(from red l a b)\toklab(0.627966 0.22488 0.125859)\toklab(0.627966 0.22488 0.125859)\t1",
+  "oklab(from red 0.5 a b)\toklab(from red 0.5 a b)\toklab(0.5 0.22488 0.125859)\toklab(0.5 0.22488 0.125859)\t1",
+  "oklab(from red calc(l * 0.5) a b)\toklab(from red calc(0.5 * l) a b)\toklab(0.313983 0.22488 0.125859)\toklab(0.313983 0.22488 0.125859)\t1",
+  "oklch(from red l c h)\toklch(from red l c h)\toklch(0.627966 0.257704 29.2346)\toklch(0.627966 0.257704 29.2346)\t1",
+  "oklch(from red l c calc(h + 180))\toklch(from red l c calc(180 + h))\toklch(0.627966 0.257704 209.235)\toklch(0.627966 0.257704 209.235)\t1",
+  "oklch(from red calc(l - 0.1) c h)\toklch(from red calc(-0.1 + l) c h)\toklch(0.527966 0.257704 29.2346)\toklch(0.527966 0.257704 29.2346)\t1",
+  "oklch(from #0000ff l c h / 0.5)\toklch(from rgb(0, 0, 255) l c h / 0.5)\toklch(0.451981 0.31321 264.051 / 0.5)\toklch(0.451981 0.31321 264.051 / 0.5)\t1",
+  "color(from red srgb r g b)\tcolor(from red srgb r g b)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "color(from red srgb calc(r / 2) g b)\tcolor(from red srgb calc(0.5 * r) g b)\tcolor(srgb 0.5 0 0)\tcolor(srgb 0.5 0 0)\t1",
+  "color(from red display-p3 r g b)\tcolor(from red display-p3 r g b)\tcolor(display-p3 0.91753 0.200241 0.138502)\tcolor(display-p3 0.91753 0.200241 0.138502)\t1",
+  "color(from red xyz x y z)\tcolor(from red xyz-d65 x y z)\tcolor(xyz-d65 0.412426 0.212648 0.0193173)\tcolor(xyz-d65 0.412426 0.212648 0.0193173)\t1",
+  "color(from red xyz-d50 x y z)\tcolor(from red xyz-d50 x y z)\tcolor(xyz-d50 0.436066 0.222488 0.013916)\tcolor(xyz-d50 0.436066 0.222488 0.013916)\t1",
+  "color(from red srgb-linear r g b)\tcolor(from red srgb-linear r g b)\tcolor(srgb-linear 1 -1.55705e-8 5.58794e-9)\tcolor(srgb-linear 1 -1.55705e-8 5.58794e-9)\t1",
+  "color(from red a98-rgb r g b)\tcolor(from red a98-rgb r g b)\tcolor(a98-rgb 0.858664 -0.00641248 -0.0053992)\tcolor(a98-rgb 0.858664 -0.00641248 -0.0053992)\t1",
+  "color(from red rec2020 r g b)\tcolor(from red rec2020 r g b)\tcolor(rec2020 0.792016 0.230956 0.0737053)\tcolor(rec2020 0.792016 0.230956 0.0737053)\t1",
+  "color(from red prophoto-rgb r g b)\tcolor(from red prophoto-rgb r g b)\tcolor(prophoto-rgb 0.702296 0.275702 0.103508)\tcolor(prophoto-rgb 0.702296 0.275702 0.103508)\t1",
+  "color(from color(display-p3 1 0 0) srgb r g b)\tcolor(from color(display-p3 1 0 0) srgb r g b)\tcolor(srgb 1.09302 -0.22669 -0.150073)\tcolor(srgb 1.09302 -0.22669 -0.150073)\t1",
+  "color(from lab(50 40 20) xyz-d50 x y z)\tcolor(from lab(50 40 20) xyz-d50 x y z)\tcolor(xyz-d50 0.263531 0.184187 0.0850999)\tcolor(xyz-d50 0.263531 0.184187 0.0850999)\t1",
+  "color(from red srgb r g b / alpha)\tcolor(from red srgb r g b / alpha)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "rgb(from red calc(r + g) 0 0)\trgb(from red calc(r + g) 0 0)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "rgb(from red min(r, 100) g b)\trgb(from red min(r, 100) g b)\tcolor(srgb 0.392157 0 0)\tcolor(srgb 0.392157 0 0)\t1",
+  "rgb(from red max(r, 100) g b)\trgb(from red max(r, 100) g b)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "rgb(from red clamp(0, r, 100) g b)\trgb(from red clamp(0, r, 100) g b)\tcolor(srgb 0.392157 0 0)\tcolor(srgb 0.392157 0 0)\t1",
+  "rgb(from red round(r / 3) g b)\trgb(from red round(0.333333 * r) g b)\tcolor(srgb 0.333333 0 0)\tcolor(srgb 0.333333 0 0)\t1",
+  "rgb(from red abs(r - 300) g b)\trgb(from red abs(-300 + r) g b)\tcolor(srgb 0.176471 0 0)\tcolor(srgb 0.176471 0 0)\t1",
+  "rgb(from red sqrt(r) g b)\trgb(from red calc(sqrt(r)) g b)\tcolor(srgb 0.0626224 0 0)\tcolor(srgb 0.0626224 0 0)\t1",
+  "rgb(from red pow(r, 0.5) g b)\trgb(from red calc(pow(r, 0.5)) g b)\tcolor(srgb 0.0626224 0 0)\tcolor(srgb 0.0626224 0 0)\t1",
+  "rgb(from red hypot(r, g) g b)\trgb(from red hypot(r, g) g b)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "rgb(from red sin(30deg) g b)\trgb(from red calc(0.5) g b)\tcolor(srgb 0.00196078 0 0)\tcolor(srgb 0.00196078 0 0)\t1",
+  "rgb(from red calc(r * sin(30deg)) g b)\trgb(from red calc(0.5 * r) g b)\tcolor(srgb 0.5 0 0)\tcolor(srgb 0.5 0 0)\t1",
+  "rgb(from red calc(pi * 10) g b)\trgb(from red calc(31.4159) g b)\tcolor(srgb 0.1232 0 0)\tcolor(srgb 0.1232 0 0)\t1",
+  "rgb(from red calc(e * 10) g b)\trgb(from red calc(27.1828) g b)\tcolor(srgb 0.106599 0 0)\tcolor(srgb 0.106599 0 0)\t1",
+  "rgb(from red calc(infinity) g b)\trgb(from red calc(infinity) g b)\tcolor(srgb 1.33444e+36 0 0)\tcolor(srgb 1.33444e+36 0 0)\t1",
+  "rgb(from red calc(NaN) g b)\trgb(from red calc(NaN) g b)\tcolor(srgb 0 0 0)\tcolor(srgb 0 0 0)\t1",
+  "rgb(from red mod(r, 100) g b)\trgb(from red mod(r, 100) g b)\tcolor(srgb 0.215686 0 0)\tcolor(srgb 0.215686 0 0)\t1",
+  "rgb(from red rem(r, 100) g b)\trgb(from red rem(r, 100) g b)\tcolor(srgb 0.215686 0 0)\tcolor(srgb 0.215686 0 0)\t1",
+  "rgb(from red sign(g - 1) g b)\trgb(from red sign(-1 + g) g b)\tcolor(srgb -0.00392157 0 0)\tcolor(srgb -0.00392157 0 0)\t1",
+  "rgb(from red log(100) g b)\trgb(from red calc(4.60517) g b)\tcolor(srgb 0.0180595 0 0)\tcolor(srgb 0.0180595 0 0)\t1",
+  "rgb(from red exp(1) g b)\trgb(from red calc(2.71828) g b)\tcolor(srgb 0.0106599 0 0)\tcolor(srgb 0.0106599 0 0)\t1",
+  "rgb(from color(display-p3 1 0 0) r g b)\trgb(from color(display-p3 1 0 0) r g b)\tcolor(srgb 1.09302 -0.22669 -0.150073)\tcolor(srgb 1.09302 -0.22669 -0.150073)\t1",
+  "rgb(from lab(50 40 20) r g b)\trgb(from lab(50 40 20) r g b)\tcolor(srgb 0.726248 0.345561 0.343048)\tcolor(srgb 0.726248 0.345561 0.343048)\t1",
+  "rgb(from oklch(0.5 0.2 30) r g b)\trgb(from oklch(0.5 0.2 30) r g b)\tcolor(srgb 0.730943 0.0524306 0.00289917)\tcolor(srgb 0.730943 0.0524306 0.00289917)\t1",
+  "calc(1)\t\t\t\t0",
+  "rgb(calc(1) 2 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "rgb(1 2 3 / calc(1))\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "rgb(1px 2 3)\t\t\t\t0",
+  "rgb(1deg 2 3)\t\t\t\t0",
+  "hsl(1 2 3 4)\t\t\t\t0",
+  "hsl(1px 2% 3%)\t\t\t\t0",
+  "lab(1% 2% 3%)\tlab(1 2.5 3.75)\tlab(1 2.5 3.75)\tlab(1 2.5 3.75)\t1",
+  "lab(1deg 2 3)\t\t\t\t0",
+  "rgb( 1  2   3 )\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "rgb(1 2 3/0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\t1",
+  "rgb(1 2 3 /0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\t1",
+  "rgb(1 2 3/ 0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\t1",
+  "rgb(1,2,3)\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "RGB(1 2 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "Rgb(1 2 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "rGbA(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\t1",
+  "HSL(0 0% 0%)\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "rgb(1e2 2 3)\trgb(100, 2, 3)\trgb(100, 2, 3)\trgb(100, 2, 3)\t1",
+  "rgb(+1 2 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "rgb(.5 .5 .5)\trgb(1, 1, 1)\trgb(1, 1, 1)\trgb(1, 1, 1)\t1",
+  "rgb(1. 2 3)\t\t\t\t0",
+  "rgb(0x10 2 3)\t\t\t\t0",
+  "rgb(1 2 3 / 1e-1)\trgba(1, 2, 3, 0.1)\trgba(1, 2, 3, 0.1)\trgba(1, 2, 3, 0.1)\t1",
+  "rgb(0 0 0 / 0.5)\trgba(0, 0, 0, 0.5)\trgba(0, 0, 0, 0.5)\trgba(0, 0, 0, 0.5)\t1",
+  "rgba(0 0 0 / 0.5)\trgba(0, 0, 0, 0.5)\trgba(0, 0, 0, 0.5)\trgba(0, 0, 0, 0.5)\t1",
+  "rgb(from)\t\t\t\t0",
+  "rgb()\t\t\t\t0",
+  "hsl()\t\t\t\t0",
+  "color()\t\t\t\t0",
+  "color-mix()\t\t\t\t0",
+  "light-dark()\t\t\t\t0",
+  "inherit\tinherit\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "initial\tinitial\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "unset\tunset\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "revert\trevert\trgb(1, 2, 3)\trgb(1, 2, 3)\t1",
+  "none\t\t\t\t0",
+  "auto\t\t\t\t0",
+  "url(x)\t\t\t\t0",
+  "1\trgb(0, 0, 1)\trgb(0, 0, 1)\trgb(0, 0, 1)\t0",
+  "foo\t\t\t\t0",
+  "transparent !important\t\t\t\t0",
+  "red blue\t\t\t\t0",
+  "#fff #000\t\t\t\t0",
+  "color-mix(in oklch, red, white)\tcolor-mix(in oklch, red, white)\toklch(0.81398 0.128877 29.2346)\toklch(0.81398 0.128877 29.2346)\t1",
+  "color-mix(in lch, white, black)\tcolor-mix(in lch, white, black)\tlch(49.9994 0.00941896 none)\tlch(49.9994 0.00941896 none)\t1",
+  "color-mix(in hsl, white, black)\tcolor-mix(in hsl, white, black)\tcolor(srgb 0.5 0.5 0.5)\tcolor(srgb 0.5 0.5 0.5)\t1",
+  "color-mix(in hsl, gray, red)\tcolor-mix(in hsl, gray, red)\tcolor(srgb 0.75049 0.251471 0.251471)\tcolor(srgb 0.75049 0.251471 0.251471)\t1",
+  "color-mix(in oklab, white, black)\tcolor-mix(white, black)\toklab(0.499997 0.0000227839 0.0000100434)\toklab(0.499997 0.0000227839 0.0000100434)\t1",
+  "color-mix(in srgb, red, transparent)\tcolor-mix(in srgb, red, transparent)\tcolor(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\t1",
+  "color-mix(in hwb, red, white)\tcolor-mix(in hwb, red, white)\tcolor(srgb 1 0.5 0.5)\tcolor(srgb 1 0.5 0.5)\t1",
+  "color-mix(in hwb, red, gray)\tcolor-mix(in hwb, red, gray)\tcolor(srgb 0.75098 0.25098 0.25098)\tcolor(srgb 0.75098 0.25098 0.25098)\t1",
+  "color-mix(in oklch, oklch(0.5 0.2 none), oklch(0.6 0.1 100))\tcolor-mix(in oklch, oklch(0.5 0.2 none), oklch(0.6 0.1 100))\toklch(0.55 0.15 100)\toklch(0.55 0.15 100)\t1",
+  "color-mix(in oklch, oklch(0.5 0.2 none), oklch(0.6 0.1 none))\tcolor-mix(in oklch, oklch(0.5 0.2 none), oklch(0.6 0.1 none))\toklch(0.55 0.15 none)\toklch(0.55 0.15 none)\t1",
+  "color-mix(in srgb, color(srgb 1 none 0), color(srgb 0 1 0))\tcolor-mix(in srgb, color(srgb 1 none 0), color(srgb 0 1 0))\tcolor(srgb 0.5 1 0)\tcolor(srgb 0.5 1 0)\t1",
+  "color-mix(in lab, lab(50 none 20), lab(50 10 none))\tcolor-mix(in lab, lab(50 none 20), lab(50 10 none))\tlab(50 10 20)\tlab(50 10 20)\t1",
+  "color-mix(in srgb, color(srgb 1 0 0 / none), color(srgb 0 1 0))\tcolor-mix(in srgb, color(srgb 1 0 0 / none), color(srgb 0 1 0))\tcolor(srgb 0.5 0.5 0)\tcolor(srgb 0.5 0.5 0)\t1",
+  "color-mix(in srgb, red 30%, blue 30%)\tcolor-mix(in srgb, red 30%, blue 30%)\tcolor(srgb 0.5 0 0.5 / 0.6)\tcolor(srgb 0.5 0 0.5 / 0.6)\t1",
+  "color-mix(in srgb, color(display-p3 1 0 0), color(display-p3 0 1 0))\tcolor-mix(in srgb, color(display-p3 1 0 0), color(display-p3 0 1 0))\tcolor(srgb 0.290615 0.395807 -0.230374)\tcolor(srgb 0.290615 0.395807 -0.230374)\t1",
+  "color-mix(in display-p3, red, lab(50 40 20))\tcolor-mix(in display-p3, red, lab(50 40 20))\tcolor(display-p3 0.797794 0.283488 0.246466)\tcolor(display-p3 0.797794 0.283488 0.246466)\t1",
+  "color-mix(in oklab, oklch(0.5 0.1 90 / 0.5), lab(50 10 10 / 0.25))\tcolor-mix(oklch(0.5 0.1 90 / 0.5), lab(50 10 10 / 0.25))\toklab(0.523696 0.0095893 0.0750948 / 0.375)\toklab(0.523696 0.0095893 0.0750948 / 0.375)\t1",
+  "color-mix(in lch longer hue, lch(50 40 20), lch(50 40 80))\tcolor-mix(in lch longer hue, lch(50 40 20), lch(50 40 80))\tlch(50 40 230)\tlch(50 40 230)\t1",
+  "color-mix(in hsl, hsl(0 100% 50%), hsl(120 100% 50%))\tcolor-mix(in hsl, rgb(255, 0, 0), rgb(0, 255, 0))\tcolor(srgb 1 1 0)\tcolor(srgb 1 1 0)\t1",
+  "color-mix(in hsl, hsl(0 100% 50% / 0.2), hsl(240 100% 50% / 0.8))\tcolor-mix(in hsl, rgba(255, 0, 0, 0.2), rgba(0, 0, 255, 0.8))\tcolor(srgb 1 0 1 / 0.5)\tcolor(srgb 1 0 1 / 0.5)\t1",
+  "color-mix(in srgb, white 20%, black)\tcolor-mix(in srgb, white 20%, black 80%)\tcolor(srgb 0.2 0.2 0.2)\tcolor(srgb 0.2 0.2 0.2)\t1",
+  "color-mix(in srgb, canvastext 40%, canvas)\tcolor-mix(in srgb, canvastext 40%, canvas 60%)\tcolor(srgb 0.6 0.6 0.6)\tcolor(srgb 0.442353 0.442353 0.442353)\t1",
+  "color-mix(in lab, 30% red, 30% blue)\tcolor-mix(in lab, red 30%, blue 30%)\tlab(41.9277 74.5607 -21.0676 / 0.6)\tlab(41.9277 74.5607 -21.0676 / 0.6)\t1",
+  "hsl(from gray h s l)\thsl(from gray h s l)\tcolor(srgb 0.501961 0.501961 0.501961)\tcolor(srgb 0.501961 0.501961 0.501961)\t1",
+  "oklch(from white l c h)\toklch(from white l c h)\toklch(0.999994 0.0000497986 23.7884)\toklch(0.999994 0.0000497986 23.7884)\t1",
+  "lch(from black l c h)\tlch(from black l c h)\tlch(0 0 0)\tlch(0 0 0)\t1",
+  "rgb(from lab(50 none 20) r g b)\trgb(from lab(50 none 20) r g b)\tcolor(srgb 0.50312 0.463709 0.332198)\tcolor(srgb 0.50312 0.463709 0.332198)\t1",
+  "rgb(from transparent r g b / alpha)\trgb(from transparent r g b / alpha)\tcolor(srgb 0 0 0 / 0)\tcolor(srgb 0 0 0 / 0)\t1",
+  "hsl(from hwb(120 none 20%) h s l)\thsl(from rgb(0, 204, 0) h s l)\tcolor(srgb 0 0.8 0)\tcolor(srgb 0 0.8 0)\t1",
+  "hwb(from red h w b)\thwb(from red h w b)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "hwb(from gray h w b)\thwb(from gray h w b)\tcolor(srgb 0.501961 0.501961 0.501961)\tcolor(srgb 0.501961 0.501961 0.501961)\t1",
+  "lab(from oklch(0.5 0 none) l a b)\tlab(from oklch(0.5 0 none) l a b)\tlab(42 0.00172853 -0.00443459)\tlab(42 0.00172853 -0.00443459)\t1",
+  "oklch(from gray l c h)\toklch(from gray l c h)\toklch(0.599867 0.0000298394 23.672)\toklch(0.599867 0.0000298394 23.672)\t1",
+  "oklch(from red l c h / alpha)\toklch(from red l c h / alpha)\toklch(0.627966 0.257704 29.2346)\toklch(0.627966 0.257704 29.2346)\t1",
+  "oklch(from rgb(0 0 0 / 0.5) l c h / alpha)\toklch(from rgba(0, 0, 0, 0.5) l c h / alpha)\toklch(0 0 0 / 0.5)\toklch(0 0 0 / 0.5)\t1",
+  "rgb(from hsl(120 50% 50% / 0.3) r g b / alpha)\trgb(from rgba(64, 191, 64, 0.3) r g b / alpha)\tcolor(srgb 0.25 0.75 0.25 / 0.3)\tcolor(srgb 0.25 0.75 0.25 / 0.3)\t1",
+  "rgb(from red r g b / 25%)\trgb(from red r g b / 25%)\tcolor(srgb 1 0 0 / 0.25)\tcolor(srgb 1 0 0 / 0.25)\t1",
+  "rgb(from red r g b / calc(alpha * 0.5))\trgb(from red r g b / calc(0.5 * alpha))\tcolor(srgb 1 0 0 / 0.5)\tcolor(srgb 1 0 0 / 0.5)\t1",
+  "color(from color(display-p3 0.5 0.4 0.3) display-p3 r g b)\tcolor(from color(display-p3 0.5 0.4 0.3) display-p3 r g b)\tcolor(display-p3 0.5 0.4 0.3)\tcolor(display-p3 0.5 0.4 0.3)\t1",
+  "color(from lab(50 40 20) lab l a b)\t\t\t\t0",
+  "color(from red srgb 50% 25% 10%)\tcolor(from red srgb 50% 25% 10%)\tcolor(srgb 0.5 0.25 0.1)\tcolor(srgb 0.5 0.25 0.1)\t1",
+  "lab(from red calc(l + 10) a b)\tlab(from red calc(10 + l) a b)\tlab(64.29 80.8198 69.8997)\tlab(64.29 80.8198 69.8997)\t1",
+  "lab(from red 50% a b)\tlab(from red 50% a b)\tlab(50 80.8198 69.8997)\tlab(50 80.8198 69.8997)\t1",
+  "lab(from red l 50% b)\tlab(from red l 50% b)\tlab(54.29 62.5 69.8997)\tlab(54.29 62.5 69.8997)\t1",
+  "lch(from red l 50% h)\tlch(from red l 50% h)\tlch(54.29 75 40.856)\tlch(54.29 75 40.856)\t1",
+  "oklab(from red l 50% b)\toklab(from red l 50% b)\toklab(0.627966 0.2 0.125859)\toklab(0.627966 0.2 0.125859)\t1",
+  "oklch(from red 50% c h)\toklch(from red 50% c h)\toklch(0.5 0.257704 29.2346)\toklch(0.5 0.257704 29.2346)\t1",
+  "hsl(from red 120deg s l)\thsl(from red 120deg s l)\tcolor(srgb 0 1 0)\tcolor(srgb 0 1 0)\t1",
+  "hsl(from red 0.5turn s l)\thsl(from red 0.5turn s l)\tcolor(srgb 0 1 1)\tcolor(srgb 0 1 1)\t1",
+  "hsl(from red h 50% l)\thsl(from red h 50% l)\tcolor(srgb 0.75 0.25 0.25)\tcolor(srgb 0.75 0.25 0.25)\t1",
+  "hsl(from red h s 50%)\thsl(from red h s 50%)\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "rgb(from red 50% g b)\trgb(from red 50% g b)\tcolor(srgb 0.5 0 0)\tcolor(srgb 0.5 0 0)\t1",
+  "rgb(from red calc(r) calc(g) calc(b))\trgb(from red calc(r) calc(g) calc(b))\tcolor(srgb 1 0 0)\tcolor(srgb 1 0 0)\t1",
+  "rgb(from red r g b / 0)\trgb(from red r g b / 0)\tcolor(srgb 1 0 0 / 0)\tcolor(srgb 1 0 0 / 0)\t1",
+  "hsl(0 100% 50% / none)\trgba(255, 0, 0, 0)\trgba(255, 0, 0, 0)\trgba(255, 0, 0, 0)\t1",
+  "hsl(none none none / none)\trgba(0, 0, 0, 0)\trgba(0, 0, 0, 0)\trgba(0, 0, 0, 0)\t1",
+  "rgb(0 0 0 / 0)\trgba(0, 0, 0, 0)\trgba(0, 0, 0, 0)\trgba(0, 0, 0, 0)\t1",
+  "rgba(1, 2, 3, 0)\trgba(1, 2, 3, 0)\trgba(1, 2, 3, 0)\trgba(1, 2, 3, 0)\t1",
+  "lab(50 40 59.5 / 0)\tlab(50 40 59.5 / 0)\tlab(50 40 59.5 / 0)\tlab(50 40 59.5 / 0)\t1",
+  "color(srgb 1 0 0 / 0)\tcolor(srgb 1 0 0 / 0)\tcolor(srgb 1 0 0 / 0)\tcolor(srgb 1 0 0 / 0)\t1",
+  "oklch(0.5 0 0)\toklch(0.5 0 0)\toklch(0.5 0 0)\toklch(0.5 0 0)\t1",
+  "lch(0 0 0)\tlch(0 0 0)\tlch(0 0 0)\tlch(0 0 0)\t1",
+  "lab(100 0 0)\tlab(100 0 0)\tlab(100 0 0)\tlab(100 0 0)\t1",
+  "light-dark(canvastext, canvas)\tlight-dark(canvastext, canvas)\trgb(0, 0, 0)\trgb(18, 18, 18)\t1",
+  "light-dark(color-mix(in srgb, red, blue), lab(50 0 0))\tlight-dark(color-mix(in srgb, red, blue), lab(50 0 0))\tcolor(srgb 0.5 0 0.5)\tlab(50 0 0)\t1",
+  "color-mix(in srgb, light-dark(white, black), red)\tcolor-mix(in srgb, light-dark(white, black), red)\tcolor(srgb 1 0.5 0.5)\tcolor(srgb 0.5 0 0)\t1",
+  "contrast-color(rgb(0 0 0 / 0.5))\tcontrast-color(rgba(0, 0, 0, 0.5))\trgb(255, 255, 255)\trgb(255, 255, 255)\t1",
+  "contrast-color(color(display-p3 1 1 0))\tcontrast-color(color(display-p3 1 1 0))\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "contrast-color(lab(50 0 0))\tcontrast-color(lab(50 0 0))\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "contrast-color(#808080)\tcontrast-color(rgb(128, 128, 128))\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "rgb(1 2 3 / 50%)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\trgba(1, 2, 3, 0.5)\t1",
+  "rgb(255 255 255 / 0.999)\trgb(255, 255, 255)\trgb(255, 255, 255)\trgb(255, 255, 255)\t1",
+  "rgb(0.4 0.5 0.6)\trgb(0, 1, 1)\trgb(0, 1, 1)\trgb(0, 1, 1)\t1",
+  "rgb(254.6 0 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "hsl(0.9turn 70% 40%)\trgb(173, 31, 116)\trgb(173, 31, 116)\trgb(173, 31, 116)\t1",
+  "hsl(359.99 100% 50%)\trgb(255, 0, 0)\trgb(255, 0, 0)\trgb(255, 0, 0)\t1",
+  "hwb(0 0% 0% / 50%)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\trgba(255, 0, 0, 0.5)\t1",
+  "hwb(30 20% 40%)\trgb(153, 102, 51)\trgb(153, 102, 51)\trgb(153, 102, 51)\t1",
+  "hwb(210 10% 10%)\trgb(26, 128, 230)\trgb(26, 128, 230)\trgb(26, 128, 230)\t1",
+  "lab(20 -30 40)\tlab(20 -30 40)\tlab(20 -30 40)\tlab(20 -30 40)\t1",
+  "lch(80 100 300)\tlch(80 100 300)\tlch(80 100 300)\tlch(80 100 300)\t1",
+  "oklab(0.9 -0.1 0.1)\toklab(0.9 -0.1 0.1)\toklab(0.9 -0.1 0.1)\toklab(0.9 -0.1 0.1)\t1",
+  "oklch(0.8 0.3 250)\toklch(0.8 0.3 250)\toklch(0.8 0.3 250)\toklch(0.8 0.3 250)\t1",
+  "color(display-p3 0.2 0.8 0.4)\tcolor(display-p3 0.2 0.8 0.4)\tcolor(display-p3 0.2 0.8 0.4)\tcolor(display-p3 0.2 0.8 0.4)\t1",
+  "color(rec2020 0.2 0.8 0.4)\tcolor(rec2020 0.2 0.8 0.4)\tcolor(rec2020 0.2 0.8 0.4)\tcolor(rec2020 0.2 0.8 0.4)\t1",
+  "color(a98-rgb 0.2 0.8 0.4)\tcolor(a98-rgb 0.2 0.8 0.4)\tcolor(a98-rgb 0.2 0.8 0.4)\tcolor(a98-rgb 0.2 0.8 0.4)\t1",
+  "color(prophoto-rgb 0.2 0.8 0.4)\tcolor(prophoto-rgb 0.2 0.8 0.4)\tcolor(prophoto-rgb 0.2 0.8 0.4)\tcolor(prophoto-rgb 0.2 0.8 0.4)\t1",
+  "color(xyz-d50 0.2 0.8 0.4)\tcolor(xyz-d50 0.2 0.8 0.4)\tcolor(xyz-d50 0.2 0.8 0.4)\tcolor(xyz-d50 0.2 0.8 0.4)\t1",
+  "ButtonBorder\tbuttonborder\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "Menu\tmenu\trgb(255, 255, 255)\trgb(18, 18, 18)\t1",
+  "InfoText\tinfotext\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "Window\twindow\trgb(255, 255, 255)\trgb(18, 18, 18)\t1",
+  "WindowText\twindowtext\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "ActiveBorder\tactiveborder\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "AppWorkspace\tappworkspace\trgb(255, 255, 255)\trgb(18, 18, 18)\t1",
+  "Background\tbackground\trgb(255, 255, 255)\trgb(18, 18, 18)\t1",
+  "CaptionText\tcaptiontext\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "InactiveCaption\tinactivecaption\trgb(255, 255, 255)\trgb(18, 18, 18)\t1",
+  "ThreeDShadow\tthreedshadow\trgb(0, 0, 0)\trgb(255, 255, 255)\t1",
+  "VisitedText\tvisitedtext\trgb(85, 26, 139)\trgb(208, 173, 240)\t1",
+  "Scrollbar\tscrollbar\trgb(255, 255, 255)\trgb(18, 18, 18)\t1",
+  "Highlight\thighlight\trgba(128, 188, 254, 0.6)\trgba(179, 215, 255, 0.8)\t1",
+  "HighlightText\thighlighttext\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "MarkText\tmarktext\trgb(0, 0, 0)\trgb(0, 0, 0)\t1",
+  "SelectedItemText\tselecteditemtext\trgb(0, 0, 0)\trgb(59, 59, 59)\t1",
+  "AccentColorText\taccentcolortext\trgb(255, 255, 255)\trgb(255, 255, 255)\t1",
+  "ButtonText\tbuttontext\trgb(0, 0, 0)\trgb(255, 255, 255)\t1"
 ]
