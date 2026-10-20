@@ -92,3 +92,12 @@ unicode-bidi-norm, unicode-segmentation (2a); codec-jpeg (2b).
   everything else <= 4), but compare densely against Chrome. See `_tools/notes/gfx-effects-layers.txt`.
 - 2a+2b status: 9/11 merged and verified. Still open: gfx-raster-core (implemented, needs verification and bounded work on
   degenerate input) and gfx-effects-layers (needs a fix round under the decision above).
+
+## 2026-10-19: glyph decision, 2a+2b nearly done
+
+- User decision, gfx-raster-core glyphs: keep our own rasterizer (no CoreText). Accept the measured whole-crop fractions within
+  tolerance 8 (>= 95% at 16 px, 97% at 13 px, 92% at 32 px) as documented deviations, with dense comparison of every
+  pixel, and revisit in wave 6. See `_tools/notes/gfx-raster-core.txt`.
+- 2a+2b: 10/11 merged and verified (gfx-effects-layers merged at 8c0700d, with a port of Skia's analytic AA).
+  gfx-raster-core is in its final fix round under the decision above; everything else in it already verifies.
+- main is green: JS on 29/29, JS off 28/28; 201,787 counted lines; projection 739k.
