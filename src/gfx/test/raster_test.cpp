@@ -527,6 +527,11 @@ TEST(RasterGlyphs, MatchesChromeText) {
     int y0, y1, baseline;
     double minInk, minWhole;  // floors of the within-tolerance-8 fraction over the ink pixels and over the whole crop
   };
+  // DELIBERATE DEVIATION (user decision 2026-10-19, to be revisited in the wave-6 fidelity pass): the brief asks for 99%
+  // within tolerance 8, but Chrome on macOS uses CoreText smoothing and vertical hinting that this cross-platform
+  // rasteriser does not reproduce. The floors below are the accepted measured fractions of the WHOLE crop (>= 95% at
+  // 16 px, >= 97% at 13 px, >= 92% at 32 px); the comparison stays dense (every pixel of each crop at all three sizes)
+  // and the ink-only fractions are printed too. No other threshold is loosened.
   // Crops are the text lines of tests/probes/gfx-raster-core/text.html (left 10 px, line boxes 20/20/40 px high).
   const Line lines[] = {{16, 8, 34, 25, 0.50, 0.95}, {13, 38, 62, 54, 0.60, 0.97}, {32, 70, 118, 101, 0.52, 0.92}};
   auto actual = render(420, 130, [&](ExtCanvas& c) {

@@ -7,6 +7,14 @@
 // (fillCoverage -> compositeDevice: putImageData into a transparent virtual canvas + drawCanvas). Baselines snap to
 // whole device pixels, x keeps quarter-pixel positioning. Transforms with rotation, skew or reflection, glyphs larger
 // than 512 px and huge runs use the batched path fill instead (which is itself exact when small).
+//
+// DELIBERATE DEVIATION from the brief's 99% glyph-vs-Chrome criterion (user decision 2026-10-19, for the wave-6 fidelity
+// pass): Chrome on macOS rasterises text with CoreText font smoothing (stem darkening, vertical hinting of baseline,
+// x-height and cap height to whole device pixels). This engine keeps its own cross-platform exact-coverage rasteriser
+// and does not call CoreText, so the glyph masks are not pixel-identical. The accepted, densely tested floors (every
+// pixel of each crop, channel tolerance 8) are 95% at 16 px, 97% at 13 px and 92% at 32 px of the whole crop; the
+// ink-only fractions (about 0.51 / 0.61 / 0.53) are reported by RasterGlyphs.MatchesChromeText. Closing the gap needs
+// the outline's y scaled around the baseline to snap vertical metrics, plus a recalibration of the constants below.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -72,6 +80,10 @@ constexpr int kMaxGlyphDim = 512;
 // First-order dilation of a coverage mask by `delta` device pixels: across a straight edge the coverage gradient
 // integrates to one, so adding delta * |grad c| moves the edge outwards by delta (full pixels stay full). This is the
 // stem thickening of macOS font smoothing that makes Chrome's text heavier than the plain outline's coverage.
+// Model basis: CoreText font smoothing (CGContextSetShouldSmoothFonts) darkens stems; Skia exposes the same effect as
+// SkFont embolden / SkScalerContext fake-bold outline expansion. This is the first-order coverage-space equivalent, and
+// the per-em amount (ExtCanvas::kChromeTextEmboldenPerEm = 0.004) was fitted to the Chrome Helvetica probe
+// tests/probes/gfx-raster-core/text.ref.png (13/16/32 px) so that the ink sum is 0.94-0.98 of Chrome's.
 void embolden(GlyphMask& m, float delta) {
   if (!(delta > 0) || m.width == 0) return;
   const int w = m.width, h = m.height;
@@ -156,6 +168,9 @@ bool ExtCanvas::glyphsAsMasks(const std::vector<GlyphDraw>& glyphs, const Paint&
   CoverageMask cm;
   cm.rect = vis;
   cm.alpha.assign(static_cast<size_t>(vis.width) * vis.height, 0);
+  // Contrast table: coverage c -> c^(1/gamma), a one-parameter form of Skia's SkMaskGamma / SkScalerContext text contrast
+  // and gamma pre-blend. gamma = ExtCanvas::kChromeTextGamma (1.1) was fitted to the same Chrome probe (text.ref.png),
+  // lifting midtone edge coverage as CoreText's smoothing does; canvas_ext.cpp builds the 256-entry table.
   const uint8_t* lut = extra_->contrast.data();
   const bool identity = extra_->textGamma == 1;
   for (const Placed& p : placed) {
