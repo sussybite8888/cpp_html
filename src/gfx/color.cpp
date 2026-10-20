@@ -83,30 +83,77 @@ const Named kNamed[] = {
     {"wheat", 0xF5DEB3}, {"white", 0xFFFFFF}, {"whitesmoke", 0xF5F5F5}, {"yellow", 0xFFFF00},
     {"yellowgreen", 0x9ACD32},
 };
-// Blink light-scheme system colors (third_party/blink/renderer/core/css/resolver and LayoutTheme).
-const Named kSystem[] = {
-    {"accentcolor", 0x1A73E8}, {"accentcolortext", 0xFFFFFF}, {"activeborder", 0xFFFFFF}, {"activecaption", 0xCCCCCC},
-    {"activetext", 0xFF0000}, {"appworkspace", 0xFFFFFF}, {"background", 0x6363CE}, {"buttonborder", 0x767676},
-    {"buttonface", 0xEFEFEF}, {"buttonhighlight", 0xDDDDDD}, {"buttonshadow", 0x888888}, {"buttontext", 0x000000},
-    {"canvas", 0xFFFFFF}, {"canvastext", 0x000000}, {"captiontext", 0x000000}, {"field", 0xFFFFFF},
-    {"fieldtext", 0x000000}, {"graytext", 0x808080}, {"highlight", 0x1E90FF}, {"highlighttext", 0xFFFFFF},
-    {"inactiveborder", 0xFFFFFF}, {"inactivecaption", 0xFFFFFF}, {"inactivecaptiontext", 0x7F7F7F},
-    {"infobackground", 0xFBFCC5}, {"infotext", 0x000000}, {"linktext", 0x0000EE}, {"mark", 0xFFFF00},
-    {"marktext", 0x000000}, {"menu", 0xF7F7F7}, {"menutext", 0x000000}, {"scrollbar", 0xFFFFFF},
-    {"selecteditem", 0x1E90FF}, {"selecteditemtext", 0xFFFFFF}, {"threeddarkshadow", 0x666666},
-    {"threedface", 0xC0C0C0}, {"threedhighlight", 0xDDDDDD}, {"threedlightshadow", 0xC0C0C0}, {"threedshadow", 0x888888},
-    {"visitedtext", 0x551A8B}, {"window", 0xFFFFFF}, {"windowframe", 0xCCCCCC}, {"windowtext", 0x000000},
+// System colors (CSS Color 4 §6.2 and the deprecated names of §6.3) as Chrome 155 computes them, captured with
+// tests/probes/css-color/system.js (getComputedStyle(el).color under color-scheme light and dark). RRGGBBAA.
+struct SystemColor {
+  const char* name;
+  uint32_t light, dark;
+};
+const SystemColor kSystem[] = {
+    {"accentcolor", 0x0075FFFF, 0x0075FFFF},         {"accentcolortext", 0xFFFFFFFF, 0xFFFFFFFF},
+    {"activeborder", 0x000000FF, 0xFFFFFFFF},        {"activecaption", 0xFFFFFFFF, 0x121212FF},
+    {"activetext", 0xFF0000FF, 0xFF0000FF},          {"appworkspace", 0xFFFFFFFF, 0x121212FF},
+    {"background", 0xFFFFFFFF, 0x121212FF},          {"buttonborder", 0x000000FF, 0xFFFFFFFF},
+    {"buttonface", 0xEFEFEFFF, 0x6B6B6BFF},          {"buttonhighlight", 0xEFEFEFFF, 0x6B6B6BFF},
+    {"buttonshadow", 0xEFEFEFFF, 0x6B6B6BFF},        {"buttontext", 0x000000FF, 0xFFFFFFFF},
+    {"canvas", 0xFFFFFFFF, 0x121212FF},              {"canvastext", 0x000000FF, 0xFFFFFFFF},
+    {"captiontext", 0x000000FF, 0xFFFFFFFF},         {"field", 0xFFFFFFFF, 0x3B3B3BFF},
+    {"fieldtext", 0x000000FF, 0xFFFFFFFF},           {"graytext", 0x808080FF, 0x808080FF},
+    {"highlight", 0x80BCFE99, 0xB3D7FFCC},           {"highlighttext", 0x000000FF, 0x000000FF},
+    {"inactiveborder", 0x000000FF, 0xFFFFFFFF},      {"inactivecaption", 0xFFFFFFFF, 0x121212FF},
+    {"inactivecaptiontext", 0x808080FF, 0x808080FF}, {"infobackground", 0xFFFFFFFF, 0x121212FF},
+    {"infotext", 0x000000FF, 0xFFFFFFFF},            {"linktext", 0x0000EEFF, 0x9E9EFFFF},
+    {"mark", 0xFFFF00FF, 0xFFFF00FF},                {"marktext", 0x000000FF, 0x000000FF},
+    {"menu", 0xFFFFFFFF, 0x121212FF},                {"menutext", 0x000000FF, 0xFFFFFFFF},
+    {"scrollbar", 0xFFFFFFFF, 0x121212FF},           {"selecteditem", 0xB3D7FFFF, 0x99C8FFFF},
+    {"selecteditemtext", 0x000000FF, 0x3B3B3BFF},    {"threeddarkshadow", 0x000000FF, 0xFFFFFFFF},
+    {"threedface", 0xEFEFEFFF, 0x6B6B6BFF},          {"threedhighlight", 0x000000FF, 0xFFFFFFFF},
+    {"threedlightshadow", 0x000000FF, 0xFFFFFFFF},   {"threedshadow", 0x000000FF, 0xFFFFFFFF},
+    {"visitedtext", 0x551A8BFF, 0xD0ADF0FF},         {"window", 0xFFFFFFFF, 0x121212FF},
+    {"windowframe", 0x000000FF, 0xFFFFFFFF},         {"windowtext", 0x000000FF, 0xFFFFFFFF},
+    // Blink's legacy aliases.
+    {"-webkit-link", 0x0000EEFF, 0x9E9EFFFF},        {"-webkit-activelink", 0xFF0000FF, 0xFF9E9EFF},
+    {"-webkit-focus-ring-color", 0x005FCCFF, 0x99C8FFFF},
 };
 
-std::optional<Color> lookup(const Named* table, size_t n, std::string_view name) {
+const std::unordered_map<std::string_view, size_t>& namedIndex() {
+  static const auto* map = [] {
+    auto* m = new std::unordered_map<std::string_view, size_t>;
+    for (size_t i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]); ++i) m->emplace(kNamed[i].name, i);
+    return m;
+  }();
+  return *map;
+}
+
+const SystemColor* findSystem(std::string_view name) {
   std::string lower = toASCIILowerString(name);
-  for (size_t i = 0; i < n; ++i)
-    if (lower == table[i].name) return Color::fromRGBA32((table[i].rgb << 8) | 0xFF);
-  return std::nullopt;
+  for (const SystemColor& s : kSystem)
+    if (lower == s.name) return &s;
+  return nullptr;
 }
 }  // namespace
 
-std::optional<Color> namedColor(std::string_view name) { return lookup(kNamed, sizeof(kNamed) / sizeof(kNamed[0]), name); }
-std::optional<Color> systemColor(std::string_view name) { return lookup(kSystem, sizeof(kSystem) / sizeof(kSystem[0]), name); }
+std::optional<size_t> namedColorIndex(std::string_view name) {
+  if (name.size() > 24) return std::nullopt;  // longest keyword is "lightgoldenrodyellow" (20)
+  std::string lower = toASCIILowerString(name);
+  auto it = namedIndex().find(lower);
+  if (it == namedIndex().end()) return std::nullopt;
+  return it->second;
+}
+
+const char* namedColorName(size_t index) { return index < sizeof(kNamed) / sizeof(kNamed[0]) ? kNamed[index].name : ""; }
+
+std::optional<Color> namedColor(std::string_view name) {
+  if (auto i = namedColorIndex(name)) return Color::fromRGBA32((kNamed[*i].rgb << 8) | 0xFF);
+  return std::nullopt;
+}
+
+std::optional<Color> systemColor(std::string_view name, bool dark) {
+  const SystemColor* s = findSystem(name);
+  if (!s) return std::nullopt;
+  return Color::fromRGBA32(dark ? s->dark : s->light);
+}
+
+std::optional<Color> systemColor(std::string_view name) { return systemColor(name, false); }
 
 }  // namespace web::gfx

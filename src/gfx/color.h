@@ -13,6 +13,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -66,8 +67,14 @@ struct Color {
 // the light color scheme. Lookup is ASCII case-insensitive. Returns nullopt
 // for unknown names; "transparent" and "currentcolor" are not handled here.
 std::optional<Color> namedColor(std::string_view lowercaseName);
-// Blink's light-scheme system colors (Canvas, CanvasText, LinkText, Field,
-// ButtonFace, Highlight, ...). Dark scheme is the browser package's concern.
-std::optional<Color> systemColor(std::string_view lowercaseName);
+// Index of a named color in the CSS Color 4 §6.1 table (alphabetical), for parsers that keep the keyword so the
+// specified value can serialize as written (Chrome serializes `red` as "red"). namedColorName(i) is its lowercase name.
+std::optional<size_t> namedColorIndex(std::string_view name);
+const char* namedColorName(size_t index);
+// Chrome's system colors (Canvas, CanvasText, LinkText, Field, ButtonFace, Highlight, ... and the deprecated names)
+// in the light scheme, or with `dark` the dark scheme (color-scheme: dark), as captured from Chrome 155. Case
+// insensitive; nullopt for names that are not system colors.
+std::optional<Color> systemColor(std::string_view name);
+std::optional<Color> systemColor(std::string_view name, bool dark);
 
 }  // namespace web::gfx
