@@ -1,21 +1,24 @@
-// GC support: JSTracer implementations, the ScriptHooks js installs and the
-// active (pending-activity) list (docs/design/js.md §4, ARCHITECTURE.md
-// §6.3-§6.5). Internal header.
+// GC support: JSTracer implementations and the ScriptHooks js installs
+// (docs/design/js.md §3-§4, ARCHITECTURE.md §6.3-§6.5). Internal header.
 //
-// Real in wave 0: the slot hooks (copy/move/free with the per-Runtime live
-// list), the marking and releasing tracers and inGC(). The WrapperRef hooks,
-// re-homing and the active-list poll are js-runtime-gc's.
+// ScriptHooks::inGC() deliberately answers false: base's JSValueSlot::clear()
+// and WrapperRef::retarget() then always call freeSlot / freeWrapperRef,
+// which unlink and free (JS_FreeValueRT is legal in every QuickJS GC phase:
+// objects reaching zero are queued, never freed re-entrantly). The hooks
+// themselves refuse what is unsafe while a GC or a wrapper finalizer runs:
+// dup'ing an object (it may be part of the cycle being freed), queueing a
+// re-homing move or polling activity. A slot destroyed by a destructor that
+// a finalizer triggered is therefore unlinked and freed, never left as a
+// dangling link in the Runtime's live list.
 #pragma once
-
-#include <vector>
 
 #include "base/script_wrappable.h"
 #include "js/quickjs_interop.h"
 
 namespace web::js {
 
-// Marks every reported slot and WrapperRef (gc_mark rule: each is a counted
-// reference held by the reporting object).
+// Marks every reported slot and WrapperRef of the marking runtime (gc_mark
+// rule: each is a counted reference held by the reporting object).
 class MarkingTracer final : public JSTracer {
  public:
   MarkingTracer(JSRuntime* rt, JS_MarkFunc* markFunc) : rt_(rt), markFunc_(markFunc) {}
@@ -27,8 +30,8 @@ class MarkingTracer final : public JSTracer {
   JS_MarkFunc* markFunc_;
 };
 
-// Frees and empties every reported slot and WrapperRef (legal during
-// JS_GC_PHASE_REMOVE_CYCLES); used first by the wrapper finalizer.
+// Frees and empties every reported slot and WrapperRef; used first by the
+// wrapper finalizer.
 class ReleasingTracer final : public JSTracer {
  public:
   void trace(const JSValueSlot& slot) override;
@@ -45,39 +48,20 @@ class RuntimeScriptHooks final : public ScriptHooks {
   void dupWrapperRef(WrapperRefBase& ref) override;
   void freeWrapperRef(WrapperRefBase& ref) override;
   void pendingActivityChanged(ScriptWrappable& object) override;
-  bool inGC() const override;
+  bool inGC() const override { return false; }
 };
 
 // Reference-counted installation: the first Runtime installs the hooks, the
 // last one to shut down restores the no-op defaults.
 void retainScriptHooks();
 void releaseScriptHooks();
-// Runtime::setInGC bookkeeping behind ScriptHooks::inGC().
-void noteGCDepth(int delta);
 
-// Frees the slot's value, unlinks it and leaves it empty, bypassing the
-// inGC() short-cut of JSValueSlot::clear (used by the releasing tracer and by
+// Frees the slot's value, unlinks it and leaves it empty (releasing tracer,
 // Runtime::shutdown).
 void releaseSlotNow(JSValueSlot& slot);
+// Frees the WrapperRef's held wrapper count and forgets it.
+void releaseWrapperRefNow(WrapperRefBase& ref);
 // Writes `value` (ownership taken) into the empty `slot` and links it.
 void writeSlot(JSValueSlot& slot, Runtime& runtime, JSValue value);
-
-// Per-realm list of wrappers whose class sets mayHavePendingActivity()
-// (ARCHITECTURE.md §6.5): after every task and before every GC each entry is
-// polled and held (a counted, unreported root) or released.
-class ActiveList {
- public:
-  void add(JSContext* ctx, JSValueConst wrapper);
-  void poll(JSRuntime* rt);
-  void clear(JSRuntime* rt);
-  size_t size() const { return entries_.size(); }
-
- private:
-  struct Entry {
-    JSValue wrapper;  // weak (uncounted) pointer to the wrapper object
-    JSValue held;     // counted while hasPendingActivity()
-  };
-  std::vector<Entry> entries_;
-};
 
 }  // namespace web::js

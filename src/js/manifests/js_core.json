@@ -16,5 +16,11 @@
         "structuredClone": {"impl": "web::js::structuredClone"}
       }
     }
+  },
+  "dictionaries": {
+    "StructuredSerializeOptions": {
+      "header": "js/structured_clone.h",
+      "struct": "web::js::StructuredSerializeOptions"
+    }
   }
 }

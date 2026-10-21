@@ -9,6 +9,7 @@
 #include <string>
 
 #include "dom/execution_context.h"
+#include "js/structured_clone.h"
 #include "js/wrapper.h"
 #include "url/url.h"
 
@@ -204,6 +205,34 @@ uint16_t DOMException::code() const {
     if (name_ == String(domExceptionName(code))) return domExceptionLegacyCode(code);
   }
   return 0;
+}
+
+namespace {
+
+bool serializeDOMException(ScriptWrappable& object, SerializedWriter& writer, ExceptionState&) {
+  auto& e = static_cast<DOMException&>(object);
+  writer.writeString(e.name());
+  writer.writeString(e.message());
+  writer.writeString(e.stack());
+  return true;
+}
+
+RefPtr<RefCountedBase> deserializeDOMException(Realm& realm, SerializedReader& reader, ExceptionState& es) {
+  String name, message, stack;
+  if (!reader.readString(name) || !reader.readString(message) || !reader.readString(stack)) {
+    es.throwDOMException(DOMExceptionCode::DataCloneError, "The serialized DOMException is corrupt.");
+    return nullptr;
+  }
+  RefPtr<DOMException> e = DOMException::create(realm.executionContext(), message, name, es);
+  if (e) e->setStack(std::move(stack));
+  return e;
+}
+
+}  // namespace
+
+const SerializableOps& DOMException::serializableOps() {
+  static const SerializableOps ops{serializeDOMException, deserializeDOMException, nullptr, nullptr};
+  return ops;
 }
 
 }  // namespace web::js

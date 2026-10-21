@@ -66,11 +66,21 @@ class Realm {
 
   ModuleMap& moduleMap();
 
-  static Realm* current();    // realm of the running function
+  // The realm of the running C function when a binding call is active
+  // (BindingCallScope, js/wrapper.h), else the top of the execution-context
+  // stack; null when no script runs.
+  static Realm* current();
   static Realm* entry();      // bottom of the execution-context stack (js.md §7)
   static Realm* incumbent();  // approximated by entry()
   static Realm* forDocument(dom::Document& document);
   static Realm* relevantFor(const ScriptValue& object);  // realm recorded in the object's WrapperData
+  // Addition: the realm whose global's settings object is `context` (the
+  // realm of a WindowOrWorkerGlobalScope free function such as
+  // structuredClone); null when none exists.
+  static Realm* forExecutionContext(dom::ExecutionContext& context);
+  // Addition: a serial unique among every Realm of the process (never
+  // reused, unlike the address), recorded in WrapperData.
+  uint64_t serial() const;
 
   // "Prepare to run script" / "clean up after running script" (HTML §8.1.4.4):
   // pushes the realm on the host execution-context stack; when the stack

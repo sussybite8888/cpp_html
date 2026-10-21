@@ -12,6 +12,7 @@
 
 #include "base/event_loop.h"
 #include "js/bootstrap/bootstrap.h"
+#include "js/console.h"
 #include "js/realm.h"
 #include "js/runtime.h"
 
@@ -251,6 +252,7 @@ void releaseConsoleState(const Realm& realm) { states().erase(&realm); }
 
 namespace web::js {
 void releaseBootstrapState(Realm& realm) { bootstrap::releaseConsoleState(realm); }
+void setConsoleSink(ConsoleSink sink, void* data) { bootstrap::setConsoleSink(sink, data); }
 }  // namespace web::js
 
 #endif  // CPP_HTML_ENABLE_JS

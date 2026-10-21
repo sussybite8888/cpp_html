@@ -25,10 +25,10 @@ namespace web::js {
 // HTML §8.1.4.4 "run a classic script": prepare to run script (Realm::Scope),
 // ScriptEvaluation of the global script, report an abrupt completion, clean
 // up after running script (a microtask checkpoint when the stack empties).
-ClassicScriptResult evaluateClassicScript(Realm& realm, const String& source, const url::URL& sourceUrl,
-                                          int startLine, bool mutedErrors) {
+namespace {
+ClassicScriptResult evaluateInScope(Realm& realm, const String& source, const url::URL& sourceUrl, int startLine,
+                                    bool mutedErrors) {
   ClassicScriptResult result;
-  if (!realm.isAlive()) return result;
   JSContext* ctx = context(realm);
   // QuickJS parses UTF-8 and needs a NUL after the input; lone surrogates in
   // the source become U+FFFD (they can only occur in string literals and
@@ -49,6 +49,18 @@ ClassicScriptResult evaluateClassicScript(Realm& realm, const String& source, co
   }
   result.ok = true;
   result.value = adopt(ctx, value);
+  return result;
+}
+}  // namespace
+
+ClassicScriptResult evaluateClassicScript(Realm& realm, const String& source, const url::URL& sourceUrl,
+                                          int startLine, bool mutedErrors) {
+  if (!realm.isAlive()) return {};
+  Runtime& runtime = realm.runtime();
+  runtime.consumeInterrupted();
+  ClassicScriptResult result = evaluateInScope(realm, source, sourceUrl, startLine, mutedErrors);
+  // The scope's checkpoint has run by now and may have hit the limit too.
+  if (Runtime::isLive(&runtime) && !runtime.isShutdown() && runtime.consumeInterrupted()) result.interrupted = true;
   return result;
 }
 

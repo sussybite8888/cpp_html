@@ -15,6 +15,7 @@
 #include "base/time.h"
 #include "dom/document.h"
 #include "dom/execution_context.h"
+#include "js/console.h"
 #include "js/promise_bridge.h"
 #include "js/realm.h"
 #include "js/runtime.h"
@@ -25,7 +26,16 @@
 
 namespace web::js {
 
+// The JS-off build never sees js/wrapper.h (it needs quickjs.h); this
+// minimal definition gives untyped realms a global type to return.
+struct WrapperTypeInfo {
+  const char* interfaceName;
+};
+
 namespace {
+constexpr WrapperTypeInfo kWindowPlaceholder{"Window"};
+constexpr WrapperTypeInfo kWorkerPlaceholder{"DedicatedWorkerGlobalScope"};
+uint64_t g_nextSerial = 1;
 std::vector<Runtime*>& liveRuntimes() {
   static auto* runtimes = new std::vector<Runtime*>();
   return *runtimes;
@@ -42,6 +52,8 @@ InterfaceInstaller g_installer = nullptr;
 struct Runtime::State {
   EventLoop* loop = nullptr;
   bool shutdown = false;
+  bool deterministic = false;
+  double lastRealmCreation = 0;
   std::vector<Realm*> realms;
 };
 
@@ -74,7 +86,7 @@ bool Runtime::hasPendingMicrotasks() const { return false; }
 double Runtime::wallClockMs() const { return wallClockNow(); }
 size_t Runtime::liveSlotCount() const { return 0; }
 const std::vector<Realm*>& Runtime::realms() const { return state_->realms; }
-double Runtime::lastRealmCreationSeconds() const { return 0; }
+double Runtime::lastRealmCreationSeconds() const { return state_->lastRealmCreation; }
 void Runtime::registerRealm(Realm& realm, const void*) { state_->realms.push_back(&realm); }
 void Runtime::unregisterRealm(Realm& realm) {
   auto& realms = state_->realms;
@@ -83,6 +95,31 @@ void Runtime::unregisterRealm(Realm& realm) {
 bool Runtime::isRealmAlive(const Realm* realm) const {
   return std::find(state_->realms.begin(), state_->realms.end(), realm) != state_->realms.end();
 }
+bool Runtime::inFinalizer() const { return false; }
+void Runtime::setDeterministic(bool deterministic) { state_->deterministic = deterministic; }
+bool Runtime::isDeterministic() const { return state_->deterministic; }
+bool Runtime::consumeInterrupted() { return false; }
+size_t Runtime::temporaryRootCount() const { return 0; }
+size_t Runtime::activeWrapperCount() const { return 0; }
+size_t Runtime::pendingRehomingCount() const { return 0; }
+// The "js module only" members: inert (nothing ever reaches QuickJS).
+JSRuntime* Runtime::rawRuntime() const { return nullptr; }
+JSContext* Runtime::utilityContext() const { return nullptr; }
+void Runtime::registerContext(JSContext*) {}
+void Runtime::linkSlot(JSValueSlot&) {}
+void Runtime::unlinkSlot(JSValueSlot&) {}
+void Runtime::adjustWrapperCount(int) {}
+void Runtime::setInGC(bool) {}
+void Runtime::scriptStarted() {}
+bool Runtime::shouldInterrupt() const { return false; }
+// C++ microtasks still run (EventLoop's own queue): JS-off pages keep their
+// Promise continuations.
+void Runtime::enqueueCppMicrotask(std::function<void()> task) {
+  if (task && !state_->shutdown) state_->loop->queueMicrotask(std::move(task));
+}
+void Runtime::runCppMicrotask(int64_t) {}
+void Runtime::setLastRealmCreationSeconds(double seconds) { state_->lastRealmCreation = seconds; }
+Runtime* Runtime::fromRaw(JSRuntime*) { return nullptr; }
 
 // --- Realm -----------------------------------------------------------------------------
 
@@ -93,6 +130,7 @@ struct Realm::State {
   const WrapperTypeInfo* globalType = nullptr;
   dom::ExecutionContext* context = nullptr;
   dom::Document* document = nullptr;
+  uint64_t serial = 0;
   std::unique_ptr<ModuleMap> moduleMap;
 };
 
@@ -104,6 +142,8 @@ Realm::Realm(Runtime& runtime, GlobalKind kind, ScriptWrappable& globalObject, c
 
 Realm::Realm(Runtime& runtime, GlobalKind kind, ScriptWrappable& globalObject, dom::ExecutionContext& context)
     : state_(std::make_unique<State>()) {
+  state_->serial = g_nextSerial++;
+  state_->globalType = kind == GlobalKind::Window ? &kWindowPlaceholder : &kWorkerPlaceholder;
   state_->runtime = &runtime;
   state_->kind = kind;
   state_->globalObject = &globalObject;
@@ -126,9 +166,16 @@ Runtime& Realm::runtime() const { return *state_->runtime; }
 dom::ExecutionContext& Realm::executionContext() const { return *state_->context; }
 Realm::GlobalKind Realm::globalKind() const { return state_->kind; }
 ScriptWrappable& Realm::globalObject() const { return *state_->globalObject; }
-const WrapperTypeInfo& Realm::globalType() const {
-  CHECK_MSG(state_->globalType, "Realm::globalType: no type without JavaScript (untyped constructor)");
-  return *state_->globalType;
+const WrapperTypeInfo& Realm::globalType() const { return *state_->globalType; }
+uint64_t Realm::serial() const { return state_->serial; }
+Realm* Realm::forExecutionContext(dom::ExecutionContext& context) {
+  if (dom::Document* document = context.responsibleDocument()) return forDocument(*document);
+  for (Runtime* runtime : liveRuntimes()) {
+    for (Realm* realm : runtime->realms()) {
+      if (&realm->executionContext() == &context) return realm;
+    }
+  }
+  return nullptr;
 }
 bool Realm::isAlive() const { return false; }  // no context to run anything in
 dom::Document* Realm::document() const { return state_->document; }
@@ -207,10 +254,22 @@ RefPtr<SerializedScriptValue> StructuredSerializer::serialize(Realm&, const Scri
     es.throwDOMException(DOMExceptionCode::DataCloneError, "Transferring objects is not supported.");
     return nullptr;
   }
-  return SerializedScriptValue::create(Bytes{0});  // tag 0: undefined
+  return SerializedScriptValue::undefinedValue();
+}
+RefPtr<SerializedScriptValue> StructuredSerializer::serializeForStorage(Realm& realm, const ScriptValue& value,
+                                                                        ExceptionState& es) {
+  return serialize(realm, value, {}, es);
 }
 ScriptValue StructuredSerializer::deserialize(Realm&, const SerializedScriptValue&, ExceptionState&) {
   return ScriptValue();
+}
+ScriptValue structuredClone(dom::ExecutionContext&, const ScriptValue& value, const StructuredSerializeOptions& options,
+                            ExceptionState& es) {
+  if (!options.transfer.empty()) {
+    es.throwDOMException(DOMExceptionCode::DataCloneError, "Transferring objects is not supported.");
+    return ScriptValue();
+  }
+  return value;  // every value is undefined without JavaScript
 }
 
 // --- script host: scripting disabled -----------------------------------------------------------
@@ -236,6 +295,8 @@ void ScriptHostImpl::performMicrotaskCheckpoint() {
   if (runtime_) runtime_->eventLoop().performMicrotaskCheckpoint();
 }
 void ScriptHostImpl::reportException(dom::Document&, const String&, const url::URL&, int, int) {}
+
+void setConsoleSink(ConsoleSink, void*) {}
 
 ClassicScriptResult evaluateClassicScript(Realm&, const String&, const url::URL&, int, bool) { return {}; }
 bool runClassicScript(Realm&, const String&, const url::URL&, int, bool) { return false; }

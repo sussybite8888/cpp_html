@@ -302,7 +302,10 @@ std::optional<ArrayBufferViewRef> toArrayBufferViewRef(JSContext* ctx, JSValueCo
   if (JS_IsArrayBuffer(v)) {
     size_t size = 0;
     uint8_t* data = JS_GetArrayBuffer(ctx, &size, v);
-    if (data) ref.bytes = std::span<uint8_t>(data, size);  // detached: empty
+    if (data) ref.bytes = std::span<uint8_t>(data, size);
+    // A detached buffer holds no bytes (WebIDL "get a copy of the bytes held
+    // by the buffer source"): JS_GetArrayBuffer's TypeError is dropped.
+    if (!data && JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
     return ref;
   }
   if (JS_GetTypedArrayType(v) >= 0) {
@@ -314,6 +317,7 @@ std::optional<ArrayBufferViewRef> toArrayBufferViewRef(JSContext* ctx, JSValueCo
     }
     size_t size = 0;
     uint8_t* data = JS_GetArrayBuffer(ctx, &size, buffer);
+    if (!data && JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, buffer);
     ref.elementType = JS_GetTypedArrayType(v);
     if (data && offset + length <= size) ref.bytes = std::span<uint8_t>(data + offset, length);
@@ -335,6 +339,7 @@ std::optional<ArrayBufferViewRef> toArrayBufferViewRef(JSContext* ctx, JSValueCo
     }
     size_t size = 0;
     uint8_t* data = JS_GetArrayBuffer(ctx, &size, buffer);
+    if (!data && JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, buffer);
     auto o = static_cast<size_t>(offset), l = static_cast<size_t>(length);
     if (data && o + l <= size) ref.bytes = std::span<uint8_t>(data + o, l);
@@ -380,10 +385,7 @@ JSValue toJS(JSContext* ctx, const JSValueSlot& v) { return dupSlot(ctx, v); }
 
 JSValue toJSBytes(JSContext* ctx, ByteSpan bytes) { return JS_NewArrayBufferCopy(ctx, bytes.data(), bytes.size()); }
 
-JSValue toJSPromise(Realm& realm, Promise& promise) {
-  ScriptValue value = toScriptValue(realm, promise);
-  return dupSlot(context(realm), value.slot());
-}
+JSValue toJSPromise(Realm& realm, Promise& promise) { return toJS(realm, &promise); }
 
 namespace {
 JSValue jsonToJS(JSContext* ctx, const JsonValue& json) {
@@ -452,14 +454,6 @@ ScriptWrappable* thisObject(JSContext* ctx, JSValueConst thisValue, const Wrappe
   if (data && inheritsFrom(data->type, expected)) return data->object;
   es.throwTypeError("Illegal invocation");
   return nullptr;
-}
-
-// --- iterables ----------------------------------------------------------------------------
-
-JSValue createIterator(JSContext* ctx, JSValueConst, IterationKind, IteratorStep) {
-  // The %IteratorPrototype%-derived default iterator class arrives with the
-  // generated iterable bindings (js-runtime-gc / bindings-generator).
-  return JS_ThrowTypeError(ctx, "iteration of platform objects is not available yet");
 }
 
 // --- operation helpers --------------------------------------------------------------------

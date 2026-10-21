@@ -59,6 +59,7 @@ class Runtime {
   ClassId classIdFor(const WrapperTypeInfo& type);  // registers the class on first use
   void runGC();                                     // JS_RunGC after an active-list poll
   bool inGC() const;                                // true inside JS_RunGC / finalizers (hooks are no-ops)
+  bool inFinalizer() const;                         // a wrapper finalizer is running (any GC phase)
   void setExecutionTimeLimit(double seconds);       // interrupt handler; 0 = none
   void setMemoryLimit(size_t bytes);                // 0 = none
   Realm* realmForGlobal(const void* globalObject) const;  // the global -> Realm map
@@ -83,6 +84,22 @@ class Runtime {
   // Seconds the most recent Realm took to create (docs/design/js.md §2 step 3).
   double lastRealmCreationSeconds() const;
 
+  // --- additions (js-runtime-gc) ---------------------------------------------------
+  // `--deterministic` (js.md §2 step 5): realms created afterwards get a
+  // Math.random seeded with a fixed value, so runs repeat exactly.
+  void setDeterministic(bool deterministic);
+  bool isDeterministic() const;
+  // True when the execution time limit stopped a script or a microtask
+  // checkpoint since the last call; clears the flag (ClassicScriptResult).
+  bool consumeInterrupted();
+  // Wrappers parked by ensureWrapper() and held until the next microtask
+  // checkpoint at depth 0 (a C++ caller that just stored a JS value in a new
+  // object can still hand it to script), and the active-list size.
+  size_t temporaryRootCount() const;
+  size_t activeWrapperCount() const;
+  // Subtrees queued by notifyWrapperOwnerChanged() and not yet re-homed.
+  size_t pendingRehomingCount() const;
+
   // --- js module only ------------------------------------------------------------
   JSRuntime* rawRuntime() const;
   // A raw context with no intrinsics, used for runtime-level operations that
@@ -102,9 +119,10 @@ class Runtime {
   void runCppMicrotask(int64_t id);                   // the JS job trampoline
   void setLastRealmCreationSeconds(double seconds);
   static Runtime* fromRaw(JSRuntime* rt);
+  struct State;  // js/runtime_state.h
+  State& state() const { return *state_; }
 
  private:
-  struct State;
   std::unique_ptr<State> state_;
 };
 

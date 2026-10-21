@@ -10,10 +10,12 @@
 #include <cstdint>
 
 #include "base/exception_state.h"
+#include "base/promise.h"
 #include "base/ref_counted.h"
 #include "base/script_wrappable.h"
 #include "base/string.h"
 #include "js/quickjs_interop.h"
+#include "js/wrapper.h"
 
 namespace web::dom {
 class ExecutionContext;
@@ -36,6 +38,9 @@ JSValue throwDOMException(JSContext* ctx, DOMExceptionCode code, const String& m
 // The simple JS errors of WebIDL §2.8.1 by kind (TypeError, RangeError,
 // SyntaxError, ReferenceError, EvalError, URIError).
 JSValue createSimpleError(JSContext* ctx, ExceptionState::Kind kind, const String& message);
+// The JS rejection reason of a web::Promise rejection (DOMException, simple
+// error, or the JS value of a JSException rejection). New reference.
+JSValue rejectionToJS(JSContext* ctx, const PromiseRejection& rejection);
 // Records the pending JS exception of `ctx` as Kind::JSException in `es`
 // (callback invokers, C++ callers that must stop and propagate).
 void capturePendingException(JSContext* ctx, ExceptionState& es);
@@ -73,11 +78,17 @@ class DOMException final : public RefCounted<DOMException>, public ScriptWrappab
   const String& name() const { return name_; }
   const String& message() const { return message_; }
   uint16_t code() const;  // legacy code, 0 for names without one
+  // [Serializable] (WebIDL §3.14.1): name and message (and, as the spec
+  // suggests, the stack when one was recorded).
+  static const SerializableOps& serializableOps();
+  const String& stack() const { return stack_; }
+  void setStack(String stack) { stack_ = std::move(stack); }
 
  private:
   DOMException(String name, String message) : name_(std::move(name)), message_(std::move(message)) {}
   String name_;
   String message_;
+  String stack_;
 };
 
 }  // namespace web::js

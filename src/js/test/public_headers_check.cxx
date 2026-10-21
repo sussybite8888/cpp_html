@@ -8,6 +8,7 @@
 #endif
 
 #include "js/async_iterator.h"
+#include "js/console.h"
 #include "js/promise_bridge.h"
 #include "js/realm.h"
 #include "js/runtime.h"

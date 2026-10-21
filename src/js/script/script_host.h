@@ -56,7 +56,8 @@ class ScriptHostImpl final : public dom::ScriptHost {
 // (muted errors as "Script error.") and the result is not ok.
 struct ClassicScriptResult {
   bool ok = false;
-  ScriptValue value;  // the completion value when ok
+  ScriptValue value;         // the completion value when ok
+  bool interrupted = false;  // the execution time limit stopped the script (or its microtasks)
 };
 ClassicScriptResult evaluateClassicScript(Realm& realm, const String& source, const url::URL& sourceUrl,
                                           int startLine, bool mutedErrors = false);

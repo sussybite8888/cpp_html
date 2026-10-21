@@ -427,3 +427,122 @@ TEST(JsScript, ModuleMapResolve) {
 }
 
 #endif  // CPP_HTML_ENABLE_JS
+
+#if CPP_HTML_ENABLE_JS
+
+// ARCHITECTURE.md §6.8: the time limit bounds a whole microtask checkpoint,
+// so endless promise chains and looping microtasks cannot hang the tool.
+TEST(JsRuntime, TimeLimitCoversMicrotaskCheckpoint) {
+  runOnEngineThread([] {
+    Env env;
+    env.runtime.setExecutionTimeLimit(0.2);
+    ClassicScriptResult chain = env.run("function f() { Promise.resolve().then(f); } f(); 1");
+    EXPECT_TRUE(chain.ok);  // the script itself completed
+    EXPECT_TRUE(chain.interrupted);
+    EXPECT_FALSE(env.runtime.hasPendingMicrotasks());
+    ClassicScriptResult spin = env.run("queueMicrotask(() => { while (true) {} }); 2");
+    EXPECT_TRUE(spin.interrupted);
+    ClassicScriptResult loop = env.run("while (true) {}");
+    EXPECT_FALSE(loop.ok);
+    EXPECT_TRUE(loop.interrupted);
+    env.runtime.setExecutionTimeLimit(0);
+    ClassicScriptResult fine = env.run("Promise.resolve().then(() => 1); 3");
+    EXPECT_TRUE(fine.ok);
+    EXPECT_FALSE(fine.interrupted);
+    EXPECT_EQ(env.runToString("'alive'"), std::string("alive"));
+  });
+}
+
+// js.md §2 step 5: --deterministic Math.random repeats across runs.
+TEST(JsRuntime, DeterministicMathRandom) {
+  runOnEngineThread([] {
+    std::string first, second;
+    for (std::string* out : {&first, &second}) {
+      EventLoop loop;
+      TestContext context(loop);
+      RefPtr<TestGlobal> window = makeRef<TestGlobal>();
+      Runtime runtime(loop);
+      runtime.setDeterministic(true);
+      auto realm = std::make_unique<Realm>(runtime, Realm::GlobalKind::Window, *window,
+                                           static_cast<dom::ExecutionContext&>(context));
+      ClassicScriptResult r = evaluateClassicScript(
+          *realm, String("var a = []; for (var i = 0; i < 5; i++) { var x = Math.random(); if (!(x >= 0 && x < 1)) "
+                         "throw 1; a.push(x); } a.join()"),
+          context.url(), 1);
+      ASSERT_TRUE(r.ok);
+      *out = toUtf8ForDisplay(js::context(*realm), raw(r.value));
+      realm.reset();
+      runtime.shutdown();
+    }
+    EXPECT_EQ(first, second);
+    EXPECT_FALSE(first.empty());
+  });
+}
+
+// Class ids are process-wide: a second runtime registers the same types
+// without colliding (the wave-0 per-runtime cache returned 0 here).
+TEST(JsRuntime, SecondRuntimeRegistersClasses) {
+  runOnEngineThread([] {
+    static const WrapperTypeInfo kA{.interfaceName = "TypeA"};
+    static const WrapperTypeInfo kB{.interfaceName = "TypeB"};
+    EventLoop loop1, loop2;
+    Runtime one(loop1);
+    ClassId a1 = one.classIdFor(kA);
+    Runtime two(loop2);
+    ClassId b2 = two.classIdFor(kB);
+    ClassId a2 = two.classIdFor(kA);
+    EXPECT_NE(a1, 0u);
+    EXPECT_NE(b2, 0u);
+    EXPECT_EQ(a1, a2);
+    EXPECT_NE(a2, b2);
+    EXPECT_TRUE(isWrapperClassId(a1));
+    EXPECT_TRUE(isWrapperClassId(b2));
+    two.shutdown();
+    one.shutdown();
+  });
+}
+
+namespace {
+Realm* g_seenRealm = nullptr;
+JSValue currentRealmFn(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+  BindingCallScope scope(ctx);
+  g_seenRealm = Realm::current();
+  return JS_UNDEFINED;
+}
+}  // namespace
+
+// js.md §2: Realm::current() is the realm of the running C function, also
+// inside a microtask, where the execution-context stack is empty.
+TEST(JsRuntime, CurrentRealmInsideBindingCalls) {
+  runOnEngineThread([] {
+    Env env;
+    defineFunction(*env.realm, "probe", currentRealmFn);
+    g_seenRealm = nullptr;
+    ASSERT_TRUE(env.run("Promise.resolve().then(() => probe()); 1").ok);
+    EXPECT_EQ(g_seenRealm, env.realm.get());
+    EXPECT_EQ(Realm::current(), nullptr);
+    EXPECT_EQ(Realm::forExecutionContext(env.context), env.realm.get());
+    EXPECT_EQ(env.realm->serial() == 0, false);
+  });
+}
+
+// js.md §3: ScriptValue and ValueHandle through the hooks; copies after
+// shutdown are inert.
+TEST(JsRuntime, ValueHandlesFollowTheHooks) {
+  runOnEngineThread([] {
+    Env env;
+    size_t base = env.runtime.liveSlotCount();
+    ScriptValue v = env.run("({k: 1})").value;
+    ScriptValue copy = v;
+    EXPECT_TRUE(copy.strictEquals(v));
+    EXPECT_EQ(env.runtime.liveSlotCount(), base + 2);
+    ScriptValue moved = std::move(copy);
+    EXPECT_EQ(env.runtime.liveSlotCount(), base + 2);
+    moved = ScriptValue();
+    EXPECT_EQ(env.runtime.liveSlotCount(), base + 1);
+    EXPECT_TRUE(ScriptValue::null().isNull());
+    EXPECT_EQ(env.run("'s'").value.asString().value_or(String()), String("s"));
+  });
+}
+
+#endif  // CPP_HTML_ENABLE_JS

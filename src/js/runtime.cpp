@@ -1,5 +1,5 @@
-// js::Runtime (docs/design/js.md §2, ARCHITECTURE.md §6.8-§6.9, §8.3).
-// Owner after wave 0: js-runtime-gc.
+// js::Runtime (docs/design/js.md §2, ARCHITECTURE.md §6.5, §6.8-§6.9, §8.3).
+// Owner: js-runtime-gc.
 #if CPP_HTML_ENABLE_JS
 
 #include "js/runtime.h"
@@ -7,6 +7,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <mutex>
 #include <unordered_map>
 
 #include "base/assert.h"
@@ -15,13 +16,16 @@
 #include "base/time.h"
 #include "js/exceptions.h"
 #include "js/gc.h"
+#include "js/promise_bridge.h"
 #include "js/quickjs_interop.h"
 #include "js/realm.h"
+#include "js/state.h"
 #include "js/wrapper.h"
 
 namespace web::js {
 
 void detachRealmForShutdown(Realm& realm);  // realm.cpp
+void installPromiseBridgeType();            // promise_bridge.cpp
 
 namespace {
 
@@ -30,48 +34,27 @@ std::vector<Runtime*>& liveRuntimes() {
   return *runtimes;
 }
 
-// JSClassIDs are process-wide (JS_NewClassID); each runtime registers the
-// class with JS_NewClass on first use.
-std::unordered_map<const WrapperTypeInfo*, JSClassID>& classIds() {
-  static auto* ids = new std::unordered_map<const WrapperTypeInfo*, JSClassID>();
-  return *ids;
-}
+// --- process-wide class ids ----------------------------------------------------------
+// QuickJS-ng allocates class ids per runtime (rt->js_class_id_alloc,
+// quickjs.c:4162), so ids cached across runtimes collide. js instead hands
+// out ids from one process-wide counter starting far above anything QuickJS
+// allocates for itself, and registers the same id in every runtime
+// (JS_NewClass accepts any unused id, growing class_array). wrapperDataOf()
+// can then recognise wrapper classes without knowing the runtime.
+constexpr JSClassID kFirstClassId = 256;
+constexpr JSClassID kMaxClassId = 60000;  // JS_NewClass1 refuses ids >= 1 << 16
 
-}  // namespace
-
-bool isWrapperClassId(JSClassID id) {
-  if (id == 0) return false;
-  for (const auto& entry : classIds()) {
-    if (entry.second == id) return true;
-  }
-  return false;
-}
-
-struct Runtime::State {
-  EventLoop* loop = nullptr;
-  JSRuntime* rt = nullptr;
-  JSContext* utility = nullptr;
-  std::vector<JSContext*> contexts;  // the original reference of every realm context
-  std::vector<Realm*> realms;
-  std::unordered_map<const void*, Realm*> globals;
-  std::unordered_map<const WrapperTypeInfo*, ClassId> classes;
-  JSValueSlot* liveHead = nullptr;
-  size_t liveCount = 0;
-  size_t wrapperCount = 0;
-  bool shutdown = false;
-  bool interruptAll = false;
-  int gcDepth = 0;
-  double timeLimit = 0;
-  double scriptStart = 0;
-  double wallOffsetSeconds = 0;  // wall clock (s) - monotonic clock (s) at construction
-  double lastRealmCreation = 0;
-  // C++ microtasks waiting as QuickJS jobs (ARCHITECTURE.md §8.3).
-  std::unordered_map<int64_t, Task> cppMicrotasks;
-  int64_t nextMicrotask = 1;
-  bool inCheckpoint = false;
+struct ClassRegistry {
+  std::mutex mutex;
+  std::unordered_map<const void*, JSClassID> ids;
+  std::vector<bool> isWrapper;  // indexed by id - kFirstClassId
+  JSClassID next = kFirstClassId;
 };
 
-namespace {
+ClassRegistry& classRegistry() {
+  static auto* registry = new ClassRegistry();
+  return *registry;
+}
 
 // JSJobFunc trampoline: argv[0] indexes the side table of C++ Tasks.
 JSValue cppMicrotaskJob(JSContext* ctx, int argc, JSValueConst* argv) {
@@ -105,7 +88,38 @@ int interruptHandler(JSRuntime*, void* opaque) {
   return runtime->shouldInterrupt() ? 1 : 0;
 }
 
+// Upper bound on jobs run while discarding a checkpoint that exceeded the
+// time limit (every job is interrupted at its next poll).
+constexpr int kDiscardJobBudget = 200000;
+
 }  // namespace
+
+JSClassID processClassId(const void* key, bool isWrapper) {
+  ClassRegistry& r = classRegistry();
+  std::lock_guard<std::mutex> lock(r.mutex);
+  auto it = r.ids.find(key);
+  if (it != r.ids.end()) return it->second;
+  if (r.next >= kMaxClassId) return 0;
+  JSClassID id = r.next++;
+  r.ids.emplace(key, id);
+  r.isWrapper.push_back(isWrapper);
+  return id;
+}
+
+bool isWrapperClassId(JSClassID id) {
+  if (id < kFirstClassId) return false;
+  ClassRegistry& r = classRegistry();
+  std::lock_guard<std::mutex> lock(r.mutex);
+  size_t i = id - kFirstClassId;
+  return i < r.isWrapper.size() && r.isWrapper[i];
+}
+
+JSClassID internalClassId(JSRuntime* rt, const void* key, const JSClassDef& def) {
+  JSClassID id = processClassId(key, false);
+  if (id == 0) return 0;
+  if (!JS_IsRegisteredClass(rt, id) && JS_NewClass(rt, id, &def) < 0) return 0;
+  return id;
+}
 
 Runtime::Runtime(EventLoop& loop) : state_(std::make_unique<State>()) {
   State& s = *state_;
@@ -126,6 +140,7 @@ Runtime::Runtime(EventLoop& loop) : state_(std::make_unique<State>()) {
   JS_SetContextOpaque(s.utility, nullptr);
   s.wallOffsetSeconds = wallClockNow() / 1000.0 - monotonicNow();
   retainScriptHooks();
+  installPromiseBridgeType();
   // One FIFO microtask queue: C++ microtasks become QuickJS jobs.
   loop.setMicrotaskEnqueuer([this](Task task) { enqueueCppMicrotask(std::move(task)); });
   loop.setMicrotaskRunner([this] { performMicrotaskCheckpoint(); });
@@ -145,9 +160,22 @@ JSContext* Runtime::utilityContext() const { return state_->utility; }
 const std::vector<Realm*>& Runtime::realms() const { return state_->realms; }
 size_t Runtime::liveSlotCount() const { return state_->liveCount; }
 size_t Runtime::liveWrapperCount() const { return state_->wrapperCount; }
-bool Runtime::inGC() const { return state_->gcDepth > 0; }
+bool Runtime::inGC() const { return state_->gcDepth > 0 || state_->finalizerDepth > 0; }
+bool Runtime::inFinalizer() const { return state_->finalizerDepth > 0; }
 double Runtime::lastRealmCreationSeconds() const { return state_->lastRealmCreation; }
 void Runtime::setLastRealmCreationSeconds(double seconds) { state_->lastRealmCreation = seconds; }
+void Runtime::setDeterministic(bool deterministic) { state_->deterministic = deterministic; }
+bool Runtime::isDeterministic() const { return state_->deterministic; }
+size_t Runtime::temporaryRootCount() const { return state_->temporaryRoots.size(); }
+size_t Runtime::pendingRehomingCount() const { return state_->pendingRehoming.size(); }
+
+size_t Runtime::activeWrapperCount() const { return state_->active.size(); }
+
+bool Runtime::consumeInterrupted() {
+  bool was = state_->interrupted;
+  state_->interrupted = false;
+  return was;
+}
 
 bool Runtime::isLive(const void* runtime) {
   if (!runtime) return false;
@@ -166,10 +194,7 @@ Runtime* Runtime::current() {
   return nullptr;
 }
 
-void Runtime::setInGC(bool entering) {
-  state_->gcDepth += entering ? 1 : -1;
-  noteGCDepth(entering ? 1 : -1);
-}
+void Runtime::setInGC(bool entering) { state_->gcDepth += entering ? 1 : -1; }
 
 void Runtime::adjustWrapperCount(int delta) {
   if (delta < 0 && state_->wrapperCount < static_cast<size_t>(-delta)) {
@@ -238,10 +263,10 @@ Realm* Runtime::realmForGlobal(const void* globalObject) const {
 ClassId Runtime::classIdFor(const WrapperTypeInfo& type) {
   State& s = *state_;
   if (s.shutdown) return 0;
-  auto it = s.classes.find(&type);
-  if (it != s.classes.end()) return it->second;
-  JSClassID& id = classIds()[&type];
-  JS_NewClassID(s.rt, &id);
+  JSClassID id = processClassId(&type, true);
+  if (id == 0) return 0;
+  if (JS_IsRegisteredClass(s.rt, id)) return id;
+  registerWrapperTypeInfo(type);
   JSClassDef def{};
   def.class_name = type.interfaceName;
   def.finalizer = wrapperFinalizer;
@@ -249,17 +274,70 @@ ClassId Runtime::classIdFor(const WrapperTypeInfo& type) {
   def.call = type.call;
   def.exotic = const_cast<JSClassExoticMethods*>(type.exotic);
   if (JS_NewClass(s.rt, id, &def) < 0) return 0;
-  s.classes[&type] = id;
   return id;
+}
+
+// --- atoms (js.md §5: the exotic layer never converts an atom per access) -------------
+
+const AtomEntry& atomEntry(JSContext* ctx, JSAtom atom) {
+  Runtime::State& s = runtimeFor(ctx)->state();
+  auto it = s.atoms.find(atom);
+  if (it != s.atoms.end()) return it->second;
+  constexpr size_t kMaxAtoms = 8192;
+  if (s.atoms.size() >= kMaxAtoms) {
+    for (auto& e : s.atoms) JS_FreeAtomRT(s.rt, e.first);
+    s.atoms.clear();
+  }
+  AtomEntry entry;
+  // QuickJS stores array indices below 2^31 as tagged-int atoms
+  // (JS_ATOM_TAG_INT, quickjs.c:3147): the numeric fast path.
+  constexpr JSAtom kTagInt = 1u << 31;
+  if (atom & kTagInt) {
+    entry.isString = true;
+    entry.isArrayIndex = true;
+    entry.index = atom & ~kTagInt;
+    entry.name = AtomicString(String::number(static_cast<unsigned>(entry.index)));
+  } else {
+    JSValue v = JS_AtomToValue(ctx, atom);
+    if (JS_IsString(v)) {
+      entry.isString = true;
+      std::optional<String> text = toStringValue(ctx, v);
+      if (text) entry.name = AtomicString(*text);
+      // WebIDL §3.9 "array index": ToString(ToUint32(P)) is P and below 2^32 - 1.
+      const String& n = entry.name.string();
+      if (!n.isEmpty() && n.length() <= 10 && (n.length() == 1 || n[0] != u'0')) {
+        uint64_t value = 0;
+        bool digits = true;
+        for (char16_t c : n.view()) {
+          if (c < u'0' || c > u'9') {
+            digits = false;
+            break;
+          }
+          value = value * 10 + (c - u'0');
+        }
+        if (digits && value < 0xffffffffull) {
+          entry.isArrayIndex = true;
+          entry.index = static_cast<uint32_t>(value);
+        }
+      }
+    } else if (JS_IsException(v)) {
+      JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, v);
+  }
+  JS_DupAtom(ctx, atom);
+  return s.atoms.emplace(atom, std::move(entry)).first->second;
 }
 
 // --- GC, limits ------------------------------------------------------------------------
 
 void Runtime::runGC() {
   State& s = *state_;
-  if (s.shutdown) return;
-  // The active-list poll before GC (ARCHITECTURE.md §6.5) runs per realm in
-  // js-runtime-gc; wave-0 realms have no active wrappers.
+  if (s.shutdown || inGC()) return;
+  // Safe point: pending moves first (a collection never sees a half-moved
+  // tree), then the pre-GC active-list poll (ARCHITECTURE.md §6.5).
+  applyPendingRehoming(*this);
+  pollActiveList(*this);
   setInGC(true);
   JS_RunGC(s.rt);
   setInGC(false);
@@ -274,10 +352,17 @@ void Runtime::setMemoryLimit(size_t bytes) {
 void Runtime::scriptStarted() { state_->scriptStart = monotonicNow(); }
 
 bool Runtime::shouldInterrupt() const {
-  const State& s = *state_;
-  if (s.interruptAll) return true;
-  // ARCHITECTURE.md §6.8: the per-task script time limit (headless 10 s).
-  return s.timeLimit > 0 && Realm::executionContextDepth() > 0 && monotonicNow() - s.scriptStart > s.timeLimit;
+  State& s = *state_;
+  bool stop = s.interruptAll;
+  // ARCHITECTURE.md §6.8: the per-task script time limit (headless 10 s)
+  // covers a script and, separately, a whole microtask checkpoint.
+  if (!stop && s.timeLimit > 0) {
+    double now = monotonicNow();
+    if (Realm::executionContextDepth() > 0 && now - s.scriptStart > s.timeLimit) stop = true;
+    if (s.inCheckpoint && now - s.checkpointStart > s.timeLimit) stop = true;
+  }
+  if (stop && !s.interruptAll) s.interrupted = true;
+  return stop;
 }
 
 double Runtime::wallClockMs() const {
@@ -307,19 +392,51 @@ void Runtime::runCppMicrotask(int64_t id) {
 
 bool Runtime::hasPendingMicrotasks() const { return state_->rt && JS_IsJobPending(state_->rt); }
 
+// HTML §8.1.7.4 "perform a microtask checkpoint": run every queued
+// microtask, then (at depth 0, i.e. after a task) the post-task bookkeeping
+// of ARCHITECTURE.md §6.5: poll the active list, drop ensureWrapper holds.
 void Runtime::performMicrotaskCheckpoint() {
   State& s = *state_;
   if (s.shutdown || s.inCheckpoint) return;
   s.inCheckpoint = true;
+  s.checkpointStart = monotonicNow();
   applyPendingRehoming(*this);
+  bool timedOut = false;
   for (;;) {
     JSContext* jobContext = nullptr;
     int r = JS_ExecutePendingJob(s.rt, &jobContext);
     if (r == 0) break;
-    if (r < 0 && jobContext) reportPendingException(jobContext);
+    if (r < 0 && jobContext) {
+      JSValue exception = JS_GetException(jobContext);
+      if (JS_IsUncatchableError(exception) && s.interrupted) {
+        // The time limit hit the checkpoint as a whole (`function f() {
+        // Promise.resolve().then(f) } f()` never empties the queue):
+        // terminate like "page unresponsive" by discarding the queue.
+        timedOut = true;
+        JS_FreeValue(jobContext, exception);
+        break;
+      }
+      reportException(jobContext, exception);
+      JS_FreeValue(jobContext, exception);
+    }
   }
-  // Rejected-promise notification (unhandledrejection) is js-script-execution's.
+  if (timedOut) {
+    s.interruptAll = true;
+    for (int i = 0; i < kDiscardJobBudget && JS_IsJobPending(s.rt); ++i) {
+      JSContext* jobContext = nullptr;
+      if (JS_ExecutePendingJob(s.rt, &jobContext) < 0 && jobContext)
+        JS_FreeValue(jobContext, JS_GetException(jobContext));
+    }
+    s.interruptAll = false;
+    s.interrupted = true;
+    LOG(Error) << "js: a microtask checkpoint exceeded the script time limit; pending microtasks were discarded";
+  }
   s.inCheckpoint = false;
+  if (Realm::executionContextDepth() == 0) {
+    applyPendingRehoming(*this);
+    pollActiveList(*this);
+    releaseTemporaryRoots(*this);
+  }
 }
 
 // --- teardown (ARCHITECTURE.md §6.9 step 4) -------------------------------------------
@@ -340,20 +457,35 @@ void Runtime::shutdown() {
     if (JS_ExecutePendingJob(s.rt, &jobContext) < 0 && jobContext) JS_FreeValue(jobContext, JS_GetException(jobContext));
   }
 
-  // Realm roots, active lists, prototype caches, global references.
+  // Pending moves (they hold C++ references), active-list holds, ensureWrapper
+  // holds; then the realms' roots, prototype caches and global references.
+  s.pendingRehoming.clear();
+  if (s.gcThresholdSaved) JS_SetGCThreshold(s.rt, s.savedGCThreshold);
+  s.gcThresholdSaved = false;
+  clearActiveList(*this, nullptr);
+  releaseTemporaryRoots(*this);
   std::vector<Realm*> realms = s.realms;
   for (Realm* realm : realms) detachRealmForShutdown(*realm);
   s.realms.clear();
   s.globals.clear();
 
-  // Free and empty every live JSValueSlot / ScriptValue, then mark dead.
+  // Free and empty every live JSValueSlot / ScriptValue and every WrapperRef
+  // count held by C++ objects that outlive the runtime, then mark dead.
   while (s.liveHead) releaseSlotNow(*s.liveHead);
+  while (!s.heldWrapperRefs.empty()) releaseWrapperRefNow(**s.heldWrapperRefs.begin());
+  for (auto& e : s.atoms) JS_FreeAtomRT(s.rt, e.first);
+  s.atoms.clear();
+  clearPrototypeCache(*this);
+  if (s.promiseHolderAtom) JS_FreeAtomRT(s.rt, s.promiseHolderAtom);
+  s.promiseHolderAtom = 0;
   s.shutdown = true;
 
   for (JSContext* ctx : s.contexts) JS_FreeContext(ctx);
   s.contexts.clear();
   JS_FreeContext(s.utility);
   s.utility = nullptr;
+  // The owned sets: every remaining wrapper is only part of owner <-> owned
+  // cycles now, which this collection frees (finalizers drop the C++ refs).
   setInGC(true);
   JS_RunGC(s.rt);
   setInGC(false);

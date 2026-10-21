@@ -7,9 +7,9 @@
 // throwIfException(). Promise-returning operations never throw: a set
 // ExceptionState becomes a rejected promise (WebIDL §3.6.9).
 //
-// Wave 0 (w0-js-bindings): the primitive, string, sequence, record, buffer
-// and return conversions are real; the iterator objects and the web::Promise
-// bridge (identity, settlement) are js-runtime-gc's.
+// Generated C functions open a BindingCallScope (js/wrapper.h) first: it
+// makes Realm::current() the function's realm and applies pending wrapper
+// re-homing when the call returns.
 #pragma once
 
 #include <cstdint>
@@ -24,6 +24,8 @@
 #include "base/exception_state.h"
 #include "base/promise.h"
 #include "base/string.h"
+#include "dom/custom_elements.h"
+#include "js/async_iterator.h"
 #include "js/exceptions.h"
 #include "js/quickjs_interop.h"
 #include "js/wrapper.h"
@@ -113,12 +115,131 @@ JSValue sameObject(JSContext* ctx, JSValueConst thisWrapper, unsigned index, JSV
 ScriptWrappable* thisObject(JSContext* ctx, JSValueConst thisValue, const WrapperTypeInfo* expected,
                             ExceptionState& es);
 
-// --- iterables (js.md §5) ------------------------------------------------------------
+// --- iterables (js.md §5, WebIDL §3.7.9-§3.7.12) -------------------------------------
 enum class IterationKind : uint8_t { Keys, Values, Entries };
-// A default iterator object over `thisWrapper` that calls `next(native, index,
-// kind, &done)` on every step (re-reading the live object, as Blink).
+// A default iterator object over `thisWrapper` that calls `step(native,
+// index, kind, &done)` on every next() (re-reading the live object, as
+// Blink); its prototype is the "<Interface> Iterator" object of the
+// wrapper's interface (%IteratorPrototype% child, WebIDL §3.7.10.1).
 using IteratorStep = JSValue (*)(JSContext*, ScriptWrappable& native, uint32_t index, IterationKind kind, bool* done);
 JSValue createIterator(JSContext* ctx, JSValueConst thisWrapper, IterationKind kind, IteratorStep step);
+
+// Value iterable<V> (an interface with an indexed property getter and a
+// length): entries / keys / values / forEach / @@iterator are the
+// %Array.prototype% functions (WebIDL §3.7.9), so every next() re-reads
+// length and the item.
+void installValueIterable(Realm& realm, JSValueConst prototype);
+
+// Pair iterable<K, V>: the generator binds `size_t pairCount() const;
+// std::pair<K, V> pairAt(size_t) const` through these ops (re-read on every
+// next(): live Headers, FormData, URLSearchParams).
+struct PairIterableOps {
+  size_t (*count)(ScriptWrappable&);
+  // New references in *key / *value; false with an exception pending.
+  bool (*pair)(JSContext*, ScriptWrappable&, size_t index, JSValue* key, JSValue* value);
+};
+// Defines entries, keys, values, forEach and @@iterator (= entries) on the
+// interface prototype (WebIDL §3.7.9.1-§3.7.9.4).
+void installPairIterable(Realm& realm, JSValueConst prototype, const WrapperTypeInfo& interface,
+                         const PairIterableOps& ops);
+
+// setlike<T> (WebIDL §3.7.12) over a C++-owned ordered set (CustomStateSet,
+// FontFaceSet, Highlight): `entryAt` re-reads the live set on every step.
+// The mutators are null for a readonly setlike. Return values: 1 / 0, -1
+// with an exception pending (or recorded in es by the converter).
+struct SetlikeOps {
+  size_t (*size)(ScriptWrappable&);
+  JSValue (*entryAt)(JSContext*, ScriptWrappable&, size_t index);  // new reference or JS_EXCEPTION
+  int (*has)(JSContext*, ScriptWrappable&, JSValueConst value);
+  int (*add)(JSContext*, ScriptWrappable&, JSValueConst value);
+  int (*remove)(JSContext*, ScriptWrappable&, JSValueConst value);  // 1 when it was present
+  int (*clear)(JSContext*, ScriptWrappable&);
+};
+void installSetlike(Realm& realm, JSValueConst prototype, const WrapperTypeInfo& interface, const SetlikeOps& ops);
+
+// maplike<K, V> (WebIDL §3.7.11): HighlightRegistry, StylePropertyMap-like.
+struct MaplikeOps {
+  size_t (*size)(ScriptWrappable&);
+  bool (*entryAt)(JSContext*, ScriptWrappable&, size_t index, JSValue* key, JSValue* value);
+  JSValue (*get)(JSContext*, ScriptWrappable&, JSValueConst key);  // undefined when absent, JS_EXCEPTION
+  int (*has)(JSContext*, ScriptWrappable&, JSValueConst key);
+  int (*set)(JSContext*, ScriptWrappable&, JSValueConst key, JSValueConst value);
+  int (*remove)(JSContext*, ScriptWrappable&, JSValueConst key);
+  int (*clear)(JSContext*, ScriptWrappable&);
+};
+void installMaplike(Realm& realm, JSValueConst prototype, const WrapperTypeInfo& interface, const MaplikeOps& ops);
+
+// async iterable<V> (WebIDL §3.7.10.2-§3.7.10.3): values() and
+// @@asyncIterator call `create` (the C++ createAsyncIterator(args...));
+// next() / return() follow the spec's ongoing-promise chaining.
+// AsyncIteratorSource::next() resolves with the next value, or with
+// PromiseNull to end the iteration (a JS null chunk is a JSValueSlot).
+struct AsyncIterableOps {
+  RefPtr<AsyncIteratorSource> (*create)(JSContext*, ScriptWrappable&, int argc, JSValueConst* argv,
+                                        ExceptionState&);
+  bool hasReturn;  // the IDL declares asynchronous iterator return steps
+};
+void installAsyncIterable(Realm& realm, JSValueConst prototype, const WrapperTypeInfo& interface,
+                          const AsyncIterableOps& ops);
+
+// --- legacy platform objects (WebIDL §3.9) ---------------------------------------------
+// Named and indexed properties through QuickJS exotic methods. The getters
+// return 1 (found, *out set to a new reference), 0 (not a supported
+// property) or -1 (exception pending). Setters and the deleter record
+// exceptions in `es`; the deleter returns false when the deletion failed.
+// Lookups take the per-runtime atom cache (no string conversion per access),
+// a numeric-index fast path, and, without [LegacyOverrideBuiltIns], the
+// prototype chain first (cached per atom), so `collection.length` and
+// `document.getElementById` never reach the C++ named lookup.
+struct LegacyPlatformObjectOps {
+  int (*indexedGet)(JSContext*, ScriptWrappable&, uint32_t index, JSValue* out);  // null: no indexed getter
+  uint32_t (*indexedLength)(ScriptWrappable&);                                    // supported indices are [0, n)
+  bool (*indexedSet)(JSContext*, ScriptWrappable&, uint32_t index, JSValueConst value, ExceptionState&);
+  int (*namedGet)(JSContext*, ScriptWrappable&, const AtomicString& name, JSValue* out);  // null: no named getter
+  std::vector<AtomicString> (*supportedNames)(ScriptWrappable&);
+  bool (*namedSet)(JSContext*, ScriptWrappable&, const AtomicString& name, JSValueConst value, ExceptionState&);
+  bool (*namedDelete)(JSContext*, ScriptWrappable&, const AtomicString& name, ExceptionState&);
+  bool overrideBuiltIns;             // [LegacyOverrideBuiltIns]
+  bool unenumerableNamedProperties;  // [LegacyUnenumerableNamedProperties]
+};
+int legacyGetOwnProperty(JSContext* ctx, JSPropertyDescriptor* desc, JSValueConst obj, JSAtom prop,
+                         const LegacyPlatformObjectOps& ops);
+int legacyGetOwnPropertyNames(JSContext* ctx, JSPropertyEnum** tab, uint32_t* len, JSValueConst obj,
+                              const LegacyPlatformObjectOps& ops);
+int legacyDeleteProperty(JSContext* ctx, JSValueConst obj, JSAtom prop, const LegacyPlatformObjectOps& ops);
+int legacyDefineOwnProperty(JSContext* ctx, JSValueConst obj, JSAtom prop, JSValueConst value, JSValueConst getter,
+                            JSValueConst setter, int flags, const LegacyPlatformObjectOps& ops);
+int legacySetProperty(JSContext* ctx, JSValueConst obj, JSAtom prop, JSValueConst value, JSValueConst receiver,
+                      int flags, const LegacyPlatformObjectOps& ops);
+
+// The exotic table of one interface: `.exotic = &LegacyPlatformExotic<kOps>::methods`.
+template <const LegacyPlatformObjectOps& Ops>
+struct LegacyPlatformExotic {
+  static int getOwnProperty(JSContext* c, JSPropertyDescriptor* d, JSValueConst o, JSAtom p) {
+    return legacyGetOwnProperty(c, d, o, p, Ops);
+  }
+  static int getOwnPropertyNames(JSContext* c, JSPropertyEnum** t, uint32_t* n, JSValueConst o) {
+    return legacyGetOwnPropertyNames(c, t, n, o, Ops);
+  }
+  static int deleteProperty(JSContext* c, JSValueConst o, JSAtom p) { return legacyDeleteProperty(c, o, p, Ops); }
+  static int defineOwnProperty(JSContext* c, JSValueConst o, JSAtom p, JSValueConst v, JSValueConst g,
+                               JSValueConst s, int f) {
+    return legacyDefineOwnProperty(c, o, p, v, g, s, f, Ops);
+  }
+  static int setProperty(JSContext* c, JSValueConst o, JSAtom p, JSValueConst v, JSValueConst r, int f) {
+    return legacySetProperty(c, o, p, v, r, f, Ops);
+  }
+  // [[Set]] is overridden only when a setter exists (WebIDL §3.9.2);
+  // otherwise QuickJS's ordinary path through get_own_property applies.
+  static inline const JSClassExoticMethods methods = {
+      getOwnProperty, getOwnPropertyNames, deleteProperty, defineOwnProperty, nullptr, nullptr,
+      (Ops.indexedSet || Ops.namedSet) ? setProperty : nullptr};
+};
+
+// --- [CEReactions] (HTML §4.13.6) --------------------------------------------------------
+// Generated code wraps a [CEReactions] operation or setter in this scope: an
+// element queue is pushed for the call and its reactions run when it ends.
+using CEReactionsScope = dom::CEReactionsScope;
 
 // --- operation helpers ---------------------------------------------------------------
 JSValue throwNotEnoughArguments(JSContext* ctx, const char* operation, int required, int given);

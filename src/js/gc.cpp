@@ -1,5 +1,5 @@
 // GC support and the ScriptHooks js installs (docs/design/js.md §3-§4,
-// ARCHITECTURE.md §6.3-§6.5). Owner after wave 0: js-runtime-gc.
+// ARCHITECTURE.md §6.3-§6.5). Owner: js-runtime-gc.
 #if CPP_HTML_ENABLE_JS
 
 #include "js/gc.h"
@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "js/runtime.h"
+#include "js/state.h"
 #include "js/wrapper.h"
 
 namespace web::js {
@@ -15,7 +16,6 @@ namespace {
 
 RuntimeScriptHooks* g_hooks = nullptr;
 int g_hookUsers = 0;
-int g_gcDepth = 0;  // any runtime inside JS_RunGC or a wrapper finalizer
 
 Runtime* slotRuntime(const JSValueSlot& slot) { return static_cast<Runtime*>(slot.runtime()); }
 
@@ -45,31 +45,40 @@ void releaseSlotNow(JSValueSlot& slot) {
   JSValue v = raw(slot);
   if (usable(rt)) {
     rt->unlinkSlot(slot);
-    if (rt->rawRuntime()) JS_FreeValueRT(rt->rawRuntime(), v);
+    JS_FreeValueRT(rt->rawRuntime(), v);
   }
   emptySlot(slot);
 }
 
+void releaseWrapperRefNow(WrapperRefBase& ref) {
+  if (!ref.heldWrapper()) return;
+  auto* rt = static_cast<Runtime*>(ref.runtime());
+  if (usable(rt)) {
+    rt->state().heldWrapperRefs.erase(&ref);
+    JS_FreeValueRT(rt->rawRuntime(), JS_MKPTR(JS_TAG_OBJECT, ref.heldWrapper()));
+  }
+  ref.setHeldWrapper(nullptr);
+  ref.setRuntime(nullptr);
+}
+
 // --- tracers ---------------------------------------------------------------------------
 
+// ARCHITECTURE.md §6.3 rule (4): a reported slot is a counted reference the
+// object holds. A value of another runtime (a worker's) is never marked with
+// this runtime's mark function.
 void MarkingTracer::trace(const JSValueSlot& slot) {
-  if (!slot.isEmpty()) JS_MarkValue(rt_, raw(slot), markFunc_);
+  if (slot.isEmpty() || slotRuntime(slot) != Runtime::fromRaw(rt_)) return;
+  JS_MarkValue(rt_, raw(slot), markFunc_);
 }
 
 void MarkingTracer::trace(const WrapperRefBase& ref) {
-  if (ref.heldWrapper()) JS_MarkValue(rt_, JS_MKPTR(JS_TAG_OBJECT, ref.heldWrapper()), markFunc_);
+  if (!ref.heldWrapper() || ref.runtime() != Runtime::fromRaw(rt_)) return;
+  JS_MarkValue(rt_, JS_MKPTR(JS_TAG_OBJECT, ref.heldWrapper()), markFunc_);
 }
 
 void ReleasingTracer::trace(const JSValueSlot& slot) { releaseSlotNow(const_cast<JSValueSlot&>(slot)); }
 
-void ReleasingTracer::trace(const WrapperRefBase& ref) {
-  auto& r = const_cast<WrapperRefBase&>(ref);
-  if (!r.heldWrapper()) return;
-  auto* rt = static_cast<Runtime*>(r.runtime());
-  if (usable(rt)) JS_FreeValueRT(rt->rawRuntime(), JS_MKPTR(JS_TAG_OBJECT, r.heldWrapper()));
-  r.setHeldWrapper(nullptr);
-  r.setRuntime(nullptr);
-}
+void ReleasingTracer::trace(const WrapperRefBase& ref) { releaseWrapperRefNow(const_cast<WrapperRefBase&>(ref)); }
 
 // --- hooks -----------------------------------------------------------------------------
 
@@ -78,14 +87,17 @@ void RuntimeScriptHooks::wrapperOwnerChanged(ScriptWrappable& subtreeRoot) { que
 void RuntimeScriptHooks::copySlot(JSValueSlot& to, const JSValueSlot& from) {
   Runtime* rt = slotRuntime(from);
   if (!usable(rt)) return;
-  writeSlot(to, *rt, JS_DupValueRT(rt->rawRuntime(), raw(from)));
+  JSValue v = raw(from);
+  // Inside a finalizer an object value may belong to the cycle being freed:
+  // a new count on it would dangle once the cycle is gone (gc.h).
+  if (rt->inFinalizer() && JS_VALUE_HAS_REF_COUNT(v) && JS_IsObject(v)) return;
+  writeSlot(to, *rt, JS_DupValueRT(rt->rawRuntime(), v));
 }
 
 void RuntimeScriptHooks::moveSlot(JSValueSlot& to, JSValueSlot& from) {
   Runtime* rt = slotRuntime(from);
   if (!usable(rt)) {
-    ScriptHooks::moveSlot(to, from);
-    to.linkPrev = to.linkNext = nullptr;
+    emptySlot(from);  // a dead runtime's value is gone: both stay empty
     return;
   }
   JSValue v = raw(from);
@@ -108,28 +120,19 @@ void RuntimeScriptHooks::dupWrapperRef(WrapperRefBase& ref) {
   if (!target || !target->wrapperObject()) return;
   JSValue wrapper = JS_MKPTR(JS_TAG_OBJECT, target->wrapperObject());
   WrapperData* data = wrapperDataOf(wrapper);
-  if (!data || !data->relevantRealm) return;
-  Runtime& rt = data->relevantRealm->runtime();
-  if (rt.isShutdown()) return;
-  JS_DupValueRT(rt.rawRuntime(), wrapper);
+  if (!data) return;
+  Runtime* rt = Runtime::current();
+  if (data->relevantRealm && Runtime::isLive(&data->relevantRealm->runtime())) rt = &data->relevantRealm->runtime();
+  if (!usable(rt) || rt->inFinalizer() || rt->inGC()) return;
+  JS_DupValueRT(rt->rawRuntime(), wrapper);
   ref.setHeldWrapper(target->wrapperObject());
-  ref.setRuntime(&rt);
+  ref.setRuntime(rt);
+  rt->state().heldWrapperRefs.insert(&ref);
 }
 
-void RuntimeScriptHooks::freeWrapperRef(WrapperRefBase& ref) {
-  auto* rt = static_cast<Runtime*>(ref.runtime());
-  if (!usable(rt) || !ref.heldWrapper()) return;
-  JS_FreeValueRT(rt->rawRuntime(), JS_MKPTR(JS_TAG_OBJECT, ref.heldWrapper()));
-}
+void RuntimeScriptHooks::freeWrapperRef(WrapperRefBase& ref) { releaseWrapperRefNow(ref); }
 
-void RuntimeScriptHooks::pendingActivityChanged(ScriptWrappable&) {
-  // The active list is polled after every task and before GC (js-runtime-gc);
-  // the hint needs no work until then.
-}
-
-bool RuntimeScriptHooks::inGC() const { return g_gcDepth > 0; }
-
-void noteGCDepth(int delta) { g_gcDepth += delta; }
+void RuntimeScriptHooks::pendingActivityChanged(ScriptWrappable& object) { pollActiveObject(object); }
 
 void retainScriptHooks() {
   if (g_hookUsers++ == 0) {
@@ -145,33 +148,6 @@ void releaseScriptHooks() {
     delete g_hooks;
     g_hooks = nullptr;
   }
-}
-
-// --- active list -----------------------------------------------------------------------
-
-void ActiveList::add(JSContext*, JSValueConst wrapper) { entries_.push_back({wrapper, JS_UNDEFINED}); }
-
-void ActiveList::poll(JSRuntime* rt) {
-  // ARCHITECTURE.md §6.5: hold (counted, unreported) while the object has
-  // pending activity, release otherwise. Entries whose wrapper is gone are
-  // removed by the wrapper finalizer (js-runtime-gc).
-  for (Entry& e : entries_) {
-    WrapperData* data = wrapperDataOf(e.wrapper);
-    bool active = data && data->object && data->object->hasPendingActivity();
-    if (active && JS_IsUndefined(e.held)) {
-      e.held = JS_DupValueRT(rt, e.wrapper);
-    } else if (!active && !JS_IsUndefined(e.held)) {
-      JS_FreeValueRT(rt, e.held);
-      e.held = JS_UNDEFINED;
-    }
-  }
-}
-
-void ActiveList::clear(JSRuntime* rt) {
-  for (Entry& e : entries_) {
-    if (!JS_IsUndefined(e.held) && rt) JS_FreeValueRT(rt, e.held);
-  }
-  entries_.clear();
 }
 
 }  // namespace web::js
