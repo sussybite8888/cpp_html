@@ -143,8 +143,9 @@ JSClassID processClassId(const void* key, bool isWrapper);
 // Registers `def` under `key` in `rt` on first use; returns the id.
 JSClassID internalClassId(JSRuntime* rt, const void* key, const JSClassDef& def);
 
-// The AtomEntry of `atom` (cached per runtime).
-const AtomEntry& atomEntry(JSContext* ctx, JSAtom atom);
+// The AtomEntry of `atom` (cached per runtime; a copy, so a cache flush in
+// a nested lookup never invalidates it).
+AtomEntry atomEntry(JSContext* ctx, JSAtom atom);
 // True when `proto` or its prototype chain has `atom` (JS_HasProperty),
 // with positive answers cached per (prototype, atom). -1 on exception.
 int prototypeChainHas(JSContext* ctx, JSValueConst proto, JSAtom atom);

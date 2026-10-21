@@ -35,7 +35,6 @@ namespace {
 
 constexpr uint8_t kMagic = 0xFE;
 constexpr uint8_t kVersion = 1;
-constexpr size_t kHeaderSize = 6;
 
 enum Tag : uint8_t {
   kUndefined = 0, kNull = 1, kFalse = 2, kTrue = 3, kNumber = 4, kString = 5, kBigInt = 6, kObjectRef = 7,
@@ -189,6 +188,7 @@ void SerializedReader::restoreLimit(size_t limit, size_t skipTo) {
 
 namespace {
 
+constexpr size_t kHeaderSize = 6;  // magic, version, table offset
 constexpr int kMaxDepth = 10000;
 constexpr double kMaxResizableLength = 1073741824.0;  // 1 GiB (file comment)
 constexpr int kTypedArrayElementSize[] = {1, 1, 1, 2, 2, 4, 4, 8, 8, 2, 4, 8};

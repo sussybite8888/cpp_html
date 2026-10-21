@@ -387,11 +387,13 @@ JSValue rejectedWithTypeError(JSContext* ctx, const char* message) {
 void settleFrom(JSContext* ctx, RefPtr<Promise> promise, JSValueConst iterator, JSValue resolveFn, JSValue rejectFn,
                 bool isReturn, JSValueConst returnValue) {
   Realm* realm = realmFor(ctx);
-  if (!realm || !promise) {
+  if (!realm) {
     JS_FreeValue(ctx, resolveFn);
     JS_FreeValue(ctx, rejectFn);
     return;
   }
+  // A source without a promise ends the iteration (never a pending forever).
+  if (!promise) promise = Promise::resolved(PromiseValue(PromiseNull{}));
   ScriptValue it = copyValue(ctx, iterator), resolve = adopt(ctx, resolveFn), reject = adopt(ctx, rejectFn);
   ScriptValue retValue = copyValue(ctx, returnValue);
   Realm* r = realm;

@@ -65,7 +65,7 @@ int getOwn(JSContext* ctx, JSPropertyDescriptor* desc, JSValueConst obj, JSAtom 
            const LegacyPlatformObjectOps& ops, bool ignoreNamedProps) {
   ScriptWrappable* native = nativeOf(obj);
   if (!native) return 0;
-  const AtomEntry& atom = atomEntry(ctx, prop);
+  const AtomEntry atom = atomEntry(ctx, prop);
   if (ops.indexedGet && atom.isArrayIndex) {
     // Step 1: supported property index -> {value, [[Writable]]: has an
     // indexed setter, enumerable, configurable}; otherwise named
@@ -154,7 +154,7 @@ int legacyGetOwnPropertyNames(JSContext* ctx, JSPropertyEnum** tab, uint32_t* le
         ok = false;
         break;
       }
-      const AtomEntry& entry = atomEntry(ctx, atom);
+      const AtomEntry entry = atomEntry(ctx, atom);
       bool duplicate = entry.isArrayIndex && ops.indexedGet;  // indices already listed
       int visible = duplicate ? 0 : namedPropertyVisible(ctx, obj, atom, ops);
       if (visible < 0) {
@@ -188,7 +188,7 @@ int legacyGetOwnPropertyNames(JSContext* ctx, JSPropertyEnum** tab, uint32_t* le
 int legacyDeleteProperty(JSContext* ctx, JSValueConst obj, JSAtom prop, const LegacyPlatformObjectOps& ops) {
   ScriptWrappable* native = nativeOf(obj);
   if (!native) return 1;
-  const AtomEntry& atom = atomEntry(ctx, prop);
+  const AtomEntry atom = atomEntry(ctx, prop);
   if (ops.indexedGet && atom.isArrayIndex) {
     // Step 1: deleting a supported index fails.
     JSValue value = JS_UNDEFINED;
@@ -223,7 +223,7 @@ int legacyDeleteProperty(JSContext* ctx, JSValueConst obj, JSAtom prop, const Le
 int legacyDefineOwnProperty(JSContext* ctx, JSValueConst obj, JSAtom prop, JSValueConst value, JSValueConst getter,
                             JSValueConst setter, int flags, const LegacyPlatformObjectOps& ops) {
   ScriptWrappable* native = nativeOf(obj);
-  const AtomEntry& atom = atomEntry(ctx, prop);
+  const AtomEntry atom = atomEntry(ctx, prop);
   bool isAccessor = (flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET)) != 0;
   if (native && ops.indexedGet && atom.isArrayIndex) {
     // Step 1.
@@ -255,7 +255,7 @@ int legacyDefineOwnProperty(JSContext* ctx, JSValueConst obj, JSAtom prop, JSVal
 int legacySetProperty(JSContext* ctx, JSValueConst obj, JSAtom prop, JSValueConst value, JSValueConst receiver,
                       int flags, const LegacyPlatformObjectOps& ops) {
   ScriptWrappable* native = nativeOf(obj);
-  const AtomEntry& atom = atomEntry(ctx, prop);
+  const AtomEntry atom = atomEntry(ctx, prop);
   bool sameObject = JS_IsObject(receiver) && JS_VALUE_GET_PTR(receiver) == JS_VALUE_GET_PTR(obj);
   if (native && sameObject) {
     // Step 1: the setters win over the prototype chain.

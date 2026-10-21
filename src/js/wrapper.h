@@ -72,11 +72,15 @@ struct WrapperTypeInfo {
   // regular attributes and operations, which WebIDL §3.7.6 [Global] puts on
   // the global object itself.
   void (*installUnforgeable)(Realm&, JSValue instance);
-  ScriptWrappable* (*toNative)(void* opaque);             // generated static_cast for fromJS
+  // Generated cast for fromJS; `opaque` is the wrapper's ScriptWrappable*.
+  ScriptWrappable* (*toNative)(void* opaque);
   const JSClassExoticMethods* exotic;                     // named/indexed properties, legacy platform objects
   JSClassCall* call;                                      // callable wrappers (HTMLAllCollection)
   uint32_t exposureMask;                                  // ExposureBits
-  uint8_t sameObjectSlotCount;                            // [SameObject] attribute caches
+  // [SameObject] attribute caches, cumulative: an interface's slots follow
+  // its parents' (indices assigned base first), so a derived type's count
+  // includes every inherited slot.
+  uint8_t sameObjectSlotCount;
   const SerializableOps* serializable;
   bool isNode;                  // owner is the shadow-including root; participates in re-homing
   bool isGlobal;                // Window / WorkerGlobalScope interfaces (this-conversion uses the global map)

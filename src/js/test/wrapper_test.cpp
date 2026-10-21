@@ -123,7 +123,11 @@ TEST(JsWrappers, SameMostDerivedWrapperWhicheverPathComesFirst) {
     };
     for (const char* check : checks) EXPECT_EQ(env.eval(check), std::string("true")) << check;
     EXPECT_EQ(env.eval("typeof root.children.length"), std::string("number"));  // prototype-first lookup
-    env.eval("viaParent = viaTarget = viaIndex = null");
+    // Wrappers created for nodes already in the tree join the owner set at
+    // creation: their expandos outlive every script reference.
+    env.eval("viaParent.e = 'a'; viaTarget.e = 'b'; viaIndex.firstChild.e = 'c'; viaParent = viaTarget = viaIndex = null");
+    env.gc();
+    EXPECT_EQ(env.eval("root.children[0].e + root.children[1].e + root.children[2].firstChild.e"), std::string("abc"));
   });
 }
 

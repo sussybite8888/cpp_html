@@ -155,7 +155,7 @@ JSValue crossOriginFunction(JSContext* ctx, JSValueConst, int argc, JSValueConst
 }
 
 const CrossOriginProperty* findProperty(JSContext* ctx, bool isWindow, JSAtom prop) {
-  const AtomEntry& atom = atomEntry(ctx, prop);
+  const AtomEntry atom = atomEntry(ctx, prop);
   if (!atom.isString) return nullptr;
   std::string name = atom.name.string().toUtf8();
   const CrossOriginProperty* begin = isWindow ? kWindowProperties : kLocationProperties;
@@ -167,7 +167,7 @@ const CrossOriginProperty* findProperty(JSContext* ctx, bool isWindow, JSAtom pr
 }
 
 bool isFallbackProperty(JSContext* ctx, JSAtom prop) {
-  const AtomEntry& atom = atomEntry(ctx, prop);
+  const AtomEntry atom = atomEntry(ctx, prop);
   if (atom.isString) return atom.name == "then";
   for (const char* symbol : {"toStringTag", "hasInstance", "isConcatSpreadable"}) {
     JSAtom s = wellKnownSymbol(ctx, symbol);
@@ -233,7 +233,7 @@ int getOwnProperty(JSContext* ctx, JSPropertyDescriptor* desc, JSValueConst obj,
   CrossOriginData* data = dataOf(obj);
   if (!data) return 0;
   Realm* target = liveRealm(data->target, data->targetSerial);
-  const AtomEntry& atom = atomEntry(ctx, prop);
+  const AtomEntry atom = atomEntry(ctx, prop);
   const WindowNamedFrames* frames = windowNamedFrames();
   if (data->isWindow && atom.isArrayIndex) {
     // WindowProxy [[GetOwnProperty]] step 2: the index-th child navigable.

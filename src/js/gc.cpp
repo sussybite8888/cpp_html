@@ -6,6 +6,7 @@
 
 #include <cstring>
 
+#include "js/realm.h"
 #include "js/runtime.h"
 #include "js/state.h"
 #include "js/wrapper.h"
@@ -121,8 +122,8 @@ void RuntimeScriptHooks::dupWrapperRef(WrapperRefBase& ref) {
   JSValue wrapper = JS_MKPTR(JS_TAG_OBJECT, target->wrapperObject());
   WrapperData* data = wrapperDataOf(wrapper);
   if (!data) return;
-  Runtime* rt = Runtime::current();
-  if (data->relevantRealm && Runtime::isLive(&data->relevantRealm->runtime())) rt = &data->relevantRealm->runtime();
+  Realm* realm = liveRealm(data->relevantRealm, data->realmSerial);
+  Runtime* rt = realm ? &realm->runtime() : Runtime::current();
   if (!usable(rt) || rt->inFinalizer() || rt->inGC()) return;
   JS_DupValueRT(rt->rawRuntime(), wrapper);
   ref.setHeldWrapper(target->wrapperObject());

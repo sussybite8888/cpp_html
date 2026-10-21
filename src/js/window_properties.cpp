@@ -84,7 +84,7 @@ int namedValue(JSContext* ctx, Realm& window, const AtomicString& name, JSValue*
 int getOwnProperty(JSContext* ctx, JSPropertyDescriptor* desc, JSValueConst obj, JSAtom prop) {
   Realm* window = realmOf(obj);
   if (!window) return 0;
-  const AtomEntry& atom = atomEntry(ctx, prop);
+  const AtomEntry atom = atomEntry(ctx, prop);
   if (!atom.isString || atom.name.isEmpty()) return 0;
   // The named property visibility algorithm with the global as O: an own
   // property of the global, or of a prototype after this object, wins.

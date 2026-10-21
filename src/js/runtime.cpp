@@ -279,7 +279,7 @@ ClassId Runtime::classIdFor(const WrapperTypeInfo& type) {
 
 // --- atoms (js.md §5: the exotic layer never converts an atom per access) -------------
 
-const AtomEntry& atomEntry(JSContext* ctx, JSAtom atom) {
+AtomEntry atomEntry(JSContext* ctx, JSAtom atom) {
   Runtime::State& s = runtimeFor(ctx)->state();
   auto it = s.atoms.find(atom);
   if (it != s.atoms.end()) return it->second;
