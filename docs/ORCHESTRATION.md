@@ -108,3 +108,19 @@ All 11 packages are merged and verified (main cf0d635). JS on 29/29, JS off 28/2
 Open follow-up for the next status package: delete the stale TEST_SKIP_UNTIL("gfx-raster-core") in
 src/gfx/test/effects_test.cpp (Effects.BoxShadowKeepsCornerShape now passes). Remaining wave-2 parts: 2c (fonts and shaping),
 2d (HTML and DOM), 2e (CSS), 2f (JS runtime, bindings, corpora). Run them with `_tools/wave2_part.js` as described above.
+
+## 2026-10-20: 2d/2e/2f paused by the user
+
+Run with `_tools/wave2_part.js`, part "2d+2e+2f" (18 packages), stopped on request.
+- Merged and verified: css-selectors (e498b58), css-color (a9bdd8c). main = a9bdd8c, clean.
+- Interrupted with partial work in their worktrees. Pass these in `resume` when relaunching:
+  html-parser (1 commit, 3 changed files), js-runtime-gc (3 commits), dom-core-shadow-custom (26 changed files),
+  bindings-generator (42 changed files).
+- Not started: xml-parser, dom-ranges-selection, dom-observers-traversal, dom-event-interfaces, dom-geometry,
+  dom-xpath, css-values (unblocked: css-color is merged), css-cssom-conditional (waits for css-values), html-serializer
+  (waits for html-parser), corpus-layout-text, corpus-flex-grid-table and corpus-visual (wait for corpus-layout-text).
+- To relaunch: args = {part, skipPrep: true, resume: [the four above], packages: the 16 unmerged packages}.
+  Set css-values' merge_after to [], because its dependency is already merged. Keep css-cssom-conditional's merge_after
+  as ["css-values"] only, html-serializer's as ["html-parser"], and the two corpora's as ["corpus-layout-text"].
+- Chrome auto-updated from 155.0.8059.80 to 156.0.8078.47. The references in tests/pages/basic were captured with 155:
+  regenerate them, and record the new version, in the next status package. New corpus references will use 156.
