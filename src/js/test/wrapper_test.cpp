@@ -8,6 +8,7 @@
 
 #include "dom/event.h"
 #include "framework/test.h"
+#include "js/binding_support.h"
 #include "js/exceptions.h"
 #include "js/script/script_host.h"
 #include "test_bindings.h"
@@ -285,6 +286,74 @@ TEST(JsWrappers, SlotsDestroyedDuringGCAreUnlinked) {
     EXPECT_EQ(TestDivElement::destroyed, destroyed + 2);
     EXPECT_EQ(env.runtime->liveSlotCount(), slots);
     env.gc();  // the object freed during cycle removal is reclaimed by the next pass
+  });
+}
+
+#endif  // CPP_HTML_ENABLE_JS
+
+#if CPP_HTML_ENABLE_JS
+
+// ARCHITECTURE.md §6.3: a C++ mutation only queues the move (and suspends
+// QuickJS's automatic GC); the next safe point applies it.
+TEST(JsWrappers, RehomingIsDeferredToSafePoints) {
+  runOnEngineThread([] {
+    DomEnv env;
+    ASSERT_TRUE(env.truthy("var d = createDiv('d'); d.k = 'kept'; root.appendChild(d); d = null; true"));
+    auto* d = env.root->firstChild();
+    ASSERT_TRUE(d && d->hasWrapper());
+    ExceptionState es;
+    RefPtr<dom::Node> keep(d);
+    env.root->removeChild(*d, es);  // from C++: no binding call returns
+    EXPECT_EQ(env.runtime->pendingRehomingCount(), 1u);
+    env.root->appendChild(keep, es);
+    EXPECT_GE(env.runtime->pendingRehomingCount(), 1u);
+    env.checkpoint();  // a safe point
+    EXPECT_EQ(env.runtime->pendingRehomingCount(), 0u);
+    keep = nullptr;
+    env.gc();
+    EXPECT_EQ(env.eval("root.firstChild.k"), std::string("kept"));
+  });
+}
+
+// js.md §3 / ARCHITECTURE.md §6.4: ValueHandle::set on an object without a
+// wrapper creates one, held until the next depth-0 checkpoint; after that an
+// unreachable object's values are released (left empty, never dangling).
+TEST(JsWrappers, EnsureWrapperHoldsUntilCheckpoint) {
+  runOnEngineThread([] {
+    DomEnv env;
+    RefPtr<jstest::TestXHR> xhr = adoptRef(new jstest::TestXHR());
+    ScriptValue fn = env.value("(function() { return 1; })");
+    xhr->onload.set(*xhr, fn);
+    EXPECT_TRUE(xhr->hasWrapper());
+    EXPECT_EQ(env.runtime->temporaryRootCount(), 1u);
+    env.gc();
+    EXPECT_FALSE(xhr->onload.isEmpty());
+    fn = ScriptValue();
+    env.checkpoint();  // temporary root and the first active-list poll released
+    EXPECT_EQ(env.runtime->temporaryRootCount(), 0u);
+    env.gc();
+    EXPECT_FALSE(xhr->hasWrapper());
+    EXPECT_TRUE(xhr->onload.isEmpty());
+  });
+}
+
+// js.md §2 step 4: [Global] `this`: undefined is the current realm's global;
+// a destroyed realm's global is stale and throws TypeError.
+TEST(JsWrappers, GlobalThisConversion) {
+  runOnEngineThread([] {
+    DomEnv env;
+    JSContext* ctx = env.ctx();
+    ExceptionState es;
+    const WrapperTypeInfo* windowType = &env.realm->globalType();
+    EXPECT_EQ(thisObject(ctx, JS_UNDEFINED, windowType, es), env.window.get());
+    EXPECT_EQ(thisObject(ctx, global(*env.realm), windowType, es), env.window.get());
+    EXPECT_FALSE(es.hadException());
+    EXPECT_EQ(Realm::relevantFor(env.value("globalThis")), env.realm.get());
+    ScriptValue div = env.value("root");
+    EXPECT_EQ(thisObject(ctx, raw(div), windowType, es), nullptr);
+    EXPECT_EQ(es.kind(), ExceptionState::Kind::TypeError);
+    es.clear();
+    EXPECT_EQ(Realm::relevantFor(div), env.realm.get());
   });
 }
 

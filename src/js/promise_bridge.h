@@ -51,13 +51,14 @@ class ScriptPromiseResolver final : public RefCounted<ScriptPromiseResolver> {
   bool settled_ = false;
 };
 
-// The bridged JS promise of `promise` in `realm`. Wave 0: a new JS promise
-// carrying the current settlement (js-runtime-gc makes it the identity-
-// preserving wrapper that also follows later settlement).
+// The bridged JS promise of `promise` in `realm`: the same JS object for the
+// same web::Promise while script can observe it, settled when (or as soon
+// as) the web::Promise settles (promise_bridge.cpp).
 ScriptValue toScriptValue(Realm& realm, Promise& promise);
-// A web::Promise that settles when the JS thenable `value` settles (used for
-// promise-typed arguments, WebIDL §3.2.23). Wave 0: non-thenables resolve
-// immediately; thenables give a pending promise (js-runtime-gc).
+// A web::Promise that follows PromiseResolve(%Promise%, value) (promise-
+// typed arguments, WebIDL §3.2.23): fulfilled with the JS value, or
+// rejected with Kind::JSException and the reason. A bridged JS promise
+// converts back to its own web::Promise.
 RefPtr<Promise> promiseFromScriptValue(Realm& realm, const ScriptValue& value);
 
 }  // namespace web::js

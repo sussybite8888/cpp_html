@@ -7,10 +7,12 @@
 // focus, blur, frames, length, top, opener, parent, postMessage and the
 // indexed frames; location: href (set), replace) and throw SecurityError
 // otherwise. They are created per (accessing realm, target Window), cached on
-// the target Frame, and returned by contentWindow, window.parent/top/
-// frames[i] and location across origins; same-origin access returns the
-// target global directly. js declares and implements them; browser-navigation
-// decides when to use them. Wave 0: declarations and inert stubs.
+// the target realm (create() returns the cached object), and returned by
+// contentWindow, window.parent/top/frames[i] and location across origins;
+// same-origin access returns the target global directly. js declares and
+// implements them (cross_origin.cpp); browser-navigation decides when to use
+// them and provides the child navigables (js::setWindowNamedFrames,
+// window_properties.h).
 #pragma once
 
 #include "base/script_wrappable.h"
