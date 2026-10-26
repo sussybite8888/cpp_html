@@ -541,7 +541,7 @@ TEST(CSSOM, DescriptorsAreValidatedAndNormalized) {
   ASSERT_EQ(s->rules().size(), 4u);   // @counter-style decimal is dropped
   EXPECT_EQ(u8(rule(*s, 0)->cssText()),
             std::string("@font-face { font-family: \"My Font\"; src: local(\"Foo\"), url(\"a.woff2\") format(\"woff2\") tech(variations); "
-                        "unicode-range: U+400-4FF, U+25-FF; font-weight: 200 900; font-style: oblique 18deg; font-stretch: 75% 125%; "
+                        "unicode-range: U+400-4FF, U+25-FF; font-weight: 200 900; font-style: oblique 0.05turn; font-stretch: 75% 125%; "
                         "font-display: swap; size-adjust: 110%; font-feature-settings: \"liga\", \"kern\" 0; }"));
   EXPECT_EQ(u8(rule(*s, 1)->cssText()),
             std::string("@counter-style c { system: fixed 3; symbols: a b \"c\"; suffix: \") \"; pad: 2 \"0\"; range: infinite 5; }"));
@@ -627,6 +627,15 @@ TEST(CSSOM, FontFaceStyleDeclarationOverDescriptors) {
   d->setCssText(text("font-family: B; unicode-range: u+30-39; junk: 1"), es);
   EXPECT_EQ(u8(face.cssText()), std::string("@font-face { font-family: B; unicode-range: U+30-39; }"));
   EXPECT_TRUE(d->parentRule() == &face);
+  // A declaration that outlives its rule reads as empty and ignores writes.
+  RefPtr<CSSStyleDeclaration> orphan;
+  {
+    auto t = parseSheet("@font-face { font-family: A }");
+    orphan = as<CSSFontFaceRule>(rule(*t, 0)).style();
+  }
+  EXPECT_EQ(orphan->length(), 0u);
+  orphan->setProperty(text("font-family"), text("B"), String(), es);
+  EXPECT_EQ(u8(orphan->cssText()), std::string(""));
   auto c = parseSheet("@counter-style x { system: fixed 2; symbols: a b; speak-as: words }");
   auto& counter = as<CSSCounterStyleRule>(rule(*c, 0));
   EXPECT_EQ(u8(counter.system()), std::string("fixed 2"));

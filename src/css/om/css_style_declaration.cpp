@@ -122,6 +122,18 @@ void PropertySetCSSStyleDeclaration::setCssText(const String& text, ExceptionSta
 
 const ScriptWrappable* DescriptorStyleDeclaration::wrapperOwner() const { return rule_; }
 
+namespace {
+CSSDescriptors& noDescriptors() {
+  static CSSDescriptors* empty = new CSSDescriptors();   // never written: every write checks rule_ first
+  return *empty;
+}
+}  // namespace
+
+void DescriptorStyleDeclaration::clearOwner() {
+  rule_ = nullptr;
+  descriptors_ = &noDescriptors();
+}
+
 unsigned DescriptorStyleDeclaration::length() const { return static_cast<unsigned>(descriptors_->items.size()); }
 
 String DescriptorStyleDeclaration::item(unsigned i) const {
@@ -134,6 +146,7 @@ String DescriptorStyleDeclaration::getPropertyValue(const String& name) const {
 }
 
 void DescriptorStyleDeclaration::setProperty(const String& name, const String& value, const String& priority, ExceptionState& es) {
+  if (!rule_) return;
   if (value.isEmpty()) {
     removeProperty(name, es);
     return;
@@ -151,6 +164,7 @@ void DescriptorStyleDeclaration::setProperty(const String& name, const String& v
 }
 
 String DescriptorStyleDeclaration::removeProperty(const String& name, ExceptionState&) {
+  if (!rule_) return String::emptyString();
   String lower = name.toLowerASCII();
   auto& items = descriptors_->items;
   for (size_t i = 0; i < items.size(); ++i) {
@@ -166,6 +180,7 @@ String DescriptorStyleDeclaration::removeProperty(const String& name, ExceptionS
 String DescriptorStyleDeclaration::cssText() const { return descriptors_->cssText(); }
 
 void DescriptorStyleDeclaration::setCssText(const String& text, ExceptionState& es) {
+  if (!rule_) return;
   descriptors_->items.clear();
   RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(text.view());
   struct Collector final : ParserHandler {

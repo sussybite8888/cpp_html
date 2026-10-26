@@ -6,10 +6,7 @@
 
 #include "base/string_utils.h"
 #include "css/om/serialize.h"
-#include "css/om/property_value_set.h"
 #include "css/parser/tokenizer.h"
-#include "css/properties/property_parser.h"
-#include "css/properties/property_registry.h"
 #include "css/values/consume.h"
 #include "css/values/value_grammar.h"
 
@@ -113,8 +110,9 @@ String join(const std::vector<String>& parts, const char* sep) {
 // --- @font-face ---------------------------------------------------------------------------------
 
 std::optional<String> fontFaceSrc(TokenRange value) {
-  std::vector<TokenRange> items = splitCommas(value);
-  if (items.size() > 1 && items.back().atEnd()) items.pop_back();   // a trailing comma is tolerated
+  std::vector<TokenRange> items;
+  for (TokenRange item : splitCommas(value))
+    if (!item.atEnd()) items.push_back(item);   // Blink skips empty list items (`src: ,url(a),`)
   if (items.empty()) return std::nullopt;
   std::vector<String> out;
   for (TokenRange it : items) {
@@ -157,7 +155,8 @@ std::optional<String> fontFaceSrc(TokenRange value) {
           if (args.size() != 1 || (args.peek().type != TokenType::String && args.peek().type != TokenType::Ident)) return std::nullopt;
           if (!isKnownFontFormat(args.peek().value)) return std::nullopt;
           b.append(" format(");
-          b.append(serializeString(String(args.peek().value).toLowerASCII().view()));
+          // An identifier is lowercased, a string keeps the case it was written in.
+          b.append(serializeString(args.peek().type == TokenType::Ident ? String(args.peek().value).toLowerASCII().view() : args.peek().value));
           b.append(u')');
         } else {
           sawTech = true;
@@ -235,15 +234,8 @@ std::optional<String> fontStretch(TokenRange r) {
   return join(nums, " ");
 }
 
-std::optional<double> angleDegrees(const Token& t) {
-  if (t.type != TokenType::Dimension) return std::nullopt;
-  if (identEquals(t.unit, "deg")) return t.number;
-  if (identEquals(t.unit, "grad")) return t.number * 0.9;
-  if (identEquals(t.unit, "rad")) return t.number * 180.0 / 3.14159265358979323846;
-  if (identEquals(t.unit, "turn")) return t.number * 360.0;
-  return std::nullopt;
-}
-
+// `oblique` takes one or two angles; Blink checks the number against [-90, 90] whatever the unit and prints the unit as
+// written, except that a lone `0deg` is just `normal`.
 std::optional<String> fontStyle(TokenRange r) {
   r = r.trimmed();
   const Token& first = r.consumeIncludingWhitespace();
@@ -252,12 +244,15 @@ std::optional<String> fontStyle(TokenRange r) {
   if (!isIdent(first, "oblique")) return std::nullopt;
   if (r.atEnd()) return String("oblique");
   std::vector<String> angles;
+  std::vector<double> numbers;
   while (!r.atEnd() && angles.size() < 3) {
-    auto deg = angleDegrees(r.consumeIncludingWhitespace());
-    if (!deg || *deg < -90 || *deg > 90) return std::nullopt;
-    angles.push_back(numberText(*deg) + "deg");
+    const Token& t = r.consumeIncludingWhitespace();
+    if (t.type != TokenType::Dimension || !anyOf(t.unit, {"deg", "grad", "rad", "turn"}) || t.number < -90 || t.number > 90) return std::nullopt;
+    angles.push_back(numberText(t.number) + String(t.unit).toLowerASCII());
+    numbers.push_back(t.number);
   }
   if (!r.atEnd() || angles.size() > 2) return std::nullopt;
+  if (angles.size() == 1 && numbers[0] == 0 && angles[0].endsWith(u"deg")) return String("normal");
   return String("oblique ") + join(angles, " ");
 }
 
@@ -279,16 +274,20 @@ std::optional<String> featureSettings(TokenRange value, bool variation) {
       if (c < 0x20 || c > 0x7E) return std::nullopt;
     String text = serializeString(tag.value);
     if (variation) {
-      const Token& v = it.consumeIncludingWhitespace();
-      if (v.type != TokenType::Number || !it.atEnd()) return std::nullopt;
-      text = text + " " + numberText(v.number);
+      double number = 1;   // an omitted value is 1
+      if (!it.atEnd()) {
+        const Token& v = it.consumeIncludingWhitespace();
+        if (v.type != TokenType::Number || !it.atEnd()) return std::nullopt;
+        number = v.number;
+      }
+      text = text + " " + numberText(number);
     } else if (!it.atEnd()) {
       const Token& v = it.consumeIncludingWhitespace();
       if (!it.atEnd()) return std::nullopt;
       long n = 1;
       if (isIdent(v, "on")) n = 1;
       else if (isIdent(v, "off")) n = 0;
-      else if (auto i = integerToken(v); i && *i >= 0) n = *i;
+      else if (auto i = integerToken(v)) n = *i;
       else return std::nullopt;
       if (n != 1) text = text + " " + String(std::to_string(n).c_str());
     }
@@ -297,25 +296,17 @@ std::optional<String> featureSettings(TokenRange value, bool variation) {
   return out.empty() ? std::nullopt : std::optional<String>(join(out, ", "));
 }
 
-std::optional<String> percentageDescriptor(TokenRange r, bool allowNormal) {
+// <percentage [0,∞]> (math functions allowed, serialized as css-values does), optionally `normal`.
+std::optional<String> percentageDescriptor(TokenRange r, bool allowNormal, const ParserContext& ctx) {
   r = r.trimmed();
   if (allowNormal)
     if (auto n = keywordFrom(r, {"normal"})) return n;
-  if (r.size() != 1 || r.peek().type != TokenType::Percentage || r.peek().number < 0) return std::nullopt;
-  return numberText(r.peek().number) + "%";
-}
-
-// Serializes `value` as the property `name`'s specified value (font-variant has the same grammar as its descriptor).
-std::optional<String> asProperty(std::string_view name, TokenRange value, const ParserContext& ctx) {
-  PropertyId id = propertyIdFromName(String::fromLatin1(name).view());
-  if (id == PropertyId::Invalid) return std::nullopt;
-  std::vector<CSSPropertyValue> out;
-  if (!parseDeclarationValue(id, AtomicString(), value, false, ctx, out)) return std::nullopt;
-  for (const CSSPropertyValue& v : out)
-    if (!v.implicit && v.value && v.value->kind() == CSSValue::Kind::CSSWide) return std::nullopt;
-  auto set = CSSPropertyValueSet::create(ctx.mode);
-  for (CSSPropertyValue& v : out) set->setValue(std::move(v));
-  return set->getPropertyValue(id);
+  ValueRange range;
+  range.min = 0;
+  RefPtr<const CSSValue> v = consume::percentage(r, ctx, range);
+  r.consumeWhitespace();
+  if (!v || !r.atEnd()) return std::nullopt;
+  return v->cssText();
 }
 
 // --- @counter-style ---------------------------------------------------------------------------
@@ -520,6 +511,8 @@ bool computationallyIndependent(TokenRange value) {
 }  // namespace
 
 bool isKnownFontFormat(StringView v) {
+  String lower = String(v).toLowerASCII();
+  v = lower.view();
   return anyOf(v, {"collection", "embedded-opentype", "opentype", "svg", "truetype", "woff", "woff2", "opentype-variations",
                    "truetype-variations", "woff-variations", "woff2-variations"});
 }
@@ -647,9 +640,9 @@ std::optional<NormalizedDescriptor> normalizeDescriptor(std::string_view atRule,
     if (name == "font-display") return done(name, keywordFrom(value, {"auto", "block", "swap", "fallback", "optional"}));
     if (name == "font-feature-settings") return done(name, featureSettings(value, false));
     if (name == "font-variation-settings") return done(name, featureSettings(value, true));
-    if (name == "font-variant") return done(name, asProperty("font-variant", value, ctx));
-    if (name == "size-adjust") return done(name, percentageDescriptor(value, false));
-    if (name == "ascent-override" || name == "descent-override" || name == "line-gap-override") return done(name, percentageDescriptor(value, true));
+    if (name == "font-variant") return done(name, keywordFrom(value, {"normal", "small-caps"}));   // only the CSS2 values
+    if (name == "size-adjust") return done(name, percentageDescriptor(value, false, ctx));
+    if (name == "ascent-override" || name == "descent-override" || name == "line-gap-override") return done(name, percentageDescriptor(value, true, ctx));
     return std::nullopt;
   }
   if (atRule == "counter-style") return done(name, counterStyleDescriptor(name, value));

@@ -236,6 +236,16 @@ for (const t of [
   'a{width:10PX}', 'a{width:1E3px}', 'a{width:.5px}', 'a{width:+5px}', 'a{width:-0px}', 'a{width:0.0px}', 'a{width:1.10px}', 'a{opacity:.5}', 'a{opacity:50%}', 'a{z-index:+1}', 'a{width:calc(1px + 2px)}', 'a{width:calc(1px + 2%)}',
   'a{margin:0}', 'a{margin:0px}', 'a{margin:auto}', 'a{margin:1px 1px 1px 1px}', 'a{margin:1px 2px 1px 2px}', 'a{margin:1px 2px 3px 2px}', 'a{border-radius:1px 2px 3px 4px}', 'a{border-radius:1px / 2px}', 'a{border-radius:1px 1px 1px 1px / 2px 2px 2px 2px}',
 ]) cases.push(I(t));
+// Third wave: descriptor spelling variants.
+for (const d of [
+  'src: URL(a.woff2) FORMAT("WOFF2")', 'src:url(a.woff2)format(woff2)', 'src:url(a.woff2) format("woff2"),url(b.woff) format("woff")', 'src : local( "A B" ) , url( c )', 'src:url(a) format(woff2) tech(color-colrv1,palettes)',
+  'src:url(a) tech(variations) format(woff2)', 'src:url(a) tech()', 'src:url(a) tech(bogus)', 'src:local()', 'src:local(a b c)', 'src:url()', 'src:url(a),', 'src:,url(a)', 'src:url(a) format("woff2" "woff")', 'src:url(a) format(WOFF)', 'src:url(a) format("collection")',
+  'font-display: SWAP', 'font-display:Fallback', 'font-weight:BOLD', 'font-weight: 100  200', 'font-weight:+400', 'font-weight:4e2', 'font-weight:100 200 300', 'font-weight:100,200', 'font-style:OBLIQUE 20DEG', 'font-style:oblique 0deg', 'font-style:oblique -20deg 20deg', 'font-style:oblique 10deg 20deg 30deg', 'font-style:oblique 1turn',
+  'font-stretch:50%  100%', 'font-stretch:SEMI-CONDENSED', 'font-stretch:50% 100% 150%', 'font-stretch:-5%', 'font-stretch:100', 'unicode-range:U+0-7F,U+80-FF', 'unicode-range:u+0025', 'unicode-range:U+25-FF;', 'unicode-range:U+7F-0', 'unicode-range:U+110000', 'unicode-range:U+???', 'unicode-range:U+0-7F U+80', 'unicode-range:',
+  'font-family:  A  ', 'font-family:"A"', 'font-family:A B C', 'font-family:"A" "B"', 'font-family:inherit', 'font-family:-x', 'font-family:3d', 'font-family:"3d"', 'font-family:"a\\"b"', 'font-feature-settings:"liga" 2', 'font-feature-settings:"liga" off, "kern"', 'font-feature-settings:"abcde"', 'font-feature-settings:"abc"', 'font-feature-settings:"liga" -1', 'font-feature-settings:liga',
+  'font-variation-settings:"wght" 400, "wdth" 75.5', 'font-variation-settings:"wght"', 'font-variation-settings:"wght" 400 500', 'size-adjust:100.0%', 'size-adjust:100', 'size-adjust:calc(50% + 50%)', 'ascent-override:0%', 'line-gap-override:NORMAL', 'font-variant:small-caps common-ligatures', 'font-variant:none', 'font-variant:inherit',
+]) cases.push(I(ff(d)));
+for (const t of ['@font-face{FONT-FAMILY:A;SRC:url(a)}', '@font-face { font-family: A; /* c */ src: url(a) }', '@font-face{font-family:A;;src:url(a)}', '@font-face{font-family:A src:url(a)}', '@FONT-FACE{font-family:A}', '@font-face{font-family:A;src:url(a);font-family:B;src:url(b)}', '@font-face{font-family:A;font-family:bogus!;font-weight:400}']) cases.push(I(t));
 // Nested rules and CSSNestedDeclarations.
 for (const t of [
   'a{b{opacity:0.5}}', 'a{&:hover{margin-top:5px}}', 'a{color:red;b{z-index:6};width:1px}', 'a{@media screen{color:red}}', 'a{@media screen{b{width:1px}}}', 'a{.b &{height:2px}}',

@@ -85,7 +85,7 @@ class DescriptorStyleDeclaration final : public CSSStyleDeclaration {
   void setCssText(const String&, ExceptionState&) override;
   CSSRule* parentRule() const override { return rule_; }
   const ScriptWrappable* wrapperOwner() const override;
-  void clearOwner() { rule_ = nullptr; }
+  void clearOwner();   // the rule was destroyed: this reads as empty and ignores writes
 
  private:
   CSSDescriptors* descriptors_;
