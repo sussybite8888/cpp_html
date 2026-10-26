@@ -103,7 +103,7 @@ String PropertySetCSSStyleDeclaration::removeProperty(const String& name, Except
   AtomicString custom;
   PropertyId id = idFor(name, custom);
   if (id == PropertyId::Invalid) return String::emptyString();
-  String old = getPropertyValue(name);
+  String old = isShorthand(id) ? String::emptyString() : getPropertyValue(name);   // Blink reports no value for a shorthand
   bool removed = id == PropertyId::Variable ? set_->removeCustom(custom) : set_->remove(id);
   if (removed) didMutate();
   return old;

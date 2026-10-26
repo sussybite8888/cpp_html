@@ -47,14 +47,6 @@ std::optional<AtomicString> consumeLayerName(TokenRange& r) {
   return AtomicString(b.releaseString());
 }
 
-// Chrome accepts <page-selector> = <ident>? [:first | :left | :right]? (no :blank, no pseudo-class chains).
-bool chromePageSelector(const String& text) {
-  size_t colon = text.find(u':');
-  if (colon == StringView::npos) return true;
-  StringView pseudo = text.view().substr(colon);
-  return pseudo == u":first" || pseudo == u":left" || pseudo == u":right";
-}
-
 class SheetBuilder final : public ParserHandler {
  public:
   enum class Kind : uint8_t { Root, Group, Style, Keyframes, Declarations, Descriptors, Page, FontFeatureValues, Function, Ignored };
@@ -530,7 +522,7 @@ class SheetBuilder final : public ParserHandler {
     if (n == "page") {
       RefPtr<const SelectorList> selectors = p.atEnd() ? nullptr : parsePageSelectors(p);
       // Chrome takes a single page selector (`@page :left, :right` is dropped).
-      if (!hasBlock || (!p.atEnd() && (!selectors || selectors->size() != 1 || !chromePageSelector(selectors->serialize())))) return AtRuleBlock::Ignore;
+      if (!hasBlock || (!p.atEnd() && (!selectors || selectors->size() != 1 || !isChromePageSelector(selectors->serialize())))) return AtRuleBlock::Ignore;
       f.kind = Kind::Page;
       f.props = CSSPropertyValueSet::create(ctx_.mode);
       f.rule = makeRef<CSSPageRule>(selectors, f.props, CSSDescriptors());
@@ -702,6 +694,11 @@ RefPtr<CSSRule> parseRuleText(const String& text, CSSStyleSheet* sheet, CSSRule*
   }
   RefPtr<CSSRule> rule;
   if (parseSingleRule(tokens->range(), builder) && builder.collected.size() == 1) rule = builder.collected[0];
+  // Inside a style rule the text may also be declarations (CSS Nesting 1 §3.3: a CSSNestedDeclarations rule).
+  if (!rule && inStyle && parent && parent->type() != CSSRule::Type::Keyframes) {
+    RefPtr<CSSPropertyValueSet> declarations = CSSPropertyValueSet::parseDeclarations(text.view(), ctx);
+    if (declarations->size() > 0) rule = makeRef<CSSNestedDeclarations>(declarations);
+  }
   if (!rule) es.throwDOMException(DOMExceptionCode::SyntaxError, "Failed to parse the rule.");
   return rule;
 }

@@ -49,6 +49,7 @@ CSSStyleDeclaration* styleOf(CSSRule* r) {
   if (auto* s = dynamic_cast<CSSStyleRule*>(r)) return s->style();
   if (auto* s = dynamic_cast<CSSDeclarationsRule*>(r)) return s->style();
   if (auto* s = dynamic_cast<CSSPageRule*>(r)) return s->style();
+  if (auto* s = dynamic_cast<CSSFontFaceRule*>(r)) return s->style();
   return nullptr;
 }
 

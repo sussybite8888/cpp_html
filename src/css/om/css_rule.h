@@ -44,6 +44,10 @@ struct CSSDescriptors {
   String cssText() const;                               // "name: value; ..."
 };
 
+// Chrome accepts <page-selector> = <ident>? [:first | :left | :right]? (no :blank, no pseudo-class chains) given the
+// serialized selector.
+bool isChromePageSelector(const String&);
+
 class CSSRuleList final : public RefCounted<CSSRuleList>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 

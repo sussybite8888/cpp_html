@@ -337,13 +337,20 @@ String CSSKeyframesRule::cssText() const {
 
 String CSSMarginRule::cssText() const { return block("@" + name_.string(), properties_->cssText()); }
 
+bool isChromePageSelector(const String& text) {
+  size_t colon = text.find(u':');
+  if (colon == StringView::npos) return true;
+  StringView pseudo = text.view().substr(colon);
+  return pseudo == u":first" || pseudo == u":left" || pseudo == u":right";
+}
+
 void CSSPageRule::setSelectorText(const String& text) {
   RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(text.view());
   TokenRange r = tokens->range().trimmed();
   if (r.atEnd()) {   // "" is the empty page selector list (no restriction)
     selectors_ = nullptr;
     didMutate();
-  } else if (auto list = parsePageSelectors(r)) {
+  } else if (auto list = parsePageSelectors(r); list && list->size() == 1 && isChromePageSelector(list->serialize())) {
     selectors_ = std::move(list);
     didMutate();
   }

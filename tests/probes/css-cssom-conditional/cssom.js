@@ -303,5 +303,38 @@ cases.push(['@container (min-width:1px){c{z-index:6}}', [['ins', [0], '@containe
 cases.push(['a{color:red}', [['ins', [0], 'd{width:1px}', 0], ['ins', [0], '@media screen{height:2px}', 1], ['ins', [0], 'i:j', 0], ['ins', [0], '@import url(x);', 0]]]);
 cases.push(['a{b{top:3px}e:f}', [['del', [0], 0], ['del', [0], 0], ['del', [0], 0]]]);
 cases.push(['a{color:red}b{color:blue}', [['sel', [1], 'a'], ['del', [], 0]]]);
+// Fourth wave: declaration, selector, key and media mutation variants.
+const P = (setup, ...ops) => cases.push([setup, ops.map((o) => [o[0], [0], ...o.slice(1)])]);
+P('a{color:red}', ['prop', 'color', 'blue', 'IMPORTANT'], ['prop', 'color', 'green', ' important'], ['prop', 'color', 'green', 'important '], ['prop', 'COLOR', 'black'], ['prop', 'color', ' red '], ['prop', 'color', 'red !important'], ['prop', 'color', 'red;'], ['prop', 'color', 'red; width: 1px']);
+P('a{margin:1px}', ['prop', 'margin-top', '2px', 'important'], ['prop', 'margin', '3px'], ['rm', 'margin-top'], ['rm', 'margin'], ['rm', 'margin']);
+P('a{margin:1px !important}', ['prop', 'margin-top', '2px'], ['prop', 'margin-top', '2px', 'important'], ['rm', 'margin-left']);
+P('a{border:1px solid red}', ['prop', 'border-top-color', 'blue'], ['prop', 'border-width', '2px'], ['rm', 'border-style'], ['rm', 'border']);
+P('a{color:red;width:1px;height:2px}', ['prop', 'width', '3px'], ['rm', 'color'], ['prop', 'color', 'red'], ['ct', 'height: 1px; height: 2px'], ['ct', '  color:red  ;  '], ['ct', 'color:red;;;width:1px'], ['ct', '/*c*/color:red/*d*/']);
+P('a{--a:1}', ['prop', '--a', ' 2 '], ['prop', '--a', ''], ['prop', '--b', 'x y  z'], ['prop', '--c', '{a:b}'], ['prop', '--d', 'red', 'important'], ['rm', '--b'], ['rm', '--B'], ['prop', '--', '1'], ['prop', '--e', 'var(--f)'], ['prop', '--g', '!important']);
+P('a{width:1px}', ['prop', 'width', 'calc(1px + 2px)'], ['prop', 'width', 'calc(1px + )'], ['prop', 'width', '1px 2px'], ['prop', 'width', 'auto !important'], ['prop', 'width', 'inherit'], ['prop', 'width', 'var(--x)'], ['prop', 'width', 'INITIAL']);
+P('a{color:red}', ['prop', 'colour', 'red'], ['prop', '', 'red'], ['prop', 'float', 'left'], ['prop', 'cssFloat', 'left'], ['prop', '-webkit-appearance', 'none'], ['prop', 'Margin-Top', '1px'], ['prop', 'margin_top', '1px']);
+P('a{b:c}', ['sel', 'x, y'], ['sel', 'x,'], ['sel', ' z '], ['sel', 'a::before'], ['sel', ':hover'], ['sel', '*'], ['sel', 'a b > c ~ d + e'], ['sel', '[x=y]'], ['sel', '.a.b#c'], ['sel', 'a:not(b)'], ['sel', 'a:is()'], ['sel', ':where(a,b)'], ['sel', 'a:nth-child( 2n + 1 )']);
+P('a{color:red}', ['sel', '@media'], ['sel', 'a{}'], ['sel', 'a;b'], ['sel', '/*c*/ b /*d*/'], ['sel', 'b\\ c'], ['sel', '#1'], ['sel', '.1a'], ['sel', 'svg|a'], ['sel', '|a'], ['sel', '*|*'], ['sel', 'a|'], ['sel', ':is(:hover)']);
+cases.push(['@keyframes x{from{color:red}50%{color:blue}}', ['0%', ' 25% ', 'FROM, TO', 'from,to,50%', '0.5%', '-1%', '101%', '50', 'cover 10%', 'cover', '10%,', ',10%', ''].map((k) => ['key', [0, 0], k])]);
+P('@keyframes x{from{color:red}50%{color:blue}}', ['kfa', '25%{color:green}'], ['kfa', '25%{color:green}'], ['kfa', 'from{color:red}'], ['kfa', '10%,20%{color:green}'], ['kfa', '10%{}'], ['kfa', '10%{color:green} 20%{color:blue}'], ['kfa', '@media print{}'], ['kfa', ''], ['kfd', '25%'], ['kfd', '0%'], ['kfd', 'from'], ['kfd', 'bogus'], ['kfd', '']);
+P('@keyframes x{from{color:red}to{color:blue}}', ['nm', 'y z'], ['nm', 'a b'], ['nm', 'none'], ['nm', 'inherit'], ['nm', '1'], ['nm', '"s"'], ['nm', '\\31 a'], ['nm', 'A']);
+P('@media screen{a{color:red}}', ['mt', 'print and (color)'], ['mt', 'not (color), only print'], ['mt', '(min-width: 1px'], ['mt', 'screen,'], ['mt', ',screen'], ['mt', 'SCREEN AND (MIN-WIDTH: 1PX)'], ['mt', '  '], ['mt', 'foo bar'], ['mt', '(foo)'], ['mt', 'all'], ['mt', 'not all'], ['mt', 'only all']);
+P('@media screen, print{}', ['am', 'tv'], ['am', 'TV'], ['am', ' tv '], ['am', '(color)'], ['am', 'not tv'], ['am', 'foo bar'], ['dm', 'TV'], ['dm', 'not tv'], ['dm', '(COLOR)'], ['dm', 'screen'], ['dm', 'bogus bogus'], ['dm', '']);
+P('@import url(a.css) screen;', ['mt', ''], ['am', 'print'], ['dm', 'print']);
+P('@page{margin:1px}', ['sel', ':first'], ['sel', ':left'], ['sel', ':right'], ['sel', ':blank'], ['sel', 'name'], ['sel', 'name:first'], ['sel', ' :first '], ['sel', ':first, :left'], ['sel', ''], ['prop', 'margin', '2px'], ['prop', 'size', 'A4'], ['prop', 'size', 'bogus']);
+P('@page{@top-left{content:"a"}}', ['prop', 'content', '"b"']);
+P('@keyframes x{from{color:red}}', ['prop', 'color', 'blue'], ['prop', 'width', '1px', 'important'], ['rm', 'color'], ['ct', 'width: 2px; width: 3px']);
+P('@position-try --x{top:1px}', ['ins', '@media print{}', 0]);
+P('@layer a{b{color:red}}', ['ins', 'c{color:blue}', 0], ['ins', '@layer d{}', 1], ['ins', '@layer d;', 0], ['ins', '@import url(x);', 0], ['del', 5], ['del', 0]);
+P('@supports (display:grid){a{color:red}}', ['ins', 'b{color:blue}', 1], ['ins', '@font-face{font-family:x}', 0], ['del', 1], ['del', 0], ['del', 0]);
+P('@scope (.a){b{color:red}}', ['ins', '& c{color:blue}', 0], ['ins', ':scope d{color:green}', 0]);
+P('a{b{color:red}}', ['ins', 'c{color:blue}', 1], ['ins', '& d{color:blue}', 0], ['ins', '@media print{color:red}', 0], ['ins', 'color:red', 0], ['ins', '', 0], ['ins', '}', 0], ['ins', 'a{', 0], ['del', 1], ['del', 2], ['del', 0]);
+P('a{color:red;b{color:blue}width:1px}', ['ins', 'e{color:green}', 3], ['del', 1], ['del', 1], ['del', 0]);
+P('@container (width>1px){a{color:red}}', ['ins', 'b{color:blue}', 0], ['ins', '@media print{c{color:red}}', 2]);
+P('@starting-style{a{opacity:0}}', ['ins', 'b{opacity:1}', 1], ['del', 0]);
+P('@function --f(){result:1}', ['ins', 'a{color:red}', 0], ['ins', '@media print{a{color:red}}', 1], ['del', 0], ['del', 5]);
+P('@font-face{font-family:A}', ['prop', 'src', 'url(a)'], ['rm', 'font-family'], ['ct', 'font-family: B; src: url(c)']);
+P('@counter-style x{system:cyclic;symbols:a b}', ['prop', 'suffix', '". "'], ['prop', 'symbols', 'c'], ['rm', 'system']);
+P('@property --x{syntax:"<length>";inherits:false;initial-value:0px}', ['prop', 'inherits', 'true'], ['prop', 'initial-value', '1px']);
 // Output: one JSON array per line.
 return cases.map(([s, ops]) => JSON.stringify(run(s, ops))).join('\n');
