@@ -124,3 +124,20 @@ Run with `_tools/wave2_part.js`, part "2d+2e+2f" (18 packages), stopped on reque
   as ["css-values"] only, html-serializer's as ["html-parser"], and the two corpora's as ["corpus-layout-text"].
 - Chrome auto-updated from 155.0.8059.80 to 156.0.8078.47. The references in tests/pages/basic were captured with 155:
   regenerate them, and record the new version, in the next status package. New corpus references will use 156.
+
+## 2026-10-25: 2d/2e/2f run finished, fix round launched
+
+Run wf_e6ef0087-c1c merged and verified 10 of 16: js-runtime-gc, html-parser, dom-observers-traversal, dom-event-interfaces,
+bindings-generator, dom-geometry, dom-ranges-selection, xml-parser, dom-xpath, html-serializer (main ea83f6a). The whole-tree
+check is green: JS on 32/32, JS off 30/30; html5lib tokenizer/tree/encoding/serializer at 100% against the runner's expectations;
+css_parsing 99.80% (color_functions_5 is 3/20, a known gap); 250,969 counted lines; projection 788k against the 980k gate.
+Full record: `_tools/wave2_def_result.json` (includes every contract change request).
+
+Not merged, now in fix run wf_4487a1b1-af1 (args in `_tools/wave2_fix_args.json`, findings in `_tools/fix_findings.json`):
+- dom-core-shadow-custom (fix-first): the Document keep-alive missed untyped releases through RefCountedBase*. The orchestrator
+  authorized the WebKit removedLastRef hook in src/base/ref_counted.h (see `_tools/notes/dom-core-shadow-custom.txt`).
+- css-values (fix-first): generic shorthand serialization that doesn't round-trip, and grammar references that don't resolve
+  (<timeline-range-name>, <page-size>, <animation-action>).
+- corpus-layout-text (verify-only): the orchestrator removed the misplaced image_pages lines from threshold.txt (4d9d645).
+- css-cssom-conditional, corpus-flex-grid-table, corpus-visual: not started (they wait for css-values and corpus-layout-text).
+Chrome is now 156.0.8078.48.
