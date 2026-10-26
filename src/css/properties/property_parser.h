@@ -9,6 +9,7 @@
 #include "css/parser/parser_context.h"
 #include "css/parser/token_range.h"
 #include "css/values/css_value.h"
+#include "css/values/value_grammar.h"
 #include "generated/css/property_ids.h"
 
 namespace web::css {
@@ -53,6 +54,11 @@ bool supportsDeclaration(StringView property, StringView value);   // CSS.suppor
 // top-level ';' or '!'. parseDeclarationValue applies it to every value.
 bool isValidDeclarationValue(TokenRange);
 String serializeShorthandValue(PropertyId shorthand, const CSSPropertyValueSet&);
+
+// The generic grammar switches for a property: quirks (CSS Quirks §3.1-§3.2), anchor(), anchor-size(), calc-size().
+GrammarParseOptions grammarOptionsFor(PropertyId);
+// The property's initial value parsed from its definition (null when the definition's text is not a value).
+RefPtr<const CSSValue> initialValueOf(PropertyId);
 
 // True when the range contains var(), env(), attr(), if() or a dashed (custom) function call anywhere.
 bool containsSubstitutionFunction(TokenRange);

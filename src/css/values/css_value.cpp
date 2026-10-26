@@ -33,7 +33,7 @@ void appendItems(const CSSValueVector& items, CSSValueList::Separator sep, Strin
   }
 }
 
-constexpr std::array<const char*, 5> kWideNames = {"initial", "inherit", "unset", "revert", "revert-layer"};
+constexpr std::array<const char*, 6> kWideNames = {"initial", "inherit", "unset", "revert", "revert-layer", "revert-rule"};
 }  // namespace
 
 std::optional<CSSWideKeyword> cssWideKeywordFromName(StringView name) {
@@ -43,7 +43,7 @@ std::optional<CSSWideKeyword> cssWideKeywordFromName(StringView name) {
 }
 
 const CSSWideKeywordValue& CSSWideKeywordValue::get(CSSWideKeyword k) {
-  static CSSWideKeywordValue* values[5] = {};
+  static CSSWideKeywordValue* values[6] = {};
   auto& slot = values[static_cast<size_t>(k)];
   if (!slot) {
     slot = new CSSWideKeywordValue(k);
@@ -105,7 +105,8 @@ bool CSSValueList::equals(const CSSValue& o) const {
 
 String CSSFunctionValue::cssText() const {
   StringBuilder b;
-  b.appendLatin1(functionNameString(name_));
+  if (name_ == FunctionName::Unknown) b.append(customName_);
+  else b.appendLatin1(functionNameString(name_));
   b.append(u'(');
   appendItems(items_, separator_, b);
   b.append(u')');
@@ -114,7 +115,7 @@ String CSSFunctionValue::cssText() const {
 
 bool CSSFunctionValue::equals(const CSSValue& o) const {
   return o.is<CSSFunctionValue>() && o.to<CSSFunctionValue>().name_ == name_ &&
-         vectorsEqual(o.to<CSSFunctionValue>().items_, items_);
+         o.to<CSSFunctionValue>().customName_ == customName_ && vectorsEqual(o.to<CSSFunctionValue>().items_, items_);
 }
 
 String CSSPairValue::cssText() const {

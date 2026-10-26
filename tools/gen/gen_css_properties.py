@@ -35,8 +35,8 @@ Extra modes (no files are required to exist beyond the usual inputs):
   --self-test  generate into --out-dir, then verify the generated tables
                (no alias in the enum, -webkit-flex-basis -> FlexBasis, ...).
 
-tools/gen/css_property_overrides.json keys: remove, add, aliases, shorthands,
-inherited, keywords, disabled.
+tools/gen/css_property_overrides.json keys: remove, add, append, aliases, shorthands,
+inherited, keywords, disabled, productions.
 """
 
 import glob
@@ -78,6 +78,7 @@ def load_webref(css_dir):
     props = {}
     order = []
     productions = {}  # name -> (level, spec, syntax)
+    nested = {}       # productions found nested in other definitions (top-level definitions win)
     for path in sorted(glob.glob(os.path.join(css_dir, "*.json"))):
         data = read_json(path)
         spec = os.path.basename(path)[:-5]
@@ -113,7 +114,28 @@ def load_webref(css_dir):
                 # The highest spec level wins (css-color-5 over css-color); ties keep the first.
                 if old is None or level > old[0]:
                     productions[key] = (level, spec, " ".join(v["value"].split()))
+        # Productions defined inside a property or another production (translate(), circle(), <grid-line>,
+        # <cursor-image>, ...): webref nests them under the definition that introduces them.
+        for v in data.get("values", []):
+            collect_nested(v.get("values", []), spec, nested)
+        for p in data.get("properties", []):
+            collect_nested(p.get("values", []), spec, nested)
+    for key, value in nested.items():
+        if key not in productions:
+            productions[key] = value
     return props, order, productions
+
+
+NESTED_NAME = re.compile(r"^(<[a-z0-9-]+(\(\))?>|[a-zA-Z0-9-]+\(\))$")
+
+
+def collect_nested(values, spec, out):
+    for v in values:
+        name = v.get("name", "")
+        value = " ".join(v.get("value", "").split())
+        if value and NESTED_NAME.match(name) and value != name:
+            out.setdefault(name, (spec_level(spec), spec, value))
+        collect_nested(v.get("values", []), spec, out)
 
 
 def load_chrome_properties(path):
@@ -160,12 +182,19 @@ def main():
         parser.add_argument("--check", action="store_true", help="list Chrome-supported names lacking a grammar")
         parser.add_argument("--self-test", action="store_true", help="generate and verify the generated tables")
 
+    if "--check" in sys.argv and "--source-dir" not in sys.argv:
+        # `gen_css_properties.py --check` alone checks this checkout (nothing is written in --check mode).
+        sys.argv += ["--source-dir", os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")),
+                     "--out-dir", os.devnull]
     args = parse_args("Generate the CSS property registry", extra)
     css_dir = os.path.join(args.source_dir, "third_party", "webref", "css")
     overrides = read_json(os.path.join(args.source_dir, "tools", "gen", "css_property_overrides.json"))
     chrome = load_chrome_properties(os.path.join(args.source_dir, "src", "css", "properties", "chrome_properties.json"))
 
     props, order, productions = load_webref(css_dir)
+    # Productions webref lacks or that Chrome parses differently (overrides win over webref).
+    for name, syntax in overrides.get("productions", {}).items():
+        productions[name] = (99, "override", " ".join(syntax.split()))
 
     # --- overrides ----------------------------------------------------------
     removed = set(overrides.get("remove", []))
@@ -184,6 +213,11 @@ def main():
         # A grammar given by `add` replaces webref's; a stale webref longhand list must not survive.
         if "longhands" not in extra_entry:
             props[name]["longhands"] = []
+
+    # Blink-only alternatives appended to a property's grammar (-webkit-fill-available, -webkit-center, ...).
+    for name, extra in overrides.get("append", {}).items():
+        if name in props:
+            props[name]["newValues"].append(extra)
 
     # Alias table: webref legacyAliasOf plus the overrides' aliases (overrides win).
     alias_of = {}
@@ -246,7 +280,8 @@ def main():
 
     def enabled_of(name):
         if chrome is not None:
-            return name in chrome
+            # Chrome may ship only a legacy name of the property (font-stretch for font-width).
+            return name in chrome or any(c == name and a in chrome for a, c in aliases.items())
         return name not in disabled
 
     # --- --check --------------------------------------------------------------

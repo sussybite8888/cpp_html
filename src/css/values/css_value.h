@@ -49,7 +49,8 @@ class CSSValue : public RefCounted<CSSValue> {
 // Value-wise comparison of two possibly-null values.
 bool valuesEqual(const CSSValue* a, const CSSValue* b);
 
-enum class CSSWideKeyword : uint8_t { Initial, Inherit, Unset, Revert, RevertLayer };
+// RevertRule: Chrome 156 ships `revert-rule` (CSS Cascade 6) as a CSS-wide keyword.
+enum class CSSWideKeyword : uint8_t { Initial, Inherit, Unset, Revert, RevertLayer, RevertRule };
 std::optional<CSSWideKeyword> cssWideKeywordFromName(StringView);   // ASCII case-insensitive
 
 class CSSWideKeywordValue final : public CSSValue {
@@ -166,7 +167,15 @@ class CSSFunctionValue final : public CSSValue {
                                                CSSValueList::Separator sep = CSSValueList::Separator::Comma) {
     return makeRef<CSSFunctionValue>(n, std::move(items), sep);
   }
+  // A function FunctionName cannot name (name() is Unknown; customName() is the lowercase name as written).
+  static RefPtr<const CSSFunctionValue> createNamed(const String& name, CSSValueVector items,
+                                                    CSSValueList::Separator sep = CSSValueList::Separator::Comma) {
+    auto v = makeRef<CSSFunctionValue>(FunctionName::Unknown, std::move(items), sep);
+    const_cast<CSSFunctionValue*>(v.get())->customName_ = name;
+    return v;
+  }
   FunctionName name() const { return name_; }
+  const String& customName() const { return customName_; }
   const CSSValueVector& items() const { return items_; }
   CSSValueList::Separator separator() const { return separator_; }
   String cssText() const override;
@@ -176,6 +185,7 @@ class CSSFunctionValue final : public CSSValue {
 
  private:
   FunctionName name_;
+  String customName_;
   CSSValueVector items_;
   CSSValueList::Separator separator_;
 };

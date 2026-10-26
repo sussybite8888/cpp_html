@@ -1,11 +1,15 @@
 // <image> values (CSS Images 3/4): url images, gradients, image-set(),
-// cross-fade(). Owned later by css-values (parsing) and props-backgrounds-borders.
+// cross-fade(). Parsing and Chrome-style specified-value serialization are
+// css-values'; props-backgrounds-borders computes them.
 #pragma once
 
 #include <optional>
 #include <vector>
 
+#include "css/parser/parser_context.h"
+#include "css/parser/token_range.h"
 #include "css/values/css_value.h"
+#include "gfx/color_space.h"
 #include "gfx/gradient.h"
 
 namespace web::css {
@@ -32,9 +36,10 @@ class CSSImageValue final : public CSSValue {
 };
 
 struct ColorInterpolationMethod {
-  gfx::ColorSpace space = gfx::ColorSpace::Oklab;
+  gfx::ColorSpace space = gfx::ColorSpace::Oklab;   // nearest space gfx can interpolate in
   gfx::HueMethod hue = gfx::HueMethod::Shorter;
   bool specified = false;    // "in <space>" was written
+  gfx::CssColorSpace cssSpace = gfx::CssColorSpace::Oklab;   // the space as written (a98-rgb, xyz-d50, ...)
 };
 
 struct GradientStop {
@@ -57,6 +62,8 @@ class CSSGradientValue final : public CSSValue {
     RefPtr<const CSSValue> angle, sideOrCorner, shape, size, positionX, positionY;
     std::vector<GradientStop> stops;
     ColorInterpolationMethod interpolation;
+    // -webkit-gradient(): the second point and the radii of the radial form (positionX/Y are the first point).
+    RefPtr<const CSSValue> secondX, secondY, firstRadius, secondRadius;
   };
   static RefPtr<const CSSGradientValue> create(Data d) { return makeRef<CSSGradientValue>(std::move(d)); }
   const Data& data() const { return data_; }
@@ -71,11 +78,13 @@ class CSSGradientValue final : public CSSValue {
 class CSSImageSetValue final : public CSSValue {
  public:
   static constexpr Kind kKind = Kind::ImageSet;
-  struct Option { RefPtr<const CSSValue> image; double resolutionDppx = 1; String type; };
+  struct Option { RefPtr<const CSSValue> image; double resolutionDppx = 1; String type;
+                  RefPtr<const CSSValue> resolution; /* as written (1x, 2dppx, calc()); null = 1x */ };
   static RefPtr<const CSSImageSetValue> create(std::vector<Option> o, bool webkitPrefixed = false) {
     return makeRef<CSSImageSetValue>(std::move(o), webkitPrefixed);
   }
   const std::vector<Option>& options() const { return options_; }
+  bool webkitPrefixed() const { return webkit_; }
   String cssText() const override;
   bool equals(const CSSValue& o) const override { return o.is<CSSImageSetValue>() && o.cssText() == cssText(); }
   CSSImageSetValue(std::vector<Option> o, bool w) : CSSValue(kKind), options_(std::move(o)), webkit_(w) {}
@@ -89,14 +98,26 @@ class CSSCrossFadeValue final : public CSSValue {
  public:
   static constexpr Kind kKind = Kind::CrossFade;
   struct Input { RefPtr<const CSSValue> image; std::optional<double> percentage; };
-  static RefPtr<const CSSCrossFadeValue> create(std::vector<Input> in) { return makeRef<CSSCrossFadeValue>(std::move(in)); }
+  static RefPtr<const CSSCrossFadeValue> create(std::vector<Input> in, bool webkitPrefixed = false) {
+    return makeRef<CSSCrossFadeValue>(std::move(in), webkitPrefixed);
+  }
   const std::vector<Input>& inputs() const { return inputs_; }
+  // -webkit-cross-fade(a, b, p): inputs {a, 1 - p}, {b, p}; serialized in the prefixed form.
+  bool webkitPrefixed() const { return webkit_; }
   String cssText() const override;
   bool equals(const CSSValue& o) const override { return o.is<CSSCrossFadeValue>() && o.cssText() == cssText(); }
-  explicit CSSCrossFadeValue(std::vector<Input> in) : CSSValue(kKind), inputs_(std::move(in)) {}
+  explicit CSSCrossFadeValue(std::vector<Input> in, bool w = false) : CSSValue(kKind), inputs_(std::move(in)), webkit_(w) {}
 
  private:
   std::vector<Input> inputs_;
+  bool webkit_ = false;
 };
+
+// <image> (CSS Images 4 §2.1) as Chrome 156 accepts it: url(), the gradient functions (Images 3 §3, Images 4 §3.3
+// conic, the -webkit- prefixed forms and -webkit-gradient()), image-set() / -webkit-image-set() (Images 4 §2.4),
+// -webkit-cross-fade() and light-dark(<image> | none, <image> | none). Unprefixed cross-fade(), element(), image()
+// and paint() are not supported by Chrome and are rejected.
+RefPtr<const CSSValue> parseImage(TokenRange&, const ParserContext&);
+RefPtr<const CSSValue> parseGradient(TokenRange&, const ParserContext&);
 
 }  // namespace web::css

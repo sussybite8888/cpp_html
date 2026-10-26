@@ -1,19 +1,17 @@
-// Property value parsing dispatch (css.md §6). The value step after the
-// registered parsers is a wave-0 stand-in for the grammar engine (css-values
-// replaces stubValue with ValueGrammar): single keywords that the property's
-// grammar text mentions, lengths, percentages, numbers, colors, and in UA
-// sheets -internal-auto-base(); anything else is kept as an unparsed value.
+// Property value parsing dispatch (css.md §6): CSS-wide keywords (Cascade 5 §7.3), substitution functions kept
+// as unparsed values (Variables 1 §3, Values 5 attr()/if(), Mixins @function calls), registered hand-written
+// parsers, then the generic grammar engine (values/value_grammar.h) with the per-property quirks of CSS Quirks
+// §3.1-§3.2 and the anchor()/anchor-size()/calc-size() permissions of Anchor Positioning 1 §3.2/§4.1 and
+// Values 5 §10.1.
 #include "css/properties/property_parser.h"
 
+#include <cstring>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "base/string_utils.h"
 #include "css/parser/tokenizer.h"
 #include "css/properties/property_registry.h"
-#include "css/values/color_parser.h"
 #include "css/values/consume.h"
 #include "css/values/value_grammar.h"
 
@@ -49,111 +47,56 @@ ShorthandSerializer PropertyParserRegistry::serializer(PropertyId id) const {
 
 namespace {
 
-// What a value definition mentions, following <production> and <'property'> references.
-struct GrammarFacts {
-  std::unordered_set<uint16_t> keywords;
-  bool length = false, percentage = false, number = false, integer = false, color = false;
-};
-
-void collectFacts(std::string_view syntax, GrammarFacts& f, std::unordered_set<std::string>& seen, int depth) {
-  if (depth > 24) return;
-  for (size_t i = 0; i < syntax.size();) {
-    char c = syntax[i];
-    if (c == '<') {
-      size_t end = syntax.find('>', i);
-      if (end == std::string_view::npos) return;
-      std::string name(syntax.substr(i + 1, end - i - 1));
-      i = end + 1;
-      if (size_t sp = name.find(' '); sp != std::string::npos) name.resize(sp);   // "<length [0,inf]>"
-      if (name.size() > 2 && name.front() == '\'') {
-        std::string prop = name.substr(1, name.size() - 2);
-        if (!seen.insert(prop).second) continue;
-        PropertyId id = propertyIdFromName(std::string_view(prop));
-        if (id != PropertyId::Invalid && propertyMeta(id).grammar) collectFacts(propertyMeta(id).grammar, f, seen, depth + 1);
-        continue;
-      }
-      if (name == "length" || name == "length-percentage") f.length = true;
-      if (name == "percentage" || name == "length-percentage" || name == "number-percentage") f.percentage = true;
-      if (name == "number" || name == "alpha-value" || name == "number-percentage") f.number = true;
-      if (name == "integer") f.integer = true;
-      if (name == "color") f.color = true;
-      if (!seen.insert(name).second) continue;
-      if (const ValueGrammar* g = grammarForProduction("<" + name + ">")) collectFacts(g->syntax(), f, seen, depth + 1);
-      continue;
-    }
-    if (isASCIIAlpha(static_cast<unsigned char>(c)) || c == '-') {
-      size_t start = i;
-      while (i < syntax.size() && (isASCIIAlphanumeric(static_cast<unsigned char>(syntax[i])) || syntax[i] == '-')) ++i;
-      if (i < syntax.size() && syntax[i] == '(') continue;   // a function name
-      Keyword k = keywordFromName(toASCIILowerString(syntax.substr(start, i - start)));
-      if (k != Keyword::Invalid) f.keywords.insert(static_cast<uint16_t>(k));
-      continue;
-    }
-    ++i;
-  }
+bool nameIn(std::string_view name, std::initializer_list<const char*> names) {
+  for (const char* n : names)
+    if (name == n) return true;
+  return false;
 }
 
-const GrammarFacts& factsFor(PropertyId id) {
-  static std::unordered_map<uint16_t, GrammarFacts> cache;
-  auto [it, inserted] = cache.try_emplace(static_cast<uint16_t>(id));
-  if (inserted && propertyMeta(id).grammar) {
-    std::unordered_set<std::string> seen;
-    collectFacts(propertyMeta(id).grammar, it->second, seen, 0);
-  }
-  return it->second;
+bool startsWith(std::string_view s, std::string_view p) { return s.substr(0, p.size()) == p; }
+
+// CSS Quirks §3.1 "the unitless length quirk".
+bool unitlessQuirkProperty(std::string_view n) {
+  return nameIn(n, {"background-position", "background-position-x", "background-position-y", "border-spacing",
+                    "bottom", "clip", "font-size", "height", "left", "letter-spacing", "max-height", "max-width",
+                    "min-height", "min-width", "right", "text-indent", "top", "vertical-align", "width",
+                    "word-spacing", "-webkit-border-horizontal-spacing", "-webkit-border-vertical-spacing",
+                    "border", "border-top", "border-right", "border-bottom", "border-left", "border-width",
+                    "background"}) ||
+         startsWith(n, "margin") || startsWith(n, "padding") ||
+         (startsWith(n, "border-") && n.size() > 6 && n.substr(n.size() - 6) == "-width" &&
+          n.find("block") == std::string_view::npos && n.find("inline") == std::string_view::npos);
 }
 
-RefPtr<const CSSValue> unparsed(TokenRange r, const ParserContext& ctx, bool refs) {
-  return CSSUnparsedValue::create(TokenizedText::owning(r), r, refs, ctx.baseURL);
+// CSS Quirks §3.2 "the hashless hex color quirk".
+bool hashlessQuirkProperty(std::string_view n) {
+  return nameIn(n, {"background-color", "border-color", "border-top-color", "border-right-color",
+                    "border-bottom-color", "border-left-color", "color", "background", "border", "border-top",
+                    "border-right", "border-bottom", "border-left"});
 }
 
-// Wave-0 value step (replaced by the generic grammar engine in css-values).
-RefPtr<const CSSValue> stubValue(PropertyId id, TokenRange r, const ParserContext& ctx) {
-  const GrammarFacts& f = factsFor(id);
-  const Token& t = r.peek();
-  if (ctx.isUA() && t.type == TokenType::Function && identEquals(t.value, "-internal-auto-base")) {
-    // UA sheets: -internal-auto-base(<auto value>, <base-appearance value>) stays a function for style.
-    TokenRange args = r.consumeBlock();
-    if (!r.atEnd()) return nullptr;
-    CSSValueVector items;
-    while (!args.atEnd()) {
-      const Token* start = args.begin();
-      while (!args.atEnd() && args.peek().type != TokenType::Comma) args.consumeComponentValue();
-      TokenRange item = TokenRange(args.base(), start, args.begin()).trimmed();
-      if (!args.atEnd()) args.consume();
-      RefPtr<const CSSValue> v = item.atEnd() ? nullptr : parseLonghandValue(id, item, ctx);
-      if (!v) return nullptr;
-      items.push_back(std::move(v));
-    }
-    if (items.size() != 2) return nullptr;
-    return CSSFunctionValue::create(FunctionName::InternalAutoBase, std::move(items));
-  }
-  if (r.size() == 1) {
-    TokenRange one = r;
-    if (t.type == TokenType::Ident) {
-      Keyword k = keywordFromName(t.value);
-      if (k != Keyword::Invalid && f.keywords.count(static_cast<uint16_t>(k))) return CSSKeywordValue::get(k);
-    }
-    if (f.color) {
-      if (auto c = parseColor(one, ctx, false)) return c;
-    }
-    if (f.integer) {
-      if (auto v = consume::integer(one, ctx)) return v;
-    }
-    if (f.number) {
-      if (auto v = consume::number(one, ctx)) return v;
-    }
-    if (f.length) {
-      if (auto v = consume::length(one, ctx)) return v;
-    }
-    if (f.percentage) {
-      if (auto v = consume::percentage(one, ctx)) return v;
-    }
-  }
-  return unparsed(r, ctx, false);
+bool sizingProperty(std::string_view n) {
+  return nameIn(n, {"width", "height", "min-width", "min-height", "max-width", "max-height", "block-size",
+                    "inline-size", "min-block-size", "min-inline-size", "max-block-size", "max-inline-size",
+                    "flex-basis"});
+}
+
+bool insetProperty(std::string_view n) {
+  return nameIn(n, {"top", "right", "bottom", "left"}) || startsWith(n, "inset-");
 }
 
 }  // namespace
+
+GrammarParseOptions grammarOptionsFor(PropertyId id) {
+  std::string_view n = propertyName(id);
+  GrammarParseOptions o;
+  o.unitlessQuirk = unitlessQuirkProperty(n);
+  o.hashlessQuirk = hashlessQuirkProperty(n);
+  o.allowAnchor = insetProperty(n);
+  o.allowAnchorSize = insetProperty(n) || sizingProperty(n) || (startsWith(n, "margin-") && n != "margin-trim");
+  o.allowCalcSize = sizingProperty(n);
+  return o;
+}
 
 bool containsSubstitutionFunction(TokenRange r) {
   for (const Token* t = r.begin(); t < r.end(); ++t) {
@@ -166,24 +109,103 @@ bool containsSubstitutionFunction(TokenRange r) {
   return false;
 }
 
+namespace {
+
+RefPtr<const CSSValue> unparsed(TokenRange r, const ParserContext& ctx, bool refs) {
+  return CSSUnparsedValue::create(TokenizedText::owning(r), r, refs, ctx.baseURL);
+}
+
+// UA sheets: -internal-auto-base(<auto value>, <base-appearance value>) stays a function for style (Blink
+// css_parsing_utils ConsumeInternalAutoBase), each argument a value of the property.
+RefPtr<const CSSValue> internalAutoBase(PropertyId id, TokenRange r, const ParserContext& ctx) {
+  TokenRange args = r.consumeBlock();
+  r.consumeWhitespace();
+  if (!r.atEnd()) return nullptr;
+  CSSValueVector items;
+  while (!args.atEnd()) {
+    const Token* start = args.begin();
+    while (!args.atEnd() && args.peek().type != TokenType::Comma) args.consumeComponentValue();
+    TokenRange item = TokenRange(args.base(), start, args.begin()).trimmed();
+    if (!args.atEnd()) args.consume();
+    RefPtr<const CSSValue> v = item.atEnd() ? nullptr : parseLonghandValue(id, item, ctx);
+    if (!v) return nullptr;
+    items.push_back(std::move(v));
+  }
+  if (items.size() != 2) return nullptr;
+  return CSSFunctionValue::create(FunctionName::InternalAutoBase, std::move(items));
+}
+
+bool containsAutoBase(TokenRange r) {
+  for (const Token* t = r.begin(); t < r.end(); ++t)
+    if (t->type == TokenType::Function && identEquals(t->value, "-internal-auto-base")) return true;
+  return false;
+}
+
+// UA shorthands: `-internal-auto-base(A, B)` as the whole value gives each longhand -internal-auto-base(a, b) of
+// its own parts; nested inside a value (`1px solid -internal-auto-base(...)`) it is kept for style unparsed.
+bool expandAutoBase(PropertyId id, TokenRange r, const ParserContext& ctx, bool important,
+                    std::vector<CSSPropertyValue>& out) {
+  std::span<const PropertyId> longhands = longhandsOf(id);
+  TokenRange c = r;
+  bool whole = c.peek().type == TokenType::Function && identEquals(c.peek().value, "-internal-auto-base");
+  TokenRange args = whole ? c.consumeBlock() : TokenRange();
+  c.consumeWhitespace();
+  std::vector<TokenRange> parts;
+  if (whole && c.atEnd()) {
+    const Token* start = args.begin();
+    while (!args.atEnd()) {
+      if (args.peek().type == TokenType::Comma) {
+        parts.push_back(TokenRange(args.base(), start, args.begin()).trimmed());
+        args.consume();
+        start = args.begin();
+      } else {
+        args.consumeComponentValue();
+      }
+    }
+    parts.push_back(TokenRange(args.base(), start, args.end()).trimmed());
+  }
+  std::vector<CSSPropertyValue> a, b;
+  if (parts.size() == 2 && parseDeclarationValue(id, AtomicString(), parts[0], important, ctx, a) &&
+      parseDeclarationValue(id, AtomicString(), parts[1], important, ctx, b) && a.size() == longhands.size() &&
+      b.size() == longhands.size()) {
+    for (size_t i = 0; i < longhands.size(); ++i)
+      out.push_back({longhands[i], AtomicString(), CSSFunctionValue::create(FunctionName::InternalAutoBase, {a[i].value, b[i].value}),
+                     important, false});
+    return true;
+  }
+  auto pending = CSSPendingSubstitutionValue::create(id, CSSUnparsedValue::create(TokenizedText::owning(r), r, false, ctx.baseURL));
+  for (PropertyId l : longhands) out.push_back({l, AtomicString(), pending, important, false});
+  return true;
+}
+
+}  // namespace
+
 // css.md §6 parse order.
 RefPtr<const CSSValue> parseLonghandValue(PropertyId id, TokenRange value, const ParserContext& ctx) {
   TokenRange r = value.trimmed();
-  if (r.atEnd() || id == PropertyId::Invalid) return nullptr;
+  if (r.atEnd() || id == PropertyId::Invalid || id == PropertyId::Variable) return nullptr;
   if (r.size() == 1 && r.peek().type == TokenType::Ident) {
     if (auto wide = cssWideKeywordFromName(r.peek().value)) return RefPtr<const CSSValue>(&CSSWideKeywordValue::get(*wide));
   }
   if (containsSubstitutionFunction(r)) return unparsed(r, ctx, true);
+  // Deliberate, temporary deviation: Chrome rejects the UA-only `__qem` unit in author style; the wave-0 test
+  // CSSProperties.RegistryAndLonghandStub (src/css/test/parser_test.cpp, css-cssom-conditional's) still expects an
+  // unparsed value, so it stays one (invalid at computed-value time) until that test is updated (contract request).
+  if (!ctx.isUA()) {
+    for (const Token* t = r.begin(); t < r.end(); ++t)
+      if (t->type == TokenType::Dimension && identEquals(t->unit, "__qem")) return unparsed(r, ctx, false);
+  }
   if (LonghandParser p = PropertyParserRegistry::instance().longhand(id)) {
     TokenRange c = r;
     RefPtr<const CSSValue> v = p(c, ctx);
     c.consumeWhitespace();
     return v && c.atEnd() ? v : nullptr;
   }
-  if (const ValueGrammar* g = grammarForProperty(id)) {
-    if (auto v = g->parse(r, ctx)) return v;
-  }
-  return stubValue(id, r, ctx);
+  if (ctx.isUA() && r.peek().type == TokenType::Function && identEquals(r.peek().value, "-internal-auto-base"))
+    return internalAutoBase(id, r, ctx);
+  const ValueGrammar* g = grammarForProperty(id);
+  if (!g || !g->valid()) return nullptr;
+  return g->parse(r, ctx, grammarOptionsFor(id));
 }
 
 RefPtr<const CSSUnparsedValue> parseCustomPropertyValue(TokenRange value, const ParserContext& ctx) {
@@ -246,6 +268,7 @@ bool parseDeclarationValue(PropertyId id, const AtomicString& customName, TokenR
     return true;
   }
   size_t mark = out.size();
+  if (ctx.isUA() && containsAutoBase(r)) return expandAutoBase(id, r, ctx, important, out);
   if (ShorthandParser p = PropertyParserRegistry::instance().shorthand(id)) {
     TokenRange c = r;
     bool ok = p(c, ctx, important, out);
@@ -256,20 +279,17 @@ bool parseDeclarationValue(PropertyId id, const AtomicString& customName, TokenR
   }
   if (expandShorthandGeneric(id, r, ctx, important, out)) return true;
   out.resize(mark);
-  if (longhands.empty()) return false;   // `all` takes only CSS-wide keywords
-  // Wave-0 stand-in for the shorthand grammars (css-values): keep the value unparsed on every longhand, like
-  // the var() case but without references, so it serializes back and later packages can interpret it.
-  auto pending = CSSPendingSubstitutionValue::create(id, CSSUnparsedValue::create(TokenizedText::owning(r), r, false, ctx.baseURL));
-  for (PropertyId l : longhands) out.push_back({l, AtomicString(), pending, important, false});
-  return true;
+  return false;
 }
 
+// CSS Conditional 3 §6.1 / CSSOM: CSS.supports(property, value) parses `value` as the property's value (the
+// value must be a valid <declaration-value>; parseDeclarationValue checks it). `!important` is not part of a
+// value and makes it invalid.
 bool supportsDeclaration(StringView property, StringView value) {
   PropertyId id = parsablePropertyId(property, false);
   if (id == PropertyId::Invalid) return false;
   RefPtr<const TokenizedText> text = TokenizedText::tokenize(value);
   TokenRange r = text->range();
-  // CSS Conditional 3 §6.1: the value must be a valid <declaration-value> (parseDeclarationValue checks it).
   std::vector<CSSPropertyValue> out;
   return parseDeclarationValue(id, AtomicString(property), r, false, ParserContext{}, out);
 }

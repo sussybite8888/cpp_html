@@ -1,6 +1,6 @@
 // Math functions (CSS Values 4 §10, Values 5 additions): the CalcNode tree,
-// its type, simplification, serialization and evaluation. Owned later by
-// css-values; wave 0 parses no math function (parseMathFunction returns null).
+// its type (§10.9), simplification (§10.10), serialization (§10.13) and
+// evaluation (§10.11).
 #pragma once
 
 #include <array>
@@ -29,12 +29,22 @@ struct CalcType {
   std::optional<Base> percentHint;
   bool valid = true;
   static CalcType forUnit(Unit);
+  static CalcType invalid() { CalcType t; t.valid = false; return t; }
+  // CSS Typed OM §4.2 "add two types" / "multiply two types" (invalid when they cannot be combined).
+  static CalcType add(const CalcType&, const CalcType&);
+  static CalcType multiply(const CalcType&, const CalcType&);
+  CalcType inverted() const;
+  bool isNumber() const;     // every exponent 0, no percent hint
+  // Values 4 §10.9.1 "matches": `cat` (Length, Angle, ..., Number) or Percent alone; with allowPercent a
+  // percent hint equal to `cat` also matches (<length-percentage> and friends).
+  bool matches(UnitCategory cat, bool allowPercent) const;
   bool operator==(const CalcType&) const = default;
 };
 
 class CalcNode final : public RefCounted<CalcNode> {
  public:
   static RefPtr<const CalcNode> leaf(double value, Unit unit);
+  // children may be empty (sibling-index(), size); the node's type is derived from op and children.
   static RefPtr<const CalcNode> create(CalcOp op, std::vector<RefPtr<const CalcNode>> children,
                                        RoundingStrategy rounding = RoundingStrategy::Nearest,
                                        RefPtr<const CSSValue> extra = nullptr);
@@ -44,7 +54,12 @@ class CalcNode final : public RefCounted<CalcNode> {
   RoundingStrategy rounding() const { return rounding_; }
   const std::vector<RefPtr<const CalcNode>>& children() const { return children_; }
   const CalcType& type() const { return type_; }
-  RefPtr<const CSSValue> extra() const { return extra_; }      // anchor()/anchor-size() name, side, fallback
+  // anchor(): space list [<dashed-ident>?, side]; anchor-size(): space list [<dashed-ident>?, <anchor-size>?];
+  // calc-size(): the basis keyword when the basis is not a calculation (children are then [calculation]).
+  RefPtr<const CSSValue> extra() const { return extra_; }
+  bool isNumericLeaf() const { return op_ == CalcOp::Leaf; }
+  bool isNumberLeaf() const { return op_ == CalcOp::Leaf && (unit_ == Unit::Number || unit_ == Unit::Integer); }
+  bool equals(const CalcNode&) const;
 
  private:
   CalcOp op_ = CalcOp::Leaf;
@@ -75,11 +90,18 @@ class CSSCalcValue final : public CSSValue {
 };
 
 struct CalcParseOptions { uint32_t acceptedCategories; ValueRange range; bool allowPercent = true;
-                          bool allowAnchor = false; bool allowCalcSize = false; };
-// acceptedCategories is a bit set of (1 << UnitCategory).
+                          bool allowAnchor = false; bool allowCalcSize = false;
+                          bool allowAnchorSize = false;   // anchor-size() (sizing, inset and margin properties)
+};
+// acceptedCategories is a bit set of (1 << UnitCategory). Consumes one math function at the cursor (leading
+// whitespace skipped); null and the cursor unchanged when it is not one, or its type does not match.
 RefPtr<const CSSCalcValue> parseMathFunction(TokenRange&, const CalcParseOptions&, const ParserContext&);
+bool isMathFunctionName(StringView);                           // calc, min, ..., sibling-index (ASCII case-insensitive)
 RefPtr<const CalcNode> simplify(const CalcNode&);              // §10.10 with context-free conversions only
 String serializeCalc(const CalcNode&);                         // §10.13
+// The value of a calculation that needs no context (no relative units, percentages, anchors or sibling
+// functions), in canonical units; nullopt otherwise.
+std::optional<double> evaluateContextFree(const CalcNode&);
 
 class CalcResolver {                                            // implemented by style and layout
  public:
@@ -89,6 +111,7 @@ class CalcResolver {                                            // implemented b
   virtual std::optional<double> anchor(const CalcNode&) const { return std::nullopt; }
   virtual double siblingIndex() const { return 1; }
   virtual double siblingCount() const { return 1; }
+  virtual std::optional<double> calcSizeBasis() const { return std::nullopt; }   // calc-size() "size"
 };
 double evaluateCalc(const CalcNode&, const CalcResolver&);     // canonical unit result, clamped by the caller
 

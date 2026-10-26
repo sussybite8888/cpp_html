@@ -25,7 +25,8 @@ bool isInherited(PropertyId);
 struct LogicalGroup { std::string_view name; bool logical; };
 std::optional<LogicalGroup> logicalGroupOf(PropertyId);
 bool isInternal(PropertyId);   // -internal-* (UA sheets only)
-// True iff Chrome 155 ships the property (PropertyMeta::enabled; see css.md §6).
+// True iff Chrome ships the property under its name or a legacy alias (PropertyMeta::enabled from
+// src/css/properties/chrome_properties.json, captured with Chrome 156; see css.md §6).
 bool isEnabled(PropertyId);
 // A name accepted in author style: known, enabled, and not -internal-* (unless UA).
 PropertyId parsablePropertyId(StringView name, bool userAgent);

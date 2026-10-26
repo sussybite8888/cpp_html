@@ -41,7 +41,9 @@ namespace web::css {
   X(Annotation, "annotation")                                                                              \
   /* Scroll-driven animations, anchors, misc */                                                            \
   X(Scroll, "scroll") X(View, "view") X(Element, "element") X(Paint, "paint") X(Image, "image")            \
-  X(Snapshot, "snapshot") X(Superellipse, "superellipse") X(Type, "type")
+  X(Snapshot, "snapshot") X(Superellipse, "superellipse") X(Type, "type")                                \
+  /* css-values: images and functions met by the generic grammar */                                      \
+  X(LightDark, "light-dark") X(Stretch, "stretch") X(Src, "src") X(Fade, "fade")
 
 enum class FunctionName : uint8_t {
 #define WEB_CSS_FUNCTION_ENUM(id, name) id,

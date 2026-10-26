@@ -86,6 +86,22 @@ Keyword keywordFromName(std::u16string_view name) {
 bool isShorthand(PropertyId id) { return propertyMeta(id).shorthand; }
 
 std::span<const PropertyId> longhandsOf(PropertyId id) {
+  if (id == PropertyId::All) {
+    // CSS Cascade 5 §3.2: `all` is every longhand except direction and unicode-bidi (custom properties excluded);
+    // like Chrome, only the web-exposed (enabled, not -internal-) ones.
+    static const std::vector<PropertyId>* all = [] {
+      auto* v = new std::vector<PropertyId>();
+      for (size_t i = 2; i < kPropertyCount; ++i) {
+        auto p = static_cast<PropertyId>(i);
+        if (propertyMeta(p).shorthand || !propertyMeta(p).enabled || isInternal(p) || p == PropertyId::Direction ||
+            p == PropertyId::UnicodeBidi)
+          continue;
+        v->push_back(p);
+      }
+      return v;
+    }();
+    return {all->data(), all->size()};
+  }
   const PropertyId* l = propertyMeta(id).longhands;
   if (!l) return {};
   size_t n = 0;
