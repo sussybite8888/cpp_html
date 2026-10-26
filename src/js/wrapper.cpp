@@ -279,8 +279,13 @@ WrapperData* wrapperDataOf(JSValueConst value) {
 }
 
 Realm* relevantRealmOf(JSValueConst wrapper) {
-  WrapperData* data = wrapperDataOf(wrapper);
-  return data ? liveRealm(data->relevantRealm, data->realmSerial) : nullptr;
+  if (WrapperData* data = wrapperDataOf(wrapper)) return liveRealm(data->relevantRealm, data->realmSerial);
+  // A global is not a wrapper: its realm comes from the global -> Realm map
+  // of the running script's runtime (a global's relevant realm is its own).
+  if (!JS_IsObject(wrapper)) return nullptr;
+  Runtime* runtime = Runtime::current();
+  Realm* realm = runtime && !runtime->isShutdown() ? runtime->realmForGlobal(JS_VALUE_GET_PTR(wrapper)) : nullptr;
+  return realm && realm->isAlive() ? realm : nullptr;
 }
 
 ScriptWrappable* unwrapChecked(JSContext* ctx, JSValueConst value, const WrapperTypeInfo* expected,
@@ -316,10 +321,26 @@ const WrapperTypeInfo* wrapperTypeInfoByName(const char* interfaceName) {
 
 // --- toJS / ensureWrapper --------------------------------------------------------------
 
+namespace {
+
+// ARCHITECTURE.md §6.3: a Window / WorkerGlobalScope is never a wrapper (its
+// wrapperObject() stays null); it converts to its realm's plain global
+// object, so `event.currentTarget === window` and handler `this` hold.
+JSValue globalToJS(Realm& realm, ScriptWrappable& object) {
+  if (&realm.globalObject() == &object) return JS_DupValue(context(realm), global(realm));
+  for (Realm* other : realm.runtime().realms()) {
+    if (&other->globalObject() == &object && other->isAlive()) return JS_DupValue(context(realm), global(*other));
+  }
+  return JS_NULL;  // the realm is gone: a detached Window has no global any more
+}
+
+}  // namespace
+
 JSValue toJS(Realm& realm, ScriptWrappable* object) {
   if (!object) return JS_NULL;
   if (!realm.isAlive()) return JS_NULL;
   JSContext* ctx = context(realm);
+  if (&realm.globalObject() == object) return JS_DupValue(ctx, global(realm));
   if (object->wrapperTypeKey() == &Promise::kWrapperTypeKey) return promiseToJS(realm, static_cast<Promise&>(*object));
   if (void* existing = object->wrapperObject()) {
     JSValue wrapper = JS_MKPTR(JS_TAG_OBJECT, existing);
@@ -332,6 +353,7 @@ JSValue toJS(Realm& realm, ScriptWrappable* object) {
   }
   const WrapperTypeInfo* type = wrapperTypeInfoFor(*object);
   if (!type) return JS_NULL;  // not bound (no generated interface)
+  if (type->isGlobal) return globalToJS(realm, *object);
   return createWrapperImpl(realmForNewWrapper(realm, *object, *type), *object, *type, JS_UNDEFINED);
 }
 
@@ -354,7 +376,8 @@ JSValue toJSWithPrototype(Realm& realm, ScriptWrappable& object, JSValueConst pr
 void ensureWrapper(ScriptWrappable& object) {
   if (object.hasWrapper()) return;
   const WrapperTypeInfo* type = wrapperTypeInfoFor(object);
-  if (!type) return;
+  // A global's values are realm roots (it has no wrapper to report them).
+  if (!type || type->isGlobal) return;
   // The realm: the owner chain's wrapper realm, the node's document realm,
   // else the current realm.
   Realm* realm = nullptr;

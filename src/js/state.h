@@ -82,6 +82,11 @@ struct Runtime::State {
     }
   };
   std::unordered_set<std::pair<const void*, JSAtom>, ProtoKeyHash> protoHas;
+  // The interface prototype objects of every live realm (each held by its
+  // realm, so an address is never reused while it is listed): only lookups
+  // starting at one of them are cached, never ones starting at a script
+  // object whose memory could be reused after it is collected.
+  std::unordered_set<const void*> interfacePrototypes;
   // Private symbol keying a bridged JS promise's holder (promise_bridge.cpp).
   JSAtom promiseHolderAtom = 0;
   // Class ids of built-in classes, read from live instances (structured clone).

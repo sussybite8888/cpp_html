@@ -19,6 +19,7 @@ namespace {
 
 ExceptionObserver g_observer = nullptr;
 void* g_observerData = nullptr;
+JSValue g_reported = JS_UNDEFINED;  // uncounted, valid inside reportException()
 
 JSValue takeException(JSContext* ctx) { return JS_GetException(ctx); }
 
@@ -169,7 +170,10 @@ void reportException(JSContext* ctx, JSValueConst exception, bool mutedErrors) {
     // not cancelled) belong to the global's ExecutionContext: Document routes
     // them to ScriptHostImpl::reportException, a worker global to itself.
     url::URL url = url::URL::parse(details.sourceURL.view());
+    JSValue outer = g_reported;
+    g_reported = mutedErrors ? JS_NULL : exception;
     realm->executionContext().reportException(details.message, url, details.line, details.column);
+    g_reported = outer;
   } else {
     std::fprintf(stderr, "%s\n", details.message.toUtf8().c_str());
   }
@@ -180,6 +184,8 @@ void reportPendingException(JSContext* ctx, bool mutedErrors) {
   reportException(ctx, exception, mutedErrors);
   JS_FreeValue(ctx, exception);
 }
+
+JSValueConst reportedExceptionValue() { return g_reported; }
 
 void setExceptionObserver(ExceptionObserver observer, void* data) {
   g_observer = observer;

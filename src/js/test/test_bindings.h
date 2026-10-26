@@ -17,6 +17,7 @@
 #include "base/script_wrappable.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/event_target.h"
 #include "js/quickjs_interop.h"
 #include "js/realm.h"
 #include "js/runtime.h"
@@ -27,7 +28,8 @@ namespace jstest {
 
 void runOnEngineThread(const std::function<void()>& fn);
 
-class TestWindow final : public web::RefCounted<TestWindow>, public web::ScriptWrappable {
+// The Window stand-in: an EventTarget whose JS form is the realm's global.
+class TestWindow final : public web::dom::EventTarget {
   DEFINE_WRAPPERTYPEINFO();
 };
 

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 #include "base/assert.h"
@@ -403,6 +404,14 @@ void Runtime::performMicrotaskCheckpoint() {
   applyPendingRehoming(*this);
   bool timedOut = false;
   for (;;) {
+    // HTML "HostEnqueuePromiseJob(job, realm)" (JavaScript host hooks): a
+    // job runs between "prepare to run script" and "clean up after running
+    // script" with the job's realm, so Realm::current() / entry() are set
+    // inside promise reactions and the per-script time limit restarts for
+    // each job. C++ microtasks (the utility context) run without a realm.
+    std::optional<Realm::Scope> scope;
+    if (Realm* jobRealm = realmFor(JS_GetPendingJobContext(s.rt)); jobRealm && jobRealm->isAlive())
+      scope.emplace(*jobRealm);
     JSContext* jobContext = nullptr;
     int r = JS_ExecutePendingJob(s.rt, &jobContext);
     if (r == 0) break;

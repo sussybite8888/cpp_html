@@ -124,7 +124,8 @@ bool inheritsFrom(const WrapperTypeInfo* type, const WrapperTypeInfo* base);
 // The WrapperData of a wrapper object, or null for any other value (and for
 // a wrapper already finalized inside a collected cycle).
 WrapperData* wrapperDataOf(JSValueConst value);
-// The live relevant realm of a wrapper (null for non-wrappers and destroyed realms).
+// The live relevant realm of a wrapper, or of a realm global (null for other
+// values and destroyed realms).
 Realm* relevantRealmOf(JSValueConst wrapper);
 // fromJS core: the native object if `value` is a wrapper of `expected` (or a
 // subtype); otherwise records a TypeError and returns null.

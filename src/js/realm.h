@@ -81,6 +81,13 @@ class Realm {
   // Addition: a serial unique among every Realm of the process (never
   // reused, unlike the address), recorded in WrapperData.
   uint64_t serial() const;
+  // Addition: HTML "create and initialize a Document object" when the initial
+  // about:blank Window is reused for the navigated-to document: the realm
+  // (global, wrappers, roots) stays and its settings object now stands for
+  // `document`, so forDocument / forExecutionContext / document() follow.
+  // The previous document's entry is dropped (its node wrappers stay in this
+  // realm until they are collected).
+  void setDocument(dom::Document& document);
 
   // "Prepare to run script" / "clean up after running script" (HTML §8.1.4.4):
   // pushes the realm on the host execution-context stack; when the stack

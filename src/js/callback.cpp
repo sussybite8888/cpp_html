@@ -6,6 +6,7 @@
 #include "js/callback.h"
 
 #include <cstring>
+#include <optional>
 
 #include "dom/event.h"
 #include "dom/element.h"  // ui_events.h holds RefPtr<Element> members
@@ -113,9 +114,12 @@ void JSEventHandler::handleEvent(dom::EventTarget& currentTarget, dom::Event& ev
   JSValue self = toJS(*realm, &currentTarget);
   ExceptionState es;
   JSValue result;
-  // Step 4: an onerror handler on a global gets (message, source, lineno,
-  // colno, error) when the event is an ErrorEvent.
-  if (kind_ == Kind::OnError && event.type() == "error" && std::strcmp(event.interfaceName(), "ErrorEvent") == 0) {
+  // Step 3 "special error event handling": an onerror handler of a global
+  // (Kind::OnError) and an ErrorEvent of type error; step 4 then passes
+  // (message, source, lineno, colno, error).
+  bool specialError =
+      kind_ == Kind::OnError && event.type() == "error" && std::strcmp(event.interfaceName(), "ErrorEvent") == 0;
+  if (specialError) {
     auto& error = static_cast<dom::ErrorEvent&>(event);
     JSValue args[5] = {newString(ctx, error.message()), newString(ctx, error.filename()),
                        JS_NewUint32(ctx, error.lineno()), JS_NewUint32(ctx, error.colno()),
@@ -130,14 +134,34 @@ void JSEventHandler::handleEvent(dom::EventTarget& currentTarget, dom::Event& ev
   JS_FreeValue(ctx, self);
   if (JS_IsException(result)) return;  // reported
   // Step 5: process the return value.
-  switch (kind_) {
+  Kind mode = specialError ? Kind::OnError : kind_ == Kind::OnError ? Kind::Normal : kind_;
+  switch (mode) {
     case Kind::OnError:
+      // Special error event handling: `true` cancels.
       if (JS_IsBool(result) && JS_VALUE_GET_BOOL(result)) event.preventDefault();
       break;
-    case Kind::OnBeforeUnload:
-      if (!JS_IsUndefined(result) && !JS_IsNull(result)) event.preventDefault();
+    case Kind::OnBeforeUnload: {
+      // OnBeforeUnloadEventHandler returns DOMString? (undefined and null
+      // are null; the conversion is part of invoking the callback, so a
+      // throwing toString is reported). For a BeforeUnloadEvent of type
+      // beforeunload a non-null value cancels the event and becomes its
+      // returnValue unless one was set; a string never equals false, so
+      // other events are left alone.
+      if (JS_IsUndefined(result) || JS_IsNull(result)) break;
+      std::optional<String> text = toStringValue(ctx, result);
+      if (!text) {
+        reportPendingException(ctx);
+        break;
+      }
+      if (event.type() == "beforeunload" && std::strcmp(event.interfaceName(), "BeforeUnloadEvent") == 0) {
+        event.preventDefault();
+        auto& beforeUnload = static_cast<dom::BeforeUnloadEvent&>(event);
+        if (beforeUnload.returnValueString().isEmpty()) beforeUnload.setReturnValueString(*text);
+      }
       break;
+    }
     case Kind::Normal:
+      // Otherwise (an onerror handler given another event included): `false` cancels.
       if (JS_IsBool(result) && !JS_VALUE_GET_BOOL(result)) event.preventDefault();
       break;
   }

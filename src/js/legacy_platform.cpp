@@ -107,12 +107,14 @@ bool appendAtom(JSContext* ctx, std::vector<JSAtom>& atoms, JSAtom atom) {
 int prototypeChainHas(JSContext* ctx, JSValueConst proto, JSAtom atom) {
   Runtime::State& s = runtimeFor(ctx)->state();
   std::pair<const void*, JSAtom> key{JS_VALUE_GET_PTR(proto), atom};
-  if (s.protoHas.count(key)) return 1;
+  bool cacheable = s.interfacePrototypes.count(key.first) != 0;
+  if (cacheable && s.protoHas.count(key)) return 1;
   int has = JS_HasProperty(ctx, proto, atom);
-  // Only positive answers are cached: a property later added to a prototype
-  // is found by the uncached lookup; deleting a built-in from a prototype is
-  // the (accepted) stale case.
-  if (has > 0 && s.protoHas.size() < 16384) {
+  // Only positive answers are cached, and only for interface prototypes: a
+  // property later added to a prototype is found by the uncached lookup;
+  // deleting a built-in from a prototype (or re-parenting one) is the
+  // accepted stale case.
+  if (has > 0 && cacheable && s.protoHas.size() < 16384) {
     JS_DupAtom(ctx, atom);
     s.protoHas.insert(key);
   }

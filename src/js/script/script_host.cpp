@@ -128,6 +128,9 @@ void ScriptHostImpl::reportException(dom::Document& doc, const String& message, 
     init.filename = url.isValid() ? url.toString() : String("");
     init.lineno = line > 0 ? static_cast<unsigned>(line) : 0;
     init.colno = column > 0 ? static_cast<unsigned>(column) : 0;
+    // The thrown value (null for muted errors) when js reported it.
+    if (JSValueConst error = reportedExceptionValue(); !JS_IsUndefined(error))
+      setSlot(init.error, context(*realm), error);
     RefPtr<dom::ErrorEvent> event = makeRef<dom::ErrorEvent>(AtomicString("error"), init);
     RefPtr<dom::EventTarget> keep(target);
     target->dispatchEvent(*event);

@@ -255,7 +255,11 @@ void freeRealmValues(Realm::State& st) {
   st.crossOriginProxies.clear();
   for (auto& entry : st.crossOriginLocations) JS_FreeValue(ctx, entry.second.second);
   st.crossOriginLocations.clear();
-  for (auto& entry : st.prototypes) JS_FreeValue(ctx, entry.second);
+  auto& listed = st.runtime->state().interfacePrototypes;
+  for (auto& entry : st.prototypes) {
+    listed.erase(JS_VALUE_GET_PTR(entry.second));
+    JS_FreeValue(ctx, entry.second);
+  }
   st.prototypes.clear();
   for (auto& entry : st.internalPrototypes) JS_FreeValue(ctx, entry.second);
   st.internalPrototypes.clear();
@@ -420,6 +424,23 @@ Realm::~Realm() {
   st.runtime->unregisterRealm(*this);
 }
 
+void Realm::setDocument(dom::Document& document) {
+  State& st = *state_;
+  if (st.document == &document) return;
+  auto& documents = documentRealms();
+  if (st.document) {
+    auto it = documents.find(st.document);
+    if (it != documents.end() && it->second == this) documents.erase(it);
+  }
+  auto& contexts = contextRealms();
+  auto it = contexts.find(st.context);
+  if (it != contexts.end() && it->second == this) contexts.erase(it);
+  st.document = &document;
+  st.context = &document;  // a Window's settings object is its Document (ARCHITECTURE.md §6.10)
+  documents[st.document] = this;
+  contexts[st.context] = this;
+}
+
 Runtime& Realm::runtime() const { return *state_->runtime; }
 dom::ExecutionContext& Realm::executionContext() const { return *state_->context; }
 Realm::GlobalKind Realm::globalKind() const { return state_->kind; }
@@ -548,6 +569,7 @@ JSValue prototypeFor(Realm& realm, const WrapperTypeInfo& type) {
   }
   defineToStringTag(ctx, proto, type.interfaceName);
   st.prototypes.emplace(&type, JS_DupValue(ctx, proto));
+  realm.runtime().state().interfacePrototypes.insert(JS_VALUE_GET_PTR(proto));
   if (ClassId id = realm.runtime().classIdFor(type)) JS_SetClassProto(ctx, id, JS_DupValue(ctx, proto));
   if (type.installPrototype) type.installPrototype(realm, proto);
   return proto;

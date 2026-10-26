@@ -162,6 +162,17 @@ Realm::~Realm() {
   if (Runtime::isLive(state_->runtime)) state_->runtime->unregisterRealm(*this);
 }
 
+void Realm::setDocument(dom::Document& document) {
+  if (state_->document == &document) return;
+  if (state_->document) {
+    auto it = documentRealms().find(state_->document);
+    if (it != documentRealms().end() && it->second == this) documentRealms().erase(it);
+  }
+  state_->document = &document;
+  state_->context = &document;
+  documentRealms()[&document] = this;
+}
+
 Runtime& Realm::runtime() const { return *state_->runtime; }
 dom::ExecutionContext& Realm::executionContext() const { return *state_->context; }
 Realm::GlobalKind Realm::globalKind() const { return state_->kind; }

@@ -61,6 +61,11 @@ ExceptionDetails exceptionDetails(JSContext* ctx, JSValueConst exception);
 void reportException(JSContext* ctx, JSValueConst exception, bool mutedErrors = false);
 // Takes the pending exception of `ctx` and reports it.
 void reportPendingException(JSContext* ctx, bool mutedErrors = false);
+// While reportException() delivers an exception to the realm's
+// ExecutionContext: the value for the ErrorEvent's `error` attribute (the
+// thrown value; null for muted errors, HTML §8.1.4.6). JS_UNDEFINED
+// otherwise. Not a new reference.
+JSValueConst reportedExceptionValue();
 // Sink for reported exceptions (tests, html_render --script-test); called
 // before ExecutionContext::reportException. Null restores stderr logging only.
 using ExceptionObserver = void (*)(const ExceptionDetails&, void* data);

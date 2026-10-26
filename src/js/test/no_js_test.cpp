@@ -65,6 +65,13 @@ TEST(NoJs, PublicApiParity) {
     ClassicScriptResult r = evaluateClassicScript(realm, String("1"), doc->url(), 1);
     EXPECT_FALSE(r.ok);
     EXPECT_FALSE(r.interrupted);
+    // The reused initial about:blank Window follows its new document.
+    RefPtr<dom::Document> next = dom::Document::createHTML();
+    realm.setDocument(*next);
+    EXPECT_EQ(Realm::forDocument(*next), &realm);
+    EXPECT_EQ(Realm::forDocument(*doc), nullptr);
+    EXPECT_EQ(realm.document(), next.get());
+    realm.setDocument(*doc);
   }
   // The js-module-only members are inert, not missing.
   EXPECT_EQ(runtime.rawRuntime(), nullptr);
