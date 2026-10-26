@@ -19,11 +19,6 @@ namespace web::html {
 
 namespace {
 
-// Blink's kMaximumHTMLParserDOMTreeDepth (html_construction_site.cc): when the
-// stack of open elements is deeper, nodes are attached to the parent's
-// parent, so the DOM never gets deeper than this.
-constexpr size_t kMaximumDOMTreeDepth = 512;
-
 using NameSet = std::unordered_set<const StringImpl*>;
 
 NameSet makeSet(std::initializer_list<const AtomicString*> names) {
@@ -71,35 +66,77 @@ void OpenElementStack::push(StackItem item) {
   int index = static_cast<int>(items_.size());
   mirror_.push_back(item.element);
   items_.push_back(std::move(item));
-  if (!dirty_) indexAdd(items_.back(), index);
+  indexAdd(items_.back(), index);
 }
 
 StackItem OpenElementStack::pop() {
   int index = static_cast<int>(items_.size()) - 1;
-  if (!dirty_) indexRemoveTop(items_.back(), index);
+  indexRemoveTop(items_.back(), index);
   StackItem item = std::move(items_.back());
   items_.pop_back();
   mirror_.pop_back();
   return item;
 }
 
+// Every index list is sorted, so the positions >= `from` are a suffix of it.
+// The lists that can hold such a position: the boundary lists, special_,
+// html_ and the name lists of the items at `from` and above.
+template <typename Fix>
+void OpenElementStack::shiftFrom(size_t from, Fix fix) {
+  for (auto& v : boundaries_) fix(v);
+  fix(special_);
+  fix(html_);
+  std::vector<std::vector<int>*> lists;
+  for (size_t j = from; j < items_.size(); ++j) {
+    std::vector<int>* list = &namesOf(items_[j]);
+    if (std::find(lists.begin(), lists.end(), list) == lists.end()) lists.push_back(list);
+  }
+  for (std::vector<int>* list : lists) fix(*list);
+}
+
 void OpenElementStack::removeAt(size_t i) {
+  int at = static_cast<int>(i);
+  // The entry at `at` goes; the positions above it move down by one.
+  shiftFrom(i, [at](std::vector<int>& v) {
+    size_t k = v.size();
+    while (k > 0 && v[k - 1] >= at) --k;
+    size_t w = k;
+    for (size_t r = k; r < v.size(); ++r)
+      if (v[r] != at) v[w++] = v[r] - 1;
+    v.resize(w);
+  });
+  where_.erase(items_[i].element.get());
+  for (size_t j = i + 1; j < items_.size(); ++j) where_[items_[j].element.get()] = static_cast<int>(j) - 1;
   items_.erase(items_.begin() + static_cast<long>(i));
   mirror_.erase(mirror_.begin() + static_cast<long>(i));
-  dirty_ = true;
 }
 
 void OpenElementStack::insertAt(size_t i, StackItem item) {
+  int at = static_cast<int>(i);
+  // The positions at and above `at` move up by one.
+  shiftFrom(i, [at](std::vector<int>& v) {
+    for (size_t k = v.size(); k > 0 && v[k - 1] >= at; --k) ++v[k - 1];
+  });
+  for (size_t j = i; j < items_.size(); ++j) where_[items_[j].element.get()] = static_cast<int>(j) + 1;
   mirror_.insert(mirror_.begin() + static_cast<long>(i), item.element);
   items_.insert(items_.begin() + static_cast<long>(i), std::move(item));
-  dirty_ = true;
+  const StackItem& added = items_[i];
+  auto place = [at](std::vector<int>& v) {
+    auto it = v.end();
+    while (it != v.begin() && *(it - 1) > at) --it;
+    v.insert(it, at);
+  };
+  for (int s = 0; s < 4; ++s)
+    if (added.flags & (1 << s)) place(boundaries_[s]);
+  if (added.flags & kSpecial) place(special_);
+  if (added.isHTML()) place(html_);
+  place(namesOf(added));
+  where_[added.element.get()] = at;
 }
 
 void OpenElementStack::replaceElementAt(size_t i, RefPtr<dom::Element> element) {
-  if (!dirty_) {
-    where_.erase(items_[i].element.get());
-    where_[element.get()] = static_cast<int>(i);
-  }
+  where_.erase(items_[i].element.get());
+  where_[element.get()] = static_cast<int>(i);
   items_[i].element = element;
   items_[i].contents = element.get();
   mirror_[i] = std::move(element);
@@ -109,12 +146,8 @@ void OpenElementStack::indexAdd(const StackItem& item, int index) {
   for (int s = 0; s < 4; ++s)
     if (item.flags & (1 << s)) boundaries_[s].push_back(index);
   if (item.flags & kSpecial) special_.push_back(index);
-  if (item.isHTML()) {
-    html_.push_back(index);
-    htmlNames_[item.name.impl()].push_back(index);
-  } else {
-    foreignNames_[item.lowerName.impl()].push_back(index);
-  }
+  if (item.isHTML()) html_.push_back(index);
+  namesOf(item).push_back(index);
   where_[item.element.get()] = index;
 }
 
@@ -122,58 +155,35 @@ void OpenElementStack::indexRemoveTop(const StackItem& item, int index) {
   for (int s = 0; s < 4; ++s)
     if (!boundaries_[s].empty() && boundaries_[s].back() == index) boundaries_[s].pop_back();
   if (!special_.empty() && special_.back() == index) special_.pop_back();
-  auto& names = item.isHTML() ? htmlNames_ : foreignNames_;
-  auto it = names.find(item.isHTML() ? item.name.impl() : item.lowerName.impl());
-  if (it != names.end() && !it->second.empty() && it->second.back() == index) it->second.pop_back();
+  std::vector<int>& names = namesOf(item);
+  if (!names.empty() && names.back() == index) names.pop_back();
   if (item.isHTML() && !html_.empty() && html_.back() == index) html_.pop_back();
   where_.erase(item.element.get());
 }
 
-void OpenElementStack::rebuild() const {
-  for (auto& v : boundaries_) v.clear();
-  special_.clear();
-  html_.clear();
-  htmlNames_.clear();
-  foreignNames_.clear();
-  where_.clear();
-  dirty_ = false;
-  auto* self = const_cast<OpenElementStack*>(this);
-  for (size_t i = 0; i < items_.size(); ++i) self->indexAdd(items_[i], static_cast<int>(i));
-}
-
 int OpenElementStack::indexOf(const dom::Element* e) const {
-  ensureIndex();
   auto it = where_.find(e);
   return it == where_.end() ? -1 : it->second;
 }
 
 int OpenElementStack::topmostBoundary(Scope scope) const {
-  ensureIndex();
   const auto& v = boundaries_[static_cast<int>(scope)];
   return v.empty() ? -1 : v.back();
 }
 
 int OpenElementStack::topmostHTML(const AtomicString& name) const {
-  ensureIndex();
   auto it = htmlNames_.find(name.impl());
   return it == htmlNames_.end() || it->second.empty() ? -1 : it->second.back();
 }
 
 int OpenElementStack::topmostForeign(const AtomicString& lowerName) const {
-  ensureIndex();
   auto it = foreignNames_.find(lowerName.impl());
   return it == foreignNames_.end() || it->second.empty() ? -1 : it->second.back();
 }
 
-int OpenElementStack::topmostSpecial() const {
-  ensureIndex();
-  return special_.empty() ? -1 : special_.back();
-}
+int OpenElementStack::topmostSpecial() const { return special_.empty() ? -1 : special_.back(); }
 
-int OpenElementStack::topmostHTMLElement() const {
-  ensureIndex();
-  return html_.empty() ? -1 : html_.back();
-}
+int OpenElementStack::topmostHTMLElement() const { return html_.empty() ? -1 : html_.back(); }
 
 // §13.2.4.3 "have an element in the specific scope": walking down from the
 // current node, the target must be reached before (or at) a boundary.
@@ -444,19 +454,29 @@ bool sameAttributes(const std::vector<TokenAttribute>& a, const std::vector<Toke
 }
 }  // namespace
 
-// "Push onto the list of active formatting elements" with the Noah's Ark clause.
+// §13.2.4.4 "push onto the list of active formatting elements" with the
+// Noah's Ark clause. Deliberate deviation (robustness): at most
+// kMaxFormattingEntriesInScope entries follow the last marker (the earliest
+// one goes), so this scan and reconstruction stay bounded when hostile input
+// opens thousands of distinct formatting elements; Chrome keeps them all.
 void TreeBuilder::Impl::pushFormatting(dom::Element* element, const Token& token) {
   AtomicString name(token.name);
-  int count = 0, earliest = -1;
+  int count = 0, earliest = -1, scopeStart = 0;
   for (int i = static_cast<int>(formatting.size()) - 1; i >= 0; --i) {
     const FormattingEntry& e = formatting[static_cast<size_t>(i)];
-    if (e.isMarker()) break;
+    if (e.isMarker()) {
+      scopeStart = i + 1;
+      break;
+    }
     if (e.name != name || e.attributes.size() != token.attributes.size()) continue;
     if (!sameAttributes(e.attributes, token.attributes)) continue;
     ++count;
     earliest = i;
   }
-  if (count >= 3) formatting.erase(formatting.begin() + earliest);
+  if (count >= 3)
+    formatting.erase(formatting.begin() + earliest);
+  else if (formatting.size() - static_cast<size_t>(scopeStart) >= kMaxFormattingEntriesInScope)
+    formatting.erase(formatting.begin() + scopeStart);
   formatting.push_back(FormattingEntry{RefPtr<dom::Element>(element), name, token.attributes});
 }
 
@@ -474,13 +494,24 @@ int TreeBuilder::Impl::formattingIndexOf(const dom::Element* e) const {
   return -1;
 }
 
-// "Reconstruct the active formatting elements".
+// §13.2.4.4 "reconstruct the active formatting elements".
+//
+// Deliberate deviation (robustness): distinct formatting elements that keep
+// being closed make every reconstruction recreate all of them, so the
+// element count grows with the square of the input (Chrome builds the same
+// k(k+1)/2 elements for k "<div><b a=i>x</div>"). The elements created here
+// are budgeted, 100000 plus 4 per token; past the budget a reconstruction
+// that does not fit is skipped and the entries stay unopened. No realistic
+// page comes near it.
 void TreeBuilder::Impl::reconstructFormatting() {
   if (formatting.empty()) return;
   size_t last = formatting.size() - 1;
   if (formatting[last].isMarker() || stack.contains(formatting[last].element.get())) return;
   size_t i = last;
   while (i > 0 && !formatting[i - 1].isMarker() && !stack.contains(formatting[i - 1].element.get())) --i;
+  size_t count = last - i + 1;
+  if (reconstructed + count > kReconstructionBudget + 4 * tokensProcessed) return;
+  reconstructed += count;
   for (; i <= last; ++i) {
     Token t;
     t.type = Token::Type::StartTag;
@@ -655,12 +686,15 @@ InsertionLocation TreeBuilder::Impl::appropriatePlace(dom::ContainerNode* overri
     location.fostered = true;
     return location;
   }
-  if (targetItem)
+  if (targetItem) {
     location.parent = targetItem->contents;
-  else if (target->isElementNode())
-    location.parent = contentsOf(*static_cast<dom::Element*>(target));
-  else
+    location.target = targetItem->element.get();
+  } else if (target->isElementNode()) {
+    location.target = static_cast<dom::Element*>(target);
+    location.parent = contentsOf(*location.target);
+  } else {
     location.parent = target;
+  }
   return location;
 }
 
@@ -734,9 +768,15 @@ void TreeBuilder::Impl::insertNodeAt(const InsertionLocation& location, RefPtr<d
   dom::ContainerNode* parent = location.parent;
   dom::Node* before = location.before;
   if (!parent) return;
-  if (depthLimited && !location.fostered && stack.size() > kMaximumDOMTreeDepth && parent->parentNode()) {
-    parent = parent->parentNode();
-    before = nullptr;
+  // Blink's AttachLater: past the depth limit the node goes to the parent of
+  // the element it was meant for (for a template element its own parent, not
+  // its contents' parent, which does not exist), when that element has one.
+  if (depthLimited && !location.fostered && stack.size() > kMaximumDOMTreeDepth) {
+    dom::Node* meantFor = location.target ? static_cast<dom::Node*>(location.target) : parent;
+    if (dom::ContainerNode* up = meantFor->parentNode()) {
+      parent = up->isElementNode() ? contentsOf(*static_cast<dom::Element*>(up)) : up;
+      before = nullptr;
+    }
   }
   if (before && before->parentNode() != parent) before = nullptr;
   if (parent->isDocumentNode()) {
@@ -962,6 +1002,7 @@ TreeBuilder::Result TreeBuilder::Impl::dispatch(Token& token) {
     flushPendingText();
     return Result::NeedMoreInput;
   }
+  ++tokensProcessed;
   // "If the next token is a U+000A LINE FEED (LF) character token, then
   // ignore that token" (pre, listing, textarea).
   if (skipNextNewline) {
@@ -977,6 +1018,11 @@ TreeBuilder::Result TreeBuilder::Impl::dispatch(Token& token) {
     foreignContent(token);
   } else {
     processToken(token);
+    // §13.2.6.4.18: end-of-file closes the open templates one per pass.
+    while (reprocessEndOfFile && !b.finished_) {
+      reprocessEndOfFile = false;
+      processToken(token);
+    }
   }
   if (token.type == Token::Type::StartTag && token.selfClosing && !token.selfClosingAcknowledged)
     error("non-void-html-element-start-tag-with-trailing-solidus");

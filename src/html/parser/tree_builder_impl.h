@@ -19,6 +19,11 @@ namespace web::html {
 
 enum class Ns : uint8_t { HTML, SVG, MathML, Other };
 
+// Blink's kMaximumHTMLParserDOMTreeDepth (html_construction_site.cc): when the
+// stack of open elements is deeper, nodes are attached to the parent of the
+// element they were meant for, so the DOM never gets deeper than this.
+constexpr size_t kMaximumDOMTreeDepth = 512;
+
 // Element classification bits for the stack of open elements (§13.2.4.3).
 enum : uint16_t {
   kScopeDefault = 1 << 0,    // "has an element in scope" list
@@ -46,9 +51,10 @@ struct StackItem {
 
 // The stack of open elements, bottom (html) first, with per-name and
 // per-boundary index lists so every scope query is O(1) (hostile inputs with
-// deep stacks stay linear). Pushes and pops update the indexes; removals and
-// insertions in the middle (adoption agency, form/head pointer removal) mark
-// them stale and they are rebuilt on the next query.
+// deep stacks stay linear). Pushes and pops update the indexes in O(1);
+// removals and insertions in the middle (adoption agency, form/head pointer
+// removal) in O(entries above the position), which the adoption agency keeps
+// small because it works next to the current node.
 class OpenElementStack {
  public:
   explicit OpenElementStack(std::vector<RefPtr<dom::Element>>& mirror) : mirror_(mirror) {}
@@ -79,18 +85,19 @@ class OpenElementStack {
  private:
   void indexAdd(const StackItem& item, int index);
   void indexRemoveTop(const StackItem& item, int index);
-  void rebuild() const;
-  void ensureIndex() const {
-    if (dirty_) rebuild();
+  std::vector<int>& namesOf(const StackItem& item) {
+    return item.isHTML() ? htmlNames_[item.name.impl()] : foreignNames_[item.lowerName.impl()];
   }
+  // Applies `fix` once to every index list that holds a position >= `from`.
+  template <typename Fix>
+  void shiftFrom(size_t from, Fix fix);
 
   std::vector<StackItem> items_;
   std::vector<RefPtr<dom::Element>>& mirror_;
-  mutable std::vector<int> boundaries_[4];
-  mutable std::vector<int> special_, html_;
-  mutable std::unordered_map<const StringImpl*, std::vector<int>> htmlNames_, foreignNames_;
-  mutable std::unordered_map<const dom::Element*, int> where_;
-  mutable bool dirty_ = false;
+  std::vector<int> boundaries_[4];
+  std::vector<int> special_, html_;
+  std::unordered_map<const StringImpl*, std::vector<int>> htmlNames_, foreignNames_;
+  std::unordered_map<const dom::Element*, int> where_;
 };
 
 // One entry of the list of active formatting elements (§13.2.4.4).
@@ -101,11 +108,14 @@ struct FormattingEntry {
   bool isMarker() const { return !element; }
 };
 
-// The adjusted insertion location (§13.2.6.1).
+// The adjusted insertion location (§13.2.6.1). `target` is the stack element
+// it came from (a template element when `parent` is its contents), which
+// Blink's depth limit uses.
 struct InsertionLocation {
   dom::ContainerNode* parent = nullptr;
   dom::Node* before = nullptr;
   bool fostered = false;
+  dom::Element* target = nullptr;
 };
 
 struct TreeBuilder::Impl {
@@ -122,9 +132,16 @@ struct TreeBuilder::Impl {
   bool framesetOk = true;
   bool fosterParenting = false;
   bool skipNextNewline = false;
+  // "in template" closed a template at end-of-file and the token must be
+  // reprocessed: dispatch() loops instead of recursing once per template.
+  bool reprocessEndOfFile = false;
   // Fragment parsing: the context element and its classification.
   StackItem context;
   bool hasContext = false;
+  // Robustness bounds (see pushFormatting() and reconstructFormatting()).
+  static constexpr size_t kMaxFormattingEntriesInScope = 256;
+  static constexpr size_t kReconstructionBudget = 100000;
+  size_t reconstructed = 0, tokensProcessed = 0;
   // "in table text": the pending table character tokens.
   std::u16string pendingTableText;
   bool pendingTableNonSpace = false;

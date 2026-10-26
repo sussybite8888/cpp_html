@@ -2,6 +2,8 @@
 // tests/probes/html-parser/parser.js, tokenizer streaming and character
 // references, template contents and parser hooks, scripts and dynamic markup
 // insertion, encoding sniffing and "change the encoding", hostile inputs.
+#include <pthread.h>
+
 #include <functional>
 #include <set>
 #include <string>
@@ -419,6 +421,116 @@ TEST(HtmlTreeBuilder, DeepAndHostileInputsStayBounded) {
   std::printf("attrs %.3f\n", monotonicNow() - t0);
   ASSERT_TRUE(doc->body()->firstElementChild() != nullptr);
   EXPECT_EQ(doc->body()->firstElementChild()->attributeCount(), 5000u);
+}
+
+namespace {
+// The deepest node, counting shadow roots and template contents as levels
+// (iterative: the trees under test may be deeper than the native stack).
+int shadowIncludingDepth(const dom::Node& root) {
+  std::vector<std::pair<const dom::Node*, int>> work{{&root, 0}};
+  int deepest = 0;
+  while (!work.empty()) {
+    auto [node, depth] = work.back();
+    work.pop_back();
+    deepest = std::max(deepest, depth);
+    for (const dom::Node* c = node->firstChild(); c; c = c->nextSibling()) work.push_back({c, depth + 1});
+    if (!node->isElementNode()) continue;
+    const auto* e = static_cast<const dom::Element*>(node);
+    if (const dom::ShadowRoot* sr = e->authorShadowRoot()) work.push_back({sr, depth + 1});
+    if (const dom::DocumentFragment* content = templateContentOf(*e)) work.push_back({content, depth + 1});
+  }
+  return deepest;
+}
+
+size_t countElements(const dom::Node& root, const char* localName) {
+  size_t n = 0;
+  std::vector<const dom::Node*> work{&root};
+  while (!work.empty()) {
+    const dom::Node* node = work.back();
+    work.pop_back();
+    for (const dom::Node* c = node->firstChild(); c; c = c->nextSibling()) work.push_back(c);
+    if (node->isElementNode() && static_cast<const dom::Element*>(node)->localName() == localName) ++n;
+  }
+  return n;
+}
+
+std::u16string repeat(const char16_t* unit, int count) {
+  std::u16string s;
+  for (int i = 0; i < count; ++i) s += unit;
+  return s;
+}
+}  // namespace
+
+TEST(HtmlTreeBuilder, HostileNestingIsBoundedAndIterative) {
+  // End-of-file inside thousands of open templates closes them in a loop
+  // (it recursed once per template), checked on a 512 KB stack.
+  struct Job {
+    RefPtr<dom::Document> doc;
+    std::u16string markup;
+  } job{nullptr, repeat(u"<template>", 6000)};
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, 512 * 1024);
+  pthread_t thread;
+  ASSERT_EQ(pthread_create(
+                &thread, &attr,
+                [](void* p) -> void* {
+                  auto* j = static_cast<Job*>(p);
+                  j->doc = parseHTMLString(j->markup, blankURL());
+                  return nullptr;
+                },
+                &job),
+            0);
+  pthread_join(thread, nullptr);
+  pthread_attr_destroy(&attr);
+  ASSERT_TRUE(job.doc != nullptr);
+  // Template contents count against Blink's depth limit too (the template
+  // element's parent takes the nodes past it): 512 elements, 512 fragments.
+  EXPECT_EQ(shadowIncludingDepth(*job.doc), 1024);
+  // Declarative shadow roots stop at the depth limit (deliberate deviation:
+  // Blink attaches them at any depth, an unbounded shadow-including tree).
+  job.doc = nullptr;
+  {
+    RefPtr<dom::Document> dsd = inertDocument();
+    DocumentParseOptions options;
+    options.allowDeclarativeShadowRoots = true;
+    parseDocument(*dsd, repeat(u"<div><template shadowrootmode=open>", 3000), options);
+    EXPECT_TRUE(shadowIncludingDepth(*dsd) <= 520);
+    EXPECT_TRUE(shadowIncludingDepth(*dsd) >= 512);
+  }
+  // The adoption agency next to the top of a deep stack updates the stack
+  // index in place (it rebuilt all of it: 5000 misnests over a 5000-deep
+  // stack took seconds).
+  double t0 = monotonicNow();
+  RefPtr<dom::Document> aaa = parseHTMLString(repeat(u"<div>", 5000) + repeat(u"<b><div></b>", 5000), blankURL());
+  double elapsed = monotonicNow() - t0;
+  std::printf("adoption over a deep stack %.3f\n", elapsed);
+  EXPECT_TRUE(elapsed < 3.0);
+  EXPECT_EQ(countElements(*aaa, "b"), 10000u);  // each "</b>" leaves the emptied <b> and a new one in the <div>
+}
+
+TEST(HtmlTreeBuilder, ReconstructionMatchesChromeAndStaysBounded) {
+  // Probe keys "reconstruct:<k>": every earlier <b> is recreated each time,
+  // k(k+1)/2 in all, as in Chrome.
+  int cases = 0;
+  for (const auto& [key, value] : probe().asObject()) {
+    if (key.rfind("reconstruct:", 0) != 0) continue;
+    ++cases;
+    std::u16string markup;
+    for (int i = 0, k = std::stoi(key.substr(12)); i < k; ++i)
+      markup += u"<div><b a=" + utf8ToUtf16(std::to_string(i)) + u">x</div>";
+    RefPtr<dom::Document> doc = parseHTMLString(markup, blankURL());
+    EXPECT_EQ(countElements(*doc, "b"), static_cast<size_t>(value.asInt())) << key;
+  }
+  EXPECT_TRUE(cases > 0);
+  // Hostile sizes: 3000 would build 4.5 million elements; the budget (100000
+  // plus 4 per token) and the 256 entries per marker scope keep it linear.
+  std::u16string hostile;
+  for (int i = 0; i < 3000; ++i) hostile += u"<div><b a=" + utf8ToUtf16(std::to_string(i)) + u">x</div>";
+  RefPtr<dom::Document> doc = parseHTMLString(hostile, blankURL());
+  size_t bs = countElements(*doc, "b");
+  EXPECT_TRUE(bs >= 3000 && bs <= 100000 + 4 * 4 * 3000 + 3000);
+  EXPECT_EQ(doc->body()->childElementCount(), 3000u);
 }
 
 TEST(HtmlTreeBuilder, TextIsOneNodePerRunAcrossChunks) {

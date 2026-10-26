@@ -595,6 +595,17 @@ int runFuzz(const std::vector<TreeTest>& tests) {
                                         for (int i = 0; i < 5000; ++i) s += " a" + std::to_string(i) + "=1 a0=2";
                                         return s + ">";
                                       }(),
+                                      [] {  // the adoption agency next to the top of a deep stack
+                                        std::string s;
+                                        for (int i = 0; i < 3000; ++i) s += "<div>";
+                                        for (int i = 0; i < 3000; ++i) s += "<b><div></b>";
+                                        return s;
+                                      }(),
+                                      [] {  // reconstruction of distinct formatting elements (bounded)
+                                        std::string s;
+                                        for (int i = 0; i < 2000; ++i) s += "<div><b a=" + std::to_string(i) + ">x</div>";
+                                        return s;
+                                      }(),
                                       std::string(40000, '&') + "amp;"};
   for (const std::string& h : hostile) {
     std::string ctx = "body";

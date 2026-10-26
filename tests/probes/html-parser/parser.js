@@ -10,6 +10,8 @@
 //   selectedcontent:<markup>         <selectedcontent> cloning (element behaviour of html-forms-dom)
 //   depth:<n>                        n nested <div>s then "x<span>y</span>z" (Blink's 512 depth limit)
 //   textnodes:<n>                    Text children of "<p>" + n "a"s (Chrome no longer splits long text)
+//   reconstruct:<k>                  <b> elements after k "<div><b a=i>x</div>" (reconstruction recreates
+//                                    every earlier <b>: k(k+1)/2; the parser's robustness bounds start above)
 const TREE = [
   ["foreign-fragment.dat", 0, "<nobr>X", "svg path", null],
   ["foreign-fragment.dat", 1, "<font color></font>X", "svg path", null],
@@ -282,4 +284,9 @@ for (const m of SELECTED) out['selectedcontent:' + m] = dump(new DOMParser().par
 for (const n of [511, 512, 513, 515]) out['depth:' + n] = dump(new DOMParser().parseFromString('<div>'.repeat(n) + 'x<span>y</span>z', 'text/html'));
 for (const n of [65536, 70000, 140000])
   out['textnodes:' + n] = new DOMParser().parseFromString('<p>' + 'a'.repeat(n), 'text/html').querySelector('p').childNodes.length;
+for (const k of [3, 50, 200]) {
+  let m = '';
+  for (let i = 0; i < k; i++) m += '<div><b a=' + i + '>x</div>';
+  out['reconstruct:' + k] = new DOMParser().parseFromString(m, 'text/html').getElementsByTagName('b').length;
+}
 return out;

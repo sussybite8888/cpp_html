@@ -417,7 +417,13 @@ void TreeBuilder::Impl::templateStartTag(Token& t) {
   bool closed = modeAttr && modeAttr->equalsIgnoringASCIICase(u"closed");
   RefPtr<dom::Element> host = stack.top().element;
   bool hostIsRoot = stack.size() == 1;
-  if (!(open || closed) || !opts.allowDeclarativeShadowRoots || hostIsRoot) {
+  // Deliberate deviation (robustness): past Blink's depth limit no
+  // declarative shadow root is attached. Blink attaches one at any depth
+  // (a DSD template has no parent, so its AttachLater limit never applies),
+  // which lets hostile nesting build an unbounded shadow-including tree; as
+  // an ordinary template the depth limit bounds it.
+  bool tooDeep = stack.size() > kMaximumDOMTreeDepth;
+  if (!(open || closed) || !opts.allowDeclarativeShadowRoots || hostIsRoot || tooDeep) {
     insertHTMLElement(t);
     return;
   }
@@ -1304,7 +1310,7 @@ void TreeBuilder::Impl::inTemplateMode(Token& t) {
     clearFormattingToLastMarker();
     if (!templateModes.empty()) templateModes.pop_back();
     resetInsertionModeAppropriately();
-    REPROCESS(t);
+    reprocessEndOfFile = true;  // "reprocess the token", from dispatch()'s loop
     return;
   }
   AtomicString name(t.name);
