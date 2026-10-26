@@ -100,6 +100,14 @@ TEST(JsStructuredClone, RoundTripsEveryType) {
         " cc.own === 2 && cc.inherited === undefined && Object.getPrototypeOf(cc) === Object.prototype",
         "var big = clone(JSON.parse('{\"__proto__\": 5}')); Object.getOwnPropertyNames(big).join() === '__proto__'",
         "var r = new ArrayBuffer(4, {maxByteLength: 16}); var rc = clone(r); rc.resizable && rc.maxByteLength === 16",
+        // Step 13 reads the view's internal slots, not replaced getters.
+        "var gs = ['buffer', 'byteOffset', 'byteLength'].map(n =>"
+        " Object.getOwnPropertyDescriptor(DataView.prototype, n));"
+        " Object.defineProperty(DataView.prototype, 'byteOffset', {get() { return 0; }, configurable: true});"
+        " Object.defineProperty(DataView.prototype, 'byteLength', {get() { return 8; }, configurable: true});"
+        " var hv = clone(new DataView(new ArrayBuffer(8), 2, 4));"
+        " ['buffer', 'byteOffset', 'byteLength'].forEach((n, i) => Object.defineProperty(DataView.prototype, n, gs[i]));"
+        " hv.byteOffset === 2 && hv.byteLength === 4",
     };
     for (const char* check : checks) EXPECT_EQ(env.eval(check), std::string("true")) << check;
   });

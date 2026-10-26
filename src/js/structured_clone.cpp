@@ -421,16 +421,10 @@ class Serializer {
       offset = static_cast<double>(off);
       length = static_cast<double>(perElement ? len / perElement : 0);
     } else {
-      buffer = JS_GetPropertyStr(ctx_, v, "buffer");
-      JSValue o = JS_GetPropertyStr(ctx_, v, "byteOffset");
-      JSValue l = JS_GetPropertyStr(ctx_, v, "byteLength");
-      bool bad = JS_IsException(o) || JS_IsException(l) || JS_ToFloat64(ctx_, &offset, o) < 0 ||
-                 JS_ToFloat64(ctx_, &length, l) < 0;
-      JS_FreeValue(ctx_, o);
-      JS_FreeValue(ctx_, l);
-      if (bad) {
-        JS_FreeValue(ctx_, buffer);
-        if (JS_HasException(ctx_)) JS_FreeValue(ctx_, JS_GetException(ctx_));
+      // HTML §2.7.3 step 13: [[ViewedArrayBuffer]], [[ByteOffset]],
+      // [[ByteLength]] (the original getters, not script-replaced ones).
+      if (!dataViewSlots(ctx_, v, &buffer, &offset, &length)) {
+        JS_FreeValue(ctx_, JS_GetException(ctx_));
         dataCloneError(es, "An ArrayBuffer view is out of bounds.");  // a detached buffer
         return false;
       }

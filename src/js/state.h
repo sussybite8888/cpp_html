@@ -100,7 +100,8 @@ struct Runtime::State {
 enum class Intrinsic : uint8_t {
   MapCtor, MapForEach, MapSet, SetCtor, SetForEach, SetAdd, ObjectCtor, DateGetTime, RegExpCtor, RegExpSourceGetter, RegExpFlagsGetter, BigIntCtor,
   BooleanValueOf, NumberValueOf, StringValueOf, BigIntValueOf, ArrayBufferCtor, ArrayBufferResizable,
-  ArrayBufferMaxByteLength, DataViewCtor, ReflectSet, ObjectPrototype, ArrayValues, IteratorPrototype,
+  ArrayBufferMaxByteLength, DataViewCtor, DataViewBufferGetter, DataViewByteOffsetGetter, DataViewByteLengthGetter,
+  ReflectSet, ObjectPrototype, ArrayValues, IteratorPrototype,
   AsyncIteratorPrototype, Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError, Count
 };
 
@@ -156,5 +157,12 @@ AtomEntry atomEntry(JSContext* ctx, JSAtom atom);
 int prototypeChainHas(JSContext* ctx, JSValueConst proto, JSAtom atom);
 // Drops the cache above (a realm's prototypes are going away).
 void clearPrototypeCache(Runtime& runtime);
+
+// The [[ViewedArrayBuffer]] (new reference), [[ByteOffset]] and
+// [[ByteLength]] of the DataView `view`, read through the original
+// %DataView.prototype% getters of the realm of `ctx`, never through
+// script-replaceable properties (binding_support.cpp). False with an
+// exception pending (a detached or out-of-bounds view, not a DataView).
+bool dataViewSlots(JSContext* ctx, JSValueConst view, JSValue* buffer, double* offset, double* length);
 
 }  // namespace web::js

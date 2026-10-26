@@ -210,6 +210,11 @@ void captureIntrinsics(Realm::State& st, JSContext* ctx, JSValueConst g) {
   set(Intrinsic::ArrayBufferMaxByteLength, getterOf(ctx, abProto, "maxByteLength"));
   JS_FreeValue(ctx, abProto);
   set(Intrinsic::DataViewCtor, JS_GetPropertyStr(ctx, g, "DataView"));
+  JSValue dataViewProto = JS_GetPropertyStr(ctx, st.intrinsic(Intrinsic::DataViewCtor), "prototype");
+  set(Intrinsic::DataViewBufferGetter, getterOf(ctx, dataViewProto, "buffer"));
+  set(Intrinsic::DataViewByteOffsetGetter, getterOf(ctx, dataViewProto, "byteOffset"));
+  set(Intrinsic::DataViewByteLengthGetter, getterOf(ctx, dataViewProto, "byteLength"));
+  JS_FreeValue(ctx, dataViewProto);
   set(Intrinsic::ReflectSet, getPath(ctx, g, "Reflect", "set"));
   set(Intrinsic::ObjectPrototype, getPath(ctx, g, "Object", "prototype"));
   JSValue arrayProto = getPath(ctx, g, "Array", "prototype");

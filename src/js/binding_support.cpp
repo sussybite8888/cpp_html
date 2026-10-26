@@ -11,6 +11,7 @@
 #include "js/promise_bridge.h"
 #include "js/realm.h"
 #include "js/runtime.h"
+#include "js/state.h"
 
 namespace web::js {
 
@@ -324,29 +325,48 @@ std::optional<ArrayBufferViewRef> toArrayBufferViewRef(JSContext* ctx, JSValueCo
     return ref;
   }
   if (JS_IsDataView(v)) {
-    JSValue buffer = JS_GetPropertyStr(ctx, v, "buffer");
-    ExceptionState ignored;
-    JSValue off = JS_GetPropertyStr(ctx, v, "byteOffset");
-    JSValue len = JS_GetPropertyStr(ctx, v, "byteLength");
+    // The view's internal slots (WebIDL §3.2.26), never script-replaced
+    // getters. A detached view, like a detached buffer, holds no bytes.
+    JSValue buffer = JS_UNDEFINED;
     double offset = 0, length = 0;
-    bool ok = !JS_IsException(buffer) && toNumber(ctx, off, offset, ignored) && toNumber(ctx, len, length, ignored);
-    JS_FreeValue(ctx, off);
-    JS_FreeValue(ctx, len);
-    if (!ok) {
-      JS_FreeValue(ctx, buffer);
-      capture(ctx, es);
-      return std::nullopt;
+    if (!dataViewSlots(ctx, v, &buffer, &offset, &length)) {
+      JS_FreeValue(ctx, JS_GetException(ctx));
+      return ref;
     }
     size_t size = 0;
     uint8_t* data = JS_GetArrayBuffer(ctx, &size, buffer);
     if (!data && JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
     JS_FreeValue(ctx, buffer);
-    auto o = static_cast<size_t>(offset), l = static_cast<size_t>(length);
-    if (data && o + l <= size) ref.bytes = std::span<uint8_t>(data + o, l);
+    if (data && offset >= 0 && length >= 0 && offset + length <= static_cast<double>(size))
+      ref.bytes = std::span<uint8_t>(data + static_cast<size_t>(offset), static_cast<size_t>(length));
     return ref;
   }
   es.throwTypeError("The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
   return std::nullopt;
+}
+
+bool dataViewSlots(JSContext* ctx, JSValueConst view, JSValue* buffer, double* offset, double* length) {
+  *buffer = JS_UNDEFINED;
+  Realm* realm = realmFor(ctx);
+  if (!realm || !realm->isAlive() || !JS_IsDataView(view)) {
+    JS_ThrowTypeError(ctx, "The provided value is not a DataView.");
+    return false;
+  }
+  const Realm::State& st = realm->state();
+  JSValue b = JS_Call(ctx, st.intrinsic(Intrinsic::DataViewBufferGetter), view, 0, nullptr);
+  if (JS_IsException(b)) return false;
+  JSValue o = JS_Call(ctx, st.intrinsic(Intrinsic::DataViewByteOffsetGetter), view, 0, nullptr);
+  JSValue l = JS_IsException(o) ? JS_EXCEPTION : JS_Call(ctx, st.intrinsic(Intrinsic::DataViewByteLengthGetter), view, 0, nullptr);
+  bool ok = !JS_IsException(o) && !JS_IsException(l) && JS_ToFloat64(ctx, offset, o) == 0 &&
+            JS_ToFloat64(ctx, length, l) == 0;
+  JS_FreeValue(ctx, o);
+  JS_FreeValue(ctx, l);
+  if (!ok) {
+    JS_FreeValue(ctx, b);
+    return false;
+  }
+  *buffer = b;
+  return true;
 }
 
 Bytes toBytes(JSContext* ctx, JSValueConst v, ExceptionState& es) {

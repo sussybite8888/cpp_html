@@ -378,6 +378,46 @@ TEST(JsBindings, Conversions) {
   });
 }
 
+// js.md §5 buffer sources: "inPlace" views write through to the caller's
+// array (crypto.getRandomValues), "transfer" detaches, a detached buffer holds
+// no bytes, and a DataView is read through its internal slots, so replaced
+// prototype getters can neither redirect nor overrun it.
+TEST(JsBindings, BufferSources) {
+  runOnEngineThread([] {
+    Env env;
+    JSContext* ctx = js::context(*env.realm);
+    ExceptionState es;
+    ScriptValue array = env.run("var a = new Uint16Array(4); a").value;
+    std::optional<ArrayBufferViewRef> view = toArrayBufferViewRef(ctx, raw(array), es);
+    ASSERT_TRUE(view.has_value());
+    EXPECT_EQ(view->bytes.size(), 8u);
+    EXPECT_EQ(view->elementType, static_cast<int>(JS_TYPED_ARRAY_UINT16));
+    view->bytes[2] = 7;  // a[1] = 7 on little-endian hosts
+    EXPECT_EQ(env.runToString("a[1]"), std::string("7"));
+    ScriptValue buffer = env.run("var b = new ArrayBuffer(3); new Uint8Array(b).set([9, 8, 7]); b").value;
+    Bytes moved = transferArrayBuffer(ctx, raw(buffer), es);
+    ASSERT_EQ(moved.size(), 3u);
+    EXPECT_EQ(moved[0], 9);
+    EXPECT_EQ(env.runToString("b.byteLength"), std::string("0"));
+    EXPECT_TRUE(toBytes(ctx, raw(buffer), es).empty());
+    EXPECT_FALSE(es.hadException());
+    ScriptValue dv = env.run(
+                            "var d = new DataView(new ArrayBuffer(8), 2, 4);"
+                            " Object.defineProperty(DataView.prototype, 'byteOffset', {get() { return 1e300; }});"
+                            " Object.defineProperty(DataView.prototype, 'byteLength', {get() { return -5; }});"
+                            " Object.defineProperty(DataView.prototype, 'buffer', {get() { return new ArrayBuffer(64); }});"
+                            " d")
+                         .value;
+    view = toArrayBufferViewRef(ctx, raw(dv), es);
+    ASSERT_TRUE(view.has_value());
+    EXPECT_EQ(view->bytes.size(), 4u);
+    EXPECT_EQ(view->elementType, -1);
+    toBytes(ctx, raw(env.run("1").value), es);
+    EXPECT_EQ(es.kind(), ExceptionState::Kind::TypeError);
+    es.clear();
+  });
+}
+
 TEST(JsBindings, PromiseResolverAndStructuredClone) {
   runOnEngineThread([] {
     Env env;
