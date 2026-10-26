@@ -82,12 +82,39 @@ Document::Document(const Init& init)
       inertScripting_(init.inertScripting) {
   if (!url_.isValid()) url_ = url::URL::parse(std::string_view("about:blank"));
   updateOriginAndStorageKey();
+  derefHook_ = true;
 }
 
-Document::~Document() {
-  notifyContextDestroyed();
+Document::~Document() { tearDown(); }
+
+bool Document::interceptDeref() {
+  // refCount() counts the external references plus the keep-alive one.
+  if (tearingDown_ || refCount() != 1u + keptAliveByNodes_) return false;
+  // The last external reference: delete when no other node is alive.
+  if (nodeCount_ == 0 && !keptAliveByNodes_) return false;
+  if (keptAliveByNodes_)
+    RefCountedBase::deref();  // drop it; the keep-alive reference stays
+  else
+    keptAliveByNodes_ = true;  // this reference becomes the keep-alive one
+  tearDown();
+  if (nodeCount_ == 0) releaseNodeKeepAlive();
+  return true;
+}
+
+void Document::releaseNodeKeepAlive() {
+  keptAliveByNodes_ = false;
+  RefCountedBase::deref();
+}
+
+void Document::tearDown() {
+  tearingDown_ = true;
+  bool first = !tornDown_;
+  tornDown_ = true;
+  if (first) notifyContextDestroyed();
   nodeIterators_.clear();
   if (customElements_) customElements_->setAssociatedDocument(nullptr);
+  focusedElement_ = hoverElement_ = activeElement_ = cssTarget_ = fullscreenElement_ = currentScript_ = nullptr;
+  topLayer_.clear();
   removeAllChildren();
   // After the teardown removals, which may have signalled slots or queued
   // disconnected reactions for this document's elements: drop both so no
@@ -95,11 +122,12 @@ Document::~Document() {
   discardSignalSlots(*this, fallbackLoop_.get());
   CustomElementReactionQueue::documentWillBeDestroyed(*this, fallbackLoop_.get());
   supplements_.clear();
-  if (scriptHost_) scriptHost_->documentDetached(*this);
+  if (scriptHost_ && first) scriptHost_->documentDetached(*this);
   // Timers and the fallback fetcher post to the fallback loop: drop them
   // first.
   timers_.reset();
   fallbackFetcher_.reset();
+  tearingDown_ = false;
 }
 
 RefPtr<Document> Document::create(const Init& init) {

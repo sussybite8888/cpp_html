@@ -85,6 +85,13 @@ class EventTarget : public RefCounted<EventTarget>, public ScriptWrappable {
 
  public:
   ~EventTarget() override;
+  // Shadows RefCountedBase::deref so a Document can outlive its last external
+  // reference while nodes of it are alive (ARCHITECTURE.md §6.1). Code that
+  // derefs through a RefCountedBase* bypasses the hook.
+  void deref() const {
+    if (derefHook_ && const_cast<EventTarget*>(this)->interceptDeref()) return;
+    RefCountedBase::deref();
+  }
 
   void addEventListener(const AtomicString& type, RefPtr<EventListener> listener, const AddEventListenerOptions& options = {});
   void addEventListener(const AtomicString& type, RefPtr<EventListener> listener, bool capture);
@@ -121,6 +128,10 @@ class EventTarget : public RefCounted<EventTarget>, public ScriptWrappable {
 
  protected:
   EventTarget() = default;
+  // With derefHook_ set, deref() asks interceptDeref() first; true means the
+  // reference was consumed.
+  virtual bool interceptDeref() { return false; }
+  bool derefHook_ = false;
   // Called by dispatch before/after invoking listeners (Document uses this
   // for "set the document's pending ...", Window for error handling).
   virtual void willDispatchEvent(Event&) {}

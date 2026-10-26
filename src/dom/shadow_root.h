@@ -107,6 +107,11 @@ std::vector<Node*> findFlattenedSlottables(const Element& slot);
 void assignSlottables(Element& slot);
 void assignSlottablesForTree(Node& root);
 void assignSlot(Node& slottable);
+// "assign a slot" for a slottable just inserted into its host, and "assign
+// slottables" for `slot` after its assigned `slottable` left the host:
+// incremental, equal to the full algorithms.
+void assignInsertedSlottable(Node& slottable);
+void unassignRemovedSlottable(Element& slot, Node& slottable);
 // DOM "signal a slot change": slotchange fires in the mutation observer
 // microtask (after MutationObserver callbacks, as Chrome).
 void signalSlotChange(Element& slot);

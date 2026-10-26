@@ -221,7 +221,7 @@ class EventDispatcher {
     item.invocationTarget = &invocationTarget;
     if (invocationTarget.isNode()) {
       auto& n = static_cast<Node&>(invocationTarget);
-      item.invocationTargetInShadowTree = n.getRootNode()->isShadowRoot();
+      item.invocationTargetInShadowTree = n.treeRoot()->isShadowRoot();
       item.rootOfClosedTree = n.isShadowRoot() && static_cast<ShadowRoot&>(n).mode() == ShadowRootMode::Closed;
     }
     item.shadowAdjustedTarget = shadowAdjustedTarget;
@@ -249,13 +249,10 @@ class EventDispatcher {
   }
 
   // DOM "invoke".
-  static void invoke(Event& event, size_t index, bool capturing) {
+  // `targetIndex`: the last struct at or before `index` with a shadow-adjusted target.
+  static void invoke(Event& event, size_t index, size_t targetIndex, bool capturing) {
     auto& path = event.path();
-    for (size_t i = index + 1; i-- > 0;)
-      if (path[i].shadowAdjustedTarget) {
-        event.setTarget(path[i].shadowAdjustedTarget.get());
-        break;
-      }
+    event.setTarget(path[targetIndex].shadowAdjustedTarget.get());
     event.setRelatedTarget(path[index].relatedTarget.get());
     if (event.stopPropagationFlag()) return;
     RefPtr<EventTarget> current = path[index].invocationTarget;
@@ -294,33 +291,45 @@ class EventDispatcher {
       Node* slottable = target->isNode() && static_cast<Node&>(*target).assignedSlotInternal() ? static_cast<Node*>(target.get()) : nullptr;
       bool slotInClosedTree = false;
       RefPtr<EventTarget> parent = target->eventParent(event);
+      // Roots are tracked along the walk so a deep path costs O(depth):
+      // parent's root only changes where the walk leaves a tree.
+      auto rootOf = [](EventTarget* t) { return t && t->isNode() ? static_cast<Node*>(t)->treeRoot() : nullptr; };
+      Node* targetRoot = rootOf(target.get());
+      Node* parentRoot = rootOf(parent.get());
       size_t guard = 0;
       while (parent && ++guard < 1000000) {
         if (slottable) {
           slottable = nullptr;
-          Node* root = parent->isNode() ? static_cast<Node&>(*parent).getRootNode() : nullptr;
-          if (root && root->isShadowRoot() && static_cast<ShadowRoot*>(root)->mode() == ShadowRootMode::Closed) slotInClosedTree = true;
+          if (parentRoot && parentRoot->isShadowRoot() && static_cast<ShadowRoot*>(parentRoot)->mode() == ShadowRootMode::Closed)
+            slotInClosedTree = true;
         }
         if (parent->isNode() && static_cast<Node&>(*parent).assignedSlotInternal()) slottable = static_cast<Node*>(parent.get());
         relatedTarget = retarget(originalRelatedTarget.get(), *parent);
-        Node* targetRoot = target->isNode() ? static_cast<Node&>(*target).getRootNode() : nullptr;
-        if (parent->isWindow() || (parent->isNode() && targetRoot && targetRoot->isShadowIncludingInclusiveAncestorOf(static_cast<Node&>(*parent)))) {
+        if (parent->isWindow() || (parentRoot && targetRoot && targetRoot->isShadowIncludingInclusiveAncestorOf(*parentRoot))) {
           if (isActivationEvent && event.bubbles() && !activationTarget && parent->hasActivationBehavior()) activationTarget = parent;
           appendToPath(event, *parent, nullptr, relatedTarget.get(), slotInClosedTree);
         } else if (parent == relatedTarget) {
           parent = nullptr;
         } else {
           target = parent;
+          targetRoot = parentRoot;
           if (isActivationEvent && !activationTarget && target->hasActivationBehavior()) activationTarget = target;
           appendToPath(event, *parent, target.get(), relatedTarget.get(), slotInClosedTree);
         }
-        if (parent) parent = parent->eventParent(event);
+        if (parent) {
+          RefPtr<EventTarget> next = parent->eventParent(event);
+          bool sameTree = next && parent->isNode() && next.get() == static_cast<Node&>(*parent).parentNode();
+          if (!sameTree) parentRoot = rootOf(next.get());
+          parent = std::move(next);
+        }
         slotInClosedTree = false;
       }
       auto& path = event.path();
+      std::vector<size_t> targetIndex(path.size());
+      for (size_t i = 0, last = 0; i < path.size(); ++i) targetIndex[i] = last = path[i].shadowAdjustedTarget ? i : last;
       for (size_t i = path.size(); i-- > 0;)
         if (path[i].shadowAdjustedTarget) {
-          auto inShadowTree = [](EventTarget* t) { return t && t->isNode() && static_cast<Node*>(t)->getRootNode()->isShadowRoot(); };
+          auto inShadowTree = [](EventTarget* t) { return t && t->isNode() && static_cast<Node*>(t)->treeRoot()->isShadowRoot(); };
           clearTargets = inShadowTree(path[i].shadowAdjustedTarget.get()) || inShadowTree(path[i].relatedTarget.get());
           break;
         }
@@ -328,7 +337,7 @@ class EventDispatcher {
       for (const auto& item : path) ++item.invocationTarget->dispatchDepth_;
       for (size_t i = path.size(); i-- > 0;) {
         event.setPhase(path[i].shadowAdjustedTarget ? Event::kAtTarget : Event::kCapturingPhase);
-        invoke(event, i, true);
+        invoke(event, i, targetIndex[i], true);
       }
       for (size_t i = 0; i < path.size(); ++i) {
         if (path[i].shadowAdjustedTarget) {
@@ -337,7 +346,7 @@ class EventDispatcher {
           if (!event.bubbles()) continue;
           event.setPhase(Event::kBubblingPhase);
         }
-        invoke(event, i, false);
+        invoke(event, i, targetIndex[i], false);
       }
       for (const auto& item : path) {
         EventTarget& t = *item.invocationTarget;

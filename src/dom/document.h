@@ -4,10 +4,11 @@
 //
 // Lifetime: a Document is created by browser::Frame (or standalone in
 // tests). It owns its tree and the TreeScope id map; it is kept alive by its
-// Frame and by any node/wrapper referencing it (nodes hold a raw pointer to
-// their document, but the Frame guarantees the document outlives detached
-// nodes by keeping it in a "detached documents" list until no nodes remain:
-// Document::nodeCount_ tracks live nodes).
+// Frame and by any node/wrapper referencing it. Nodes hold a raw pointer to
+// their document; Document::nodeCount_ counts the live ones, and when the
+// last other reference to the document goes while nodes remain, the document
+// tears down (removes its children, as WebKit's Document::removedLastRef)
+// and keeps that reference until its last node dies.
 //
 // The Document is also the hub for cross-module services:
 //   * DocumentHost: frame services (event loop, fetcher, window target,
@@ -380,9 +381,11 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   void attachRange(Range& range);
   void detachRange(Range& range);
   const std::set<Range*>& liveRanges() const { return ranges_; }
-  // Node accounting (see header comment).
+  // Node accounting (see header comment): the live nodes other than the document.
   void nodeCreated() { ++nodeCount_; }
-  void nodeDestroyed() { --nodeCount_; }
+  void nodeDestroyed() {
+    if (--nodeCount_ == 0 && keptAliveByNodes_ && !tearingDown_) releaseNodeKeepAlive();  // may delete this
+  }
   size_t nodeCount() const { return nodeCount_; }
   // Throw-away documents (createHTMLDocument, template contents owner).
   Document& ensureTemplateDocument();
@@ -477,6 +480,12 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   friend class Node;
   friend class Element;
   void updateOriginAndStorageKey();
+  bool interceptDeref() override;
+  void releaseNodeKeepAlive();
+  // The destructor's teardown; also run when the last reference goes while
+  // nodes remain. Repeatable: it drops whatever the document holds again.
+  void tearDown();
+  bool keptAliveByNodes_ = false, tearingDown_ = false, tornDown_ = false;
   url::URL url_, baseElementURL_;
   std::string origin_, storageKey_;
   mutable url::URL cachedBaseURL_;

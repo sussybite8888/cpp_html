@@ -129,6 +129,9 @@ class Node : public EventTarget {
   bool isDescendantOf(const Node* ancestor) const;
   bool isInclusiveAncestorOf(const Node& other) const { return other.contains(this) || this == &other; }
   Node* getRootNode(const GetRootNodeOptions& options = {}) const;
+  // getRootNode() through the tree scope: O(1) in a document or shadow tree;
+  // only a detached subtree outside any shadow tree walks to its root.
+  Node* treeRoot() const;
   bool isConnected() const { return isConnected_; }
   Document& document() const { return *document_; }  // node document (never null)
   Document* ownerDocument() const;                   // null for a Document itself

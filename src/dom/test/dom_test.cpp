@@ -1363,3 +1363,34 @@ TEST(WptEvents, DispatchTargetMovedAndLegacyTypes) {
   target->dispatchEvent(*Event::create(AtomicString("animationend"), true, false));
   EXPECT_EQ(log.log, std::vector<std::string>({"prefixed", "unprefixed"}));
 }
+
+TEST(DomCore, NodesKeepTheirDocumentAlive) {
+  // ARCHITECTURE.md §6.1: a node outliving every other reference to its
+  // document keeps the document alive (torn down: its children removed).
+  RefPtr<Element> kept, detached;
+  RefPtr<DocumentType> dt;
+  {
+    RefPtr<Document> doc = htmlDoc();
+    DOMImplementation& impl = doc->implementation();
+    dt = impl.createDocumentType("foo", "", "", ignored);
+    RefPtr<Document> xml = impl.createDocument(AtomicString::null(), "foo", dt.get(), ignored);
+    kept = doc->createElement(AtomicString("p"), ignored);
+    doc->body()->appendChild(kept, ignored);
+    detached = doc->createElement(AtomicString("q"), ignored);
+  }
+  Document& owner = kept->document();
+  EXPECT_TRUE(&detached->document() == &owner);
+  EXPECT_TRUE(kept->parentNode() == nullptr);
+  EXPECT_FALSE(kept->isConnected());
+  EXPECT_TRUE(owner.firstChild() == nullptr);
+  EXPECT_EQ(owner.nodeCount(), size_t(2));  // kept, detached
+  // A new reference to the kept-alive document, dropped again.
+  { RefPtr<Document> again(&owner); again->appendChild(again->createElement(AtomicString("r"), ignored), ignored); }
+  EXPECT_EQ(owner.nodeCount(), size_t(2));
+  detached = nullptr;
+  EXPECT_EQ(owner.nodeCount(), size_t(1));
+  kept = nullptr;  // the last node: the document goes with it
+  EXPECT_TRUE(dt->ownerDocument() != nullptr);
+  EXPECT_TRUE(dt->parentNode() == nullptr);
+  dt = nullptr;
+}

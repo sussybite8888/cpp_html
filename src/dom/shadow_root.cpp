@@ -3,6 +3,7 @@
 #include "dom/shadow_root.h"
 
 #include <algorithm>
+#include <unordered_set>
 
 #include "dom/event.h"
 #include "dom/mutation_observer.h"
@@ -158,14 +159,17 @@ void assignSlottables(Element& slot) {
   // DOM §4.2.2.4 "assign slottables". Slottables that left this slot and are
   // not claimed by another slot lose their assigned slot.
   std::vector<Node*> slottables = findSlottables(slot);
-  std::vector<Node*> old = slot.assignedNodesInternal();
+  const std::vector<Node*>& old = slot.assignedNodesInternal();
   bool changed = slottables != old;
-  if (changed) signalSlotChange(slot);
-  for (Node* n : old)
-    if (std::find(slottables.begin(), slottables.end(), n) == slottables.end() && n->assignedSlotInternal() == &slot) {
-      n->setAssignedSlotInternal(nullptr);
-      n->setNeedsStyleRecalc(StyleChangeType::Reattach);
-    }
+  if (changed) {
+    signalSlotChange(slot);
+    std::unordered_set<Node*> kept(slottables.begin(), slottables.end());
+    for (Node* n : old)
+      if (!kept.count(n) && n->assignedSlotInternal() == &slot) {
+        n->setAssignedSlotInternal(nullptr);
+        n->setNeedsStyleRecalc(StyleChangeType::Reattach);
+      }
+  }
   for (Node* n : slottables)
     if (n->assignedSlotInternal() != &slot) {
       n->setAssignedSlotInternal(&slot);
@@ -191,6 +195,45 @@ void assignSlottablesForTree(Node& root) {
 void assignSlot(Node& slottable) {
   // DOM §4.2.2.4 "assign a slot".
   if (Element* slot = findSlot(slottable)) assignSlottables(*slot);
+}
+
+// The incremental forms of "assign slottables" below give the same result
+// as the full algorithm when only one slottable joined or left the host
+// (the assigned nodes are current before the mutation), in O(1) for an
+// append or a removal at either end instead of O(children).
+namespace {
+void slotChangedBy(Element& slot, Node& n, bool assigned) {
+  signalSlotChange(slot);
+  if (assigned || n.assignedSlotInternal() == &slot) {
+    n.setAssignedSlotInternal(assigned ? &slot : nullptr);
+    n.setNeedsStyleRecalc(StyleChangeType::Reattach);
+  }
+  slot.setNeedsStyleRecalc(StyleChangeType::Reattach);
+}
+}  // namespace
+
+void assignInsertedSlottable(Node& slottable) {
+  auto* host = static_cast<Element*>(slottable.parentNode());
+  ShadowRoot* shadow = host->shadowRootForSlotting();
+  if (shadow->slotAssignment() != SlotAssignmentMode::Named || slottable.assignedSlotInternal()) return assignSlot(slottable);
+  Element* slot = findSlot(slottable);
+  if (!slot) return;
+  // Tree order: before the first following sibling assigned to the same slot.
+  Node* next = slottable.nextSibling();
+  while (next && next->assignedSlotInternal() != slot) next = next->nextSibling();
+  std::vector<Node*>& nodes = slot->assignedNodesForUpdate();
+  auto pos = next ? std::find(nodes.begin(), nodes.end(), next) : nodes.end();
+  if (next && pos == nodes.end()) return assignSlottables(*slot);
+  nodes.insert(pos, &slottable);
+  slotChangedBy(*slot, slottable, true);
+}
+
+void unassignRemovedSlottable(Element& slot, Node& slottable) {
+  std::vector<Node*>& nodes = slot.assignedNodesForUpdate();
+  auto pos = !nodes.empty() && nodes.back() == &slottable ? nodes.end() - 1 : std::find(nodes.begin(), nodes.end(), &slottable);
+  if (pos == nodes.end()) return assignSlottables(slot);
+  nodes.erase(pos);
+  slotChangedBy(slot, slottable, false);
 }
 
 void signalSlotChange(Element& slot) {

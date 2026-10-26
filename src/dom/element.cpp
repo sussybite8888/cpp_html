@@ -564,6 +564,7 @@ const std::vector<Node*>& Element::assignedNodesInternal() const {
 void Element::setAssignedNodesInternal(std::vector<Node*> nodes) {
   if (!nodes.empty() || rareData_) ensureRareData().assignedNodes = std::move(nodes);
 }
+std::vector<Node*>& Element::assignedNodesForUpdate() { return ensureRareData().assignedNodes; }
 const std::vector<Node*>& Element::manuallyAssignedNodes() const {
   static const std::vector<Node*> empty;
   return rareData_ ? rareData_->manualNodes : empty;

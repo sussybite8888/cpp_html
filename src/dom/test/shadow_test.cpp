@@ -14,6 +14,7 @@
 //   shadow-dom/event-with-related-target.html
 //   shadow-dom/Document-prototype-adoptNode.html, shadow-dom/Document-prototype-importNode.html
 //   shadow-dom/getElementById-dynamic-001.html
+#include <chrono>
 #include <functional>
 #include <map>
 #include <string>
@@ -700,4 +701,66 @@ TEST(Shadow, HostDestroyedBeforeRoot) {
   inner->dispatchSimpleEvent(AtomicString("x"), true);
   root->removeChild(*inner, ignored);
   EXPECT_FALSE(inner->isInShadowTree());
+}
+
+TEST(Shadow, IncrementalSlotAssignmentMatchesFullAlgorithm) {
+  // Inserts at either end and in the middle, two named slots, text, moves
+  // and removals: the eagerly kept lists equal "find slottables".
+  RefPtr<Document> doc = Document::createHTML();
+  RefPtr<Element> host = make(*doc, "div");
+  RefPtr<ShadowRoot> root = attach(*host);
+  RefPtr<Element> a = make(*doc, "slot"), b = make(*doc, "slot");
+  b->setAttribute(AtomicString("name"), AtomicString("b"), ignored);
+  root->appendChild(a, ignored);
+  root->appendChild(b, ignored);
+  std::vector<RefPtr<Node>> kids;
+  for (int i = 0; i < 12; ++i) {
+    RefPtr<Node> n = i % 4 == 3 ? RefPtr<Node>(doc->createTextNode("t")) : RefPtr<Node>(make(*doc, "span"));
+    if (i % 3 == 1 && n->isElementNode()) static_cast<Element&>(*n).setAttribute(AtomicString("slot"), AtomicString("b"), ignored);
+    Node* ref = i % 2 ? host->firstChild() : (i % 5 == 0 && host->firstChild() ? host->firstChild()->nextSibling() : nullptr);
+    host->insertBefore(n, ref, ignored);
+    kids.push_back(n);
+    EXPECT_TRUE(a->assignedNodesInternal() == findSlottables(*a));
+    EXPECT_TRUE(b->assignedNodesInternal() == findSlottables(*b));
+  }
+  host->insertBefore(kids[0], host->firstChild(), ignored);  // a move
+  host->removeChild(*kids[5], ignored);
+  host->removeChild(*host->lastChild(), ignored);
+  host->removeChild(*host->firstChild(), ignored);
+  EXPECT_TRUE(a->assignedNodesInternal() == findSlottables(*a));
+  EXPECT_TRUE(b->assignedNodesInternal() == findSlottables(*b));
+  for (Node* n = host->firstChild(); n; n = n->nextSibling()) EXPECT_TRUE(n->assignedSlotInternal() == findSlot(*n));
+  EXPECT_TRUE(kids[5]->assignedSlotInternal() == nullptr);
+}
+
+TEST(Shadow, ManySlottedChildrenAndDeepDispatchAreLinear) {
+  // 20000 children appended to (then removed from) a slotted host, and one
+  // dispatch at depth 20000, each in well under a second (they were cubic
+  // and quadratic).
+  RefPtr<Document> doc = Document::createHTML();
+  RefPtr<Element> host = make(*doc, "div");
+  doc->appendChild(host, ignored);
+  attach(*host)->appendChild(make(*doc, "slot"), ignored);
+  Element* slot = static_cast<Element*>(host->shadowRoot()->firstChild());
+  auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  double start = now();
+  for (int i = 0; i < 20000; ++i) host->appendChild(make(*doc, "span"), ignored);
+  EXPECT_EQ(slot->assignedNodesInternal().size(), size_t(20000));
+  EXPECT_TRUE(slot->assignedNodesInternal().back() == host->lastChild());
+  while (host->firstChild()) host->removeChild(*host->firstChild(), ignored);
+  EXPECT_TRUE(slot->assignedNodesInternal().empty());
+  EXPECT_LT(now() - start, 1.0);
+
+  Node* deepest = host.get();
+  for (int i = 0; i < 20000; ++i) deepest = deepest->appendChild(make(*doc, "b"), ignored).get();
+  size_t calls = 0;
+  doc->addEventListener(AtomicString("x"), makeRef<NativeEventListener>([&](Event& e) {
+                          ++calls;
+                          EXPECT_TRUE(e.target() == deepest);
+                        }));
+  start = now();
+  RefPtr<Event> e = Event::create(AtomicString("x"), true, false);
+  deepest->dispatchEvent(*e);
+  EXPECT_EQ(calls, size_t(1));
+  EXPECT_LT(now() - start, 1.0);
 }

@@ -273,6 +273,7 @@ class Element : public ContainerNode {
   // Slot's assigned nodes (DOM "assigned nodes"), maintained eagerly.
   const std::vector<Node*>& assignedNodesInternal() const;
   void setAssignedNodesInternal(std::vector<Node*> nodes);
+  std::vector<Node*>& assignedNodesForUpdate();  // in-place edits by the slot algorithms
   // HTMLSlotElement.assignedNodes/assignedElements({flatten}) and assign().
   std::vector<Node*> assignedNodes(bool flatten) const;
   std::vector<Element*> assignedElements(bool flatten) const;

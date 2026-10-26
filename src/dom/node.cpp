@@ -67,6 +67,9 @@ bool isCustom(const Node& n) { return n.isElementNode() && n.customElementState(
 
 // DOM "host-including inclusive ancestor".
 bool isHostIncludingInclusiveAncestor(const Node& a, const Node& b) {
+  // Every node on the walk up from a connected b is connected, and a node
+  // without children has no descendants: both answer without the walk.
+  if (!a.isContainerNode() || (b.isConnected() && !a.isConnected())) return &a == &b;
   for (const Node* n = &b; n;) {
     if (n == &a) return true;
     if (n->parentNode()) {
@@ -148,7 +151,7 @@ void runSlotStepsAfterLink(ContainerNode& parent, Node& n, bool subtreeHasSlot) 
   // The spec limits this to named assignment; Chrome also reveals a manually
   // assigned slottable when it is inserted into its host
   // (shadow-dom/imperative-slot-api.html "Assigning invalid nodes").
-  if (parent.isElementNode() && static_cast<Element&>(parent).shadowRootForSlotting() && n.isSlottable()) assignSlot(n);
+  if (parent.isElementNode() && static_cast<Element&>(parent).shadowRootForSlotting() && n.isSlottable()) assignInsertedSlottable(n);
   if (isSlotWithEmptyAssignedNodesInShadowTree(parent)) signalSlotChange(static_cast<Element&>(parent));
   if (subtreeHasSlot) {
     Node* root = n.getRootNode();
@@ -159,7 +162,7 @@ void runSlotStepsAfterLink(ContainerNode& parent, Node& n, bool subtreeHasSlot) 
 
 // Steps after the node is unlinked, shared by remove (steps 9-11) and move (14-16).
 void runSlotStepsAfterUnlink(ContainerNode& oldParent, Node& n, Element* oldAssignedSlot, bool subtreeHasSlot) {
-  if (oldAssignedSlot) assignSlottables(*oldAssignedSlot);
+  if (oldAssignedSlot) unassignRemovedSlottable(*oldAssignedSlot, n);
   if (isSlotWithEmptyAssignedNodesInShadowTree(oldParent)) signalSlotChange(static_cast<Element&>(oldParent));
   if (subtreeHasSlot) {
     Node* root = oldParent.getRootNode();
@@ -174,7 +177,7 @@ Node::Node(Document& document, NodeType type) : document_(&document), treeScope_
   // DOM §4.2.1: a node is connected when its shadow-including root is a
   // document, so a Document is always connected.
   isConnected_ = type == NodeType::Document;
-  document.nodeCreated();
+  if (type != NodeType::Document) document.nodeCreated();  // the document's own count excludes itself
 }
 
 Node::~Node() {
@@ -183,9 +186,8 @@ Node::~Node() {
   if (rareData_) {
     // A live slot clears these pointers when it dies, so they are valid here.
     if (Element* slot = rareData_->assignedSlot) {
-      std::vector<Node*> nodes = slot->assignedNodesInternal();
-      nodes.erase(std::remove(nodes.begin(), nodes.end(), this), nodes.end());
-      slot->setAssignedNodesInternal(std::move(nodes));
+      std::vector<Node*>& nodes = slot->assignedNodesForUpdate();
+      if (auto it = std::find(nodes.rbegin(), nodes.rend(), this); it != nodes.rend()) nodes.erase(std::next(it).base());
     }
     if (rareData_->manualSlot) setManualSlotAssignment(nullptr);
   }
@@ -207,6 +209,9 @@ Node::~Node() {
     }
     g.draining = false;
   }
+  // Last: this may release the document's keep-alive reference (and the
+  // document), so nothing that can reach the document runs after it.
+  rareData_.reset();
   if (document_ != this) document_->nodeDestroyed();
 }
 
@@ -261,7 +266,23 @@ Node* Node::getRootNode(const GetRootNodeOptions& options) const {
 
 Node* Node::shadowIncludingRoot() const { return getRootNode(GetRootNodeOptions{true}); }
 
+Node* Node::treeRoot() const {
+  if (isInShadowTree_) return &treeScope_->rootNode();
+  if (isConnected_) return document_;
+  return getRootNode();
+}
+
 bool Node::isShadowIncludingInclusiveAncestorOf(const Node& other) const {
+  if (!parentNode()) {
+    // A root is one of the roots on other's chain of shadow hosts: O(depth
+    // of shadow nesting) instead of O(depth of other).
+    for (const Node* r = other.treeRoot(); r;) {
+      if (r == this) return true;
+      const Element* host = r->shadowHost();
+      r = host ? host->treeRoot() : nullptr;
+    }
+    return false;
+  }
   for (const Node* n = &other; n; n = n->parentNode() ? n->parentNode() : n->shadowHost())
     if (n == this) return true;
   return false;
