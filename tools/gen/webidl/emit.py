@@ -1319,6 +1319,9 @@ class InterfaceEmitter:
         unenum = "true" if self.it.ext_attrs.has("LegacyUnenumerableNamedProperties") else "false"
         parts.append("const js::LegacyPlatformObjectOps kLegacyOps{%s, %s, %s};\n" % (init, override, unenum))
         self.fns.append("".join(parts))
+        # Deliberate deviation (WebIDL section 3.9.6, Chrome 156): [[OwnPropertyKeys]] should list indices, then
+        # visible names, then own keys; QuickJS appends the exotic get_own_property_names keys after the shape's
+        # own keys, so expandos come first. Needs a third_party/quickjs patch (legacy_platform_objects.js skip).
         return "&js::LegacyPlatformExotic<kLegacyOps>::methods"
 
     # --- callback interfaces with constants (legacy callback interface objects, section 3.12) --------------

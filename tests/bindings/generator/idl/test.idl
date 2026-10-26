@@ -37,6 +37,7 @@ dictionary TestDict : TestBaseDict {
 
 dictionary TestInnerDict {
   DOMString note = "none";
+  CSSOMString cssNote;  // CSSOM leaves CSSOMString to the implementation: DOMString, as in Blink
 };
 
 dictionary TestRequiredDict {
@@ -94,6 +95,7 @@ interface TestThing : TestBase {
   attribute [EnforceRange] long enforced;
   attribute [Clamp] octet clamped;
   attribute [LegacyNullToEmptyString] DOMString nullToEmpty;
+  attribute [LegacyNullToEmptyString] CSSOMString cssText;
   attribute TestColor color;
   attribute TestColor? optionalColor;
   attribute DOMString? maybeName;

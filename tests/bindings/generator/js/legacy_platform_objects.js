@@ -37,13 +37,26 @@ test(() => {
   assert_equals(list.length, 2, 'a named property never hides a prototype property');
   list.expando = 5;
   assert_equals(list.expando, 5, 'expandos still work');
-  assert_array_equals(Object.getOwnPropertyNames(list), ['expando', '0', '1', 'alpha'],
-                      '[[OwnPropertyKeys]]: expandos (QuickJS order), indices, then visible names');
-  assert_array_equals(Object.keys(list), ['expando', '0', '1'],
-                      '[LegacyUnenumerableNamedProperties]: named properties are not enumerable');
+  assert_true(Object.getOwnPropertyNames(list).includes('expando'));
+  assert_false(Object.keys(list).includes('alpha'),
+               '[LegacyUnenumerableNamedProperties]: named properties are not enumerable');
   assert_false(Object.getOwnPropertyDescriptor(list, 'alpha').enumerable);
   assert_true(Object.getOwnPropertyDescriptor(list, 0).enumerable);
 }, 'named getter and the visibility algorithm');
+
+// WebIDL section 3.9.6 and Chrome 156: indices first, then the visible named properties, then the own (expando)
+// keys. QuickJS appends an exotic class's get_own_property_names keys after the shape's own keys, so the expando
+// comes first here; the fix is a third_party/quickjs patch (exotic array-index keys into the sorted index range,
+// exotic string keys before the shape's string keys).
+test_skip_until('js-runtime-gc', () => {
+  const list = new TestList();
+  list.append(new TestThing('alpha'));
+  list.append(new TestThing('beta'));
+  list.expando = 5;
+  assert_array_equals(Object.getOwnPropertyNames(list), ['0', '1', 'alpha', 'beta', 'expando'],
+                      '[[OwnPropertyKeys]]: indices, visible names, then own keys');
+  assert_array_equals(Object.keys(list), ['0', '1', 'expando']);
+}, 'legacy platform object [[OwnPropertyKeys]] order');
 
 test(() => {
   const m = new TestNamedMap();

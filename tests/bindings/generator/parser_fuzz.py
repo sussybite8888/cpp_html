@@ -128,6 +128,26 @@ def generator_sweep(source_dir, rng):
             emit.Generator(m, mf, assignment, "bindings_test").run()
 
     run(idl_texts, manifests)  # the unmodified test set generates
+    # "strict": false is only for the wave-0 seeds and test manifests: a module manifest under src/ is refused.
+    with tempfile.TemporaryDirectory() as tmp:
+        for rel, data, ok in (("src/demo/manifests/demo.json", {"strict": False}, False),
+                              ("src/demo/manifests/demo.json", {"partials": {"P": {"idl": ["p.idl"], "header": "p.h", "strict": False}}}, False),
+                              ("src/demo/manifests/demo.json", {"partials": {"P": {"idl": ["p.idl"], "header": "p.h"}}}, True),
+                              ("src/demo/manifests/demo.json", {"strict": True}, True),
+                              (sorted(manifest.LENIENT_SEEDS)[0], {"strict": False}, True),
+                              ("tests/x.json", {"strict": False}, True)):
+            path = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            try:
+                manifest.load([path], tmp)
+                refused = False
+            except manifest.ManifestError:
+                refused = True
+            os.remove(path)
+            if refused == ok:
+                raise SystemExit("parser_fuzz: %s %s was %s" % (rel, data, "refused" if refused else "accepted"))
     cases = rejected = 0
     for _ in range(300):
         mans = copy.deepcopy(manifests)

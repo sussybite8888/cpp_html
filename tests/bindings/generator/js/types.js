@@ -163,3 +163,14 @@ test(() => {
   assert_equals(b.byteLength, 0, 'transfer mode detaches the buffer');
   assert_throws_js(TypeError, () => t.detach(new Uint8Array(2)), 'ArrayBuffer only');
 }, 'ArrayBuffer, transfer mode');
+
+test(() => {
+  const t = new TestThing();
+  t.cssText = 5;
+  assert_equals(t.cssText, '5', 'CSSOMString converts like DOMString');
+  t.cssText = null;
+  assert_equals(t.cssText, '', 'extended attributes on a CSSOMString type are kept');
+  const r = t.roundTrip({inner: {cssNote: {toString() { return 'c'; }}}});
+  assert_equals(r.inner.cssNote, 'c', 'CSSOMString dictionary member');
+  assert_false('cssNote' in t.roundTrip({}).inner, 'an absent CSSOMString member stays absent');
+}, 'CSSOMString is DOMString');

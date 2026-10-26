@@ -235,6 +235,12 @@ class Model:
             out = t.copy()
             out.name = "Window"
             return out
+        if t.name == "CSSOMString" and t.name not in self.typedefs:
+            # CSSOM section 3: CSSOMString is DOMString or USVString at the implementation's choice, and webref
+            # declares no typedef for it; Blink (and so Chrome) uses DOMString.
+            out = t.copy()
+            out.name = "DOMString"
+            return out
         td = self.typedefs.get(t.name)
         if td is None:
             return t

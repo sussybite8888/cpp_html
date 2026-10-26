@@ -9,9 +9,10 @@
 // assert_less_than(_equal), assert_greater_than(_equal), assert_between_exclusive/inclusive, assert_in_array,
 // assert_regexp_match, assert_class_string, assert_own_property, assert_not_own_property, assert_inherits,
 // assert_idl_attribute, assert_readonly, assert_object_equals, assert_implements(_optional),
-// promise_rejects_js / _dom / _exactly, format_value, step_timeout, generate_tests, add_completion_callback.
+// promise_rejects_js / _dom / _exactly, format_value, step_timeout, generate_tests, add_completion_callback,
+// test_skip_until (expected failures, reported as SKIP).
 // Results: html_render reads __cppHtmlHarness.report() and prints one "PASS <name>" or "FAIL <name>: <message>"
-// line per test; it exits 1 on any FAIL or when no test ran.
+// line per test ("SKIP <name> (until <owner>)" for test_skip_until); it exits 1 on any FAIL or when no test ran.
 (function (global) {
   'use strict';
 
@@ -153,6 +154,19 @@
     var t = new Test(p.name, 'sync');
     t.step(p.fn, t, t);
     if (t.status === 'pending') t.done();
+    return t;
+  };
+
+  // test_skip_until(owner, fn, name): the JS form of TEST_SKIP_UNTIL (tests/framework/test.h) for an expected
+  // failure whose fix belongs to package `owner`. The body still runs; the test reports SKIP and counts as a pass,
+  // and says so when the body has started passing (time to remove the skip).
+  global.test_skip_until = function (owner, a, b) {
+    var p = nameAndFn(a, b, 'test ' + (tests.length + 1));
+    var t = new Test(p.name, 'sync');
+    t.step(p.fn, t, t);
+    var passes = t.status === 'pending' || t.status === 'pass';
+    t.status = 'skip';
+    t.message = 'until ' + owner + (passes ? ', but it passes now: remove the skip' : '');
     return t;
   };
 
@@ -480,6 +494,9 @@
         if (t.status === 'pass') {
           passed++;
           lines.push('PASS ' + t.name);
+        } else if (t.status === 'skip') {
+          passed++;
+          lines.push('SKIP ' + t.name + ' (' + t.message + ')');
         } else {
           failed++;
           lines.push('FAIL ' + t.name + ': ' + (t.status === 'pending' ? 'NOTRUN' : t.message));

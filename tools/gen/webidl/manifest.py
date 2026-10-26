@@ -30,7 +30,8 @@ A manifest is one JSON object per src/<module>/manifests/*.json file:
   "callbacks": {Name: {header, class, method}}   callback functions and callback interfaces
   "globals": {Name: {header, class}}             the C++ class of a [Global] interface
   "strict": bool  members whose C++ is missing are compile errors (true) or are left unexposed (false).
-                  Default true, except the wave-0 seed manifests of LENIENT_SEEDS.
+                  Default true, except the wave-0 seed manifests of LENIENT_SEEDS. Only those seeds and the
+                  generator's test manifests (outside src/) may set false; anywhere else it is an error.
 
 Errors (ManifestError) are generation failures: unknown or doubly claimed definitions and fragments,
 claimed IDL files that do not declare the definition, and member names that the claimed fragments do
@@ -138,6 +139,9 @@ def load(paths, source_dir):
         unknown = set(data) - _TOP_KEYS
         if unknown:
             _fail(rel, "unknown top-level keys %s" % sorted(unknown))
+        if "strict" in data and not isinstance(data["strict"], bool):
+            _fail(rel, "strict must be true or false")
+        _check_lenient(rel, data)
         strict = data.get("strict", rel not in LENIENT_SEEDS)
         out.files.append(rel)
         for section in ("interfaces", "partials"):
@@ -169,6 +173,23 @@ def load(paths, source_dir):
                     _fail(rel, "%s %s is already mapped by %s" % (section[:-1], name, table[name].file))
                 table[name] = Mapping(name, info, rel, module)
     return out
+
+
+def _check_lenient(rel, data):
+    """js.md section 6: a claimed member whose C++ is missing is a compile error. Only the wave-0 seeds
+    (LENIENT_SEEDS) and the generator's own test manifests, outside src/, may opt out with "strict": false."""
+    if rel in LENIENT_SEEDS or not rel.startswith("src/"):
+        return
+    where = ["strict"] if data.get("strict") is False else []
+    for section in ("interfaces", "partials", "dictionaries", "enums", "callbacks", "globals"):
+        entries = data.get(section)
+        if isinstance(entries, dict):
+            where += ["%s.%s.strict" % (section, n) for n, info in entries.items()
+                      if isinstance(info, dict) and info.get("strict") is False]
+    if where:
+        _fail(rel, "%s: \"strict\": false is reserved for the wave-0 seed manifests (js.md section 6: missing C++ "
+              "is a compile error; list members the module does not implement under \"unimplemented\")"
+              % ", ".join(where))
 
 
 def _check_mapping(rel, section, name, info):

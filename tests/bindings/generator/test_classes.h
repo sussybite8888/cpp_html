@@ -74,6 +74,7 @@ class TestCallbackInterface : public RefCounted<TestCallbackInterface> {
 
 struct TestInnerDict {
   String note;
+  std::optional<String> cssNote;
 };
 struct TestBaseDict {
   int32_t baseValue = 0;
@@ -161,6 +162,8 @@ class TestThing : public TestBase {
   void setClamped(uint8_t v) { clamped_ = v; }
   String nullToEmpty() const { return nullToEmpty_; }
   void setNullToEmpty(const String& v) { nullToEmpty_ = v; }
+  String cssText() const { return cssText_; }
+  void setCssText(const String& v) { cssText_ = v; }
   TestColor color() const { return color_; }
   void setColor(TestColor c) { color_ = c; }
   std::optional<TestColor> optionalColor() const { return optionalColor_; }
@@ -272,6 +275,7 @@ class TestThing : public TestBase {
   int32_t enforced_ = 0;
   uint8_t clamped_ = 0;
   String nullToEmpty_;
+  String cssText_;
   TestColor color_ = TestColor::Red;
   std::optional<TestColor> optionalColor_;
   String maybeName_;
