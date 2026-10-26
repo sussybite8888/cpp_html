@@ -5,10 +5,11 @@
 // Lifetime: a Document is created by browser::Frame (or standalone in
 // tests). It owns its tree and the TreeScope id map; it is kept alive by its
 // Frame and by any node/wrapper referencing it. Nodes hold a raw pointer to
-// their document; Document::nodeCount_ counts the live ones, and when the
-// last other reference to the document goes while nodes remain, the document
-// tears down (removes its children, as WebKit's Document::removedLastRef)
-// and keeps that reference until its last node dies.
+// their document (never a counted reference); Document::nodeCount_ counts
+// the live ones. When the last reference to the document goes, through any
+// release path, while nodes remain, the document tears down (removes its
+// children, as WebKit's Document::removedLastRef) and is deleted when its
+// last node dies.
 //
 // The Document is also the hub for cross-module services:
 //   * DocumentHost: frame services (event loop, fetcher, window target,
@@ -384,9 +385,11 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   // Node accounting (see header comment): the live nodes other than the document.
   void nodeCreated() { ++nodeCount_; }
   void nodeDestroyed() {
-    if (--nodeCount_ == 0 && keptAliveByNodes_ && !tearingDown_) releaseNodeKeepAlive();  // may delete this
+    if (--nodeCount_ == 0) deleteIfUnreferenced();  // may delete this
   }
   size_t nodeCount() const { return nodeCount_; }
+  // Documents alive in the process (tests check that none leaks).
+  static size_t liveDocumentCount();
   // Throw-away documents (createHTMLDocument, template contents owner).
   Document& ensureTemplateDocument();
   bool isTemplateDocument() const { return isTemplateDocument_; }
@@ -480,12 +483,14 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   friend class Node;
   friend class Element;
   void updateOriginAndStorageKey();
-  bool interceptDeref() override;
-  void releaseNodeKeepAlive();
+  // RefCountedBase: the last reference went; deletes, or tears the tree down
+  // and defers deletion to the last node's death.
+  void removedLastRef() override;
+  void deleteIfUnreferenced();
   // The destructor's teardown; also run when the last reference goes while
   // nodes remain. Repeatable: it drops whatever the document holds again.
   void tearDown();
-  bool keptAliveByNodes_ = false, tearingDown_ = false, tornDown_ = false;
+  bool tearingDown_ = false, tornDown_ = false, deleting_ = false;
   url::URL url_, baseElementURL_;
   std::string origin_, storageKey_;
   mutable url::URL cachedBaseURL_;

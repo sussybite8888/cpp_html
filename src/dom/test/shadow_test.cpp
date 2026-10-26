@@ -458,6 +458,18 @@ TEST(WptShadow, ImperativeSlotApi) {
     EXPECT_TRUE(assigned(*t["s3"]) == list({t["c1"], t["c3"]}));
   }
   {
+    // A node taken by a slot in another tree (here a detached slot) leaves
+    // the previous slot's tree recomputed: no stale assignment.
+    std::map<std::string, RefPtr<Element>> t;
+    setup(t);
+    assign(*t["s1"], {t["c1"]});
+    RefPtr<Element> loose = make(t["host"]->document(), "slot");
+    assign(*loose, {t["c1"]});
+    EXPECT_TRUE(assigned(*t["s1"]).empty());
+    EXPECT_TRUE(t["c1"]->assignedSlot() == nullptr);
+    EXPECT_TRUE(assigned(*loose).empty());
+  }
+  {
     // Assigning invalid nodes is allowed and revealed when they move in.
     std::map<std::string, RefPtr<Element>> t;
     setup(t);
@@ -763,4 +775,15 @@ TEST(Shadow, ManySlottedChildrenAndDeepDispatchAreLinear) {
   deepest->dispatchEvent(*e);
   EXPECT_EQ(calls, size_t(1));
   EXPECT_LT(now() - start, 1.0);
+
+  // The same depth in a detached tree (treeRoot() walks there): linear too.
+  RefPtr<Element> detachedTop = make(*doc, "div");
+  deepest = detachedTop.get();
+  for (int i = 0; i < 20000; ++i) deepest = deepest->appendChild(make(*doc, "b"), ignored).get();
+  calls = 0;
+  detachedTop->addEventListener(AtomicString("x"), makeRef<NativeEventListener>([&](Event&) { ++calls; }));
+  start = now();
+  for (int i = 0; i < 5; ++i) deepest->dispatchEvent(*Event::create(AtomicString("x"), true, false));
+  EXPECT_EQ(calls, size_t(5));
+  EXPECT_LT(now() - start, 0.5);  // ~0.57 s per dispatch when quadratic
 }

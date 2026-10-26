@@ -390,6 +390,10 @@ bool upgradeElement(Element& element, CustomElementDefinition& definition, Excep
         std::vector<CustomElementCallbackArg>{a.name.localName().string(), String(), a.value.string(), a.name.namespaceURI().string()});
   if (element.isConnected())
     CustomElementReactionQueue::enqueueCallbackReaction(element, "connectedCallback", std::vector<CustomElementCallbackArg>{});
+  // Step 6. A constructor may run steps 6-9 itself (js's
+  // JSCustomElementConstructor pops the entry, element or marker): step 9
+  // here removes it only when it is still there.
+  size_t stackDepth = definition.constructionStack.size();
   definition.constructionStack.push_back(&element);
   bool ok = false;
   if (definition.disableShadow && element.authorShadowRoot()) {
@@ -399,7 +403,7 @@ bool upgradeElement(Element& element, CustomElementDefinition& definition, Excep
     ok = definition.constructor && definition.constructor->construct(element, es) && !es.hadException();
     if (!ok && !es.hadException()) es.throwTypeError("The custom element constructor did not produce the element being upgraded.");
   }
-  definition.constructionStack.pop_back();
+  if (definition.constructionStack.size() > stackDepth) definition.constructionStack.resize(stackDepth);
   if (!ok) {
     element.setCustomElementState(Element::kFailed);
     element.setCustomElementDefinition(nullptr);

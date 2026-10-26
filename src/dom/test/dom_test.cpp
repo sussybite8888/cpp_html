@@ -33,9 +33,12 @@
 //   dom/events/Event-dispatch-target-moved.html
 //   dom/events/webkit-animation-end-event.html
 #include <map>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "base/event_loop.h"
 #include "dom/abort_controller.h"
 #include "dom/attr.h"
 #include "dom/character_data.h"
@@ -1393,4 +1396,60 @@ TEST(DomCore, NodesKeepTheirDocumentAlive) {
   EXPECT_TRUE(dt->ownerDocument() != nullptr);
   EXPECT_TRUE(dt->parentNode() == nullptr);
   dt = nullptr;
+}
+
+TEST(Dom, UntypedLastReleaseStillKeepsDocumentForLiveNodes) {
+  // Every release path reaches Document::removedLastRef: here the last
+  // reference goes through a RefCountedBase*, as a JS wrapper's finalizer
+  // releases it (src/js/wrapper.h). The verifier's ASan repro.
+  size_t before = Document::liveDocumentCount();
+  {
+    RefPtr<Document> d = Document::createHTML();
+    RefPtr<Element> e = d->createElement(AtomicString("div"), ignored);
+    RefCountedBase* b = d.get();
+    b->ref();
+    d = nullptr;
+    b->deref();
+    EXPECT_EQ(e->document().nodeCount(), size_t(1));  // alive while e is
+    EXPECT_EQ(Document::liveDocumentCount(), before + 1);
+  }
+  EXPECT_EQ(Document::liveDocumentCount(), before);  // no leak once both counts are 0
+}
+
+TEST(Dom, WrapperFinalizerReleaseTearsDownAndDefersDeletion) {
+  // A wrapper holds one strong reference as RefCountedBase* and its
+  // finalizer drops it (wrapper.h steps 4-5); the document was the only
+  // other holder. The tree tears down, the referenced element survives.
+  size_t before = Document::liveDocumentCount();
+  struct FakeWrapper {
+    RefCountedBase* ref;
+    void finalize() { std::exchange(ref, nullptr)->deref(); }
+  };
+  RefPtr<Element> e;
+  auto token = std::make_shared<char>();
+  {
+    RefPtr<Document> doc = htmlDoc();
+    e = doc->createElement(AtomicString("div"), ignored);
+    doc->body()->appendChild(e, ignored);
+    doc->eventLoop().queueMicrotask([token] {});
+    FakeWrapper wrapper{doc.get()};
+    doc->ref();
+    doc = nullptr;
+    wrapper.finalize();
+  }
+  EXPECT_TRUE(e->parentNode() == nullptr);  // torn down, still alive
+  EXPECT_EQ(e->document().nodeCount(), size_t(1));
+  EXPECT_EQ(Document::liveDocumentCount(), before + 1);
+  // Its own loop's queue went with the teardown (the mutation observer's
+  // queued flag relies on that).
+  EXPECT_EQ(token.use_count(), 1);
+  {
+    // A reference taken and dropped again (resurrection) tears down again
+    // and does not delete while e lives.
+    RefPtr<Document> again(&e->document());
+    again->appendChild(again->createElement(AtomicString("r"), ignored), ignored);
+  }
+  EXPECT_EQ(Document::liveDocumentCount(), before + 1);
+  e = nullptr;  // the last node: the document goes with it (ASan checks)
+  EXPECT_EQ(Document::liveDocumentCount(), before);
 }

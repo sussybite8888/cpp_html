@@ -584,13 +584,24 @@ void Element::assign(const std::vector<RefPtr<Node>>& nodes) {
   RefPtr<Element> protect(this);
   for (Node* n : std::vector<Node*>(manuallyAssignedNodes())) n->setManualSlotAssignment(nullptr);
   std::vector<Node*> set;
+  // A node taken from a slot in another tree leaves that slot's assigned
+  // nodes stale: recompute that tree too (Chrome's SetNeedsAssignmentRecalc
+  // on the previous slot's shadow root).
+  Node* root = getRootNode();
+  std::vector<RefPtr<Node>> otherRoots;
   for (const RefPtr<Node>& n : nodes) {
     if (!n || !n->isSlottable()) continue;
+    if (Element* previous = n->manualSlotAssignment(); previous && previous != this) {
+      Node* previousRoot = previous->getRootNode();
+      if (previousRoot != root && std::find(otherRoots.begin(), otherRoots.end(), previousRoot) == otherRoots.end())
+        otherRoots.push_back(previousRoot);
+    }
     n->setManualSlotAssignment(this);
     if (std::find(set.begin(), set.end(), n.get()) == set.end()) set.push_back(n.get());
   }
   ensureRareData().manualNodes = std::move(set);
-  assignSlottablesForTree(*getRootNode());
+  assignSlottablesForTree(*root);
+  for (const RefPtr<Node>& other : otherRoots) assignSlottablesForTree(*other);
 }
 
 // --- custom elements -----------------------------------------------------------------------

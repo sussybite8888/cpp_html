@@ -62,8 +62,11 @@ Node* TreeScope::retarget(Node& a, const Node& b) const {
   // shadow-including inclusive ancestor of B, set A to that root's host.
   Node* current = &a;
   while (true) {
+    // Outside shadow trees the root is never a shadow root: skip treeRoot(),
+    // which walks to the root of a detached tree.
+    if (!current->isInShadowTree()) return current;
     Node* root = current->treeRoot();
-    if (!root->isShadowRoot() || root->isShadowIncludingInclusiveAncestorOf(b)) return current;
+    if (root->isShadowIncludingInclusiveAncestorOf(b)) return current;
     Element* host = static_cast<ShadowRoot*>(root)->hostElement();
     if (!host) return current;
     current = host;

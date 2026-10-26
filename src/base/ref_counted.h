@@ -35,12 +35,20 @@ class RefCountedBase {
   virtual ~RefCountedBase() = default;
 
   void ref() const { ++refCount_; }
+  // Every release, typed or through a RefCountedBase* (e.g. a JS wrapper's
+  // finalizer), reaches removedLastRef() on the last one.
   void deref() const {
     DCHECK(refCount_ > 0);
-    if (--refCount_ == 0) delete this;
+    if (--refCount_ == 0) const_cast<RefCountedBase*>(this)->removedLastRef();
   }
   uint32_t refCount() const { return refCount_; }
   bool hasOneRef() const { return refCount_ == 1; }
+
+ protected:
+  // The last reference went. An override may defer deletion (a Document
+  // outlives its last reference while nodes of it are alive, ARCHITECTURE.md
+  // §6.1, as WebKit's Document::removedLastRef).
+  virtual void removedLastRef() { delete this; }
 
  private:
   mutable uint32_t refCount_ = 0;

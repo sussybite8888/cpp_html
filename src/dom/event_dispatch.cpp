@@ -221,7 +221,7 @@ class EventDispatcher {
     item.invocationTarget = &invocationTarget;
     if (invocationTarget.isNode()) {
       auto& n = static_cast<Node&>(invocationTarget);
-      item.invocationTargetInShadowTree = n.treeRoot()->isShadowRoot();
+      item.invocationTargetInShadowTree = n.isInShadowTree();  // O(1): the root is a shadow root
       item.rootOfClosedTree = n.isShadowRoot() && static_cast<ShadowRoot&>(n).mode() == ShadowRootMode::Closed;
     }
     item.shadowAdjustedTarget = shadowAdjustedTarget;
@@ -329,7 +329,7 @@ class EventDispatcher {
       for (size_t i = 0, last = 0; i < path.size(); ++i) targetIndex[i] = last = path[i].shadowAdjustedTarget ? i : last;
       for (size_t i = path.size(); i-- > 0;)
         if (path[i].shadowAdjustedTarget) {
-          auto inShadowTree = [](EventTarget* t) { return t && t->isNode() && static_cast<Node*>(t)->treeRoot()->isShadowRoot(); };
+          auto inShadowTree = [](EventTarget* t) { return t && t->isNode() && static_cast<Node*>(t)->isInShadowTree(); };
           clearTargets = inShadowTree(path[i].shadowAdjustedTarget.get()) || inShadowTree(path[i].relatedTarget.get());
           break;
         }

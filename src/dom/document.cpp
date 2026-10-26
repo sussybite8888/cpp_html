@@ -1,6 +1,7 @@
 #include "dom/document.h"
 
 #include <algorithm>
+#include <atomic>
 #include <unordered_map>
 
 #include "base/log.h"
@@ -72,6 +73,12 @@ void ExecutionContext::notifyContextDestroyed() {
 void registerElementFactory(const AtomicString& namespaceURI, ElementFactoryFn factory) { factories()[namespaceURI] = std::move(factory); }
 void registerUnknownElementFactory(ElementFactoryFn factory) { unknownElementFactory() = std::move(factory); }
 
+namespace {
+std::atomic<size_t> gLiveDocuments{0};
+}  // namespace
+
+size_t Document::liveDocumentCount() { return gLiveDocuments.load(); }
+
 Document::Document(const Init& init)
     : ContainerNode(*this, NodeType::Document),
       TreeScope(*this, *this, nullptr),
@@ -82,28 +89,33 @@ Document::Document(const Init& init)
       inertScripting_(init.inertScripting) {
   if (!url_.isValid()) url_ = url::URL::parse(std::string_view("about:blank"));
   updateOriginAndStorageKey();
-  derefHook_ = true;
+  ++gLiveDocuments;
 }
 
-Document::~Document() { tearDown(); }
-
-bool Document::interceptDeref() {
-  // refCount() counts the external references plus the keep-alive one.
-  if (tearingDown_ || refCount() != 1u + keptAliveByNodes_) return false;
-  // The last external reference: delete when no other node is alive.
-  if (nodeCount_ == 0 && !keptAliveByNodes_) return false;
-  if (keptAliveByNodes_)
-    RefCountedBase::deref();  // drop it; the keep-alive reference stays
-  else
-    keptAliveByNodes_ = true;  // this reference becomes the keep-alive one
+Document::~Document() {
+  deleting_ = true;
   tearDown();
-  if (nodeCount_ == 0) releaseNodeKeepAlive();
-  return true;
+  --gLiveDocuments;
 }
 
-void Document::releaseNodeKeepAlive() {
-  keptAliveByNodes_ = false;
-  RefCountedBase::deref();
+void Document::removedLastRef() {
+  // A teardown in progress (or the destructor) owns the decision: a
+  // reference taken and dropped during it lands here again.
+  if (tearingDown_ || deleting_) return;
+  if (nodeCount_ > 0) {
+    tearDown();  // nodes referenced elsewhere survive, detached
+    // A reference taken during the teardown and kept (resurrection) comes
+    // back here on its release; live nodes delete on the last one's death.
+    if (refCount() > 0 || nodeCount_ > 0) return;
+  }
+  deleting_ = true;
+  delete this;
+}
+
+void Document::deleteIfUnreferenced() {
+  if (refCount() > 0 || tearingDown_ || deleting_) return;
+  deleting_ = true;
+  delete this;
 }
 
 void Document::tearDown() {
@@ -127,6 +139,11 @@ void Document::tearDown() {
   // first.
   timers_.reset();
   fallbackFetcher_.reset();
+  // A torn-down document's own loop is reachable only through its surviving
+  // nodes: drop what is queued there (e.g. a mutation observer microtask,
+  // whose agent-wide flag would otherwise stay set). Still tearingDown_, so
+  // a node dying with a dropped task cannot delete this mid-teardown.
+  if (fallbackLoop_) fallbackLoop_->clear();
   tearingDown_ = false;
 }
 

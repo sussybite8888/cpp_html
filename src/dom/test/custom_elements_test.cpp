@@ -357,6 +357,27 @@ TEST(WptCustomElements, RegistryUpgrade) {
   EXPECT_EQ(other->customElementState(), Element::kUndefined);
 }
 
+TEST(CustomElements, UpgradeToleratesConstructorPoppingItsStackEntry) {
+  // js's JSCustomElementConstructor::construct runs upgrade steps 6-9
+  // itself and removes the entry (the element or its marker) that dom
+  // pushed: dom's step 9 must not pop a second time.
+  Env env;
+  RefPtr<Element> el = env.create("x-pop");
+  env.body->appendChildInternal(el);
+  auto c = env.ctor();
+  CustomElementDefinition* seen = nullptr;
+  c->body = [&](Element&, ExceptionState&) {
+    seen = c->definition();
+    seen->constructionStack.pop_back();  // the marker
+    return true;
+  };
+  EXPECT_TRUE(env.define("x-pop", c));
+  EXPECT_EQ(c->constructed, 1);
+  EXPECT_EQ(el->customElementState(), Element::kCustom);
+  ASSERT_TRUE(seen != nullptr);
+  EXPECT_TRUE(seen->constructionStack.empty());
+}
+
 // --- custom-elements/upgrading/upgrading-enqueue-reactions.html -----------------------------------
 
 TEST(WptCustomElements, UpgradingEnqueueReactions) {
