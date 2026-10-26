@@ -153,7 +153,7 @@ TEST(JsRuntime, MicrotaskOrder) {
         "queueMicrotask(() => record('b')); queueCpp(); Promise.resolve().then(() => record('a')); record('sync');");
     ASSERT_TRUE(r.ok);
     // The checkpoint runs when the execution-context stack empties.
-    ASSERT_EQ(g_log.size(), 4u);
+    ASSERT_OR_RETURN(g_log.size() == 4u);
     EXPECT_EQ(g_log[0], std::string("sync"));
     EXPECT_EQ(g_log[1], std::string("b"));
     EXPECT_EQ(g_log[2], std::string("c"));
@@ -171,7 +171,7 @@ TEST(JsRuntime, ExceptionsAreReported) {
     Env env;
     ClassicScriptResult r = env.run("var x = 1;\nthrow new Error('boom');", 10);
     EXPECT_FALSE(r.ok);
-    ASSERT_EQ(env.context.reports.size(), 1u);
+    ASSERT_OR_RETURN(env.context.reports.size() == 1u);
     EXPECT_EQ(env.context.reports[0], std::string("Uncaught Error: boom"));
     EXPECT_EQ(env.context.lines[0], 11);  // JSEvalOptions.line_num = startLine
     EXPECT_FALSE(env.run("function (").ok);  // SyntaxError
@@ -181,7 +181,7 @@ TEST(JsRuntime, ExceptionsAreReported) {
     defineFunction(*env.realm, "record", recordFunction);
     EXPECT_TRUE(env.run("queueMicrotask(() => { throw new TypeError('t'); }); queueMicrotask(() => record('ok'));").ok);
     EXPECT_EQ(env.context.reports.size(), 3u);
-    ASSERT_EQ(g_log.size(), 1u);
+    ASSERT_OR_RETURN(g_log.size() == 1u);
     // Muted errors expose nothing (HTML §8.1.4.6).
     evaluateClassicScript(*env.realm, String("throw 1"), env.context.url(), 1, true);
     EXPECT_EQ(env.context.reports.back(), std::string("Script error."));
@@ -282,7 +282,7 @@ TEST(JsBootstrap, GlobalsAndConsole) {
         "console.log('a %s=%d', 'x', 42.9, {y: 1}); console.count(); console.count(); console.assert(false, 'no');"
         "console.group('g'); console.warn('in'); console.groupEnd(); console.error(new Error('e').message);");
     bootstrap::setConsoleSink(nullptr, nullptr);
-    ASSERT_EQ(lines.size(), 7u);
+    ASSERT_OR_RETURN(lines.size() == 7u);
     EXPECT_EQ(lines[0], std::string("a x=42 {\"y\":1}"));
     EXPECT_EQ(lines[1], std::string("default: 1"));
     EXPECT_EQ(lines[2], std::string("default: 2"));
@@ -305,7 +305,7 @@ TEST(JsBootstrap, Timers) {
                         "setTimeout('record(\"string\")', 40);")
                     .ok);
     env.loop.runUntilIdle(10);
-    ASSERT_EQ(g_log.size(), 5u);
+    ASSERT_OR_RETURN(g_log.size() == 5u);
     EXPECT_EQ(g_log[0], std::string("i"));  // t=10
     EXPECT_EQ(std::count(g_log.begin(), g_log.end(), std::string("i")), 3);
     EXPECT_EQ(std::count(g_log.begin(), g_log.end(), std::string("t1")), 1);
@@ -359,15 +359,15 @@ TEST(JsBindings, Conversions) {
     std::vector<int32_t> seq = toSequence<int32_t>(
         ctx, raw(value("new Set([3, 1, 2])")),
         [](JSContext* c, JSValueConst v, ExceptionState& e) { return toLong(c, v, IntegerConversion::Normal, e); }, es);
-    ASSERT_EQ(seq.size(), 3u);
+    ASSERT_OR_RETURN(seq.size() == 3u);
     EXPECT_EQ(seq[0], 3);
     auto rec = toRecord<String>(
         ctx, raw(value("({b: 'x', a: 'y'})")),
         [](JSContext* c, JSValueConst v, ExceptionState& e) { return toDOMString(c, v, e); }, es);
-    ASSERT_EQ(rec.size(), 2u);
+    ASSERT_OR_RETURN(rec.size() == 2u);
     EXPECT_EQ(rec[0].first, String("b"));
     Bytes bytes = toBytes(ctx, raw(value("new Uint8Array([1, 2, 3]).subarray(1)")), es);
-    ASSERT_EQ(bytes.size(), 2u);
+    ASSERT_OR_RETURN(bytes.size() == 2u);
     EXPECT_EQ(bytes[1], 3);
     // ExceptionState -> JS throw: a DOMException-shaped error.
     es.throwDOMException(DOMExceptionCode::NotFoundError, "gone");
@@ -396,7 +396,7 @@ TEST(JsBindings, BufferSources) {
     EXPECT_EQ(env.runToString("a[1]"), std::string("7"));
     ScriptValue buffer = env.run("var b = new ArrayBuffer(3); new Uint8Array(b).set([9, 8, 7]); b").value;
     Bytes moved = transferArrayBuffer(ctx, raw(buffer), es);
-    ASSERT_EQ(moved.size(), 3u);
+    ASSERT_OR_RETURN(moved.size() == 3u);
     EXPECT_EQ(moved[0], 9);
     EXPECT_EQ(env.runToString("b.byteLength"), std::string("0"));
     EXPECT_TRUE(toBytes(ctx, raw(buffer), es).empty());
@@ -429,7 +429,7 @@ TEST(JsBindings, IntrinsicsSurviveReplacedGlobals) {
     std::vector<int32_t> seq = toSequence<int32_t>(
         ctx, raw(list),
         [](JSContext* c, JSValueConst v, ExceptionState& e) { return toLong(c, v, IntegerConversion::Normal, e); }, es);
-    ASSERT_EQ(seq.size(), 2u);
+    ASSERT_OR_RETURN(seq.size() == 2u);
     EXPECT_EQ(seq[1], 5);
     JSValue error = createSimpleError(ctx, ExceptionState::Kind::URIError, String("u"));
     EXPECT_EQ(toUtf8ForDisplay(ctx, error), std::string("URIError: u"));
@@ -453,7 +453,7 @@ TEST(JsBindings, PromiseResolverAndStructuredClone) {
     env.run("p.then((v) => record(v.a))");
     resolver->resolveWithJSON(String("{\"a\": \"json\"}"));
     env.loop.performMicrotaskCheckpoint();
-    ASSERT_EQ(g_log.size(), 1u);
+    ASSERT_OR_RETURN(g_log.size() == 1u);
     EXPECT_EQ(g_log[0], std::string("json"));
     ExceptionState es;
     ScriptValue s = env.run("'clone \\u00e9'").value;
@@ -499,20 +499,24 @@ TEST(JsScript, ModuleMapResolve) {
 TEST(JsRuntime, TimeLimitCoversMicrotaskCheckpoint) {
   runOnEngineThread([] {
     Env env;
+    // Runtime::consumeInterrupted() reports (and clears) a hit of the limit
+    // by the script or by the checkpoint that ran after it.
     env.runtime.setExecutionTimeLimit(0.2);
+    EXPECT_FALSE(env.runtime.consumeInterrupted());
     ClassicScriptResult chain = env.run("function f() { Promise.resolve().then(f); } f(); 1");
     EXPECT_TRUE(chain.ok);  // the script itself completed
-    EXPECT_TRUE(chain.interrupted);
+    EXPECT_TRUE(env.runtime.consumeInterrupted());
     EXPECT_FALSE(env.runtime.hasPendingMicrotasks());
-    ClassicScriptResult spin = env.run("queueMicrotask(() => { while (true) {} }); 2");
-    EXPECT_TRUE(spin.interrupted);
+    env.run("queueMicrotask(() => { while (true) {} }); 2");
+    EXPECT_TRUE(env.runtime.consumeInterrupted());
     ClassicScriptResult loop = env.run("while (true) {}");
     EXPECT_FALSE(loop.ok);
-    EXPECT_TRUE(loop.interrupted);
+    EXPECT_TRUE(env.runtime.consumeInterrupted());
+    EXPECT_FALSE(env.runtime.consumeInterrupted());  // consumed
     env.runtime.setExecutionTimeLimit(0);
     ClassicScriptResult fine = env.run("Promise.resolve().then(() => 1); 3");
     EXPECT_TRUE(fine.ok);
-    EXPECT_FALSE(fine.interrupted);
+    EXPECT_FALSE(env.runtime.consumeInterrupted());
     EXPECT_EQ(env.runToString("'alive'"), std::string("alive"));
   });
 }

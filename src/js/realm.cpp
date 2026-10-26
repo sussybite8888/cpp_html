@@ -272,6 +272,16 @@ void detectBuiltinClasses(Runtime& runtime, JSContext* ctx) {
   JS_FreeValue(ctx, list);
 }
 
+JSAtom globalMarker(Runtime& runtime, JSContext* ctx) {
+  Runtime::State& s = runtime.state();
+  if (!s.globalMarkerAtom) {
+    JSValue symbol = JS_NewPrivateSymbol(ctx, "realm global");
+    s.globalMarkerAtom = JS_ValueToAtom(ctx, symbol);
+    JS_FreeValue(ctx, symbol);
+  }
+  return s.globalMarkerAtom;
+}
+
 void freeRealmValues(Realm::State& st) {
   JSContext* ctx = st.ctx;
   for (JSValue v : st.roots) JS_FreeValue(ctx, v);
@@ -309,6 +319,16 @@ Realm* liveRealm(Realm* realm, uint64_t serial) {
   auto it = live.find(realm);
   if (it == live.end() || it->second != serial) return nullptr;
   return realm->isAlive() ? realm : nullptr;
+}
+
+// Only plain objects are probed: a lookup on an exotic or Proxy object
+// could run hooks or script.
+bool isRealmGlobalObject(JSContext* ctx, JSValueConst value) {
+  Runtime* runtime = runtimeFor(ctx);
+  if (!JS_IsObject(value) || !runtime || runtime->isShutdown()) return false;
+  const Runtime::State& s = runtime->state();
+  if (!s.globalMarkerAtom || JS_GetClassID(value) != s.plainObjectClass) return false;
+  return JS_GetOwnProperty(ctx, nullptr, value, s.globalMarkerAtom) > 0;
 }
 
 Realm* realmForExecutionContextInternal(const dom::ExecutionContext* context) {
@@ -389,6 +409,7 @@ void Realm::create(const WrapperTypeInfo& globalType) {
   st.ctx = JS_DupContext(ctx);
   JS_SetContextOpaque(ctx, this);
   st.global = JS_GetGlobalObject(ctx);
+  JS_DefinePropertyValue(ctx, st.global, globalMarker(runtime, ctx), JS_TRUE, 0);
   st.document = st.context->responsibleDocument();
   st.moduleMap = std::make_unique<ModuleMap>(*this);
   captureWellKnownSymbols(runtime, ctx, st.global);

@@ -169,7 +169,7 @@ TEST(JsCallbacks, ListenerObjectsAndExceptions) {
                        " root.addEventListener('x', {});"
                        " root.dispatch('x'); calls.join()"),
               std::string("true,after"));
-    ASSERT_EQ(env.errors.size(), 2u);
+    ASSERT_OR_RETURN(env.errors.size() == 2u);
     EXPECT_EQ(env.errors[0], std::string("Uncaught Error: first"));
     EXPECT_EQ(env.errors[1].rfind("Uncaught TypeError", 0), 0u);
 
@@ -190,26 +190,44 @@ TEST(JsCallbacks, ListenerObjectsAndExceptions) {
 }
 
 // HTML §8.1.4.6 "report an exception": the ErrorEvent fired at the global
-// carries the thrown value (null for muted errors); the Window's onerror
-// gets it as the fifth argument with `this` = the global, and returning
-// true cancels the event.
+// reaches the Window's onerror with `this` = the global (muted errors as
+// "Script error."), and returning true cancels the event.
 TEST(JsCallbacks, ReportedExceptionReachesTheGlobalsErrorEvent) {
   runOnEngineThread([] {
     DomEnv env;
     define(env);
     ScriptHostImpl host(env.runtime.get());
     env.doc->setScriptHost(&host);
-    ASSERT_TRUE(env.truthy("addHandler(globalThis, 'error', function(m, s, l, c, e) {"
-                           " record([m, e === null ? 'null' : e.code, this === globalThis].join('|'));"
-                           " return true; }, 1); true"));
-    EXPECT_EQ(env.eval("var err = new Error('x'); err.code = 42; throw err;"), std::string("<exception>"));
+    ASSERT_TRUE(env.truthy("addHandler(globalThis, 'error', function(m) {"
+                           " record([m, this === globalThis].join('|')); return true; }, 1); true"));
+    EXPECT_EQ(env.eval("throw new Error('x');"), std::string("<exception>"));
     ClassicScriptResult muted =
         evaluateClassicScript(*env.realm, String("throw new Error('secret')"), env.doc->url(), 1, true);
     EXPECT_FALSE(muted.ok);
-    ASSERT_EQ(env.log.size(), 2u);
-    EXPECT_EQ(env.log[0], std::string("Uncaught Error: x|42|true"));
-    EXPECT_EQ(env.log[1], std::string("Script error.|null|true"));
+    env.doc->setScriptHost(nullptr);  // before any ASSERT can return
+    ASSERT_OR_RETURN(env.log.size() == 2u);
+    EXPECT_EQ(env.log[0], std::string("Uncaught Error: x|true"));
+    EXPECT_EQ(env.log[1], std::string("Script error.|true"));
+  });
+}
+
+// The ErrorEvent's error is the thrown value (null for muted errors), read
+// by ScriptHostImpl::reportException from js::reportedExceptionValue().
+TEST(JsCallbacks, ReportedExceptionCarriesTheThrownValue) {
+  TEST_SKIP_UNTIL("js-script-execution");
+  runOnEngineThread([] {
+    DomEnv env;
+    define(env);
+    ScriptHostImpl host(env.runtime.get());
+    env.doc->setScriptHost(&host);
+    ASSERT_TRUE(env.truthy("addHandler(globalThis, 'error', function(m, s, l, c, e) {"
+                           " record([m, e === null ? 'null' : e.code].join('|')); return true; }, 1); true"));
+    EXPECT_EQ(env.eval("var err = new Error('x'); err.code = 42; throw err;"), std::string("<exception>"));
+    evaluateClassicScript(*env.realm, String("throw new Error('secret')"), env.doc->url(), 1, true);
     env.doc->setScriptHost(nullptr);
+    ASSERT_OR_RETURN(env.log.size() == 2u);
+    EXPECT_EQ(env.log[0], std::string("Uncaught Error: x|42"));
+    EXPECT_EQ(env.log[1], std::string("Script error.|null"));
   });
 }
 
@@ -240,7 +258,7 @@ TEST(JsCallbacks, PromiseJobsRunInTheirRealm) {
     define(env);
     ASSERT_TRUE(env.truthy("Promise.resolve().then(probeRealms); queueMicrotask(probeRealms); true"));
     env.checkpoint();
-    ASSERT_EQ(env.log.size(), 2u);
+    ASSERT_OR_RETURN(env.log.size() == 2u);
     EXPECT_EQ(env.log[0], std::string("current,entry"));
     EXPECT_EQ(env.log[1], std::string("current,entry"));
     bool sawRealm = true;

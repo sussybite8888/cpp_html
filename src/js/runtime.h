@@ -90,7 +90,8 @@ class Runtime {
   void setDeterministic(bool deterministic);
   bool isDeterministic() const;
   // True when the execution time limit stopped a script or a microtask
-  // checkpoint since the last call; clears the flag (ClassicScriptResult).
+  // checkpoint since the last call; clears the flag (for script execution
+  // to report, e.g. as a ClassicScriptResult field).
   bool consumeInterrupted();
   // Wrappers parked by ensureWrapper() and held until the next microtask
   // checkpoint at depth 0 (a C++ caller that just stored a JS value in a new

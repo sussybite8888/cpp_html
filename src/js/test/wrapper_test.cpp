@@ -60,7 +60,7 @@ TEST(JsWrappers, DomClosureCycleIsCollected) {
     env.gc();
     EXPECT_EQ(TestDivElement::destroyed, destroyed + 2);
     env.eval("root.firstChild.dispatch('x')");
-    ASSERT_EQ(env.log.size(), 1u);
+    ASSERT_OR_RETURN(env.log.size() == 1u);
     EXPECT_EQ(env.log[0], std::string("fired kept"));
   });
 }
@@ -172,7 +172,7 @@ TEST(JsWrappers, ActiveObjectWithoutReferenceStaysUntilDone) {
     EXPECT_FALSE(xhr->onload.isEmpty());
     RefPtr<jstest::TestXHR> keep(xhr);  // the test outlives the "loader"
     xhr->finish();
-    ASSERT_EQ(env.log.size(), 1u);
+    ASSERT_OR_RETURN(env.log.size() == 1u);
     EXPECT_EQ(env.log[0], std::string("loaded object"));
     env.checkpoint();  // the post-task poll releases the hold
     env.gc();
@@ -205,8 +205,8 @@ TEST(JsWrappers, OwnerOwnedCycleFinalizesInBothOrders) {
           " c.back = o; o.fwd = c; })(); true"));
       env.checkpoint();
       env.gc();
-      ASSERT_EQ(order.size(), 2u);
-      ASSERT_EQ(finalized.size(), 2u);
+      ASSERT_OR_RETURN(order.size() == 2u);
+      ASSERT_OR_RETURN(finalized.size() == 2u);
       std::string firstOrder = finalized[0];
       // Owned first: the child's wrapper is created while it is a root, then
       // re-homed under an owner created later.
@@ -217,8 +217,8 @@ TEST(JsWrappers, OwnerOwnedCycleFinalizesInBothOrders) {
           " c.back = o; })(); true"));
       env.checkpoint();
       env.gc();
-      ASSERT_EQ(order.size(), 2u);
-      ASSERT_EQ(finalized.size(), 2u);
+      ASSERT_OR_RETURN(order.size() == 2u);
+      ASSERT_OR_RETURN(finalized.size() == 2u);
       // QuickJS frees a cycle in creation order: the owner was finalized
       // first above, the owned wrapper first here.
       EXPECT_EQ(firstOrder, std::string("owner1"));

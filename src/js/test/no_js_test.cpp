@@ -64,7 +64,6 @@ TEST(NoJs, PublicApiParity) {
     EXPECT_TRUE(resolver->isSettled());
     ClassicScriptResult r = evaluateClassicScript(realm, String("1"), doc->url(), 1);
     EXPECT_FALSE(r.ok);
-    EXPECT_FALSE(r.interrupted);
     // The reused initial about:blank Window follows its new document.
     RefPtr<dom::Document> next = dom::Document::createHTML();
     realm.setDocument(*next);

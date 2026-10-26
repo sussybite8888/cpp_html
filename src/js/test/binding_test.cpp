@@ -292,7 +292,7 @@ TEST(JsIterables, AsyncIterable) {
         " Object.prototype.toString.call(it) === '[object TestStream AsyncIterator]'"));
     env.checkpoint();
     env.checkpoint();
-    ASSERT_EQ(env.log.size(), 3u);
+    ASSERT_OR_RETURN(env.log.size() == 3u);
     EXPECT_NE(std::find(env.log.begin(), env.log.end(), "1,2,3"), env.log.end());
     EXPECT_NE(std::find(env.log.begin(), env.log.end(), "1:false,2:false"), env.log.end());
     EXPECT_NE(std::find(env.log.begin(), env.log.end(), "broke"), env.log.end());
@@ -320,7 +320,7 @@ TEST(JsPromises, BridgeIdentityAndSettlement) {
     EXPECT_TRUE(toScriptValue(*env.realm, *p).strictEquals(a));
     p->resolve(PromiseValue(String("ok")));
     env.checkpoint();
-    ASSERT_EQ(env.log.size(), 1u);
+    ASSERT_OR_RETURN(env.log.size() == 1u);
     EXPECT_EQ(env.log[0], std::string("v:ok"));
     // An already-settled promise converts settled; rejections map to errors.
     RefPtr<Promise> rejected = Promise::create();
@@ -328,7 +328,7 @@ TEST(JsPromises, BridgeIdentityAndSettlement) {
     JS_SetPropertyStr(env.ctx(), global(*env.realm), "q", toJS(*env.realm, rejected.get()));
     env.eval("q.catch(function(e) { record(e.name + ':' + e.message + ':' + e.code); })");
     env.checkpoint();
-    ASSERT_EQ(env.log.size(), 2u);
+    ASSERT_OR_RETURN(env.log.size() == 2u);
     EXPECT_EQ(env.log[1], std::string("NotFoundError:gone:8"));
     // promiseFromScriptValue: a bridged promise converts back to itself; a
     // JS thenable settles a new web::Promise.
@@ -392,7 +392,7 @@ TEST(JsBindings, ExceptionsAndJSExceptionPropagation) {
     JS_SetPropertyStr(ctx, global(*env.realm), "rp", rejected);
     env.eval("rp.catch(function(e) { record(e instanceof TypeError); })");
     env.checkpoint();
-    ASSERT_EQ(env.log.size(), 1u);
+    ASSERT_OR_RETURN(env.log.size() == 1u);
     EXPECT_EQ(env.log[0], std::string("true"));
     EXPECT_FALSE(es.hadException());
   });

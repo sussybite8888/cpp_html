@@ -489,6 +489,8 @@ void Runtime::shutdown() {
   clearPrototypeCache(*this);
   if (s.promiseHolderAtom) JS_FreeAtomRT(s.rt, s.promiseHolderAtom);
   s.promiseHolderAtom = 0;
+  if (s.globalMarkerAtom) JS_FreeAtomRT(s.rt, s.globalMarkerAtom);
+  s.globalMarkerAtom = 0;
   s.shutdown = true;
 
   for (JSContext* ctx : s.contexts) JS_FreeContext(ctx);

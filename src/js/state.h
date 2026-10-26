@@ -90,6 +90,9 @@ struct Runtime::State {
   std::unordered_set<const void*> interfacePrototypes;
   // Private symbol keying a bridged JS promise's holder (promise_bridge.cpp).
   JSAtom promiseHolderAtom = 0;
+  // Private symbol marking every realm's global object, so a destroyed
+  // realm's global (no longer in `globals`) is still recognised.
+  JSAtom globalMarkerAtom = 0;
   // The well-known symbols (ECMA-262 §6.1.5.1, shared by every realm of the
   // runtime), read from the first realm before any script ran (dup'ed).
   std::unordered_map<std::string, JSAtom> wellKnownSymbols;
@@ -139,6 +142,9 @@ struct Realm::State {
 // The realm a wrapper was created in, or null when that realm is gone
 // (its WrapperData keeps the pointer plus the realm's serial).
 Realm* liveRealm(Realm* realm, uint64_t serial);
+// True for the global object of any realm of the runtime of `ctx`, alive
+// or destroyed (realm.cpp; cross-origin filtering never hands one out raw).
+bool isRealmGlobalObject(JSContext* ctx, JSValueConst value);
 // Realm lookups used by toJS and the bindings (realm.cpp).
 Realm* realmForExecutionContextInternal(const dom::ExecutionContext* context);
 

@@ -11,9 +11,17 @@
 // the object (one per accessing realm, cached on the target realm), so
 // `w.postMessage === w.postMessage`. Values that leave the target (window,
 // self, frames, top, parent, opener, location) are filtered again, so a
-// cross-origin global or Location never escapes unwrapped.
-// Deliberate deviations: [[GetPrototypeOf]] is null by construction but
-// QuickJS offers no exotic [[SetPrototypeOf]] / [[PreventExtensions]] hooks.
+// cross-origin global or Location never escapes unwrapped, and a destroyed
+// realm's global or Location never escapes at all (null).
+// Once the target realm is destroyed (a navigated or removed frame), every
+// property throws a SecurityError except `closed`, which is true, and the
+// CrossOriginPropertyFallback names: nothing runs in, or comes out of, the
+// discarded realm (Chrome parity for a detached cross-origin window).
+// Deliberate deviation: [[GetPrototypeOf]] is null by construction, but
+// QuickJS has no exotic [[SetPrototypeOf]] / [[PreventExtensions]] /
+// [[IsExtensible]] hooks, so Object.setPrototypeOf(w, {}) and
+// Object.preventExtensions(w) succeed (on the accessing realm's object only;
+// nothing reaches the target) where HTML §7.2.3 and Chrome throw a TypeError.
 #if CPP_HTML_ENABLE_JS
 
 #include "js/cross_origin.h"
@@ -56,6 +64,9 @@ struct CachedDescriptor {
   JSValue value = JS_UNDEFINED, getter = JS_UNDEFINED, setter = JS_UNDEFINED;
   bool isMethod = false;
 };
+
+// The magic of a descriptor-map function (crossOriginFunction).
+enum : int { kMethod = 0, kGetter = 1, kSetter = 2, kDataGetter = 3, kKindMask = 3, kClosedGetter = 4 };
 
 struct CrossOriginData {
   bool isWindow;
@@ -106,47 +117,67 @@ JSValue throwSecurityError(JSContext* ctx, JSAtom prop, const char* verb) {
 
 bool sameOrigin(Realm& a, Realm& b) { return &a == &b || (a.origin() == b.origin() && a.origin() != "null"); }
 
+JSValue blocked(JSContext* ctx) {
+  return throwDOMException(ctx, DOMExceptionCode::SecurityError,
+                           String("Blocked a frame from accessing a cross-origin frame."));
+}
+
+// The target realm, or null once it is destroyed.
+Realm* liveTarget(const CrossOriginData& data) { return liveRealm(data.target, data.targetSerial); }
+
 // The cross-origin filter for values coming out of the target: a global or
 // a Location of a realm the accessing realm may not see becomes its
-// cross-origin object. Takes ownership of `value`.
+// cross-origin object; one of a destroyed realm becomes null. Takes
+// ownership of `value`.
 JSValue expose(JSContext* ctx, Realm& accessing, JSValue value) {
   if (!JS_IsObject(value)) return value;
   Runtime* runtime = runtimeFor(ctx);
-  if (Realm* owner = runtime ? runtime->realmForGlobal(JS_VALUE_GET_PTR(value)) : nullptr) {
+  Realm* owner = runtime ? runtime->realmForGlobal(JS_VALUE_GET_PTR(value)) : nullptr;
+  if (owner && owner->isAlive()) {
     if (sameOrigin(accessing, *owner)) return value;
     JS_FreeValue(ctx, value);
     return CrossOriginWindowProxy::create(accessing, *owner);
   }
+  if (isRealmGlobalObject(ctx, value)) {
+    JS_FreeValue(ctx, value);
+    return JS_NULL;
+  }
   if (WrapperData* data = wrapperDataOf(value)) {
-    Realm* owner = liveRealm(data->relevantRealm, data->realmSerial);
-    if (owner && data->type && std::strcmp(data->type->interfaceName, "Location") == 0 &&
-        !sameOrigin(accessing, *owner)) {
+    if (data->type && std::strcmp(data->type->interfaceName, "Location") == 0) {
+      Realm* realm = liveRealm(data->relevantRealm, data->realmSerial);
+      if (realm && sameOrigin(accessing, *realm)) return value;
       ScriptWrappable* location = data->object;
       JS_FreeValue(ctx, value);
-      return CrossOriginLocation::create(accessing, *location);
+      return realm ? CrossOriginLocation::create(accessing, *location) : JS_NULL;
     }
   }
   return value;
 }
 
 // The built-in functions of the descriptor map (HTML §7.2.3.3 step 1.2):
-// data[0] = the target object, data[1] = the original function, magic 0
-// method / 1 getter / 2 setter / 3 getter of a plain data property (a
-// value standing in for an attribute). They run "the same steps as the
-// IDL member on object O": `this` is always the target.
+// data[0] = the cross-origin object, data[1] = the original function,
+// magic kMethod / kGetter / kSetter / kDataGetter (the getter of a plain
+// data property: a value standing in for an attribute), plus kClosedGetter
+// for `closed`. They run "the same steps as the IDL member on object O":
+// `this` is always the target, and only while the target realm is alive.
 JSValue crossOriginFunction(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
-  JSValueConst target = data[0];
+  CrossOriginData* object = dataOf(data[0]);
+  if (!object || !liveTarget(*object)) {
+    // The target realm is gone: `closed` is true, everything else blocked.
+    return magic & kClosedGetter ? JS_TRUE : blocked(ctx);
+  }
+  JSValueConst target = object->targetObject;
   JSValueConst original = data[1];
-  if (magic == 3) {
+  magic &= kKindMask;
+  if (magic == kDataGetter) {
     Realm* accessing = realmFor(ctx);
     JSValue value = JS_DupValue(ctx, original);
     return accessing ? expose(ctx, *accessing, value) : value;
   }
-  if (!JS_IsFunction(ctx, original))
-    return throwDOMException(ctx, DOMExceptionCode::SecurityError, String("Blocked a frame from accessing a cross-origin frame."));
-  JSValue result = JS_Call(ctx, original, target, magic == 2 ? (argc > 0 ? 1 : 0) : argc, argv);
+  if (!JS_IsFunction(ctx, original)) return blocked(ctx);
+  JSValue result = JS_Call(ctx, original, target, magic == kSetter ? (argc > 0 ? 1 : 0) : argc, argv);
   if (JS_IsException(result)) return result;
-  if (magic == 2) {  // a setter's result is ignored
+  if (magic == kSetter) {  // a setter's result is ignored
     JS_FreeValue(ctx, result);
     return JS_UNDEFINED;
   }
@@ -179,15 +210,20 @@ bool isFallbackProperty(JSContext* ctx, JSAtom prop) {
 }
 
 // CrossOriginGetOwnPropertyHelper (HTML §7.2.3.3): the cached descriptor
-// of an allowed property. 1 found (desc filled), 0 not allowed, -1 error.
-int helper(JSContext* ctx, CrossOriginData& data, JSAtom prop, JSPropertyDescriptor* desc) {
+// of an allowed property of `obj`. 1 found (desc filled), 0 not allowed
+// (only `closed` is allowed once the target realm is gone), -1 error.
+int helper(JSContext* ctx, JSValueConst obj, CrossOriginData& data, JSAtom prop, JSPropertyDescriptor* desc) {
   const CrossOriginProperty* e = findProperty(ctx, data.isWindow, prop);
   if (!e) return 0;
+  const bool closed = data.isWindow && std::strcmp(e->name, "closed") == 0;
+  const bool alive = liveTarget(data) != nullptr;
+  if (!alive && !closed) return 0;
   auto it = data.descriptors.find(prop);
   if (it == data.descriptors.end()) {
-    // originalDesc = OrdinaryGetOwnProperty(O, P) on the real object.
+    // originalDesc = OrdinaryGetOwnProperty(O, P) on the real object (never
+    // read once the target realm is gone).
     JSPropertyDescriptor original;
-    int found = JS_GetOwnProperty(ctx, &original, data.targetObject, prop);
+    int found = alive ? JS_GetOwnProperty(ctx, &original, data.targetObject, prop) : 0;
     if (found < 0) return -1;
     JSValue value = found ? original.value : JS_UNDEFINED;
     JSValue getter = found ? original.getter : JS_UNDEFINED;
@@ -197,15 +233,19 @@ int helper(JSContext* ctx, CrossOriginData& data, JSAtom prop, JSPropertyDescrip
     bool dataAttribute = found && !(original.flags & JS_PROP_GETSET) && !e->isMethod;
     CachedDescriptor d;
     d.isMethod = e->isMethod;
+    // The functions reference `obj` (a cycle through the descriptor map
+    // that the GC collects: both sides are marked).
     auto make = [&](JSValueConst fn, int magic) {
-      JSValueConst fnData[2] = {data.targetObject, fn};
-      return JS_NewCFunctionData(ctx, crossOriginFunction, magic == 2 ? 1 : 0, magic, 2, fnData);
+      JSValueConst fnData[2] = {obj, fn};
+      return JS_NewCFunctionData(ctx, crossOriginFunction, magic == kSetter ? 1 : 0, magic, 2, fnData);
     };
     if (e->isMethod) {
-      d.value = make(value, 0);
+      d.value = make(value, kMethod);
     } else {
-      if (e->needsGet) d.getter = make(dataAttribute ? value : getter, dataAttribute ? 3 : 1);
-      if (e->needsSet && !dataAttribute) d.setter = make(setter, 2);
+      if (e->needsGet)
+        d.getter = make(dataAttribute ? value : getter,
+                        (dataAttribute ? kDataGetter : kGetter) | (closed ? kClosedGetter : 0));
+      if (e->needsSet && !dataAttribute) d.setter = make(setter, kSetter);
     }
     JS_FreeValue(ctx, value);
     JS_FreeValue(ctx, getter);
@@ -232,7 +272,7 @@ int helper(JSContext* ctx, CrossOriginData& data, JSAtom prop, JSPropertyDescrip
 int getOwnProperty(JSContext* ctx, JSPropertyDescriptor* desc, JSValueConst obj, JSAtom prop) {
   CrossOriginData* data = dataOf(obj);
   if (!data) return 0;
-  Realm* target = liveRealm(data->target, data->targetSerial);
+  Realm* target = liveTarget(*data);
   const AtomEntry atom = atomEntry(ctx, prop);
   const WindowNamedFrames* frames = windowNamedFrames();
   if (data->isWindow && atom.isArrayIndex) {
@@ -255,7 +295,7 @@ int getOwnProperty(JSContext* ctx, JSPropertyDescriptor* desc, JSValueConst obj,
     }
     return 1;
   }
-  int found = helper(ctx, *data, prop, desc);
+  int found = helper(ctx, obj, *data, prop, desc);
   if (found != 0) return found;
   if (data->isWindow && target && atom.isString && frames && frames->byName) {
     // A child navigable's target name.
@@ -337,7 +377,7 @@ int ownPropertyNames(JSContext* ctx, JSPropertyEnum** tab, uint32_t* len, JSValu
   CrossOriginData* data = dataOf(obj);
   std::vector<JSAtom> atoms;
   if (data) {
-    Realm* target = liveRealm(data->target, data->targetSerial);
+    Realm* target = liveTarget(*data);
     const WindowNamedFrames* frames = windowNamedFrames();
     if (data->isWindow && target && frames && frames->count) {
       size_t n = frames->count(*target);
@@ -412,9 +452,7 @@ bool CrossOriginWindowProxy::is(JSValueConst value) {
 }
 
 Realm* CrossOriginWindowProxy::targetRealm(JSValueConst proxy) {
-  if (!is(proxy)) return nullptr;
-  CrossOriginData* data = dataOf(proxy);
-  return liveRealm(data->target, data->targetSerial);
+  return is(proxy) ? liveTarget(*dataOf(proxy)) : nullptr;
 }
 
 JSValue CrossOriginLocation::create(Realm& accessingRealm, ScriptWrappable& targetLocation) {

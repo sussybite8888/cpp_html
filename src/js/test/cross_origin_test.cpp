@@ -122,7 +122,7 @@ TEST(JsCrossOrigin, WindowProxyAllowsOnlyCrossOriginProperties) {
         "w.location === loc",  // a cross-origin Location comes out wrapped (and cached)
     };
     for (const char* check : checks) EXPECT_EQ(env.eval(*env.a, check), std::string("true")) << check;
-    ASSERT_EQ(g_calls.size(), 1u);
+    ASSERT_OR_RETURN(g_calls.size() == 1u);
     EXPECT_EQ(g_calls[0], std::string("global hi"));  // `this` is the target global
     // The same accessing realm gets the same proxy; the target sees it as a
     // proxy, never its own global.
@@ -151,10 +151,64 @@ TEST(JsCrossOrigin, LocationAllowsHrefSetterAndReplace) {
         "Object.getOwnPropertyNames(loc).join() === 'href,replace,then'",
     };
     for (const char* check : checks) EXPECT_EQ(env.eval(*env.a, check), std::string("true")) << check;
-    ASSERT_EQ(g_calls.size(), 2u);
+    ASSERT_OR_RETURN(g_calls.size() == 2u);
     EXPECT_EQ(g_calls[0], std::string("href=https://c.example/"));
     EXPECT_EQ(g_calls[1], std::string("replace https://d.example/"));
     EXPECT_EQ(env.location->href, std::string("https://c.example/"));
+  });
+}
+
+// A destroyed target realm (a navigated or removed frame): nothing of it is
+// reachable or runs through its cross-origin objects, functions taken from
+// them earlier included; `closed` is true (Chrome parity).
+TEST(JsCrossOrigin, DestroyedTargetRealmIsUnreachable) {
+  runOnEngineThread([] {
+    g_calls.clear();
+    TwoOrigins env;
+    ASSERT_EQ(env.eval(*env.a, "var pm = w.postMessage, winGet = Object.getOwnPropertyDescriptor(w, 'window').get,"
+                               " closedGet = Object.getOwnPropertyDescriptor(w, 'closed').get,"
+                               " hrefSet = Object.getOwnPropertyDescriptor(loc, 'href').set; w.window === w"),
+              std::string("true"));
+    JSValue proxy = CrossOriginWindowProxy::create(*env.a, *env.b);
+    env.b.reset();
+    env.runtime.runGC();
+    EXPECT_EQ(CrossOriginWindowProxy::targetRealm(proxy), nullptr);
+    JS_FreeValue(context(*env.a), proxy);
+    const char* checks[] = {
+        "var e1; try { w.window; } catch (e) { e1 = e.name; } e1 === 'SecurityError'",
+        "var e2; try { w.self.secret; } catch (e) { e2 = e.name; } e2 === 'SecurityError'",
+        "var e3; try { winGet(); } catch (e) { e3 = e.name; } e3 === 'SecurityError'",
+        "var e4; try { pm('late'); } catch (e) { e4 = e.name; } e4 === 'SecurityError'",
+        "var e5; try { w.postMessage; } catch (e) { e5 = e.name; } e5 === 'SecurityError'",
+        "var e6; try { w.location = 'https://c.example/'; } catch (e) { e6 = e.name; } e6 === 'SecurityError'",
+        "var e7; try { loc.href = 'https://c.example/'; } catch (e) { e7 = e.name; } e7 === 'SecurityError'",
+        "var e8; try { hrefSet('https://c.example/'); } catch (e) { e8 = e.name; } e8 === 'SecurityError'",
+        "var e9; try { w[0]; } catch (e) { e9 = e.name; } e9 === 'SecurityError'",
+        "w.closed === true && closedGet() === true && w.then === undefined",
+    };
+    for (const char* check : checks) EXPECT_EQ(env.eval(*env.a, check), std::string("true")) << check;
+    EXPECT_TRUE(g_calls.empty());
+    EXPECT_EQ(env.location->href, std::string("https://b.example/"));
+  });
+}
+
+// A live target that hands out the global of a destroyed realm (here as
+// its `opener`) hands out null, even when that realm was same-origin with
+// the accessing one.
+TEST(JsCrossOrigin, DestroyedRealmsGlobalNeverEscapes) {
+  runOnEngineThread([] {
+    TwoOrigins env;
+    RefPtr<dom::Document> docD = dom::Document::createHTML(url::URL::parse(std::string_view("https://a.example/")));
+    RefPtr<jstest::TestWindow> winD = makeRef<jstest::TestWindow>();
+    auto d = std::make_unique<Realm>(env.runtime, Realm::GlobalKind::Window, *winD,
+                                     static_cast<dom::ExecutionContext&>(*docD));
+    JSContext* cb = context(*env.b);
+    JS_SetPropertyStr(cb, global(*env.b), "opener", JS_DupValue(cb, global(*d)));
+    JS_SetPropertyStr(context(*d), global(*d), "secret", JS_NewString(context(*d), "d's"));
+    EXPECT_EQ(env.eval(*env.a, "w.opener.secret"), std::string("d's"));  // same-origin with a: the global itself
+    d.reset();
+    env.runtime.runGC();
+    EXPECT_EQ(env.eval(*env.a, "w.opener === null"), std::string("true"));
   });
 }
 
