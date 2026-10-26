@@ -119,8 +119,7 @@ bool isPredefined(const U16& name, char16_t& out) {
 }  // namespace
 
 XMLDocumentParser::Impl::Impl(dom::Document& document, const XMLDocumentParser::Options& opts)
-    : doc(&document), options(opts), container(&document) {
-}
+    : doc(&document), options(opts), container(&document) {}
 
 // --- positions and errors ----------------------------------------------------------------------
 
@@ -208,9 +207,17 @@ U16 XMLDocumentParser::Impl::simpleTokenAt(size_t i, bool withPIEnd) const {
   return quirk(U16View(buf).substr(i, n));
 }
 St XMLDocumentParser::Impl::unexpectedChar(size_t index, bool withPIEnd) {
-  if (index >= buf.size()) return eofPlain();
+  if (index >= buf.size() || needsLookahead(index, withPIEnd)) return eofPlain();
   if (buf[index] == '<' && !withPIEnd) return unexpected("", index);
   return fail(U16(u"Unexpected token: ") + simpleTokenAt(index, withPIEnd), index);
+}
+
+// True while the tokenization of the character at `index` may depend on input that has not arrived.
+bool XMLDocumentParser::Impl::needsLookahead(size_t index, bool withPIEnd) const {
+  if (finalInput || index >= buf.size()) return false;
+  size_t available = buf.size() - index;
+  char16_t c = buf[index];
+  return (c == '<' && available < 9) || (c == ']' && available < 3) || (c == '/' && available < 2) || (withPIEnd && c == '?' && available < 2);
 }
 
 // A '<' that starts none of the multi-character tokens is reported as "Unexpected token '<' before 'c'".
@@ -232,6 +239,7 @@ St XMLDocumentParser::Impl::angleBefore(size_t index) {
 // end) a plain end-of-stream error as Chrome reports.
 St XMLDocumentParser::Impl::unexpected(const char* what, size_t index, bool withPIEnd) {
   int c = at(index);
+  if (needsLookahead(index, withPIEnd)) return St::More;
   if ((c == '<' || c == '/') && index + 1 >= buf.size()) return eofPlain();
   if (c == '<' && !withPIEnd && lonelyAngle(index)) return angleBefore(index);
   U16 message(u"Unexpected token");
@@ -274,9 +282,9 @@ void XMLDocumentParser::Impl::appendBytes(ByteSpan bytes) {
     size_t bomLength = 0;
     if (auto bom = encoding::sniffBOM(ByteSpan(sniffed), &bomLength)) {
       id = *bom;
-    } else if (sniffed.size() >= 4 && sniffed[0] == '<' && sniffed[1] == 0 && sniffed[2] == '?' && sniffed[3] == 0) {
-      id = encoding::EncodingId::Utf16le;
-    } else if (sniffed.size() >= 4 && sniffed[0] == 0 && sniffed[1] == '<' && sniffed[2] == 0 && sniffed[3] == '?') {
+    } else if (sniffed.size() >= 2 && sniffed[0] == '<' && sniffed[1] == 0) {
+      id = encoding::EncodingId::Utf16le;  // XML 1.0 Appendix F: "<" without a byte order mark
+    } else if (sniffed.size() >= 2 && sniffed[0] == 0 && sniffed[1] == '<') {
       id = encoding::EncodingId::Utf16be;
     } else {
       std::string head(reinterpret_cast<const char*>(sniffed.data()), std::min<size_t>(sniffed.size(), 256));
@@ -320,10 +328,8 @@ void XMLDocumentParser::Impl::compact() {
 void XMLDocumentParser::Impl::run() {
   while (!failed && !finished) {
     if (pos >= buf.size()) {
-      if (!finalInput) break;
-      // End of input between constructs.
-      if (phase == Phase::Prolog) eofContent();
-      else if (phase == Phase::Content) eofContent();
+      // End of input between constructs: fine after the root element, otherwise it ended too soon.
+      if (finalInput && phase != Phase::Epilog) eofContent();
       break;
     }
     St s = step();
@@ -492,7 +498,7 @@ St XMLDocumentParser::Impl::stepContent() {
     bool badTail = cp == ']' && k + 2 < j && buf[k + 1] == ']' && buf[k + 2] == '>';
     if (badChar || badTail) {
       // Chrome reports "]]>" at its first bracket, but at the '>' when more than two brackets precede it.
-      bool longRun = k > pos && buf[k - 1] == ']';
+      bool longRun = (k > pos && buf[k - 1] == ']') || (k == pos && !pendingText.empty() && pendingText.back() == ']');
       pendingText.append(buf, pos, k - pos);
       advanceTo(k);
       return badChar ? fail(U16(u"Invalid character U+") + hex4(cp), k) : fail(u"Unexpected token: ]]>", longRun ? k + 2 : k);
@@ -611,6 +617,7 @@ St XMLDocumentParser::Impl::parseReference(size_t i, U16& out, bool inAttribute,
 St XMLDocumentParser::Impl::unexpectedInside(const char* where, size_t index, bool plainEof, bool withPIEnd) {
   int c = at(index);
   if (c < 0) return plainEof ? eofTag() : eofContent();
+  if (needsLookahead(index, withPIEnd)) return St::More;
   if (((c == '<' || c == '/') && index + 1 >= buf.size()) || (c == ']' && index + 2 >= buf.size())) return plainEof ? eofTag() : eofPlain();
   if (c == '<' && !withPIEnd && lonelyAngle(index)) return angleBefore(index);
   U16 message(u"Unexpected token inside ");
@@ -755,6 +762,7 @@ St XMLDocumentParser::Impl::parseAttributeValue(size_t& j, U16& value, size_t& c
         ++k;
         continue;
       }
+      if (needsLookahead(k, false)) return St::More;
       if (startsWithAt(buf, k, u"<![CDATA[") && buf.find(u"]]>", k + 9) == U16::npos) return eofTag();  // Chrome scans these even inside a value
       if (startsWithAt(buf, k, u"<!--") && buf.find(u"-->", k + 4) == U16::npos) return eofTag();
       if (lonelyAngle(k)) return angleBefore(k);
@@ -841,6 +849,7 @@ St XMLDocumentParser::Impl::parseStartTag(size_t i, ParsedTag& tag) {
     while (j < buf.size() && isXMLWhitespace(buf[j])) ++j;
     if (j >= buf.size()) return eofTag();
     if (buf[j] != '"' && buf[j] != '\'') {
+      if (needsLookahead(j, false)) return St::More;
       if (buf[j] == '<' && j + 1 < buf.size() && !startsWithAt(buf, j, u"</")) {
         if (startsWithAt(buf, j, u"<![CDATA[") || startsWithAt(buf, j, u"<?")) return unexpected("", j);
         return lonelyAngle(j) ? angleBefore(j) : fail(u"'<' is not allowed in attributes", j);
@@ -883,7 +892,6 @@ St XMLDocumentParser::Impl::checkNamespaceDeclaration(const ParsedAttribute& att
 // Namespace resolution and element creation for a complete start tag
 // (Namespaces in XML 1.0 §6.1-§6.3, with Chrome's errors and positions).
 St XMLDocumentParser::Impl::startElement(const ParsedTag& tag, size_t tagIndex) {
-  if (stack.size() >= kMaxElementDepth) return fail(u"Excessive node nesting.", tagIndex);
   const size_t base = bindings.size();
   auto reject = [&](const U16& message, size_t index) {
     popBindings(base);
@@ -966,6 +974,11 @@ St XMLDocumentParser::Impl::startElement(const ParsedTag& tag, size_t tagIndex) 
   if (!attributes.empty()) element->parserSetAttributes(std::move(attributes));
   flushText();
   appendNode(element);
+  // Chrome creates the element that exceeds the nesting limit before it reports the error.
+  if (stack.size() >= kMaxElementDepth) {
+    popBindings(base);
+    return fail(u"Excessive node nesting.", tagIndex);
+  }
   advanceTo(tag.end);
   if (phase == Phase::Prolog) phase = Phase::Content;
   if (tag.empty) {
@@ -1036,6 +1049,7 @@ St XMLDocumentParser::Impl::stepMisc() {
   }
   char16_t c = buf[pos];
   if (c != '<') {
+    if (c >= 0xD800 && c <= 0xDBFF && pos + 1 >= buf.size() && !finalInput) return St::More;
     // '/' and ']' may start "/>" and "]]>": look one or two characters ahead.
     if ((c == '/' && pos + 1 >= buf.size()) || (c == ']' && pos + 2 >= buf.size() && !(pos + 1 < buf.size() && buf[pos + 1] != ']')))
       return finalInput ? eofPlain() : St::More;

@@ -153,6 +153,7 @@ struct XMLDocumentParser::Impl {
   xml::U16 tokenAt(size_t i, bool withPIEnd = false) const;
   xml::St unexpected(const char* what, size_t index, bool withPIEnd = false);
   xml::U16 simpleTokenAt(size_t i, bool withPIEnd) const;
+  bool needsLookahead(size_t index, bool withPIEnd) const;
   xml::St unexpectedChar(size_t index, bool withPIEnd = false);
   bool lonelyAngle(size_t index) const;
   xml::St angleBefore(size_t index);

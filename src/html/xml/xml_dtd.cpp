@@ -62,6 +62,7 @@ class SubsetParser {
         close_ = j;
         return St::Ok;
       }
+      if (main_ && !p_.finalInput && !complete(j)) return St::More;
       St s;
       if (c == '%') s = parameterReference(j);
       else if (c == '<') s = declaration(j);
@@ -78,6 +79,23 @@ class SubsetParser {
   int depth_;
   size_t close_ = 0;
   size_t errorAnchor_ = 0;  // inside a parameter entity: the index of its reference
+
+  // While input is still arriving, a declaration, comment, PI or reference is only parsed once it is entirely buffered.
+  bool complete(size_t j) const {
+    if (t_[j] == '%') return t_.find(';', j) != U16::npos;
+    if (t_.size() - j < 4) return false;
+    if (startsWithAt(t_, j, u"<!--")) return t_.find(u"-->", j + 4) != U16::npos;
+    if (startsWithAt(t_, j, u"<?")) return t_.find(u"?>", j + 2) != U16::npos;
+    for (size_t k = j + 1; k < t_.size(); ++k) {
+      if (t_[k] == '"' || t_[k] == '\'') {
+        k = t_.find(t_[k], k + 1);
+        if (k == U16::npos) return false;
+      } else if (t_[k] == '>') {
+        return true;
+      }
+    }
+    return false;
+  }
 
   St err(const U16& message, size_t index) { return p_.fail(message, main_ ? index : errorAnchor_); }
   int at(size_t i) const { return i < t_.size() ? t_[i] : -1; }
