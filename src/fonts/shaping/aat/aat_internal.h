@@ -160,6 +160,18 @@ class Buffer {
   void sort(unsigned start, unsigned end, Cmp cmp);
 
   // Glyph-index helpers used by the AAT contexts.
+  // Glyphs seen while applying a table (hb_aat_apply_context_t's
+  // buffer_glyph_set): with 4 or more glyphs HarfBuzz skips subtables whose
+  // initial glyphs never occurred in the buffer, from the set it accumulates.
+  std::vector<bool> glyphSet;
+  std::vector<uint32_t> glyphList;  // the members of glyphSet, in insertion order
+  bool useGlyphSet = false;
+  void setupGlyphSet();
+  void noteGlyph(uint32_t g) {
+    if (!useGlyphSet || g >= glyphSet.size() || glyphSet[g]) return;
+    glyphSet[g] = true;
+    glyphList.push_back(g);
+  }
   // GDEF glyph classes (ClassDef) when the font has them; marks otherwise come
   // from General_Category Mn (hb_synthesize_glyph_classes).
   Blob glyphClassDef;
@@ -242,6 +254,10 @@ class StateTable {
   // `table` starts at the state table header; `entryDataWords` is 0, 1 or 2.
   bool init(Blob table, bool extended, unsigned entryDataWords, unsigned numGlyphs);
   unsigned classOf(uint32_t glyph) const;
+  // The class of `glyph` when the class table lists it (HarfBuzz's
+  // collect_glyphs coverage), else nullopt.
+  std::optional<unsigned> listedClass(uint32_t glyph) const;
+  unsigned classCount() const { return nClasses_; }
   // False when the transition reads outside the table (the machine stops).
   bool entry(int state, unsigned klass, Entry& out) const;
   Blob table() const { return table_; }
@@ -256,6 +272,32 @@ class StateTable {
 };
 
 constexpr uint16_t kDontAdvance = 0x4000;  // shared by every state-table subtable type
+
+// hb_aat_apply_context_t::buffer_intersects_machine over the machine's
+// initial glyphs (StateTable::collect_initial_glyphs): glyphs whose class,
+// from the start state, moves to another state or starts or performs an action.
+template <typename Ctx>
+bool bufferIntersectsMachine(const StateTable& m, const Ctx& c, const Buffer& b) {
+  std::vector<bool> filter(m.classCount(), false);
+  bool all = m.classCount() > 512;  // hb_bit_page_t::BITS: every listed glyph counts
+  for (unsigned k = 0; !all && k < m.classCount(); ++k) {
+    StateTable::Entry e;
+    if (m.entry(0, k, e) && (e.newState != 0 || c.isInitiable(e) || c.isActionable(e))) filter[k] = true;
+  }
+  auto initial = [&](uint32_t g) {
+    if (g == kDeletedGlyph) return all || filter[kClassDeletedGlyph];
+    std::optional<unsigned> k = m.listedClass(g);
+    return k && (all || (*k < filter.size() && filter[*k]));
+  };
+  if (b.useGlyphSet) {
+    for (uint32_t g : b.glyphList)
+      if (initial(g)) return true;
+    return false;
+  }
+  for (const GlyphInfo& g : b.info)
+    if (initial(g.codepoint)) return true;
+  return false;
+}
 
 // Drives a state machine over the buffer (HarfBuzz StateTableDriver::drive),
 // including the unsafe-to-break bookkeeping. Ctx provides:

@@ -146,21 +146,29 @@ int format0Kerning(Blob st, const SubtableHeader& h, Flavor f, uint32_t left, ui
 // the array offset).
 int format2Kerning(Blob st, const SubtableHeader& h, Flavor f, uint32_t left, uint32_t right, unsigned numGlyphs) {
   size_t o = h.headerSize;
+  // Glyphs outside either class table do not kern (HarfBuzz checks the
+  // collected left/right glyph sets before looking up the value).
   if (f == Flavor::Kerx) {
-    uint32_t l = lookupValue(st.sub(st.u32(o + 4)), left, numGlyphs, 2).value_or(0);
-    uint32_t r = lookupValue(st.sub(st.u32(o + 8)), right, numGlyphs, 2).value_or(0);
+    std::optional<uint32_t> lc = lookupValue(st.sub(st.u32(o + 4)), left, numGlyphs, 2);
+    std::optional<uint32_t> rc = lookupValue(st.sub(st.u32(o + 8)), right, numGlyphs, 2);
+    if (!lc || !rc) return 0;
+    uint32_t l = *lc, r = *rc;
     Blob array = st.sub(st.u32(o + 12));
     size_t at = (static_cast<size_t>(l) + r) * 2;
     if (!array.has(at, 2)) return 0;
     return tupleKern(array.i16(at), h.tupleCount, st);
   }
-  auto classOf = [&](size_t tableOffset, uint32_t g) -> uint32_t {
+  // Trimmed class arrays; class value 1 (out of bounds) is not in the glyph set.
+  auto classOf = [&](size_t tableOffset, uint32_t g) -> std::optional<uint32_t> {
     Blob ct = st.sub(tableOffset);
     uint32_t first = ct.u16(0), count = ct.u16(2);
-    if (g < first || g - first >= count) return 0;
-    return ct.u16(4 + 2 * static_cast<size_t>(g - first));
+    if (g < first || g - first >= count || !ct.has(4 + 2 * static_cast<size_t>(g - first), 2)) return std::nullopt;
+    uint32_t v = ct.u16(4 + 2 * static_cast<size_t>(g - first));
+    return v == kClassOutOfBounds ? std::nullopt : std::optional<uint32_t>(v);
   };
-  uint32_t l = classOf(st.u16(o + 2), left), r = classOf(st.u16(o + 4), right);
+  std::optional<uint32_t> lc = classOf(st.u16(o + 2), left), rc = classOf(st.u16(o + 4), right);
+  if (!lc || !rc) return 0;
+  uint32_t l = *lc, r = *rc;
   size_t arrayOffset = st.u16(o + 6), at = static_cast<size_t>(l) + r;
   if (at < arrayOffset || !st.has(arrayOffset + (at - arrayOffset) / 2 * 2, 2)) return 0;
   return st.i16(arrayOffset + (at - arrayOffset) / 2 * 2);
@@ -185,8 +193,10 @@ int format6Kerning(Blob st, const SubtableHeader& h, uint32_t left, uint32_t rig
   size_t o = h.headerSize;
   bool isLong = st.u32(o) & 1;
   unsigned valueSize = isLong ? 4 : 2;
-  uint32_t l = lookupValue(st.sub(st.u32(o + 8)), left, numGlyphs, valueSize).value_or(0);
-  uint32_t r = lookupValue(st.sub(st.u32(o + 12)), right, numGlyphs, valueSize).value_or(0);
+  std::optional<uint32_t> lc = lookupValue(st.sub(st.u32(o + 8)), left, numGlyphs, valueSize);
+  std::optional<uint32_t> rc = lookupValue(st.sub(st.u32(o + 12)), right, numGlyphs, valueSize);
+  if (!lc || !rc) return 0;
+  uint32_t l = *lc, r = *rc;
   uint64_t index = static_cast<uint64_t>(l) + r;
   Blob array = st.sub(st.u32(o + 16));
   if (index > SIZE_MAX / 8 || !array.has(static_cast<size_t>(index) * valueSize, valueSize)) return 0;
@@ -209,6 +219,7 @@ struct StateKern {
   unsigned depth = 0;
 
   bool isActionable(const Entry& e) const { return extended ? e.data0 != 0xFFFF : (e.flags & kOffsetMask) != 0; }
+  bool isInitiable(const Entry& e) const { return (e.flags & kPush) != 0; }
   void transition(Buffer& b, const Entry& e) {
     if (extended && (e.flags & kReset)) depth = 0;
     if (e.flags & kPush) {
@@ -266,6 +277,7 @@ struct AnchorKern {
   unsigned mark = 0;
 
   bool isActionable(const Entry& e) const { return e.data0 != 0xFFFF; }
+  bool isInitiable(const Entry& e) const { return (e.flags & kMark) != 0; }
   // ankr: lookup glyph -> offset into the anchor data of a count + points list.
   bool anchor(uint32_t glyph, unsigned index, int& x, int& y) const {
     Blob ankr = k.ankr;
@@ -351,7 +363,7 @@ void applySubtable(Blob st, const SubtableHeader& h, Flavor f, KernContext& k) {
       // byte offsets from the state table start.
       ctx.values = extended ? body.sub(body.u32(16)) : body;
       if (!extended) ctx.minOffset = body.u16(8);
-      drive(machine, ctx, b);
+      if (bufferIntersectsMachine(machine, ctx, b)) drive(machine, ctx, b);
       return;
     }
     case 4: {
@@ -363,7 +375,7 @@ void applySubtable(Blob st, const SubtableHeader& h, Flavor f, KernContext& k) {
       AnchorKern ctx{k};
       ctx.actionType = flags >> 30;
       ctx.actions = body.sub(flags & 0x00FFFFFF);
-      drive(machine, ctx, b);
+      if (bufferIntersectsMachine(machine, ctx, b)) drive(machine, ctx, b);
       return;
     }
     default:
@@ -374,6 +386,7 @@ void applySubtable(Blob st, const SubtableHeader& h, Flavor f, KernContext& k) {
 // KerxTable::apply for all three flavours.
 void applyKernTable(Blob table, Flavor f, Buffer& b, const KernParams& p, Blob ankr) {
   b.unsafeToConcatAll();
+  b.setupGlyphSet();
   size_t at, count;
   if (f == Flavor::Kerx) {
     if (table.u16(0) < 2) return;

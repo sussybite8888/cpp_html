@@ -195,6 +195,7 @@ struct Rearrangement {
   unsigned start = 0, end = 0;
 
   bool isActionable(const Entry& e) const { return (e.flags & kVerb) != 0; }
+  bool isInitiable(const Entry& e) const { return (e.flags & kMarkFirst) != 0; }
   void transition(Buffer& b, const Entry& e) {
     if (e.flags & kMarkFirst) start = b.idx;
     if (e.flags & kMarkLast) end = std::min(b.idx + 1, b.len());
@@ -235,6 +236,7 @@ struct Contextual {
   unsigned mark = 0;
 
   bool isActionable(const Entry& e) const { return e.data0 != 0xFFFF || e.data1 != 0xFFFF; }
+  bool isInitiable(const Entry& e) const { return (e.flags & kSetMark) != 0; }
   std::optional<uint32_t> substitute(unsigned index, uint32_t glyph) const {
     if (index == 0xFFFF || !list.has(static_cast<size_t>(index) * 4, 4)) return std::nullopt;
     return lookupValue(list.sub(list.u32(static_cast<size_t>(index) * 4)), glyph, numGlyphs, 2);
@@ -257,6 +259,7 @@ struct Contextual {
     }
   }
   static void replaceInPlace(Buffer& b, unsigned i, uint32_t g) {
+    b.noteGlyph(g);
     b.info[i].codepoint = g;
     if (g == kDeletedGlyph) b.setDeleted(b.info[i]);
     b.setGlyphProps(b.info[i]);
@@ -274,6 +277,7 @@ struct Ligature {
   unsigned matchPositions[kMaxContextLength] = {};
 
   bool isActionable(const Entry& e) const { return (e.flags & kPerformAction) != 0; }
+  bool isInitiable(const Entry& e) const { return (e.flags & kSetComponent) != 0; }
   unsigned& position(unsigned i) { return matchPositions[i % kMaxContextLength]; }
   void transition(Buffer& b, const Entry& e) {
     if (e.flags & kSetComponent) {
@@ -319,6 +323,7 @@ struct Ligature {
   }
   static bool replace(Buffer& b, uint32_t g) {
     if (b.idx >= b.len()) return false;
+    b.noteGlyph(g);
     if (g == kDeletedGlyph) b.setDeleted(b.cur());
     GlyphInfo& c = b.cur();
     uint32_t saved = c.codepoint;
@@ -342,12 +347,14 @@ struct Insertion {
   bool isActionable(const Entry& e) const {
     return (e.flags & (kCurrentInsertCount | kMarkedInsertCount)) && (e.data0 != 0xFFFF || e.data1 != 0xFFFF);
   }
+  bool isInitiable(const Entry& e) const { return (e.flags & kSetMark) != 0; }
   bool insert(Buffer& b, unsigned index, unsigned count, bool before) {
     std::vector<uint32_t> glyphs;
     if (!actions.has(static_cast<size_t>(index) * 2, static_cast<size_t>(count) * 2)) count = 0;
     for (unsigned i = 0; i < count; ++i) glyphs.push_back(actions.u16((static_cast<size_t>(index) + i) * 2));
     if (b.idx < b.len() && !before && !b.copyGlyph()) return false;
     for (uint32_t g : glyphs) {
+      b.noteGlyph(g);
       bool atEnd = b.idx >= b.len();
       if (atEnd) {
         if (b.out.empty() || !b.outputGlyph(g)) return false;
@@ -390,7 +397,7 @@ constexpr uint32_t kCoverageVertical = 0x80000000u, kCoverageBackwards = 0x40000
 template <typename Ctx>
 void runMachine(Blob body, unsigned dataWords, Ctx& ctx, Buffer& b, unsigned numGlyphs) {
   StateTable machine;
-  if (machine.init(body, true, dataWords, numGlyphs)) drive(machine, ctx, b);
+  if (machine.init(body, true, dataWords, numGlyphs) && bufferIntersectsMachine(machine, ctx, b)) drive(machine, ctx, b);
 }
 
 void applySubtable(Blob st, Buffer& b, unsigned numGlyphs) {
@@ -422,6 +429,7 @@ void applySubtable(Blob st, Buffer& b, unsigned numGlyphs) {
       // Noncontextual: one lookup table maps glyphs to glyphs.
       for (GlyphInfo& g : b.info) {
         if (std::optional<uint32_t> r = lookupValue(body, g.codepoint, numGlyphs, 2)) {
+          b.noteGlyph(*r);
           g.codepoint = *r;
           if (*r == kDeletedGlyph) b.setDeleted(g);
           b.setGlyphProps(g);
@@ -445,6 +453,7 @@ void applySubtable(Blob st, Buffer& b, unsigned numGlyphs) {
 bool applyMorx(Blob morx, const std::vector<uint32_t>& chainFlags, Buffer& b, unsigned numGlyphs) {
   if (morx.u16(0) < 2) return false;
   b.unsafeToConcatAll();
+  b.setupGlyphSet();
   bool reversed = false;
   uint32_t chainCount = morx.u32(4);
   size_t at = 8;

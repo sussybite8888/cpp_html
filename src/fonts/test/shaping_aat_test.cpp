@@ -292,6 +292,22 @@ TEST(ShapingAAT, InsertionCurrentAndMarked) {
   EXPECT_EQ(clustersOf(b), (std::vector<uint32_t>{0, 0, 0, 0, 1}));
 }
 
+TEST(ShapingAAT, SubtablesWithoutInitialGlyphsAreSkipped) {
+  // An end-of-text insertion from the start state runs only when the buffer
+  // holds (or held) a glyph the machine starts on, as HarfBuzz decides.
+  W glyphs;
+  glyphs.u16(9);
+  W body = stateBody(5, 1, {4}, {{1, 0, 0, 0, 2}, {0, 0, 0, 0, 2}, {0, 0, 0, 0, 2}},
+                     {{0, 0, 0xFFFF, 0xFFFF}, {0, 1 << 5, 0, 0xFFFF}, {1, 0, 0xFFFF, 0xFFFF}}, {glyphs});
+  W morx = morxTable({{5, 0, body}});
+  Buffer without = bufferOf({5, 5, 5, 5});
+  ASSERT_TRUE(runMorx(morx, without));
+  EXPECT_EQ(glyphsOf(without), (std::vector<uint32_t>{5, 5, 5, 5}));
+  Buffer with = bufferOf({5, 1, 5, 5});
+  ASSERT_TRUE(runMorx(morx, with));
+  EXPECT_EQ(glyphsOf(with), (std::vector<uint32_t>{5, 1, 5, 5, 9}));
+}
+
 TEST(ShapingAAT, InsertionLoopIsBounded) {
   // A DontAdvance self-loop inserting before the current glyph forever must stop.
   W glyphs;

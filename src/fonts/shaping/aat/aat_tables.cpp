@@ -148,6 +148,18 @@ unsigned StateTable::classOf(uint32_t glyph) const {
   return ct.u8(4 + (glyph - first));
 }
 
+std::optional<unsigned> StateTable::listedClass(uint32_t glyph) const {
+  if (extended_) {
+    std::optional<uint32_t> v = lookupValue(table_.sub(classTable_), glyph, numGlyphs_, 2);
+    return v ? std::optional<unsigned>(*v) : std::nullopt;
+  }
+  Blob ct = table_.sub(classTable_);
+  uint32_t first = ct.u16(0), count = ct.u16(2);
+  if (glyph < first || glyph - first >= count || !ct.has(4 + (glyph - first), 1)) return std::nullopt;
+  unsigned k = ct.u8(4 + (glyph - first));
+  return k == kClassOutOfBounds ? std::nullopt : std::optional<unsigned>(k);
+}
+
 bool StateTable::entry(int state, unsigned klass, Entry& out) const {
   if (klass >= nClasses_) klass = kClassOutOfBounds;
   // Original state tables may refer to rows before the state array (negative
@@ -386,6 +398,14 @@ void Buffer::setGlyphProps(GlyphInfo& g) const {
   if (glyphClassDef.empty() || g.codepoint == kDeletedGlyph) return;
   if (glyphClass(glyphClassDef, g.codepoint) == 3) g.flags |= kIsMark;
   else g.flags &= ~kIsMark;
+}
+
+void Buffer::setupGlyphSet() {
+  // hb_aat_apply_context_t::setup_buffer_glyph_set: only for 4+ glyphs.
+  useGlyphSet = len() >= 4;
+  glyphSet.assign(useGlyphSet ? 0x10000 : 0, false);
+  glyphList.clear();
+  for (const GlyphInfo& g : info) noteGlyph(g.codepoint);
 }
 
 void Buffer::unsafeToConcatAll() {
