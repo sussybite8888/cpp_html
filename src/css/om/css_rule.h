@@ -267,10 +267,13 @@ class CSSFontFaceRule final : public CSSRule {    // descriptors: font-family, s
  public:
   explicit CSSFontFaceRule(CSSDescriptors d) : CSSRule(Type::FontFace), descriptors_(std::move(d)) {}
   const CSSDescriptors& descriptors() const { return descriptors_; }
+  CSSStyleDeclaration* style();   // CSSFontFaceRule.style: reads and writes the descriptors
   String cssText() const override;
+  ~CSSFontFaceRule() override;
 
  private:
   CSSDescriptors descriptors_;
+  RefPtr<class DescriptorStyleDeclaration> style_;
 };
 
 class CSSKeyframeRule final : public CSSDeclarationsRule {
@@ -384,6 +387,17 @@ class CSSCounterStyleRule final : public CSSDescriptorRule {
 
  public:
   CSSCounterStyleRule(AtomicString name, CSSDescriptors d) : CSSDescriptorRule(Type::CounterStyle, std::move(name), std::move(d)) {}
+  // The IDL attributes (CSS Counter Styles 3 §6.1): each returns its descriptor's text, or "" when unset.
+  String system() const { return descriptors_.text("system"); }
+  String symbols() const { return descriptors_.text("symbols"); }
+  String additiveSymbols() const { return descriptors_.text("additive-symbols"); }
+  String negative() const { return descriptors_.text("negative"); }
+  String prefix() const { return descriptors_.text("prefix"); }
+  String suffix() const { return descriptors_.text("suffix"); }
+  String range() const { return descriptors_.text("range"); }
+  String pad() const { return descriptors_.text("pad"); }
+  String speakAs() const { return descriptors_.text("speak-as"); }
+  String fallback() const { return descriptors_.text("fallback"); }
 };
 
 class CSSPropertyRule final : public CSSDescriptorRule {

@@ -552,3 +552,49 @@ TEST(CSSConditional, ScrollStateMapsLogicalValuesToPhysicalEdges) {
   EXPECT_EQ(u8(cq("scroll-state(stuck:top)")->serialize()), std::string("scroll-state(stuck: top)"));
   EXPECT_EQ(u8(cq("scroll-state((stuck:top) and (snapped:x))")->serialize()), std::string("scroll-state((stuck: top) and (snapped: x))"));
 }
+
+TEST(CSSConditional, HostilePreludesNeverCrash) {
+  const char* seeds[] = {
+      "screen and (min-width: calc(1px + 2em)) and (not (color)) or (width >= 100px) , print",
+      "(400px <= width <= 700px) and (aspect-ratio: 16 / 9) and foo(bar [ baz )",
+      "card, side (width > calc(10px * 2)) and style(--a: b !important) and scroll-state((stuck: top) or (snapped: x))",
+      "not ((display: grid) and (selector(a > b) or font-tech(variations)))",
+      "(display: grid) and ((color: red) or (width: calc(1px + 2px))) and font-format(woff2) and blink-feature(x)"};
+  ContainerInfo info;
+  info.width = 100;
+  info.height = 50;
+  info.scrollState.stuckEdges = ContainerInfo::kTop;
+  info.styleQuery = [](const AtomicString&, TokenRange) { return true; };
+  for (const char* seed : seeds) {
+    std::string base(seed);
+    for (size_t cut = 0; cut <= base.size(); ++cut) {
+      std::string text = base.substr(0, cut);
+      MediaQuerySet::parse(s16(text).view())->evaluate(MediaEnvironment());
+      MediaQuerySet::parse(s16(text).view())->serialize();
+      supportsConditionText(s16(text).view());
+      if (auto q = cq(text.c_str())) {
+        q->evaluate(info);
+        q->serialize();
+      }
+    }
+    for (size_t i = 0; i < base.size(); ++i) {
+      std::string corrupt = base;
+      corrupt[i] = "(){}[]:;,'\"/*!<>=@-+. \\"[i % 21];
+      MediaQuerySet::parse(s16(corrupt).view())->evaluate(MediaEnvironment());
+      supportsConditionText(s16(corrupt).view());
+      if (auto q = cq(corrupt.c_str())) q->evaluate(info);
+    }
+  }
+  // Very deep parentheses are <general-enclosed> beyond the nesting cap instead of overflowing the stack.
+  std::string deep;
+  for (int i = 0; i < 5000; ++i) deep += "(";
+  deep += "color";
+  for (int i = 0; i < 5000; ++i) deep += ")";
+  EXPECT_FALSE(mq(deep.c_str()));
+  EXPECT_FALSE(supportsConditionText(s16(deep).view()));
+  EXPECT_TRUE(cq(deep.c_str()) != nullptr);
+  std::string longList;
+  for (int i = 0; i < 3000; ++i) longList += "tv, ";
+  longList += "screen";
+  EXPECT_TRUE(mq(longList.c_str()));
+}

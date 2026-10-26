@@ -610,3 +610,27 @@ TEST(CSSOM, HostileRuleTextNeverCrashes) {
   EXPECT_EQ(as<CSSGroupingRule>(rule(*parseSheet(many), 0)).childRules().size(), 2000u);
   SUCCEED();
 }
+
+TEST(CSSOM, FontFaceStyleDeclarationOverDescriptors) {
+  auto s = parseSheet("@font-face { font-family: A; src: url(a.woff2); font-weight: 400 }");
+  auto& face = as<CSSFontFaceRule>(rule(*s, 0));
+  CSSStyleDeclaration* d = face.style();
+  ExceptionState es;
+  EXPECT_EQ(d->length(), 3u);
+  EXPECT_EQ(u8(d->item(1)), std::string("src"));
+  EXPECT_EQ(u8(d->getPropertyValue(text("FONT-FAMILY"))), std::string("A"));
+  d->setProperty(text("font-display"), text("swap"), String(), es);
+  d->setProperty(text("font-display"), text("bogus"), String(), es);   // invalid: unchanged
+  d->setProperty(text("font-weight"), text("700"), String(), es);       // a rewrite moves the descriptor to the end
+  EXPECT_EQ(u8(face.cssText()), std::string("@font-face { font-family: A; src: url(\"a.woff2\"); font-display: swap; font-weight: 700; }"));
+  EXPECT_EQ(u8(d->removeProperty(text("src"), es)), std::string("url(\"a.woff2\")"));
+  d->setCssText(text("font-family: B; unicode-range: u+30-39; junk: 1"), es);
+  EXPECT_EQ(u8(face.cssText()), std::string("@font-face { font-family: B; unicode-range: U+30-39; }"));
+  EXPECT_TRUE(d->parentRule() == &face);
+  auto c = parseSheet("@counter-style x { system: fixed 2; symbols: a b; speak-as: words }");
+  auto& counter = as<CSSCounterStyleRule>(rule(*c, 0));
+  EXPECT_EQ(u8(counter.system()), std::string("fixed 2"));
+  EXPECT_EQ(u8(counter.symbols()), std::string("a b"));
+  EXPECT_EQ(u8(counter.speakAs()), std::string("words"));
+  EXPECT_EQ(u8(counter.suffix()), std::string(""));
+}

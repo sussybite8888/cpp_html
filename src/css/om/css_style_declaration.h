@@ -17,6 +17,7 @@ class Element;
 namespace web::css {
 
 class CSSRule;
+struct CSSDescriptors;
 
 class CSSStyleDeclaration : public RefCounted<CSSStyleDeclaration>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
@@ -64,6 +65,32 @@ class PropertySetCSSStyleDeclaration final : public CSSStyleDeclaration {
   RefPtr<CSSPropertyValueSet> set_;
   CSSRule* rule_;
   dom::Element* element_;
+};
+
+// CSSFontFaceRule.style (and the descriptor lists of other at-rules): a CSSStyleDeclaration over a rule's
+// descriptors. Reads return the normalized descriptor text; writes go through the same validation as parsing.
+class DescriptorStyleDeclaration final : public CSSStyleDeclaration {
+  DEFINE_WRAPPERTYPEINFO_AS(CSSStyleDeclaration);
+
+ public:
+  DescriptorStyleDeclaration(CSSDescriptors& descriptors, CSSRule& owner, std::string_view atRule)
+      : descriptors_(&descriptors), rule_(&owner), atRule_(atRule) {}
+  unsigned length() const override;
+  String item(unsigned) const override;
+  String getPropertyValue(const String& name) const override;
+  String getPropertyPriority(const String&) const override { return String::emptyString(); }
+  void setProperty(const String& name, const String& value, const String& priority, ExceptionState&) override;
+  String removeProperty(const String& name, ExceptionState&) override;
+  String cssText() const override;
+  void setCssText(const String&, ExceptionState&) override;
+  CSSRule* parentRule() const override { return rule_; }
+  const ScriptWrappable* wrapperOwner() const override;
+  void clearOwner() { rule_ = nullptr; }
+
+ private:
+  CSSDescriptors* descriptors_;
+  CSSRule* rule_;
+  std::string atRule_;
 };
 
 // The style="" declaration block of one element, stored in dom::Element::inlineStyleData().

@@ -474,6 +474,15 @@ String CSSScopeRule::cssText() const {
 
 String CSSStartingStyleRule::cssText() const { return "@starting-style" + childrenText(); }
 
+CSSFontFaceRule::~CSSFontFaceRule() {
+  if (style_) style_->clearOwner();
+}
+
+CSSStyleDeclaration* CSSFontFaceRule::style() {
+  if (!style_) style_ = makeRef<DescriptorStyleDeclaration>(descriptors_, *this, "font-face");
+  return style_.get();
+}
+
 String CSSFontFaceRule::cssText() const { return block("@font-face", descriptors_.cssText()); }
 
 String CSSNamespaceRule::cssText() const {
