@@ -1,6 +1,6 @@
 # css-parsing-tests floors in percent passing (framework/threshold.h), measured by w0-css and rounded
-# down. stylesheet_bytes misses only the two UTF-16 cases (UTF-16 decoding: encoding-legacy); the color_* floors
-# are css-color's. Owners raise, never lower.
+# down; the syntax suites (everything above the color_* lines) are at 100%. The color_* floors are css-color's.
+# Owners raise, never lower.
 component_value_list >= 100.00   # 50/50
 one_component_value >= 100.00   # 10/10
 declaration_list >= 100.00   # 10/10
@@ -9,7 +9,7 @@ one_declaration >= 100.00   # 21/21
 one_rule >= 100.00   # 14/14
 rule_list >= 100.00   # 15/15
 stylesheet >= 100.00   # 16/16
-stylesheet_bytes >= 92.85   # 26/28
+stylesheet_bytes >= 100.00   # 28/28
 An+B >= 100.00   # 128/128
 color_keywords_3 >= 100.00   # 160/160
 color_keywords_4 >= 100.00   # 1/1
@@ -24,6 +24,6 @@ color_lab_4 >= 100.00   # 1500/1500
 color_lch_4 >= 100.00   # 1500/1500
 color_oklab_4 >= 100.00   # 1500/1500
 color_oklch_4 >= 100.00   # 1500/1500
-syntax >= 99.34   # 303/305
+syntax >= 100.00   # 305/305
 color >= 99.78   # 8044/8061
-overall >= 99.77   # 8349/8366 (8347 when the two UTF-16 stylesheet_bytes cases are not yet fixed)
+overall >= 99.79   # 8349/8366

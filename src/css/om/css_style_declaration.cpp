@@ -47,6 +47,7 @@ namespace {
 // CSSOM: custom properties keep their case; other names are ASCII case-insensitive.
 PropertyId idFor(const String& name, AtomicString& custom) {
   PropertyId id = parsablePropertyId(name.view(), false);
+  if (id == PropertyId::Variable && name.length() <= 2) return PropertyId::Invalid;   // `--` alone is not a custom property
   if (id == PropertyId::Variable) custom = AtomicString(name);
   return id;
 }
@@ -58,7 +59,7 @@ unsigned PropertySetCSSStyleDeclaration::length() const { return static_cast<uns
 String PropertySetCSSStyleDeclaration::item(unsigned i) const {
   if (i >= set_->size()) return String::emptyString();
   const CSSPropertyValue& v = set_->at(i);
-  return v.id == PropertyId::Variable ? v.customName.string() : String::fromLatin1(propertyName(v.id));
+  return v.id == PropertyId::Variable ? v.customName.string() : String::fromLatin1(cssomPropertyName(v.id));
 }
 
 String PropertySetCSSStyleDeclaration::getPropertyValue(const String& name) const {

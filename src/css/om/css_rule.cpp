@@ -423,10 +423,18 @@ MediaList* CSSMediaRule::media() {
 String CSSMediaRule::cssText() const { return "@media " + conditionText() + childrenText(); }
 String CSSSupportsRule::cssText() const { return "@supports " + condition_ + childrenText(); }
 
+String CSSContainerRule::containerName() const {
+  StringBuilder b;
+  for (size_t i = 0; i < query_->names().size(); ++i) {
+    if (i) b.append(", ");
+    b.append(query_->names()[i].string());
+  }
+  return b.releaseString();
+}
+
 String CSSContainerRule::containerQuery() const {
-  String all = query_->serialize();
-  if (query_->name().isNull()) return all;
-  String name = query_->name().string();
+  String all = query_->serialize(), name = containerName();
+  if (name.isEmpty()) return all;
   return all.length() > name.length() ? all.substring(name.length() + 1) : String::emptyString();
 }
 

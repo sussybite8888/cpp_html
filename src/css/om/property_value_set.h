@@ -23,6 +23,9 @@ struct CSSPropertyValue {
   bool implicit = false;            // set by shorthand expansion for omitted longhands
 };
 
+// The property name CSSOM serializes and enumerates (propertyName() except where Chrome keeps the old spelling).
+std::string_view cssomPropertyName(PropertyId);
+
 class CSSPropertyValueSet final : public RefCounted<CSSPropertyValueSet> {
  public:
   static RefPtr<CSSPropertyValueSet> create(ParserMode);

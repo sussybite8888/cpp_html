@@ -7,6 +7,7 @@
 #include "base/string_utils.h"
 #include "css/conditional/supports.h"
 #include "css/om/descriptors.h"
+#include "css/om/serialize.h"
 #include "css/om/css_style_sheet.h"
 #include "css/parser/parser.h"
 #include "css/parser/tokenizer.h"
@@ -37,13 +38,21 @@ std::optional<String> consumeUrlOrString(TokenRange& r) {
 std::optional<AtomicString> consumeLayerName(TokenRange& r) {
   StringBuilder b;
   if (r.peek().type != TokenType::Ident) return std::nullopt;
-  b.append(r.consume().value);
+  b.append(serializeIdentifier(r.consume().value));   // names are kept in their CSSOM (escaped) form
   while (r.peek().isDelim('.') && r.peek(1).type == TokenType::Ident) {
     r.consume();
     b.append(u'.');
-    b.append(r.consume().value);
+    b.append(serializeIdentifier(r.consume().value));
   }
   return AtomicString(b.releaseString());
+}
+
+// Chrome accepts <page-selector> = <ident>? [:first | :left | :right]? (no :blank, no pseudo-class chains).
+bool chromePageSelector(const String& text) {
+  size_t colon = text.find(u':');
+  if (colon == StringView::npos) return true;
+  StringView pseudo = text.view().substr(colon);
+  return pseudo == u":first" || pseudo == u":left" || pseudo == u":right";
 }
 
 class SheetBuilder final : public ParserHandler {
@@ -183,6 +192,7 @@ class SheetBuilder final : public ParserHandler {
           f.descriptors.set({AtomicString("page-orientation"), descriptorValue(String(v.peek().value).toLowerASCII()), false});
           return;
         }
+        if (name.size() > 1 && name[0] == '-' && name[1] == '-') return dropDeclaration(name, value);   // not in @page
         addProperty(*f.props, name, value, important);
         return;
       }
@@ -212,6 +222,7 @@ class SheetBuilder final : public ParserHandler {
 
   bool parseProperty(StringView name, TokenRange value, bool important, std::vector<CSSPropertyValue>& values) {
     PropertyId id = parsablePropertyId(name, ctx_.isUA());
+    if (id == PropertyId::Variable && name.size() <= 2) return false;   // `--` alone is not a custom property name
     return id != PropertyId::Invalid &&
            parseDeclarationValue(id, id == PropertyId::Variable ? AtomicString(name) : AtomicString(), value, important, ctx_, values);
   }
@@ -476,10 +487,14 @@ class SheetBuilder final : public ParserHandler {
         if (!layer || (!p.atEnd() && p.consumeIncludingWhitespace().type != TokenType::Comma)) return AtRuleBlock::Ignore;
         names.push_back(*layer);
       }
-      if (names.empty() || (!groupContext)) return AtRuleBlock::Ignore;
+      if (names.empty() || !groupContext || inStyle || inFunction) return AtRuleBlock::Ignore;   // not inside a style rule
       f.kind = Kind::Group;   // finished as-is by endAtRule
       f.rule = makeRef<CSSLayerStatementRule>(std::move(names));
       return AtRuleBlock::Statement;
+    }
+    if (n == "view-transition" && inStyle && !inFunction && hasBlock && p.atEnd()) {   // Blink also keeps it nested
+      f.kind = Kind::Descriptors;
+      return AtRuleBlock::DeclarationList;
     }
     if (!plainContext) return AtRuleBlock::Ignore;   // the rest need a plain rule list
     if (n == "charset") return AtRuleBlock::Ignore;   // CSS Syntax §8.3: only an encoding hint
@@ -515,7 +530,7 @@ class SheetBuilder final : public ParserHandler {
     if (n == "page") {
       RefPtr<const SelectorList> selectors = p.atEnd() ? nullptr : parsePageSelectors(p);
       // Chrome takes a single page selector (`@page :left, :right` is dropped).
-      if (!hasBlock || (!p.atEnd() && (!selectors || selectors->size() != 1))) return AtRuleBlock::Ignore;
+      if (!hasBlock || (!p.atEnd() && (!selectors || selectors->size() != 1 || !chromePageSelector(selectors->serialize())))) return AtRuleBlock::Ignore;
       f.kind = Kind::Page;
       f.props = CSSPropertyValueSet::create(ctx_.mode);
       f.rule = makeRef<CSSPageRule>(selectors, f.props, CSSDescriptors());
@@ -558,6 +573,7 @@ class SheetBuilder final : public ParserHandler {
     if (p.peek().type == TokenType::Function && identEquals(p.peek().value, "supports")) {
       TokenRange args = p.consumeBlock().trimmed();
       p.consumeWhitespace();
+      if (args.atEnd()) return AtRuleBlock::Ignore;   // supports() needs a condition
       supports = args.serialize();
     }
     f.kind = Kind::Group;

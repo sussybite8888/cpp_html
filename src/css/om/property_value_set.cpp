@@ -39,6 +39,12 @@ bool samePropertyAs(const CSSPropertyValue& a, PropertyId id, const AtomicString
 
 }  // namespace
 
+// The name CSSOM exposes: Chrome 155 still spells font-width (the CSS Fonts 4 name) font-stretch.
+std::string_view cssomPropertyName(PropertyId id) {
+  std::string_view name = propertyName(id);
+  return name == "font-width" ? std::string_view("font-stretch") : name;
+}
+
 RefPtr<CSSPropertyValueSet> CSSPropertyValueSet::create(ParserMode mode) { return adoptRef(new CSSPropertyValueSet(mode)); }
 
 RefPtr<CSSPropertyValueSet> CSSPropertyValueSet::parseDeclarations(StringView text, const ParserContext& ctx) {
@@ -90,12 +96,17 @@ void CSSPropertyValueSet::addParsed(std::vector<CSSPropertyValue>&& values) {
   for (CSSPropertyValue& value : values) {
     auto it = std::find_if(values_.begin(), values_.end(),
                            [&](const CSSPropertyValue& v) { return samePropertyAs(v, value.id, value.customName); });
-    if (it == values_.end()) {
-      values_.push_back(std::move(value));
-    } else if (!it->important || value.important) {
-      // CSSOM: the later declaration wins and moves to the end (declaration order is serialization order).
+    if (it != values_.end()) {
+      if (it->important && !value.important) continue;   // a normal declaration never overrides an !important one
+      // The later declaration wins and moves to the end (declaration order is serialization order).
       values_.erase(it);
+    }
+    // Blink's parser (FilterProperties) lists normal declarations before the !important ones.
+    if (value.important) {
       values_.push_back(std::move(value));
+    } else {
+      auto firstImportant = std::find_if(values_.begin(), values_.end(), [](const CSSPropertyValue& v) { return v.important; });
+      values_.insert(firstImportant, std::move(value));
     }
   }
 }
@@ -180,18 +191,30 @@ String CSSPropertyValueSet::cssText() const {
       continue;
     }
     bool folded = false;
-    for (PropertyId sh : shorthandsContaining(v.id)) {
-      if (!isEnabled(sh)) continue;   // shorthands Chrome does not ship (border-left-radius, ...) are never used to fold
+    // Blink tries the shorthands covering a longhand from the one with the most longhands (border-width before
+    // border-top), skipping those it does not ship and single-longhand aliases.
+    std::vector<PropertyId> candidates;
+    for (PropertyId sh : shorthandsContaining(v.id))
+      if (isEnabled(sh) && longhandsOf(sh).size() > 1) candidates.push_back(sh);
+    std::stable_sort(candidates.begin(), candidates.end(), [](PropertyId a, PropertyId b) { return longhandsOf(a).size() > longhandsOf(b).size(); });
+    for (PropertyId sh : candidates) {
+      // Every longhand must be present with the importance of this one.
+      bool complete = true;
+      for (PropertyId l : longhandsOf(sh)) {
+        const CSSPropertyValue* lv = find(l);
+        complete &= lv && lv->important == v.important;
+      }
+      if (!complete) continue;
       String text = serializeShorthandValue(sh, *this);
       if (text.isEmpty()) continue;
-      appendDecl(propertyName(sh), String(), text, v.important);
+      appendDecl(cssomPropertyName(sh), String(), text, v.important);
       for (PropertyId l : longhandsOf(sh))
         for (size_t j = 0; j < values_.size(); ++j)
           if (values_[j].id == l) done[j] = true;
       folded = true;
       break;
     }
-    if (!folded) appendDecl(propertyName(v.id), String(), v.value ? v.value->cssText() : String(), v.important);
+    if (!folded) appendDecl(cssomPropertyName(v.id), String(), v.value ? v.value->cssText() : String(), v.important);
   }
   return b.releaseString();
 }

@@ -163,6 +163,91 @@ bool parseFeature(TokenRange r, Node& n) {
   return true;
 }
 
+// --- known media features (Media Queries 5 §4-§14, Blink) ---------------------------------------------------------
+
+enum class FeatureType : uint8_t { Unknown, Length, Number, Ratio, Resolution, Discrete };
+struct FeatureInfo { FeatureType type = FeatureType::Unknown; bool minMax = false, range = false; };
+
+FeatureInfo featureInfo(std::string_view base) {
+  struct Row { const char* name; FeatureType type; bool minMax, range; };
+  static const Row kRows[] = {
+      {"width", FeatureType::Length, true, true}, {"height", FeatureType::Length, true, true},
+      {"device-width", FeatureType::Length, true, true}, {"device-height", FeatureType::Length, true, true},
+      {"aspect-ratio", FeatureType::Ratio, true, true}, {"device-aspect-ratio", FeatureType::Ratio, true, true},
+      {"resolution", FeatureType::Resolution, true, true}, {"color", FeatureType::Number, true, true},
+      {"color-index", FeatureType::Number, true, true}, {"monochrome", FeatureType::Number, true, true},
+      {"-webkit-device-pixel-ratio", FeatureType::Number, true, false}, {"-webkit-transform-3d", FeatureType::Number, false, false},
+      {"grid", FeatureType::Number, false, false},
+      {"orientation", FeatureType::Discrete, false, false}, {"hover", FeatureType::Discrete, false, false},
+      {"any-hover", FeatureType::Discrete, false, false}, {"pointer", FeatureType::Discrete, false, false},
+      {"any-pointer", FeatureType::Discrete, false, false}, {"scan", FeatureType::Discrete, false, false},
+      {"update", FeatureType::Discrete, false, false}, {"overflow-block", FeatureType::Discrete, false, false},
+      {"overflow-inline", FeatureType::Discrete, false, false}, {"display-mode", FeatureType::Discrete, false, false},
+      {"forced-colors", FeatureType::Discrete, false, false}, {"inverted-colors", FeatureType::Discrete, false, false},
+      {"color-gamut", FeatureType::Discrete, false, false}, {"dynamic-range", FeatureType::Discrete, false, false},
+      {"video-dynamic-range", FeatureType::Discrete, false, false}, {"scripting", FeatureType::Discrete, false, false},
+      {"prefers-color-scheme", FeatureType::Discrete, false, false}, {"prefers-contrast", FeatureType::Discrete, false, false},
+      {"prefers-reduced-motion", FeatureType::Discrete, false, false}, {"prefers-reduced-transparency", FeatureType::Discrete, false, false},
+      {"prefers-reduced-data", FeatureType::Discrete, false, false}};
+  for (const Row& r : kRows)
+    if (base == r.name) return {r.type, r.minMax, r.range};
+  return {};
+}
+
+// Splits `min-`/`max-` (and Blink's `-webkit-min-device-pixel-ratio`) off a feature name.
+std::string_view baseFeatureName(const std::string& name, int& minMax) {
+  minMax = 0;
+  if (name.rfind("-webkit-min-device-pixel-ratio", 0) == 0) { minMax = 1; return "-webkit-device-pixel-ratio"; }
+  if (name.rfind("-webkit-max-device-pixel-ratio", 0) == 0) { minMax = 2; return "-webkit-device-pixel-ratio"; }
+  bool prefixed = name.rfind("min-", 0) == 0 || name.rfind("max-", 0) == 0;
+  if (prefixed && name.compare(4, 8, "-webkit-") != 0) {   // `min--webkit-device-pixel-ratio` is not a feature
+    minMax = name[1] == 'i' ? 1 : 2;
+    return std::string_view(name).substr(4);
+  }
+  return name;
+}
+
+bool operandMatches(FeatureType type, const String& text, Unit unit, const RefPtr<const CSSCalcValue>& calc) {
+  if (text.isEmpty()) return false;
+  bool ident = !calc && (isASCIIAlpha(text[0]) || (text[0] == u'-' && text.length() > 1 && isASCIIAlpha(text[1])));
+  switch (type) {
+    case FeatureType::Discrete: return ident;
+    case FeatureType::Length: return !ident && !text.contains(u'/') && (calc ? unit == Unit::Px : categoryOf(unit) == UnitCategory::Length || (unit == Unit::Number && text == "0"));
+    case FeatureType::Number: return !ident && !text.contains(u'/') && unit == Unit::Number;
+    case FeatureType::Ratio: return !ident && unit == Unit::Number;
+    case FeatureType::Resolution: return !ident && (calc ? unit == Unit::Dppx : categoryOf(unit) == UnitCategory::Resolution);
+    case FeatureType::Unknown: break;
+  }
+  return false;
+}
+
+// A parsed `(feature ...)` is a <media-feature> only when Blink knows the feature and the operands fit it; anything
+// else is <general-enclosed> (unknown, serialized as written).
+bool fits(const Node& n, FeatureType type, bool allowMinMax, bool allowRange) {
+  int minMax;
+  baseFeatureName(n.feature.toUtf8(), minMax);
+  if (minMax && !allowMinMax) return false;
+  if (n.op == Op::Boolean) return true;
+  bool rangeOp = n.op != Op::Colon;
+  if (rangeOp && (!allowRange || minMax)) return false;
+  if (n.op == Op::Colon && type == FeatureType::Discrete && minMax) return false;
+  if (!operandMatches(type, n.value, n.unit, n.calc)) return false;
+  return n.op2 == Op::Boolean || operandMatches(type, n.value2, n.unit2, n.calc2);
+}
+
+bool knownMediaFeature(const Node& n) {
+  int minMax;
+  FeatureInfo info = featureInfo(baseFeatureName(n.feature.toUtf8(), minMax));
+  return info.type != FeatureType::Unknown && fits(n, info.type, info.minMax, info.range);
+}
+
+// The input text spanning `r`, as written (comments and whitespace kept).
+String rawText(TokenRange r) {
+  if (r.atEnd()) return String();
+  RefPtr<const TokenizedText> text = TokenizedText::owning(r);
+  return text ? String(text->sourceText(*r.begin(), *(r.end() - 1))) : r.serialize();
+}
+
 // ARCHITECTURE.md §2.4: <media-in-parens> nests at most this deep (the CSS block-nesting cap); a deeper one is
 // kept as <general-enclosed> (false, serialized as written) instead of recursing. Deliberate deviation: Chrome 155
 // has no limit (tests/probes/w0-css/deep_nesting.chrome.json). Container queries share this parser.
@@ -178,28 +263,29 @@ bool parseInParens(TokenRange& r, Node& n, int depth, const ConditionLeaves& lea
     if (leaves.function && leaves.function(whole, n)) return true;
     n = Node();
     n.kind = Node::Kind::Unknown;
-    n.text = whole.serialize();
+    n.text = rawText(whole);
     return true;
   }
   if (t.type != TokenType::LeftParen) return false;
   TokenRange whole = r;
-  bool closed = r.base()[t.blockEnd].type != TokenType::EndOfFile;
   TokenRange inside = r.consumeBlock();
   TokenRange probe = inside.trimmed();
-  if (depth >= kMaxConditionNesting || !closed) {
-    // Too deep, or cut off by the end of the input: <general-enclosed> (below), kept as written.
+  if (depth >= kMaxConditionNesting) {
+    // Too deep: <general-enclosed> (below).
   } else if (probe.peek().type == TokenType::LeftParen || probe.peek().type == TokenType::Function ||
              isIdent(probe.peek(), "not")) {
     if (parseCondition(inside, n, true, depth + 1, leaves)) {
       n.parens = n.kind != Node::Kind::Feature && n.kind != Node::Kind::Unknown && n.kind != Node::Kind::Function;
       return true;
     }
-  } else if ((leaves.feature ? leaves.feature : parseFeature)(inside, n)) {
+  } else if (leaves.feature) {
+    if (leaves.feature(inside, n)) return true;
+  } else if (parseFeature(inside, n) && knownMediaFeature(n)) {
     return true;
   }
   n = Node();
   n.kind = Node::Kind::Unknown;
-  n.text = whole.until(r.begin()).serialize();
+  n.text = rawText(whole.until(r.begin()));   // as written: an unterminated block has no closing parenthesis
   return true;
 }
 
@@ -455,10 +541,12 @@ Tri evalColorGamut(const Node& n, const Ctx& c) {
 
 Tri evalFeature(const Node& n, const Ctx& c) {
   std::string name = n.feature.toUtf8();
-  bool minMax = name.rfind("min-", 0) == 0 || name.rfind("max-", 0) == 0;
+  int minMaxKind;
+  std::string_view baseName = baseFeatureName(name, minMaxKind);
+  bool minMax = minMaxKind != 0;
   UnitCategory cat;
-  if (auto actual = rangeFeature(minMax ? std::string_view(name).substr(4) : std::string_view(name), c, cat)) {
-    if (minMax && name == "-webkit-transform-3d") return Tri::False;
+  if (auto actual = rangeFeature(baseName, c, cat)) {
+    if (minMax && baseName == "-webkit-transform-3d") return Tri::False;
     return matchRangeFeature(n, *actual, cat, c.env);
   }
   if (minMax) return Tri::Unknown;
@@ -478,6 +566,11 @@ bool parseMediaCondition(TokenRange r, Node& out, bool allowOr, const ConditionL
 }
 
 bool parseMediaFeature(TokenRange inside, Node& out) { return parseFeature(inside, out); }
+
+bool mediaFeatureFits(const Node& n, MediaFeatureKind kind, bool allowMinMax, bool allowRange) {
+  static const FeatureType kMap[] = {FeatureType::Length, FeatureType::Number, FeatureType::Ratio, FeatureType::Resolution, FeatureType::Discrete};
+  return fits(n, kMap[static_cast<int>(kind)], allowMinMax, allowRange);
+}
 
 bool parseMediaValue(TokenRange r, MediaValue& out) { return parseValue(r, out); }
 
@@ -520,7 +613,8 @@ Tri evaluateMediaCondition(const Node& n, const std::function<Tri(const Node&)>&
 }
 
 Tri matchRangeFeature(const Node& n, double actual, UnitCategory cat, const MediaEnvironment& env) {
-  int minMax = n.feature.string().startsWith(u"min-") ? 1 : n.feature.string().startsWith(u"max-") ? 2 : 0;
+  int minMax;
+  baseFeatureName(n.feature.toUtf8(), minMax);
   if (n.op == Op::Boolean) return minMax ? Tri::Unknown : toTri(actual != 0);
   auto operand = [&](double v, Unit u, const String& text, const RefPtr<const CSSCalcValue>& calc) -> std::optional<double> {
     if (calc) {   // a math function: its canonical value (px, dppx or a number) must have the feature's type

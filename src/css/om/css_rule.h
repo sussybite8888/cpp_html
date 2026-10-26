@@ -205,7 +205,7 @@ class CSSContainerRule final : public CSSGroupingRule {
 
  public:
   explicit CSSContainerRule(RefPtr<const ContainerQuery> q) : CSSGroupingRule(Type::Container), query_(std::move(q)) {}
-  String containerName() const { return query_->name().string(); }
+  String containerName() const;   // the container name list as written ("a, b"); empty when none
   String containerQuery() const;
   String conditionText() const { return query_->serialize(); }
   const ContainerQuery& query() const { return *query_; }

@@ -98,6 +98,10 @@ struct ConditionLeaves {
 };
 bool parseMediaCondition(TokenRange, MediaQuerySet::Node& out, bool allowOr, const ConditionLeaves& leaves = ConditionLeaves());
 bool parseMediaFeature(TokenRange inside, MediaQuerySet::Node& out);   // <mf-plain> | <mf-boolean> | <mf-range>
+// Whether a parsed feature has operands of `kind`, and a min-/max- or range form only where `allowMinMax` /
+// `allowRange` say so (a feature that does not fit is <general-enclosed>, kept as written).
+enum class MediaFeatureKind : uint8_t { Length, Number, Ratio, Resolution, Discrete };
+bool mediaFeatureFits(const MediaQuerySet::Node&, MediaFeatureKind kind, bool allowMinMax, bool allowRange);
 struct MediaValue { String text; double number = 0; Unit unit = Unit::Number; RefPtr<const CSSCalcValue> calc; };
 bool parseMediaValue(TokenRange, MediaValue& out);   // <mf-value> (a math function stays a calc())
 String serializeMediaCondition(const MediaQuerySet::Node&);

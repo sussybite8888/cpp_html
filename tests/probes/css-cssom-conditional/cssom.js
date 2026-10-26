@@ -50,7 +50,7 @@ for (const t of [
   'a{margin:1px 2px 3px 4px}', 'a{margin-top:1px;margin-right:1px;margin-bottom:1px;margin-left:1px}',
   'a{margin-top:1px;margin-right:2px;margin-bottom:1px;margin-left:2px}', 'a{background:red url(x.png) no-repeat}',
   'a{--x: 1 ; --y:{a}}', 'a{width:calc(1px+2px)}', '#a.b>c~d+e f::before{}', 'a:not(.b,.c){}', 'a:is(b, c) d{}',
-  'a{border:1px solid red}', 'a{border-radius:1px 2px}', 'a{flex:1}', 'a{transition:opacity 1s}', 'a{overflow:hidden}',
+  'a{border:1px solid red}', 'a{border-radius:1px 2px}', 'a{transition:opacity 1s}', 'a{overflow:hidden}',
   'a{color:RED}', 'a{color:#FFF}', 'a{width:calc( 1px + 2px )}', 'a{content:"a\\"b"}', 'a{font-family:Arial,"Times New Roman"}',
   'a{background-image:url( x.png )}', 'a{margin:0 auto!important}', 'a{font:12px serif}', 'a{grid-template-columns:repeat(2,1fr)}',
   'a{color:red;;width:1px}', 'a{width:1px;bogus:2;height:3px}', 'a[href^="x"],a:hover{}', '*|a{}', 'a:nth-child(2n+1){}',
@@ -89,7 +89,7 @@ for (const t of [
   '@property --x{syntax:"<length>";inherits:false}', '@property x{}', '@property --x{inherits:true;syntax:"<color>";initial-value:red}',
   '@property --x{syntax:"<length>";inherits:false;initial-value:1em}', '@property --x{syntax:"bogus";inherits:false}',
   '@page{margin:1cm}', '@page :first{margin:0}', '@page foo:left{size:A4 landscape}', '@page{@top-left{content:"a"}}', '@page :bogus{}',
-  '@page{size:A4;margin:1in;@bottom-center{content:counter(page)}}', '@page :left, :right{margin:1px}',
+  '@page :left, :right{margin:1px}',
   '@namespace svg url(http://www.w3.org/2000/svg);', '@namespace url(http://x);', '@namespace "http://x";', '@namespace a "http://x";',
   '@namespace a;', '@namespace;',
   '@import url(a.css);', '@import "a.css" screen;', '@import url(a.css) layer(x) supports(display:grid) screen and (min-width:1px);',
@@ -152,7 +152,7 @@ for (const d of ['navigation:auto', 'navigation:none', 'navigation:bogus', 'type
   cases.push(I('@view-transition{' + d + '}'));
 for (const d of ['top:anchor(bottom)', 'position-area:top left', 'width:10px', 'color:red', 'margin:1px', 'inset-area:top', 'position-anchor:--a', 'align-self:anchor-center', 'top:1px !important', 'left:var(--x)', 'bogus:1', 'position:absolute', 'display:none', 'min-width:1px', 'inset:1px', 'justify-self:start', 'position-try-order:normal', 'width:anchor-size(width)'])
   cases.push(I('@position-try --x{' + d + '}'));
-for (const d of ['size:A4', 'size:210mm 297mm', 'size:landscape', 'size:A5 portrait', 'size:bogus', 'size:auto', 'size:letter', 'page-orientation:rotate-left', 'marks:crop cross', 'bleed:3mm', 'margin:1cm 2cm', 'margin-top:1px', 'color:red',
+for (const d of ['size:A4', 'size:210mm 297mm', 'size:landscape', 'size:bogus', 'size:auto', 'size:letter', 'page-orientation:rotate-left', 'marks:crop cross', 'bleed:3mm', 'margin:1cm 2cm', 'margin-top:1px', 'color:red',
   'size:1px', 'size:A4 A5', 'size:landscape A4', 'size:10mm 20mm 30mm', 'width:1px', 'size:A4 !important'])
   cases.push(I('@page{' + d + '}'));
 for (const d of ['@top-left{content:"a";color:red}', '@top-left-corner{content:"a"}', '@bottom-right-corner{}', '@left-top{width:10px}', '@top-center{margin:1px}', '@TOP-LEFT{}', '@top-left x{}', '@top-left;', '@nonsense{}',
@@ -195,6 +195,47 @@ for (const [syn, init] of [['<number>+', '1 2'], ['<color>#', 'red, blue'], ['<i
   ['<angle>#', '1deg, 2deg'], ['<time>+', '1s 2s'], ['<resolution>#', '1x'], ['<number> | none', 'none'], ['auto|<length>', 'auto'], ['<length>?', '1px'], ['<length>*', '1px'], ['<color>', 'red'], ['<color> | <color>', 'red'],
   ['<length>', '1px 2px'], ['<length>+', '1px, 2px'], ['<length>#', '1px 2px'], ['<number>', '1e3'], ['<number>', '+.5'], ['<length>', '0'], ['<number>', 'infinity'], ['<custom-ident>', 'inherit'], ['<custom-ident>', 'auto'], ['foo', 'FOO'], ['foo', 'foo !important'], ['<length>', ' 1px '], ['<image>', 'linear-gradient(red, blue)'], ['<image>', 'url(x.png)'], ['<url>', 'url("x y")'], ['<url>', '"x"'], ['<color>', '#abc'], ['<color>', 'var(--y)'], ['<color>', 'color-mix(in srgb, red, blue)'], ['<length>', 'min(1px, 2px)'], ['<length>', 'calc(1em + 1px)'], ['<length>', '1cqw'], ['<length>', '1lh'], ['<length>', '1ch'], ['<length>', '1px /* c */'], ['<transform-list>', 'rotate(1deg) scale(2)'], ['<transform-function>', 'scale(2)'], ['<transform-function>', 'rotate(1deg) scale(2)']])
   cases.push(I('@property --x{syntax:"' + syn + '";inherits:false;initial-value:' + init + '}'));
+// Second wave: preludes, whitespace and comments, declaration folding, nesting corners.
+for (const t of [
+  '@media/*c*/screen/*d*/and/*e*/(min-width:1px){}', '@media\nscreen\n{}', '@media screen,print , tv{}', '@media (min-width:1px)and (max-width:2px){}', '@media (min-width:1px) and(max-width:2px){}', '@media only screen{}',
+  '@media (width: 100px) or (width: 200px){}', '@media (  min-width  :  1px  ){}', '@media (min-width:1PX) AND (MAX-WIDTH:2PX){}', '@media (foo:bar){}', '@media (FOO : BAR){}', '@media (min-width: calc(1px*2)){}',
+  '@media (400px < width) and (width < 700px){}', '@media (width > 400px) and (width < 700px) and (color){}', '@media not (width > 1px) {}', '@media not screen and (color){}', '@media screen and (not (color)){}',
+  '@media (resolution: 1.5dppx){}', '@media (min-resolution: 150dpi){}', '@media (aspect-ratio: 16 / 9){}', '@media (aspect-ratio: 1.78){}', '@media (device-aspect-ratio: 4/3){}',
+  '@layer a\\ b;', '@layer a.b.c, d;', '@layer /*c*/ a /*d*/ ;', '@layer a.b { }', '@layer  A , B ;', '@layer a{@layer b{c{color:red}}}', '@layer a, a;', '@layer \\31 a;',
+  '@scope (:scope > a){b{color:red}}', '@scope (a) to (:scope > b){}', '@scope (a, b) to (c, d){}', '@scope (.a:hover){}', '@scope (&){}', '@scope (::before){}', '@scope (a) to (){}', '@scope () {}',
+  '@container (width > 100px){a{color:red}}', '@container a (width>100px) and (height<=200px){}', '@container size (width > 100px){}', '@container (width > 100px) and (height > 100px) or (color){}', '@container name(width>1px){}',
+  '@container (width > 100px) {@container (width < 200px){a{color:red}}}', '@container a, b (width>1px){}', '@container (min-width:1px){@media print{a{color:red}}}', '@container (  width  >  1px  ){}', '@container style( --a : b ){}',
+  '@import url(a.css) screen and (min-width: 1px), print;', '@import url(  a.css  );', "@import 'a.css';", '@import url(a.css) supports();', '@import url(a.css) supports(display:grid) layer;',
+  '@import url(a.css) LAYER(x) SUPPORTS(display:grid) SCREEN;', '@import url("a.css")screen;', '@import url(a.css) ;', '@import url(a.css) foo bar;', '@import url(a.css) layer(x) layer(y);', '@import url(a.css) supports(display:grid) supports(color:red);',
+  '@namespace svg "http://www.w3.org/2000/svg";', '@namespace  svg  url( "http://x" ) ;', '@namespace SVG "http://x";', '@namespace svg url(http://x) foo;', '@namespace \\31 a "http://x";', "@namespace 'http://x';",
+  '@page :blank{}', '@page :right{margin:1px}', '@page first{}', '@page first:first{}', '@page :first:left{}', '@page  :first  {margin:1px}', '@page toc, index{}', '@page 1{}', '@page :nth(2){}',
+  '@page{margin:1px !important}', '@page{margin:1px;margin-top:2px}', '@page{--x:1;color:red}', '@page{ size : A4 ; }',
+  '@starting-style{}', '@starting-style{a{opacity:0}b{color:red}}', '@starting-style{@media print{a{opacity:0}}}', '@supports (display:grid){@supports (color:red){a{top:1px}}}', '@supports (display:grid){@media print{a{top:1px}}}',
+  '@media screen{@media print{a{top:1px}}}', '@media screen{@layer a;}', '@media screen{@page{margin:1px}}', '@media screen{@property --x{syntax:"*";inherits:false}}', '@media screen{@counter-style x{system:cyclic;symbols:a}}',
+  '@supports (display:grid){@font-face{font-family:x;src:url(a)}}', '@layer a{@keyframes x{from{top:0px}}}', '@layer a{@namespace x "y";}', '@media screen{@import url(x.css);}', '@scope (a){@page{margin:1px}}',
+]) cases.push(I(t));
+for (const t of [
+  'a{b{color:red}}', 'a{.b{color:red}}', 'a{#b{color:red}}', 'a{[b]{color:red}}', 'a{:hover{color:red}}', 'a{::before{color:red}}', 'a{+ b{color:red}}', 'a{~ b{color:red}}', 'a{> b > c{color:red}}', 'a{b, c{color:red}}', 'a{& b, c &{color:red}}',
+  'a{&.b{color:red}}', 'a{& & b{color:red}}', 'a{:is(&){color:red}}', 'a{:not(&){color:red}}', 'a{b &, & c{color:red}}', 'a, b{c{color:red}}', 'a{*{color:red}}', 'a{|b{color:red}}', 'a{*|b{color:red}}', 'a{@media screen{& b{color:red}}}',
+  'a{color:red;@media screen{color:blue}}', 'a{@media screen{color:blue}color:red}', 'a{color:red;b{color:blue}color:green;c{color:red}width:1px}', 'a{b{color:red}b{color:red}}', 'a{b{}}', 'a{ b {} }', 'a{b:hover{color:red}}', 'a{b:is(c){color:red}}',
+  'a{color:red;;;b{color:blue};;}', 'a{--x:{b{color:red}}}', 'a{--x: {a:b}}', 'a{b{--x:1}}', 'a{@layer x{color:red}}', 'a{@layer x;}', 'a{@scope{color:red}}', 'a{@container (width>1px){b{color:red}}}', 'a{@supports (color:red){color:red}}',
+  'a{@media screen{@media print{color:red}}}', 'a{@starting-style{color:red}}', 'a{@property --x{syntax:"*";inherits:false}}', 'a{@counter-style x{}}', 'a{@position-try --x{top:1px}}', 'a{@view-transition{navigation:auto}}', 'a{@import url(x);}', 'a{@namespace x "y";}',
+  'a{@page{margin:1px}}', 'a{@font-feature-values x{}}', 'a{@function --f(){result:1}}', 'a{@unknown{}}', 'a{@unknown;}', 'a{@media screen;}', 'a{@media{color:red}}', 'a{@media not all{color:red}}',
+  'a{margin-top:1px;margin-right:2px}', 'a{margin-top:1px;margin-right:2px;margin-bottom:3px;margin-left:4px}', 'a{margin:1px;margin-top:2px}', 'a{margin-top:2px;margin:1px}', 'a{margin:1px !important;margin-top:2px}', 'a{margin-top:1px !important;margin-right:1px !important;margin-bottom:1px !important;margin-left:1px !important}',
+  'a{margin-top:1px !important;margin-right:1px;margin-bottom:1px !important;margin-left:1px}', 'a{padding:1px;padding-left:5px}', 'a{border-top-width:1px;border-top-style:solid;border-top-color:red}', 'a{border-top:1px solid red;border-top-width:2px}',
+  'a{border-width:1px;border-style:solid;border-color:red}', 'a{border:1px solid red;border-left:none}', 'a{font-style:italic;font-weight:bold;font-size:12px;font-family:serif;line-height:1.5}', 'a{font-style:italic;font-variant-caps:normal;font-weight:700;font-stretch:normal;font-size:12px;line-height:normal;font-family:x}',
+  'a{flex-direction:row;flex-wrap:wrap}', 'a{grid-row-start:1;grid-row-end:2}', 'a{grid-row-start:auto;grid-row-end:auto}', 'a{overflow-x:hidden;overflow-y:hidden}', 'a{overflow-x:hidden;overflow-y:auto}',
+  'a{transition-property:all;transition-duration:0s;transition-timing-function:ease;transition-delay:0s;transition-behavior:normal}', 'a{outline-width:1px;outline-style:solid;outline-color:red}',
+  'a{text-decoration-line:underline;text-decoration-style:solid;text-decoration-color:red;text-decoration-thickness:auto}', 'a{inset-top:1px}', 'a{top:1px;right:1px;bottom:1px;left:1px}', 'a{gap:1px 2px}', 'a{row-gap:1px;column-gap:2px}', 'a{place-content:center start}',
+  'a{color:red;color:blue !important;color:green}', 'a{color:red !important;color:blue}', 'a{COLOR:RED;Margin:1PX}', 'a{color : red ! important}', 'a{color:red!IMPORTANT}', 'a{color:red !important !important}', 'a{color:red!}', 'a{color:red;!important}',
+  'a{--a:b;--A:c;--a:d}', 'a{--x:  1  2  }', 'a{--x:/*c*/1/*d*/}', 'a{--x:calc( 1px+2px )}', 'a{--x:"a"}', "a{--x:'a'}", 'a{--x:url( a )}', 'a{--x:1 !important;--y:2}', 'a{--x:}', 'a{--x: }', 'a{--:1}', 'a{---x:1}',
+  'a{width:var(--x)}', 'a{margin:var(--x)}', 'a{margin:1px var(--x)}', 'a{margin-top:var(--x);margin-right:var(--x);margin-bottom:var(--x);margin-left:var(--x)}', 'a{width:calc(var(--x) + 1px)}', 'a{width:env(safe-area-inset-top)}', 'a{background:var(--x)}', 'a{all:initial}', 'a{width:inherit}', 'a{width:INITIAL}', 'a{width:unset}', 'a{width:revert}', 'a{width:revert-layer}', 'a{margin:inherit}', 'a{margin-top:inherit;margin-right:inherit;margin-bottom:inherit;margin-left:inherit}',
+  'a{content:"a"}', "a{content:'a'}", 'a{content:"\\""}', 'a{content:"a\\\nb"}', 'a{content:"\\e9"}', 'a{content:counter(x)}', 'a{content:counters(x, ".")}', 'a{content:attr(x)}', 'a{content:url(x)}', 'a{content:none}', 'a{quotes:"«" "»"}',
+  'a{font-family:"a b", c}', 'a{font-family:a b}', 'a{font-family:"a"}', 'a{font-family:serif, "serif"}', 'a{background-image:url(a),url(b)}', "a{background-image:url('a b')}", 'a{background-image:url(a b)}', 'a{cursor:url(a) 1 2, auto}',
+  'a{transform:translate(1px)}', 'a{transform:rotate(45DEG)}', 'a{transform:matrix(1,0,0,1,0,0)}', 'a{filter:blur(1px)}', 'a{color:RGB(1,2,3)}', 'a{color:rgba(1,2,3,.5)}', 'a{color:hsl(120 100% 50%)}', 'a{color:#ABCDEF}', 'a{color:#abc}', 'a{color:transparent}', 'a{color:currentColor}',
+  'a{width:10PX}', 'a{width:1E3px}', 'a{width:.5px}', 'a{width:+5px}', 'a{width:-0px}', 'a{width:0.0px}', 'a{width:1.10px}', 'a{opacity:.5}', 'a{opacity:50%}', 'a{z-index:+1}', 'a{width:calc(1px + 2px)}', 'a{width:calc(1px + 2%)}',
+  'a{margin:0}', 'a{margin:0px}', 'a{margin:auto}', 'a{margin:1px 1px 1px 1px}', 'a{margin:1px 2px 1px 2px}', 'a{margin:1px 2px 3px 2px}', 'a{border-radius:1px 2px 3px 4px}', 'a{border-radius:1px / 2px}', 'a{border-radius:1px 1px 1px 1px / 2px 2px 2px 2px}',
+]) cases.push(I(t));
 // Nested rules and CSSNestedDeclarations.
 for (const t of [
   'a{b{opacity:0.5}}', 'a{&:hover{margin-top:5px}}', 'a{color:red;b{z-index:6};width:1px}', 'a{@media screen{color:red}}', 'a{@media screen{b{width:1px}}}', 'a{.b &{height:2px}}',

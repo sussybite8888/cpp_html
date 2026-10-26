@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <vector>
 
 #include "base/atomic_string.h"
 #include "base/ref_counted.h"
@@ -38,7 +39,8 @@ class ContainerQuery final : public RefCounted<ContainerQuery> {
   enum Axis : uint32_t { kInline = 1, kBlock = 2, kWidth = 4, kHeight = 8 };
   // <container-name>? <container-query>? (at least one). Null when invalid.
   static RefPtr<const ContainerQuery> parse(TokenRange prelude, const ParserContext&);
-  const AtomicString& name() const { return name_; }            // optional container name
+  const AtomicString& name() const { return name_; }            // optional container name (the first of `names()`)
+  const std::vector<AtomicString>& names() const { return names_; }   // Chrome also accepts `a, b (...)`
   uint32_t requiredAxes() const { return axes_; }               // inline/block/width/height bits (selects eligible containers)
   bool needsStyle() const { return needsStyle_; }
   bool needsScrollState() const { return needsScrollState_; }
@@ -48,6 +50,7 @@ class ContainerQuery final : public RefCounted<ContainerQuery> {
  private:
   ContainerQuery() = default;
   AtomicString name_;
+  std::vector<AtomicString> names_;
   bool hasCondition_ = false;
   MediaQuerySet::Node condition_;
   uint32_t axes_ = 0;

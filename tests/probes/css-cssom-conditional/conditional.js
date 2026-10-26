@@ -17,7 +17,9 @@ const mq = [
   '(min-width: 100px) and (max-width: 2000px)', '(min-width: 100px) and (max-width: 200px)', '(min-width:100px)and(max-width:2000px)', '(min-width:100px) and(max-width:2000px)', 'screen and(min-width:100px)', 'foo(bar)', 'screen and foo(bar)', '(foo bar)', '(width: 1280px) and foo(bar)', 'not foo(bar)',
   'layer', 'screen and layer', '(width: 1280px', '(width: 1280px) and (height: 720px', 'screen and (min-width: 100px', '@media', 'screen { }', '(width <= 1280px) and (height >= 700px)', '(width <= 1280px <= 2000px)', '(100px <= width >= 10px)', '(1px < width = 2px)', '(width < height)', '(100px)', '100px', '(400px <= width)', '400px <= width',
   '(prefers-color-scheme)', '(prefers-color-scheme: bogus)', '(display-mode: standalone) or (display-mode: browser)', '(device-width >= 1280px)', '(min-device-pixel-ratio: 1)', '(max-resolution: 1dppx)', '(resolution: 0)', '(resolution: infinite)', '(min-resolution: 0dppx)', '(max-aspect-ratio: 0)', '(aspect-ratio: 0/0)', '(aspect-ratio: 1/0)',
-  '(aspect-ratio: 1.5)', '(aspect-ratio: 16/ 9)', '(aspect-ratio:16/9)', '(aspect-ratio: -1/2)', '(aspect-ratio: 16.0/9.0)', '(width: .5e3px)', '(min-width: 1PX)', '(min-width: 1Q)', '(min-width: 1in)', '(min-width: 96px) and (max-width: 1cm)',
+  '(aspect-ratio: 1.5)', '(aspect-ratio: 16/ 9)', '(aspect-ratio:16/9)', '(aspect-ratio: -1/2)', '(aspect-ratio: 16.0/9.0)', '(foo:bar)', '(foo :  bar)', '(foo)', '( foo )', '(FOO: bar)', '(foo: bar', '(foo', 'screen and (foo', 'screen and (foo:bar', '(width:1280px', '( width : 1280px', '(min-width: 1', '(min-width:', '(color) and (foo:bar)', 'not (foo:bar)',
+  '(-webkit-min-device-pixel-ratio: 1)', '(-webkit-max-device-pixel-ratio: 0.5)', '(-webkit-min-device-pixel-ratio)', '(min--webkit-device-pixel-ratio: 1)', '(max-color: 4)', '(min-monochrome: 0)', '(max-width: 1280px) and (min-width:', '(width: 1280px) , (',
+  '(width: .5e3px)', '(min-width: 1PX)', '(min-width: 1Q)', '(min-width: 1in)', '(min-width: 96px) and (max-width: 1cm)',
 ];
 const seen = new Set();
 for (const q of mq) {

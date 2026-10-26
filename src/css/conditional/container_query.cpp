@@ -39,6 +39,18 @@ void scan(const Node& n, uint32_t& axes, bool& style, bool& scroll) {
   for (const Node& k : n.children) scan(k, axes, style, scroll);
 }
 
+// A container size feature (Conditional 5 §6.2): width, height, inline-size, block-size, aspect-ratio, orientation.
+// Anything else in `( )` is <general-enclosed> (unknown, serialized as written).
+bool parseSizeFeature(TokenRange inside, Node& n) {
+  if (!parseMediaFeature(inside, n)) return false;
+  StringView f = stripMinMax(n.feature.view());
+  if (f == u"width" || f == u"height" || f == u"inline-size" || f == u"block-size")
+    return mediaFeatureFits(n, MediaFeatureKind::Length, true, true);
+  if (f == u"aspect-ratio") return mediaFeatureFits(n, MediaFeatureKind::Ratio, true, true);
+  if (f == u"orientation") return n.feature == "orientation" && mediaFeatureFits(n, MediaFeatureKind::Discrete, false, false);
+  return false;
+}
+
 // --- style() (§6.3) -------------------------------------------------------------------------
 
 // <style-feature> = <declaration> without the `!important` (the flag is discarded): a custom property name, ':' and
@@ -214,14 +226,26 @@ RefPtr<const ContainerQuery> ContainerQuery::parse(TokenRange prelude, const Par
   TokenRange r = prelude.trimmed();
   const Token& first = r.peek();
   // <container-name> = <custom-ident> excluding none, and, not, or (CSS Conditional 5 §6.1).
+  static const char* const kReserved[] = {"and", "or", "none", "initial", "inherit", "unset", "default", "revert", "revert-layer"};
   if (first.type == TokenType::Ident && !identEquals(first.value, "not")) {
-    static const char* const kReserved[] = {"and", "or", "none", "initial", "inherit", "unset", "default", "revert", "revert-layer"};
     for (const char* k : kReserved)
       if (identEquals(first.value, k)) return nullptr;
-    q->name_ = AtomicString(r.consumeIncludingWhitespace().value);
+    q->names_.push_back(AtomicString(r.consumeIncludingWhitespace().value));
+    // Chrome 155 takes a comma-separated name list in front of the condition.
+    while (r.peek().type == TokenType::Comma && r.peek(1).type != TokenType::EndOfFile) {
+      r.consume();
+      r.consumeWhitespace();
+      const Token& more = r.peek();
+      if (more.type != TokenType::Ident) return nullptr;
+      for (const char* k : kReserved)
+        if (identEquals(more.value, k)) return nullptr;
+      q->names_.push_back(AtomicString(r.consumeIncludingWhitespace().value));
+    }
+    q->name_ = q->names_[0];
   }
   if (!r.atEnd()) {
     ConditionLeaves leaves;
+    leaves.feature = parseSizeFeature;
     leaves.function = parseFunction;
     if (!parseMediaCondition(r, q->condition_, true, leaves)) return nullptr;
     q->hasCondition_ = true;
@@ -281,7 +305,10 @@ bool ContainerQuery::evaluate(const ContainerInfo& info) const {
 
 String ContainerQuery::serialize() const {
   StringBuilder b;
-  if (!name_.isNull()) b.append(name_.string());
+  for (size_t i = 0; i < names_.size(); ++i) {
+    if (i) b.append(", ");
+    b.append(names_[i].string());
+  }
   if (hasCondition_) {
     if (!b.isEmpty()) b.append(u' ');
     b.append(serializeMediaCondition(condition_));
