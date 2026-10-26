@@ -522,13 +522,16 @@ TEST(CSSOM, InsertDeleteRuleErrors) {
   EXPECT_EQ(u8(rule(*s, 2)->cssText()), std::string("d { top: 1px; }"));
   // insertRule into a nested style rule: only nested-capable rules, never @import / declarations.
   auto& style = as<CSSStyleRule>(rule(*s, 3));
-  ExceptionState n1, n2, n3;
+  ExceptionState n1, n2, n3, n4;
   EXPECT_EQ(style.insertRule(text("& em { top: 2px }"), 0, n1), 0u);
   style.insertRule(text("@import url(z.css);"), 0, n2);
   EXPECT_EQ(n2.code(), DOMExceptionCode::HierarchyRequestError);
-  style.insertRule(text("top: 3px"), 0, n3);
-  EXPECT_EQ(n3.code(), DOMExceptionCode::SyntaxError);
-  EXPECT_EQ(u8(style.cssText()), std::string("a {\n  color: red;\n  & em { top: 2px; }\n}"));
+  // Declarations become a CSSNestedDeclarations rule; text that is neither a rule nor a declaration is a SyntaxError.
+  EXPECT_EQ(style.insertRule(text("top: 3px"), 1, n3), 1u);
+  EXPECT_FALSE(n3.hadException());
+  style.insertRule(text("bogus: 3px"), 0, n4);
+  EXPECT_EQ(n4.code(), DOMExceptionCode::SyntaxError);
+  EXPECT_EQ(u8(style.cssText()), std::string("a {\n  color: red;\n  & em { top: 2px; }\n  top: 3px;\n}"));
 }
 
 TEST(CSSOM, DescriptorsAreValidatedAndNormalized) {
