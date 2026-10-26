@@ -32,8 +32,9 @@ namespace {
 
 constexpr int kMaxMatchSteps = 200000;   // hostile input: the search is abandoned (the value is invalid)
 constexpr int kMaxReferenceDepth = 48;   // nested <production> / <'property'> references being matched
-// The matcher recurses once per matched component (continuations), so the nesting of match() calls bounds the
-// stack: about 800 list items. Deliberate deviation: Chrome accepts longer values (iterative parsers).
+// The backtracking search recurses once per matched component (continuations), so the nesting of match() calls
+// bounds the stack. Lists (`+`, `*`, `#`, `{m,n}`) are first matched iteratively (see Matcher::repeat), so only a
+// list whose greedy reading fails falls back to the recursive search and meets this bound (about 800 items).
 constexpr int kMaxMatchNesting = 2500;
 
 enum class Native : int8_t {
@@ -692,7 +693,19 @@ class Matcher {
     return push(makeList(CSSValueList::Separator::Space, std::move(items)), r, k);
   }
 
+  // A list is first read greedily and iteratively: each item takes its first match (the search order of the
+  // backtracking below) and the next item starts where it ended. That reading is the first path the backtracking
+  // search would explore, so when the rest of the value accepts it the result is the same, with nesting that
+  // grows with grammar depth instead of list length. Otherwise the full search runs.
   bool repeat(const GrammarNode& n, int count, size_t mark, TokenRange r, const Cont& k) {
+    if (count == 0 && n.max > 1) {
+      size_t cmark = captures_ ? captures_->size() : 0;
+      TokenRange rest = r;
+      if (greedyItems(n, rest) >= n.min && finishRepeat(n, mark, rest, k)) return true;
+      stack_.resize(mark);
+      if (captures_) captures_->resize(cmark);
+      if (aborted_) return false;
+    }
     if (count < n.max) {
       TokenRange c = r;
       bool separated = true;
@@ -712,6 +725,33 @@ class Matcher {
       // `?`: the component itself, or nothing.
       return count ? k(r) : push(nullptr, r, k);
     }
+    return finishRepeat(n, mark, r, k);
+  }
+
+  // Matches items of `n` one after another from `r` (advanced past them), leaving one value per item on the stack.
+  int greedyItems(const GrammarNode& n, TokenRange& r) {
+    int count = 0;
+    while (count < n.max && !aborted_) {
+      TokenRange c = r;
+      if (n.hash && count > 0) {
+        c.consumeWhitespace();
+        if (c.peek().type != TokenType::Comma) break;
+        c.consume();
+      }
+      TokenRange end = c;
+      auto accept = [&](TokenRange c2) {
+        if (!advanced(c, c2)) return false;
+        end = c2;
+        return true;
+      };
+      if (!match(*n.kids[0], c, Cont(accept))) break;
+      r = end;
+      ++count;
+    }
+    return count;
+  }
+
+  bool finishRepeat(const GrammarNode& n, size_t mark, TokenRange r, const Cont& k) {
     CSSValueVector items(stack_.begin() + static_cast<std::ptrdiff_t>(mark), stack_.end());
     items.erase(std::remove(items.begin(), items.end(), nullptr), items.end());
     bool separated = false;

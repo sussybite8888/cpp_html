@@ -90,7 +90,7 @@ TEST(CSSValues, ChromeProbe) {
   }
   double pct = 100.0 * double(exact) / double(total);
   std::printf("  css-values probe: %zu/%zu exact (%.2f%%)\n", exact, total, pct);
-  EXPECT_GE(pct, 99.2);   // floor measured by css-values: 685/690 (WORKPLAN: >= 98%)
+  EXPECT_GE(pct, 99.2);   // floor measured by css-values: 699/704 (WORKPLAN: >= 98%)
 }
 
 namespace {
@@ -131,14 +131,18 @@ TEST(CSSValues, EveryEnabledProperty) {
     std::string name(propertyName(id));
     std::vector<std::string> candidates;
     if (!chromeInitial[name].empty()) candidates.push_back(chromeInitial[name]);
-    if (propertyMeta(id).initial && *propertyMeta(id).initial) candidates.push_back(propertyMeta(id).initial);
+    if (propertyMeta(id).initial && *propertyMeta(id).initial && std::string_view(propertyMeta(id).initial).rfind("see ", 0))
+      candidates.push_back(propertyMeta(id).initial);   // not "see individual properties"
     for (PropertyId l : longhandsOf(id)) {
       std::string ln(propertyName(l));
       if (!chromeInitial[ln].empty()) candidates.push_back(chromeInitial[ln]);
     }
-    for (const char* c : {"none", "auto", "normal", "0", "1", "red", "0px", "12px serif", "inherit"}) candidates.push_back(c);
+    for (const char* c : {"none", "auto", "normal", "0", "1", "red", "0px", "12px serif"}) candidates.push_back(c);
+    // `all` takes only CSS-wide keywords; every other property must accept a value of its own grammar.
+    if (id == PropertyId::All) candidates = {"inherit"};
     std::string valid, got;
     for (const auto& c : candidates) {
+      if (id != PropertyId::All && cssWideKeywordFromName(String::fromUtf8(c).view())) continue;
       got = setGet(name, c);
       if (!got.empty() && supports(name, c)) {
         valid = c;
@@ -149,11 +153,17 @@ TEST(CSSValues, EveryEnabledProperty) {
     bool ok = !valid.empty();
     // The serialization round-trips: parsing it again gives the same text.
     if (ok && setGet(name, got) != got) ok = false;
-    bool rejected = setGet(name, "{}") .empty() && !supports(name, "{}") && setGet(name, "1px }").empty();
-    if (!ok || !rejected) {
+    // Grammatical CSS that no property accepts (block tokens, an unknown function, over-long lists and
+    // mismatched component types), so a grammar that accepts anything shows up.
+    std::string accepted;
+    for (const char* bad : {"{}", "1px }", "foo(1px)", "1px 2px 3px 4px 5px 6px red", "red red red red red red red 1px",
+                            "\"x\", 1px", "1px / / 2px", "1px,, 2px", "url(a.png) 1s red 2deg", "-1px -1px -1px -1px -1s"}) {
+      if (!setGet(name, bad).empty() || supports(name, bad)) accepted = bad;
+    }
+    if (!ok || !accepted.empty()) {
       ++failures;
-      std::printf("  %s: valid \"%s\" -> \"%s\"%s\n", name.c_str(), valid.c_str(), got.c_str(),
-                  rejected ? "" : " (invalid value accepted)");
+      std::printf("  %s: valid \"%s\" -> \"%s\"%s%s\n", name.c_str(), valid.c_str(), got.c_str(),
+                  accepted.empty() ? "" : " invalid value accepted: ", accepted.c_str());
     }
   }
   std::printf("  %zu enabled properties, %zu without a valid round-tripping value\n", checked, failures);
@@ -382,6 +392,51 @@ TEST(CSSValues, GenericShorthands) {
   EXPECT_GT(longhandsOf(PropertyId::All).size(), 400u);
 }
 
+// vertical-align takes Chrome's values (CSS 2.1 plus -webkit-baseline-middle) and places them in the
+// alignment-baseline / baseline-shift longhands; baseline-source stays independent, as in Chrome.
+TEST(CSSValues, VerticalAlign) {
+  for (const char* v : {"text-top", "text-bottom", "-webkit-baseline-middle", "middle", "sub", "super", "top",
+                        "bottom", "baseline", "10px", "-10%", "calc(1px + 1em)"}) {
+    EXPECT_EQ(setGet("vertical-align", v), std::string(v) == "calc(1px + 1em)" ? "calc(1em + 1px)" : v);
+    EXPECT_TRUE(supports("vertical-align", v));
+  }
+  for (const char* v : {"first", "last middle", "middle 10px", "central", "center", "auto", "alphabetic", "hanging"})
+    EXPECT_FALSE(supports("vertical-align", v));
+  ParserContext ctx;
+  auto set = CSSPropertyValueSet::parseDeclarations(u"baseline-source: last; vertical-align: text-top", ctx);
+  EXPECT_EQ(set->getPropertyValue(PropertyId::AlignmentBaseline), String("text-top"));
+  EXPECT_EQ(set->getPropertyValue(PropertyId::BaselineSource), String("last"));
+  set = CSSPropertyValueSet::parseDeclarations(u"vertical-align: 3px", ctx);
+  EXPECT_EQ(set->getPropertyValue(PropertyId::BaselineShift), String("3px"));
+  EXPECT_EQ(set->getPropertyValue(PropertyId::VerticalAlign), String("3px"));
+}
+
+// Long lists are matched iteratively: thousands of items stay valid (box-shadow pixel art, long transforms).
+TEST(CSSValues, LongLists) {
+  auto repeat = [](const std::string& item, const std::string& sep, int n) {
+    std::string out;
+    for (int i = 0; i < n; ++i) out += (i ? sep : "") + item;
+    return out;
+  };
+  std::string shadows = repeat("red 1px 2px 0px 0px", ", ", 1000);
+  EXPECT_EQ(setGet("box-shadow", shadows), shadows);
+  std::string transforms = repeat("rotate(1deg)", " ", 500);
+  EXPECT_EQ(setGet("transform", transforms), transforms);
+  std::string tracks = repeat("[a] 1fr", " ", 500);
+  EXPECT_EQ(setGet("grid-template-columns", tracks), tracks);
+  std::string images = repeat("url(\"a.png\")", ", ", 1000);
+  EXPECT_EQ(setGet("background-image", images), images);
+  std::string families = repeat("a", ", ", 2000);
+  EXPECT_EQ(setGet("font-family", families), families);
+  // A list whose greedy reading fails still backtracks: the last item belongs to the trailing <line-names>.
+  EXPECT_EQ(setGet("grid-template-columns", "[a] 1fr [b] 2fr [c]"), "[a] 1fr [b] 2fr [c]");
+  EXPECT_EQ(setGet("margin", "1px 2px 3px 4px 5px"), "");
+  // A long list whose greedy reading fails falls back to the bounded search and is rejected, not slow or a crash.
+  EXPECT_EQ(setGet("grid-template-columns", repeat("[a] 1fr", " ", 3000) + " red"), "");
+  EXPECT_EQ(setGet("box-shadow", repeat("1px 1px", ", ", 3000) + ", 1s"), "");
+  EXPECT_EQ(setGet("transform", repeat("scale(1) translate(1px)", " ", 2000) + " x"), "");
+}
+
 TEST(CSSValues, ChromePropertySet) {
   EXPECT_TRUE(isEnabled(PropertyId::FontWidth));            // shipped as font-stretch
   EXPECT_TRUE(parsablePropertyId(u"font-stretch", false) == PropertyId::FontWidth);
@@ -425,7 +480,7 @@ TEST(CSSValues, HostileInputSweep) {
   setGet("grid-template-areas", many);
   std::string longList = "a";
   for (int i = 0; i < 100000; ++i) longList += ", a";
-  EXPECT_EQ(setGet("will-change", longList), "");   // over the matcher's nesting bound: rejected, not a crash
+  EXPECT_EQ(setGet("will-change", longList), "");   // over the matcher's step budget: rejected, not a crash
   std::string shortList = "a";
   for (int i = 0; i < 200; ++i) shortList += ", a";
   EXPECT_EQ(setGet("will-change", shortList), shortList);
