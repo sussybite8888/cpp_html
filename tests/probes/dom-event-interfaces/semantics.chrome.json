@@ -1,0 +1,460 @@
+{
+  "kbWhich5": 0,
+  "kbKeyCode7": [
+    7,
+    7,
+    9
+  ],
+  "uiWhich5": 0,
+  "mouseWhich": [
+    1,
+    2,
+    3,
+    4,
+    0
+  ],
+  "wheel": [
+    3,
+    4,
+    4,
+    1
+  ],
+  "wheel2": [
+    0,
+    240,
+    -240
+  ],
+  "mods": [
+    "Control=true",
+    "CapsLock=true",
+    "Fn=true",
+    "Symbol=true",
+    "ScrollLock=true",
+    "Shift=false",
+    "NumLock=false",
+    "AltGraph=false",
+    "OS=false",
+    "Hyper=false",
+    "Super=false",
+    "FnLock=false",
+    "SymbolLock=false",
+    "capslock=false",
+    "=false",
+    "x=false"
+  ],
+  "mmods": [
+    true,
+    true,
+    false
+  ],
+  "pointer": "throws TypeError",
+  "pointerTilt": [
+    0.7853981633974483,
+    0
+  ],
+  "pointerAlt": [
+    45,
+    57
+  ],
+  "touch": [
+    1,
+    1,
+    5,
+    7,
+    0,
+    0,
+    0,
+    0,
+    true,
+    true,
+    null,
+    null,
+    true,
+    false
+  ],
+  "touchNoId": "throws TypeError",
+  "touchProps": [
+    "identifier=1",
+    "target=[object HTMLBodyElement]",
+    "screenX=0",
+    "screenY=0",
+    "clientX=0",
+    "clientY=0",
+    "pageX=0",
+    "pageY=0",
+    "radiusX=0",
+    "radiusY=0",
+    "rotationAngle=0",
+    "force=0",
+    "constructor=function Touch() { [native code] }"
+  ],
+  "touchevprops": [
+    "touches",
+    "targetTouches",
+    "changedTouches",
+    "altKey",
+    "metaKey",
+    "ctrlKey",
+    "shiftKey",
+    "constructor"
+  ],
+  "touchlist": [
+    "length",
+    "item",
+    "constructor"
+  ],
+  "touchlistNew": "throws TypeError",
+  "beforeunload": [
+    "",
+    false,
+    false,
+    [
+      "returnValue",
+      "constructor"
+    ]
+  ],
+  "beforeunloadNew": "throws TypeError",
+  "storage": "throws SecurityError",
+  "storageInit": "throws SecurityError",
+  "storageInit0": [
+    null,
+    ""
+  ],
+  "msg": [
+    5,
+    true,
+    "o",
+    true
+  ],
+  "msgsrc": "throws TypeError",
+  "msgInit": [
+    "m",
+    true,
+    7,
+    "o",
+    "l",
+    true
+  ],
+  "msgInit0": [
+    null,
+    ""
+  ],
+  "msgProps": [
+    "data",
+    "origin",
+    "lastEventId",
+    "source",
+    "ports",
+    "userActivation",
+    "initMessageEvent",
+    "constructor"
+  ],
+  "close": [
+    4464,
+    true,
+    "5"
+  ],
+  "hashInit": [
+    "undefined",
+    [
+      "oldURL",
+      "newURL",
+      "constructor"
+    ]
+  ],
+  "progress": [
+    5,
+    -1,
+    true
+  ],
+  "progressNaN": "throws TypeError",
+  "mouseNaN": "throws TypeError",
+  "mouseBig": [
+    1,
+    2,
+    4464,
+    4464,
+    -1294967296,
+    1,
+    1
+  ],
+  "mouseView": "throws TypeError",
+  "mouseRelated": "throws TypeError",
+  "mouseInitProps": [
+    "screenX",
+    "screenY",
+    "clientX",
+    "clientY",
+    "ctrlKey",
+    "shiftKey",
+    "altKey",
+    "metaKey",
+    "button",
+    "buttons",
+    "relatedTarget",
+    "pageX",
+    "pageY",
+    "x",
+    "y",
+    "offsetX",
+    "offsetY",
+    "movementX",
+    "movementY",
+    "fromElement",
+    "toElement",
+    "layerX",
+    "layerY",
+    "getModifierState",
+    "initMouseEvent",
+    "constructor"
+  ],
+  "mouseInit": [
+    "m",
+    true,
+    3,
+    1,
+    4,
+    true,
+    true,
+    2,
+    true,
+    0,
+    false
+  ],
+  "mouseInit1": [
+    "m",
+    0
+  ],
+  "mouseInit0": "throws TypeError",
+  "kbInit": [
+    "k",
+    "",
+    2,
+    true,
+    true,
+    false
+  ],
+  "kbInitProps": [
+    "key",
+    "code",
+    "location",
+    "ctrlKey",
+    "shiftKey",
+    "altKey",
+    "metaKey",
+    "repeat",
+    "isComposing",
+    "charCode",
+    "keyCode",
+    "DOM_KEY_LOCATION_STANDARD",
+    "DOM_KEY_LOCATION_LEFT",
+    "DOM_KEY_LOCATION_RIGHT",
+    "DOM_KEY_LOCATION_NUMPAD",
+    "getModifierState",
+    "initKeyboardEvent",
+    "constructor"
+  ],
+  "compInit": [
+    "c",
+    "dd"
+  ],
+  "textInit": [
+    "c",
+    "dd",
+    [
+      "data",
+      "initTextEvent",
+      "constructor"
+    ]
+  ],
+  "uiInit": [
+    "c",
+    4,
+    true
+  ],
+  "uiInitProps": [
+    "view",
+    "detail",
+    "sourceCapabilities",
+    "which",
+    "initUIEvent",
+    "constructor",
+    "pseudoTarget"
+  ],
+  "inputProps": [
+    "x",
+    "insertText",
+    true,
+    0,
+    [
+      "data",
+      "isComposing",
+      "inputType",
+      "dataTransfer",
+      "getTargetRanges",
+      "constructor"
+    ]
+  ],
+  "inputDT": "throws TypeError",
+  "inputDataNull": [
+    null,
+    null,
+    ""
+  ],
+  "errorEv": [
+    5,
+    4294967295,
+    1
+  ],
+  "popstate": [
+    5,
+    false,
+    [
+      "state",
+      "hasUAVisualTransition",
+      "constructor"
+    ]
+  ],
+  "animation": [
+    "animationName",
+    "elapsedTime",
+    "pseudoElement",
+    "animation",
+    "constructor",
+    "pseudoTarget"
+  ],
+  "toggle": [
+    "a",
+    "b",
+    false,
+    [
+      "oldState",
+      "newState",
+      "source",
+      "constructor"
+    ]
+  ],
+  "submit": [
+    true,
+    [
+      "submitter",
+      "constructor"
+    ]
+  ],
+  "submitBad": "throws TypeError",
+  "pagetr": [
+    "persisted",
+    "constructor"
+  ],
+  "reveal": [
+    "viewTransition",
+    "constructor"
+  ],
+  "promise": "throws TypeError",
+  "formdata": "throws TypeError",
+  "formdataBad": "throws TypeError",
+  "csp": [
+    "report",
+    1,
+    3,
+    4,
+    "s",
+    true,
+    true
+  ],
+  "cspBad": "throws TypeError",
+  "track": [
+    null,
+    [
+      "track",
+      "constructor"
+    ]
+  ],
+  "trackBad": "throws TypeError",
+  "command": [
+    "show-popover",
+    true,
+    false,
+    [
+      "source",
+      "command",
+      "constructor"
+    ]
+  ],
+  "cvasc": [
+    true,
+    false,
+    [
+      "skipped",
+      "constructor"
+    ]
+  ],
+  "clip": [
+    true,
+    [
+      "clipboardData",
+      "constructor"
+    ]
+  ],
+  "drag": [
+    "dataTransfer",
+    "constructor"
+  ],
+  "focus": [
+    "relatedTarget",
+    "constructor"
+  ],
+  "focusBad": "throws TypeError",
+  "wheelProps": [
+    "deltaX",
+    "deltaY",
+    "deltaZ",
+    "deltaMode",
+    "wheelDeltaX",
+    "wheelDeltaY",
+    "wheelDelta",
+    "DOM_DELTA_PIXEL",
+    "DOM_DELTA_LINE",
+    "DOM_DELTA_PAGE",
+    "momentum",
+    "constructor"
+  ],
+  "pointerProps": [
+    "pointerId",
+    "width",
+    "height",
+    "pressure",
+    "tiltX",
+    "tiltY",
+    "azimuthAngle",
+    "altitudeAngle",
+    "tangentialPressure",
+    "twist",
+    "pointerType",
+    "isPrimary",
+    "persistentDeviceId",
+    "getPredictedEvents",
+    "constructor"
+  ],
+  "noArg": "throws TypeError",
+  "initBad": "throws TypeError",
+  "callNoNew": "throws TypeError",
+  "customInit": [
+    9,
+    "c"
+  ],
+  "evInitDispatching": [
+    "t",
+    0
+  ],
+  "movement": [
+    3,
+    -2
+  ],
+  "layer": [
+    5,
+    0,
+    5,
+    5
+  ]
+}

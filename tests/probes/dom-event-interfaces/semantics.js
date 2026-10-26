@@ -1,3 +1,4 @@
+// dom-event-interfaces: constructor, legacy init-method and conversion semantics quoted by src/dom/test/events_test.cpp.
 const r = {};
 const t = (k, f) => { try { r[k] = f(); } catch (x) { r[k] = 'throws ' + x.name; } };
 t('kbWhich5', () => new KeyboardEvent('t', {which: 5}).which);
