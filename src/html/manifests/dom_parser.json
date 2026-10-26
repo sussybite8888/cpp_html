@@ -1,0 +1,25 @@
+{
+  "interfaces": {
+    "DOMParser": {
+      "idl": ["html.idl"],
+      "header": "html/xml/dom_parser.h",
+      "class": "web::html::DOMParser",
+      "members": {
+        "parseFromString": {"impl": "parseFromString"}
+      }
+    }
+  },
+  "enums": {
+    "DOMParserSupportedType": {
+      "header": "html/xml/dom_parser.h",
+      "enum": "web::html::DOMParserSupportedType",
+      "values": {
+        "text/html": "TextHTML",
+        "text/xml": "TextXML",
+        "application/xml": "ApplicationXML",
+        "application/xhtml+xml": "ApplicationXHTMLXML",
+        "image/svg+xml": "ImageSVGXML"
+      }
+    }
+  }
+}

@@ -1,7 +1,13 @@
 // XML 1.0 (5th ed.) + Namespaces 1.0 streaming parser for XML, XHTML and SVG
-// documents, DOMParser and innerHTML in XML documents. Owner after wave 0:
-// xml-parser (wave-0 stub in xml_parser.cpp builds nothing and reports an
-// error).
+// documents, DOMParser and innerHTML in XML documents. Owner: xml-parser.
+//
+// The parser reproduces Chrome 156's XML parser: well-formedness errors stop
+// parsing and turn the partial tree into Chrome's <parsererror> document
+// (error message texts and line/column positions as Chrome reports them);
+// internal DTD subset declarations (general and parameter entities, ATTLIST
+// defaults) are honoured, external entities and the external subset are
+// never fetched, and the XHTML entity set (every HTML5 named reference) is
+// predefined when the DOCTYPE carries an XHTML/MathML public identifier.
 #pragma once
 
 #include <memory>
@@ -22,6 +28,17 @@ struct XMLParseError {
   String message;
   int line = 0, column = 0;
 };
+
+// The XML declaration of a parsed document (Document.xmlVersion,
+// xmlEncoding, xmlStandalone and the XMLSerializer's declaration). Stored as
+// a Document supplement because dom::Document has no fields for it.
+struct XMLDeclaration {
+  String version = "1.0";
+  String encoding;  // null when the declaration has no encoding pseudo-attribute
+  bool standalone = false;
+  bool present = false;
+};
+const XMLDeclaration& xmlDeclaration(const dom::Document& document);
 
 class XMLDocumentParser {
  public:
@@ -45,8 +62,10 @@ class XMLDocumentParser {
   const XMLParseError& error() const;
   dom::Document& document() const { return *document_; }
 
- private:
+ // Parser state, shared by the translation units of src/html/xml.
   struct Impl;
+
+ private:
   std::unique_ptr<Impl> impl_;
   dom::Document* document_;
 };

@@ -1,0 +1,6 @@
+# Documents of the Chrome corpus that the parser does not reproduce: "<probe> <row index> <reason>".
+# Row indexes count the lines of the probe's *.chrome.json string, from 0.
+mutations 15 an ATTLIST declaration missing its attribute type: Chrome accepts the quoted token as the default, we report it as unexpected
+mutations 72 a malformed entity value mixing character references and DTD text: Chrome reports the first stray space, we report the earlier invalid numeric reference
+mutations 176 a DOCTYPE head that runs into a declaration keyword: Chrome prints the bare "<!" token, we print the "before" form
+mutations 183 a parameter-entity text with a malformed declaration: the column inside the expansion is one off (virtual text position model)
