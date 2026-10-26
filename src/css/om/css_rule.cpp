@@ -3,6 +3,8 @@
 // indentation of child rules).
 #include "css/om/css_rule.h"
 
+#include <algorithm>
+
 #include "css/om/css_style_declaration.h"
 #include "css/om/css_style_sheet.h"
 #include "css/om/media_list.h"
@@ -23,6 +25,25 @@ const CSSValue* CSSDescriptors::find(std::string_view name) const {
 String CSSDescriptors::text(std::string_view name) const {
   const CSSValue* v = find(name);
   return v ? v->cssText() : String::emptyString();
+}
+
+void CSSDescriptors::set(CSSDescriptor d) {
+  for (size_t i = 0; i < items.size(); ++i)
+    if (items[i].name == d.name) {
+      items.erase(items.begin() + i);
+      break;
+    }
+  items.push_back(std::move(d));
+}
+
+void CSSDescriptors::sortBy(std::span<const std::string_view> order) {
+  if (order.empty()) return;
+  auto rank = [&](const CSSDescriptor& d) {
+    for (size_t i = 0; i < order.size(); ++i)
+      if (d.name == String::fromLatin1(order[i])) return i;
+    return order.size();
+  };
+  std::stable_sort(items.begin(), items.end(), [&](const CSSDescriptor& a, const CSSDescriptor& b) { return rank(a) < rank(b); });
 }
 
 String CSSDescriptors::cssText() const {
@@ -62,13 +83,10 @@ String indented(const std::vector<RefPtr<CSSRule>>& rules, const String& leading
     b.append(leading);
     b.append(u'\n');
   }
+  // Blink does not re-indent a child's own lines: only its first line carries the two spaces.
   for (const RefPtr<CSSRule>& r : rules) {
-    String text = r->cssText();
     b.append("  ");
-    for (char16_t c : text.view()) {
-      b.append(c);
-      if (c == '\n') b.append("  ");
-    }
+    b.append(r->cssText());
     b.append(u'\n');
   }
   b.append(u'}');
@@ -225,7 +243,9 @@ std::optional<std::vector<CSSKeyframeRule::Offset>> CSSKeyframeRule::parseKeyTex
       o.percent = 0;
     } else if (t.type == TokenType::Ident && identEquals(t.value, "to")) {
       o.percent = 100;
-    } else if (t.type == TokenType::Ident && r.peek().type == TokenType::Percentage) {
+    } else if (t.type == TokenType::Ident && r.peek().type == TokenType::Percentage &&
+               (identEquals(t.value, "cover") || identEquals(t.value, "contain") || identEquals(t.value, "entry") ||
+                identEquals(t.value, "exit") || identEquals(t.value, "entry-crossing") || identEquals(t.value, "exit-crossing"))) {
       o.rangeName = AtomicString(String(t.value).toLowerASCII());
       o.percent = r.consumeIncludingWhitespace().number;
     } else if (t.type == TokenType::Percentage && t.number >= 0 && t.number <= 100) {
@@ -239,13 +259,15 @@ std::optional<std::vector<CSSKeyframeRule::Offset>> CSSKeyframeRule::parseKeyTex
   }
 }
 
-bool CSSKeyframeRule::setKeyText(const String& text) {
+void CSSKeyframeRule::setKeyText(const String& text, ExceptionState& es) {
   RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(text.view());
   auto offsets = parseKeyText(tokens->range());
-  if (!offsets) return false;
+  if (!offsets) {
+    es.throwDOMException(DOMExceptionCode::SyntaxError, "The key text is not a valid keyframe selector list.");
+    return;
+  }
   offsets_ = std::move(*offsets);
   didMutate();
-  return true;
 }
 
 String CSSKeyframeRule::cssText() const { return block(keyText(), properties_->cssText()); }
@@ -301,30 +323,56 @@ void CSSKeyframesRule::setParent(CSSRule* parentRule, CSSStyleSheet* sheet) {
 
 String CSSKeyframesRule::cssText() const {
   StringBuilder b;
-  b.append("@keyframes ");
+  b.append(prefixed_ ? "@-webkit-keyframes " : "@keyframes ");
   b.append(serializeIdentifier(name_.view()));
-  b.append(indented(keyframes_, String()));
+  b.append(" { \n");   // Blink's spelling: a space before the newline
+  for (const RefPtr<CSSRule>& k : keyframes_) {
+    b.append("  ");
+    b.append(k->cssText());
+    b.append(u'\n');
+  }
+  b.append(u'}');
   return b.releaseString();
 }
 
 String CSSMarginRule::cssText() const { return block("@" + name_.string(), properties_->cssText()); }
+
+void CSSPageRule::setSelectorText(const String& text) {
+  RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(text.view());
+  TokenRange r = tokens->range().trimmed();
+  if (r.atEnd()) {   // "" is the empty page selector list (no restriction)
+    selectors_ = nullptr;
+    didMutate();
+  } else if (auto list = parsePageSelectors(r)) {
+    selectors_ = std::move(list);
+    didMutate();
+  }
+}
 
 CSSStyleDeclaration* CSSPageRule::style() {
   if (!style_) style_ = PropertySetCSSStyleDeclaration::forRule(*properties_, *this);
   return style_.get();
 }
 
+// One-line "prefix { part part }" with the parts (declarations, then child rules) separated by a space.
+static String inlineBlock(const String& prefix, const std::vector<String>& parts) {
+  StringBuilder b;
+  b.append(prefix);
+  b.append(" {");
+  for (const String& p : parts) {
+    if (p.isEmpty()) continue;
+    b.append(u' ');
+    b.append(p);
+  }
+  b.append(" }");
+  return b.releaseString();
+}
+
 String CSSPageRule::cssText() const {
   String prefix = selectorText().isEmpty() ? String("@page") : "@page " + selectorText();
-  StringBuilder decls;
-  decls.append(properties_->cssText());
-  String desc = descriptors_.cssText();
-  if (!desc.isEmpty()) {
-    if (!decls.isEmpty()) decls.append(u' ');
-    decls.append(desc);
-  }
-  if (children_.empty()) return block(prefix, decls.releaseString());
-  return prefix + indented(children_, decls.releaseString());
+  std::vector<String> parts{properties_->cssText(), descriptors_.cssText()};
+  for (const RefPtr<CSSRule>& c : children_) parts.push_back(c->cssText());
+  return inlineBlock(prefix, parts);
 }
 
 String CSSPositionTryRule::cssText() const { return block("@position-try " + name_.string(), properties_->cssText()); }
@@ -457,19 +505,9 @@ std::vector<String> CSSViewTransitionRule::types() const {
 }
 
 String CSSFontFeatureValuesRule::cssText() const {
-  StringBuilder b;
-  b.append("@font-feature-values ");
-  b.append(families_);
-  b.append(" {");
-  for (const Block& blk : blocks_) {
-    b.append("\n  @");
-    b.append(blk.featureType.string());
-    b.append(" { ");
-    b.append(blk.values.cssText());
-    b.append(" }");
-  }
-  b.append(blocks_.empty() ? " }" : "\n}");
-  return b.releaseString();
+  std::vector<String> parts;
+  for (const Block& blk : blocks_) parts.push_back("@" + blk.featureType.string() + " { " + blk.values.cssText() + " }");
+  return inlineBlock("@font-feature-values " + families_, parts);
 }
 
 String CSSFunctionDeclarations::cssText() const {
@@ -499,8 +537,9 @@ String CSSFunctionRule::cssText() const {
     b.append(" returns ");
     b.append(returnType_);
   }
-  b.append(childrenText());
-  return b.releaseString();
+  std::vector<String> parts;
+  for (const RefPtr<CSSRule>& c : children_) parts.push_back(c->cssText());
+  return inlineBlock(b.releaseString(), parts);
 }
 
 }  // namespace web::css

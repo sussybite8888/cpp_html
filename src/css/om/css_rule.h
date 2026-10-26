@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <string_view>
 #include <vector>
 
 #include "base/atomic_string.h"
@@ -33,6 +35,10 @@ class PropertySetCSSStyleDeclaration;
 struct CSSDescriptor { AtomicString name; RefPtr<const CSSValue> value; bool important = false; };
 struct CSSDescriptors {
   std::vector<CSSDescriptor> items;
+  // Stores a descriptor: a repeat replaces the earlier one, which moves it to the end (Blink's property-set order).
+  void set(CSSDescriptor);
+  // Reorders to the rule's canonical order (descriptors.h descriptorOrder); unlisted names keep their order after.
+  void sortBy(std::span<const std::string_view> order);
   const CSSValue* find(std::string_view lowercaseName) const;
   String text(std::string_view lowercaseName) const;   // cssText of the value, or empty
   String cssText() const;                               // "name: value; ..."
@@ -277,7 +283,7 @@ class CSSKeyframeRule final : public CSSDeclarationsRule {
       : CSSDeclarationsRule(Type::Keyframe, std::move(p)), offsets_(std::move(offsets)) {}
   const std::vector<Offset>& offsets() const { return offsets_; }
   String keyText() const;
-  bool setKeyText(const String&);
+  void setKeyText(const String&, ExceptionState&);   // CSSOM / Animations 1 §6.3: SyntaxError when invalid
   String cssText() const override;
   static std::optional<std::vector<Offset>> parseKeyText(TokenRange);
 
@@ -289,7 +295,8 @@ class CSSKeyframesRule final : public CSSRule {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  explicit CSSKeyframesRule(AtomicString name) : CSSRule(Type::Keyframes), name_(std::move(name)) {}
+  explicit CSSKeyframesRule(AtomicString name, bool prefixed = false) : CSSRule(Type::Keyframes), name_(std::move(name)), prefixed_(prefixed) {}
+  bool prefixed() const { return prefixed_; }   // written @-webkit-keyframes (kept in cssText)
   const AtomicString& name() const { return name_; }
   void setName(const AtomicString& n) { name_ = n; didMutate(); }
   const std::vector<RefPtr<CSSRule>>& keyframes() const { return keyframes_; }   // CSSKeyframeRule each
@@ -304,6 +311,7 @@ class CSSKeyframesRule final : public CSSRule {
 
  private:
   AtomicString name_;
+  bool prefixed_ = false;
   std::vector<RefPtr<CSSRule>> keyframes_;
   RefPtr<CSSRuleList> list_;
 };
@@ -328,6 +336,7 @@ class CSSPageRule final : public CSSGroupingRule {   // selectorText, style, mar
       : CSSGroupingRule(Type::Page), selectors_(std::move(s)), properties_(std::move(p)), descriptors_(std::move(d)) {}
   String selectorText() const { return selectors_ ? selectors_->serialize() : String::emptyString(); }
   const SelectorList* selectors() const { return selectors_.get(); }
+  void setSelectorText(const String&);   // invalid text leaves the selector unchanged (CSSOM §6.4.4)
   CSSPropertyValueSet& properties() const { return *properties_; }
   const CSSDescriptors& descriptors() const { return descriptors_; }   // size, page-orientation, marks, bleed
   void setDescriptors(CSSDescriptors d) { descriptors_ = std::move(d); }
@@ -455,6 +464,7 @@ class CSSFunctionDeclarations final : public CSSDeclarationsRule {
   CSSFunctionDeclarations(RefPtr<CSSPropertyValueSet> locals, CSSDescriptors d)
       : CSSDeclarationsRule(Type::FunctionDeclarations, std::move(locals)), descriptors_(std::move(d)) {}
   const CSSDescriptors& descriptors() const { return descriptors_; }   // `result`
+  CSSDescriptors& mutableDescriptors() { return descriptors_; }       // the builder, while the block is open
   String result() const { return descriptors_.text("result"); }
   String cssText() const override;
 

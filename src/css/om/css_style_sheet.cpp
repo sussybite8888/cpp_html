@@ -136,10 +136,12 @@ unsigned CSSStyleSheet::insertRule(const String& text, unsigned index, Exception
     es.throwDOMException(DOMExceptionCode::SyntaxError, "Can't insert @import rules into a constructed stylesheet.");
     return 0;
   }
+  // Chrome is stricter than the CSSOM text: only @import rules may precede an inserted @import (an @layer
+  // statement does not count), though a parsed sheet accepts @import after @layer statements.
   auto isEarly = [](const CSSRule& r) { return r.type() == T::Import || r.type() == T::LayerStatement; };
   bool hierarchyError = false;
   if (rule->type() == T::Import) {
-    for (unsigned i = 0; i < index; ++i) hierarchyError |= !isEarly(*rules_[i]);
+    for (unsigned i = 0; i < index; ++i) hierarchyError |= rules_[i]->type() != T::Import;
   } else if (rule->type() == T::Namespace) {
     for (const RefPtr<CSSRule>& r : rules_)
       if (r->type() != T::Import && r->type() != T::Namespace && r->type() != T::LayerStatement) {

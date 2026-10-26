@@ -71,14 +71,16 @@ std::optional<bool> inParens(TokenRange& r, const ParserContext& ctx, int depth)
     TokenRange args = r.consumeBlock().trimmed();
     if (identEquals(name, "selector")) {
       SelectorParserContext sc{ctx.mode, ctx.namespaces, false, false, false, true};
-      return parseSelectorList(args, sc) != nullptr;
+      // selector( <complex-selector> ): one selector, not a list (Chrome rejects `selector(a, b)`).
+      RefPtr<const SelectorList> list = parseSelectorList(args, sc);
+      return list && list->size() == 1;
     }
     if (identEquals(name, "font-format") || identEquals(name, "font-tech")) {
       if (args.size() != 1 || args.peek().type != TokenType::Ident) return false;
       StringView v = args.peek().value;
       if (identEquals(name, "font-format")) return listed(v, {"collection", "opentype", "truetype", "woff", "woff2"});
       return listed(v, {"features-opentype", "features-aat", "color-colrv0", "color-colrv1", "color-sbix",
-                        "color-cbdt", "variations", "palettes", "incremental"});
+                        "color-cbdt", "variations", "palettes"});
     }
     if (identEquals(name, "blink-feature") && ctx.isUA()) {
       return args.size() == 1 && args.peek().type == TokenType::Ident && blinkFeatureEnabled(args.peek().value);

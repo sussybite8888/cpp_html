@@ -11,6 +11,7 @@
 #include "base/string.h"
 #include "css/parser/parser_context.h"
 #include "css/parser/token_range.h"
+#include "css/values/calc.h"
 #include "css/values/units.h"
 
 namespace web::css {
@@ -26,6 +27,11 @@ struct MediaEnvironment {     // filled by style from browser settings (ARCHITEC
   enum class Hover : uint8_t { None, Hover } hover = Hover::Hover, anyHover = Hover::Hover;
   enum class Pointer : uint8_t { None, Coarse, Fine } pointer = Pointer::Fine, anyPointer = Pointer::Fine;
   bool scripting = true; bool forcedColors = false; int colorBits = 8, monochromeBits = 0;
+  // Chrome 155 does not ship `scan`, `inverted-colors`, `prefers-reduced-data` and `video-dynamic-range`: in a page
+  // they are unknown features (false, tests/probes/css-cssom-conditional/conditional.chrome.json). Embedders and tests
+  // that want the Media Queries 5 semantics set this; the fields above then decide.
+  bool unshippedFeatures = false;
+  double rootFontSizePx = 16;   // rem / rlh: the root element's font size (em uses initialFontSizePx)
   enum class Gamut : uint8_t { Srgb, P3, Rec2020 } gamut = Gamut::Srgb; bool highDynamicRange = false;
   enum class DisplayMode : uint8_t { Browser, Standalone, MinimalUi, Fullscreen, PictureInPicture } displayMode{};
 };
@@ -42,16 +48,20 @@ class MediaQuerySet final : public RefCounted<MediaQuerySet> {
  public:
   // One parsed <media-condition> node (Media Queries 4 §3).
   struct Node {
-    enum class Kind : uint8_t { And, Or, Not, Feature, Unknown /* <general-enclosed>: false */ };
+    // Function: a container-query function (`style()`, `scroll-state()`, CSS Conditional 5 §6.3-§6.4); `feature`
+    // holds its name and children[0] the condition inside.
+    enum class Kind : uint8_t { And, Or, Not, Feature, Unknown /* <general-enclosed>: unknown (false) */, Function };
     enum class Op : uint8_t { Boolean, Colon, Lt, Le, Gt, Ge, Eq };
     Kind kind = Kind::Unknown;
     std::vector<Node> children;
     AtomicString feature;            // lowercase, with any min-/max- prefix
     Op op = Op::Boolean, op2 = Op::Boolean;
-    String value, value2;            // serialized operands ("100px", "16 / 9", "dark")
+    String value, value2;            // serialized operands ("100px", "16 / 9", "dark", "calc(15px)")
+    RefPtr<const CSSCalcValue> calc, calc2;   // an operand written as a math function (evaluated against the environment)
     double number = 0, number2 = 0;  // numeric operands (a ratio is stored as its quotient)
     Unit unit = Unit::Number, unit2 = Unit::Number;
     bool valueFirst = false;         // "(400px < width)" and the two-sided range form
+    bool parens = false;             // And/Or/Not written as `( <media-condition> )`: serialized with its parentheses
     String text;                     // Unknown: the original tokens
   };
   struct Query {
@@ -77,12 +87,24 @@ class MediaQuerySet final : public RefCounted<MediaQuerySet> {
 
 // The <media-condition> grammar and evaluation, shared with container queries
 // (CSS Conditional 5 §6.2 <container-condition> reuses <media-in-parens>).
-bool parseMediaCondition(TokenRange, MediaQuerySet::Node& out, bool allowOr);
+// Media Queries 4 §3.1 three-valued logic: a <general-enclosed> or an unknown feature is Unknown, `not Unknown` is
+// Unknown, and a query whose result is Unknown does not match.
+enum class Tri : uint8_t { False, True, Unknown };
+// How the leaves of a condition are read: `feature` parses the inside of `( ... )` that is not itself a
+// condition, `function` an `ident(` leaf (null: it is <general-enclosed>). Media queries use the defaults.
+struct ConditionLeaves {
+  bool (*feature)(TokenRange inside, MediaQuerySet::Node& out) = nullptr;
+  bool (*function)(TokenRange whole, MediaQuerySet::Node& out) = nullptr;   // false: <general-enclosed>
+};
+bool parseMediaCondition(TokenRange, MediaQuerySet::Node& out, bool allowOr, const ConditionLeaves& leaves = ConditionLeaves());
+bool parseMediaFeature(TokenRange inside, MediaQuerySet::Node& out);   // <mf-plain> | <mf-boolean> | <mf-range>
+struct MediaValue { String text; double number = 0; Unit unit = Unit::Number; RefPtr<const CSSCalcValue> calc; };
+bool parseMediaValue(TokenRange, MediaValue& out);   // <mf-value> (a math function stays a calc())
 String serializeMediaCondition(const MediaQuerySet::Node&);
-// And/Or/Not over the tree; `feature` decides Feature nodes; <general-enclosed> is false.
-bool evaluateMediaCondition(const MediaQuerySet::Node&, const std::function<bool(const MediaQuerySet::Node&)>& feature);
+// And/Or/Not over the tree (Kleene logic); `feature` decides Feature nodes, Function nodes evaluate their child.
+Tri evaluateMediaCondition(const MediaQuerySet::Node&, const std::function<Tri(const MediaQuerySet::Node&)>& feature);
 // A plain (min-/max-) or range feature node against the current value (px, a plain number or dppx);
 // font-relative and viewport units resolve through `env`.
-bool matchRangeFeature(const MediaQuerySet::Node&, double actual, UnitCategory, const MediaEnvironment& env);
+Tri matchRangeFeature(const MediaQuerySet::Node&, double actual, UnitCategory, const MediaEnvironment& env);
 
 }  // namespace web::css

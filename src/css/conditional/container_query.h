@@ -28,7 +28,9 @@ struct ContainerInfo {        // filled by style/layout for the query container
     uint8_t scrollableEdges = 0;   // scrollable: top | ... | x | y | block | inline | none
     uint8_t scrolledDirection = 0; // scrolled: the edges toward which the last scroll moved
   } scrollState{};
-  double fontSizePx = 16;      // em/rem in size features (Conditional 5 §6.1: the container's font)
+  double fontSizePx = 16;      // em in size features (Conditional 5 §6.1: the container's font)
+  double rootFontSizePx = 16;  // rem
+  double viewportWidth = 1280, viewportHeight = 720;   // vw/vh/vmin/vmax
 };
 
 class ContainerQuery final : public RefCounted<ContainerQuery> {

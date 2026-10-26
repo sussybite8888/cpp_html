@@ -6,6 +6,7 @@
 
 #include "base/string_utils.h"
 #include "css/conditional/supports.h"
+#include "css/om/descriptors.h"
 #include "css/om/css_style_sheet.h"
 #include "css/parser/parser.h"
 #include "css/parser/tokenizer.h"
@@ -48,6 +49,9 @@ std::optional<AtomicString> consumeLayerName(TokenRange& r) {
 class SheetBuilder final : public ParserHandler {
  public:
   enum class Kind : uint8_t { Root, Group, Style, Keyframes, Declarations, Descriptors, Page, FontFeatureValues, Function, Ignored };
+  // Which declarations a Declarations block keeps: keyframes drop !important (Animations 1 §3.2), page margin rules
+  // drop custom properties, @position-try keeps the anchor-positioning set without !important.
+  enum class Filter : uint8_t { None, Keyframe, Margin, PositionTry };
   struct Frame {
     Kind kind;
     RefPtr<CSSRule> rule;                  // the rule being built (null for Root / Ignored)
@@ -58,15 +62,37 @@ class SheetBuilder final : public ParserHandler {
     RefPtr<CSSPropertyValueSet> nestedDecls;   // Style / nested Group: current CSSNestedDeclarations target
     bool sawChildRule = false;
     bool inStyle = false;                  // a style rule encloses this frame (nested context)
+    bool inFunction = false;               // an @function body: declarations become CSSFunctionDeclarations
+    Filter filter = Filter::None;          // Declarations: which declarations the block accepts
+    RefPtr<CSSFunctionDeclarations> fnDecls;   // Function / in-function Group: the open declarations rule
+    bool prefixed = false;                 // @-webkit-keyframes
+    bool isFeatureBlock = false;           // a Descriptors frame for @styleset { } etc. inside @font-feature-values
+    String blockType;                      // ... which feature type
+    RefPtr<const TokenizedText> initialTokens;   // @property: the initial-value tokens (kept alive for validation)
+    TokenRange initialRange;
+    // @font-feature-values: a block of an already seen type extends it (a repeated name replaces its value).
+    void mergeBlock(const String& type, CSSDescriptors values) {
+      for (auto& b : blocks)
+        if (b.featureType == type) {
+          for (CSSDescriptor& d : values.items) {
+            bool found = false;
+            for (CSSDescriptor& e : b.values.items)
+              if (e.name == d.name) { e.value = d.value; found = true; }
+            if (!found) b.values.items.push_back(d);
+          }
+          return;
+        }
+      blocks.push_back({AtomicString(type), std::move(values)});
+    }
   };
 
   SheetBuilder(CSSStyleSheet* sheet, ParserContext ctx, bool allowImports, SheetBuildStats* stats)
       : sheet_(sheet), ctx_(std::move(ctx)), allowImports_(allowImports), stats_(stats) {
-    frames_.push_back(Frame{Kind::Root, nullptr, nullptr, {}, {}, {}, nullptr, false, false});
+    frames_.push_back(Frame{.kind = Kind::Root});
   }
   // parseRuleText: a context frame without a rule; what attaches to it is collected instead.
-  void pushContext(Kind kind, bool inStyle) {
-    frames_.push_back(Frame{kind, nullptr, nullptr, {}, {}, {}, nullptr, false, inStyle});
+  void pushContext(Kind kind, bool inStyle, bool inFunction = false) {
+    frames_.push_back(Frame{.kind = kind, .inStyle = inStyle, .inFunction = inFunction});
     collectRoot_ = true;
   }
   void collectAtRoot() { collectRoot_ = true; }
@@ -74,7 +100,7 @@ class SheetBuilder final : public ParserHandler {
 
   AtRuleBlock startAtRule(StringView name, TokenRange prelude, bool hasBlock, bool) override {
     Frame& parent = frames_.back();
-    Frame f{Kind::Ignored, nullptr, nullptr, {}, {}, String(name).toLowerASCII(), nullptr, false, parent.inStyle};
+    Frame f{.kind = Kind::Ignored, .atName = String(name).toLowerASCII(), .inStyle = parent.inStyle};
     AtRuleBlock mode = parent.kind == Kind::Ignored ? AtRuleBlock::Ignore : atRule(parent, f, prelude.trimmed(), hasBlock);
     if (mode == AtRuleBlock::Ignore && parent.kind != Kind::Ignored && f.atName != "charset") drop(prelude, name);
     if (mode == AtRuleBlock::Ignore) f.kind = Kind::Ignored;
@@ -95,16 +121,18 @@ class SheetBuilder final : public ParserHandler {
       auto offsets = CSSKeyframeRule::parseKeyText(prelude);
       if (!offsets) return drop(prelude, u"keyframe");
       auto props = CSSPropertyValueSet::create(ctx_.mode);
-      frames_.push_back(Frame{Kind::Declarations, makeRef<CSSKeyframeRule>(std::move(*offsets), props), props, {}, {}, {}, nullptr, false, false});
+      frames_.push_back(Frame{.kind = Kind::Declarations, .rule = makeRef<CSSKeyframeRule>(std::move(*offsets), props), .props = props,
+                              .filter = Filter::Keyframe});
       return true;
     }
-    if (parent.kind != Kind::Root && parent.kind != Kind::Group && parent.kind != Kind::Style) return drop(prelude, u"rule");
+    if (parent.kind != Kind::Root && parent.kind != Kind::Group && parent.kind != Kind::Style && parent.kind != Kind::Function)
+      return drop(prelude, u"rule");
     bool nested = parent.inStyle || parent.kind == Kind::Style;
     SelectorParserContext sc{ctx_.mode, ctx_.namespaces, nested, false, false, true};
     RefPtr<const SelectorList> selectors = parseSelectorList(prelude, sc);
     if (!selectors) return drop(prelude, u"selector");
     auto props = CSSPropertyValueSet::create(ctx_.mode);
-    frames_.push_back(Frame{Kind::Style, CSSStyleRule::create(std::move(selectors), props), props, {}, {}, {}, nullptr, false, true});
+    frames_.push_back(Frame{.kind = Kind::Style, .rule = CSSStyleRule::create(std::move(selectors), props), .props = props, .inStyle = true});
     return true;
   }
 
@@ -118,34 +146,47 @@ class SheetBuilder final : public ParserHandler {
     Frame& f = frames_.back();
     switch (f.kind) {
       case Kind::Style:
-      case Kind::Group:
+      case Kind::Group: {
+        if (f.inFunction) return functionDeclaration(f, name, value, important);
         if (f.kind == Kind::Group && !f.inStyle) return dropDeclaration(name);
+        std::vector<CSSPropertyValue> values;
+        if (!parseProperty(name, value, important, values)) return dropDeclaration(name, value);
+        if (stats_) ++stats_->declarations;
         if (f.sawChildRule || f.kind == Kind::Group) {   // CSS Nesting 1 §3.3: CSSNestedDeclarations
-          if (!f.nestedDecls) {
+          if (!f.nestedDecls) {   // created by the first valid declaration after a child rule
             f.nestedDecls = CSSPropertyValueSet::create(ctx_.mode);
             static_cast<CSSGroupingRule*>(f.rule.get())->appendChild(makeRef<CSSNestedDeclarations>(f.nestedDecls));
           }
-          addProperty(*f.nestedDecls, name, value, important);
+          f.nestedDecls->addParsed(std::move(values));
         } else {
-          addProperty(*f.props, name, value, important);
+          f.props->addParsed(std::move(values));
         }
         return;
-      case Kind::Declarations: addProperty(*f.props, name, value, important); return;
-      case Kind::Page:
-        if (parsablePropertyId(name, ctx_.isUA()) != PropertyId::Invalid) {
-          addProperty(*f.props, name, value, important);
-          return;
+      }
+      case Kind::Declarations: {
+        if (f.filter != Filter::None && important && f.filter != Filter::Margin) return dropDeclaration(name, value);
+        bool custom = name.size() > 2 && name[0] == '-' && name[1] == '-';
+        if (f.filter == Filter::Margin && custom) return dropDeclaration(name, value);
+        if (f.filter == Filter::PositionTry) {
+          PropertyId id = parsablePropertyId(name, ctx_.isUA());
+          if (id == PropertyId::Invalid || !allowedInPositionTry(propertyName(id))) return dropDeclaration(name, value);
         }
-        [[fallthrough]];
-      case Kind::Function:   // CSS Mixins 1 §2.3: local custom properties, then the result descriptor
-        if (name.size() > 2 && name[0] == '-' && name[1] == '-') {
-          if (!f.props) f.props = CSSPropertyValueSet::create(ctx_.mode);
-          addProperty(*f.props, name, value, important);
-          return;
-        }
-        if (!identEquals(name, "result")) return dropDeclaration(name, value);
-        addDescriptor(f, name, value, important);
+        addProperty(*f.props, name, value, important);
         return;
+      }
+      case Kind::Page: {
+        if (identEquals(name, "page-orientation")) {   // @page descriptor (Paged Media 3 §7.2 / Chrome)
+          TokenRange v = value.trimmed();
+          if (important || v.size() != 1 || v.peek().type != TokenType::Ident ||
+              !(identEquals(v.peek().value, "upright") || identEquals(v.peek().value, "rotate-left") || identEquals(v.peek().value, "rotate-right")))
+            return dropDeclaration(name, value);
+          f.descriptors.set({AtomicString("page-orientation"), descriptorValue(String(v.peek().value).toLowerASCII()), false});
+          return;
+        }
+        addProperty(*f.props, name, value, important);
+        return;
+      }
+      case Kind::Function: functionDeclaration(f, name, value, important); return;
       case Kind::Descriptors: addDescriptor(f, name, value, important); return;
       default: dropDeclaration(name); return;
     }
@@ -169,30 +210,103 @@ class SheetBuilder final : public ParserHandler {
     if (stats_->dropped.size() < 64) stats_->dropped.push_back("declaration " + String(name) + ": " + value.trimmed().serialize());
   }
 
-  void addProperty(CSSPropertyValueSet& set, StringView name, TokenRange value, bool important) {
+  bool parseProperty(StringView name, TokenRange value, bool important, std::vector<CSSPropertyValue>& values) {
     PropertyId id = parsablePropertyId(name, ctx_.isUA());
+    return id != PropertyId::Invalid &&
+           parseDeclarationValue(id, id == PropertyId::Variable ? AtomicString(name) : AtomicString(), value, important, ctx_, values);
+  }
+
+  void addProperty(CSSPropertyValueSet& set, StringView name, TokenRange value, bool important) {
     std::vector<CSSPropertyValue> values;
-    if (id == PropertyId::Invalid ||
-        !parseDeclarationValue(id, id == PropertyId::Variable ? AtomicString(name) : AtomicString(), value, important, ctx_, values))
-      return dropDeclaration(name, value);
+    if (!parseProperty(name, value, important, values)) return dropDeclaration(name, value);
     if (stats_) ++stats_->declarations;
     set.addParsed(std::move(values));
   }
 
-  void addDescriptor(Frame& f, StringView name, TokenRange value, bool important) {
-    TokenRange v = value.trimmed();
-    RefPtr<const CSSValue> parsed;
-    if (v.size() == 1 && v.peek().type == TokenType::String) parsed = CSSStringValue::create(String(v.peek().value));
-    else parsed = CSSUnparsedValue::create(TokenizedText::owning(v), v, containsSubstitutionFunction(v), ctx_.baseURL);
-    bool dashed = name.size() > 2 && name[0] == '-' && name[1] == '-';
-    AtomicString n = dashed ? AtomicString(name) : AtomicString(String(name).toLowerASCII());
-    for (CSSDescriptor& d : f.descriptors.items)
-      if (d.name == n) {
-        d = {n, parsed, important};
-        return;
-      }
+  // The source text of a (non-empty) token range, as written.
+  static String sourceText(TokenRange r) {
+    RefPtr<const TokenizedText> text = TokenizedText::owning(r);
+    return text ? String(text->sourceText(*r.begin(), *(r.end() - 1))) : r.serialize();
+  }
+
+  // The text of a descriptor, kept as tokens so a consumer can re-parse it with the descriptor's grammar.
+  RefPtr<const CSSValue> descriptorValue(const String& text) {
+    if (text.isEmpty()) return CSSStringValue::create(text);
+    RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(text.view());
+    return CSSUnparsedValue::create(tokens, tokens->range(), false, ctx_.baseURL);
+  }
+
+  // CSS Mixins 1 §2.3: local custom properties and `result` go into a CSSFunctionDeclarations, which a following
+  // child rule closes (the next declaration then opens a new one).
+  void functionDeclaration(Frame& f, StringView name, TokenRange value, bool important) {
+    bool custom = name.size() > 2 && name[0] == '-' && name[1] == '-';
+    if (!custom && !identEquals(name, "result")) return dropDeclaration(name, value);
+    if (important) return dropDeclaration(name, value);
+    std::vector<CSSPropertyValue> values;
+    if (custom && !parseProperty(name, value, false, values)) return dropDeclaration(name, value);
+    if (!f.fnDecls) {
+      f.fnDecls = makeRef<CSSFunctionDeclarations>(CSSPropertyValueSet::create(ctx_.mode), CSSDescriptors());
+      static_cast<CSSGroupingRule*>(f.rule.get())->appendChild(f.fnDecls);
+    }
     if (stats_) ++stats_->declarations;
-    f.descriptors.items.push_back({n, std::move(parsed), important});
+    if (custom) {
+      f.fnDecls->properties().addParsed(std::move(values));
+    } else {
+      TokenRange v = value.trimmed();
+      f.fnDecls->mutableDescriptors().set({AtomicString("result"), CSSUnparsedValue::create(TokenizedText::owning(v), v, containsSubstitutionFunction(v), ctx_.baseURL), false});
+    }
+  }
+
+  void addDescriptor(Frame& f, StringView name, TokenRange value, bool important) {
+    const std::string at = f.atName.toUtf8();
+    if (at == "property") return addPropertyDescriptor(f, name, value, important);
+    String text;
+    AtomicString stored;
+    if (f.isFeatureBlock) {   // @font-feature-values blocks: `<ident>: <integer>+`, names are case-sensitive
+      auto values = important ? std::nullopt : normalizeFeatureValues(f.blockType.toUtf8(), value);
+      if (!values) return dropDeclaration(name, value);
+      text = *values;
+      stored = AtomicString(name);
+    } else {
+      auto d = normalizeDescriptor(at, name, value, important, ctx_);
+      if (!d) return dropDeclaration(name, value);
+      text = d->text;
+      stored = d->name;
+    }
+    if (stats_) ++stats_->declarations;
+    if (f.isFeatureBlock) {   // a repeated name replaces the earlier value where it stood
+      for (CSSDescriptor& existing : f.descriptors.items)
+        if (existing.name == stored) {
+          existing.value = descriptorValue(text);
+          return;
+        }
+      f.descriptors.items.push_back({stored, descriptorValue(text), false});
+      return;
+    }
+    f.descriptors.set({stored, descriptorValue(text), false});
+  }
+
+  // @property descriptors (Properties and Values 1 §2): syntax (a string), inherits, initial-value (any tokens).
+  void addPropertyDescriptor(Frame& f, StringView name, TokenRange value, bool important) {
+    TokenRange v = value.trimmed();
+    String n = String(name).toLowerASCII();
+    if (important) return dropDeclaration(name, value);
+    if (n == "syntax") {
+      if (v.size() != 1 || v.peek().type != TokenType::String) return dropDeclaration(name, value);
+      f.descriptors.set({AtomicString("syntax"), CSSStringValue::create(String(v.peek().value)), false});
+    } else if (n == "inherits") {
+      if (v.size() != 1 || v.peek().type != TokenType::Ident || !(identEquals(v.peek().value, "true") || identEquals(v.peek().value, "false")))
+        return dropDeclaration(name, value);
+      f.descriptors.set({AtomicString("inherits"), descriptorValue(String(v.peek().value).toLowerASCII()), false});
+    } else if (n == "initial-value") {
+      String source = v.atEnd() ? String() : sourceText(v);
+      f.descriptors.set({AtomicString("initial-value"), descriptorValue(source), false});
+      f.initialTokens = TokenizedText::owning(v);
+      f.initialRange = v;
+    } else {
+      return dropDeclaration(name, value);
+    }
+    if (stats_) ++stats_->declarations;
   }
 
   void attach(RefPtr<CSSRule> rule) {
@@ -220,44 +334,32 @@ class SheetBuilder final : public ParserHandler {
         static_cast<CSSGroupingRule*>(parent.rule.get())->appendChild(std::move(rule));
         parent.sawChildRule = true;
         parent.nestedDecls = nullptr;
+        parent.fnDecls = nullptr;
         return;
       default: return;
     }
   }
 
-  // Builds descriptor-based rules once their block is complete; validates @property (CSS Properties and Values 1 §3).
+  // Builds descriptor-based rules once their block is complete; validates @property (CSS Properties and Values 1 §2.1).
   RefPtr<CSSRule> finish(Frame& f) {
     switch (f.kind) {
       case Kind::Ignored: return nullptr;
-      case Kind::FontFeatureValues:
-        return makeRef<CSSFontFeatureValuesRule>(static_cast<CSSFontFeatureValuesRule*>(f.rule.get())->fontFamily(), std::move(f.blocks));
+      case Kind::FontFeatureValues: return finishFeatureValues(f);
       case Kind::Descriptors: {
-        if (!frames_.empty() && frames_.back().kind == Kind::FontFeatureValues) {
-          frames_.back().blocks.push_back({AtomicString(f.atName), std::move(f.descriptors)});
+        if (f.isFeatureBlock) {
+          if (!f.descriptors.items.empty() && !frames_.empty() && frames_.back().kind == Kind::FontFeatureValues)
+            frames_.back().mergeBlock(f.blockType, std::move(f.descriptors));
           return nullptr;
         }
+        f.descriptors.sortBy(descriptorOrder(f.atName.toUtf8()));
         if (f.atName == "font-face") return makeRef<CSSFontFaceRule>(std::move(f.descriptors));
         if (f.atName == "view-transition") return makeRef<CSSViewTransitionRule>(std::move(f.descriptors));
         AtomicString name = static_cast<CSSDescriptorRule*>(f.rule.get())->name();
         if (f.atName == "counter-style") return makeRef<CSSCounterStyleRule>(name, std::move(f.descriptors));
         if (f.atName == "font-palette-values") return makeRef<CSSFontPaletteValuesRule>(name, std::move(f.descriptors));
-        if (f.atName == "property") {
-          const CSSValue* syntax = f.descriptors.find("syntax");
-          bool universal = syntax && syntax->kind() == CSSValue::Kind::String && syntax->to<CSSStringValue>().value() == "*";
-          if (!syntax || !f.descriptors.find("inherits") || (!universal && !f.descriptors.find("initial-value"))) {
-            if (stats_) ++stats_->droppedRules;
-            return nullptr;
-          }
-          return makeRef<CSSPropertyRule>(name, std::move(f.descriptors));
-        }
+        if (f.atName == "property") return finishProperty(f, name);
         return nullptr;
       }
-      case Kind::Function:
-        if (f.props || !f.descriptors.items.empty()) {
-          if (!f.props) f.props = CSSPropertyValueSet::create(ctx_.mode);
-          static_cast<CSSGroupingRule*>(f.rule.get())->appendChild(makeRef<CSSFunctionDeclarations>(f.props, std::move(f.descriptors)));
-        }
-        return f.rule;
       case Kind::Page:
         static_cast<CSSPageRule*>(f.rule.get())->setDescriptors(std::move(f.descriptors));
         return f.rule;
@@ -265,28 +367,71 @@ class SheetBuilder final : public ParserHandler {
     }
   }
 
+  RefPtr<CSSRule> finishProperty(Frame& f, const AtomicString& name) {
+    const CSSValue* syntax = f.descriptors.find("syntax");
+    const CSSValue* inherits = f.descriptors.find("inherits");
+    bool ok = syntax && inherits && syntax->kind() == CSSValue::Kind::String;
+    String syntaxText = ok ? syntax->to<CSSStringValue>().value() : String();
+    ok = ok && validPropertySyntax(syntaxText.view());
+    if (ok) {
+      bool universal = syntaxText.toUtf8().find_first_not_of(" \t\n\r\f") != std::string::npos && syntaxText.toUtf8().find_first_not_of(" \t\n\r\f") == syntaxText.toUtf8().find_last_not_of(" \t\n\r\f") && syntaxText.contains(u'*');
+      const CSSValue* initial = f.descriptors.find("initial-value");
+      if (initial && f.initialRange.atEnd() && !universal) ok = false;
+      else if (!universal) ok = initial && validPropertyInitialValue(syntaxText.view(), f.initialRange, ctx_);
+      else if (initial && f.initialRange.atEnd()) {   // `initial-value:` with nothing is as if absent
+        auto& items = f.descriptors.items;
+        for (size_t i = 0; i < items.size(); ++i)
+          if (items[i].name == "initial-value") { items.erase(items.begin() + i); break; }
+      }
+    }
+    if (!ok) {
+      if (stats_) ++stats_->droppedRules;
+      return nullptr;
+    }
+    f.descriptors.sortBy(descriptorOrder("property"));
+    return makeRef<CSSPropertyRule>(name, std::move(f.descriptors));
+  }
+
+  RefPtr<CSSRule> finishFeatureValues(Frame& f) {
+    static const char* const kOrder[] = {"annotation", "ornaments", "stylistic", "swash", "character-variant", "styleset"};
+    std::vector<CSSFontFeatureValuesRule::Block> sorted;
+    for (const char* t : kOrder)
+      for (auto& b : f.blocks)
+        if (b.featureType == t && !b.values.items.empty()) sorted.push_back(b);
+    return makeRef<CSSFontFeatureValuesRule>(static_cast<CSSFontFeatureValuesRule*>(f.rule.get())->fontFamily(), std::move(sorted));
+  }
+
   // Applies the at-rule's prelude grammar; fills `f` (kind, rule) and returns how to consume the block.
   AtRuleBlock atRule(Frame& parent, Frame& f, TokenRange p, bool hasBlock) {
     const String& n = f.atName;
     bool inStyle = parent.inStyle || parent.kind == Kind::Style;
-    bool groupContext = parent.kind == Kind::Root || parent.kind == Kind::Group || parent.kind == Kind::Style;
+    bool inFunction = parent.inFunction || parent.kind == Kind::Function;
+    bool groupContext = parent.kind == Kind::Root || parent.kind == Kind::Group || parent.kind == Kind::Style || parent.kind == Kind::Function;
+    // The conditional group rules may appear anywhere rules do; everything else needs a rule list that is neither
+    // a style rule nor a function body (CSS Nesting 1 §3.2, CSS Mixins 1 §2.3).
+    bool plainContext = !inStyle && !inFunction && (parent.kind == Kind::Root || parent.kind == Kind::Group);
     auto group = [&](RefPtr<CSSRule> rule) {
       if (!hasBlock || !groupContext || !rule) return AtRuleBlock::Ignore;
       f.kind = Kind::Group;
       f.rule = std::move(rule);
       f.inStyle = inStyle;
-      return inStyle ? AtRuleBlock::StyleBlock : AtRuleBlock::RuleList;
+      f.inFunction = inFunction;
+      return inStyle || inFunction ? AtRuleBlock::StyleBlock : AtRuleBlock::RuleList;
     };
     auto descriptors = [&](RefPtr<CSSRule> placeholder) {
-      if (!hasBlock || inStyle) return AtRuleBlock::Ignore;
+      if (!hasBlock || !(plainContext || parent.kind == Kind::FontFeatureValues)) return AtRuleBlock::Ignore;
       f.kind = Kind::Descriptors;
       f.rule = std::move(placeholder);
       return AtRuleBlock::DeclarationList;
     };
-    if (parent.kind == Kind::FontFeatureValues) {   // @swash { ... } etc. (CSS Fonts 4 §6.9.1)
-      static const char* const kTypes[] = {"stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation"};
+    if (parent.kind == Kind::FontFeatureValues) {   // @swash { ... } etc. (CSS Fonts 4 §6.9.1; Chrome has no @historical-forms)
+      static const char* const kTypes[] = {"stylistic", "styleset", "character-variant", "swash", "ornaments", "annotation"};
       for (const char* t : kTypes)
-        if (n == t && p.atEnd()) return descriptors(nullptr);
+        if (n == t && p.atEnd()) {
+          AtRuleBlock mode = descriptors(nullptr);
+          if (mode != AtRuleBlock::Ignore) f.isFeatureBlock = true, f.blockType = n;
+          return mode;
+        }
       return AtRuleBlock::Ignore;
     }
     if (parent.kind == Kind::Page) {   // margin rules (CSS Paged Media 3 §5.1)
@@ -296,6 +441,7 @@ class SheetBuilder final : public ParserHandler {
       for (const char* m : kMargins)
         if (n == m && p.atEnd() && hasBlock) {
           f.kind = Kind::Declarations;
+          f.filter = Filter::Margin;
           f.props = CSSPropertyValueSet::create(ctx_.mode);
           f.rule = makeRef<CSSMarginRule>(AtomicString(n), f.props);
           return AtRuleBlock::DeclarationList;
@@ -312,7 +458,7 @@ class SheetBuilder final : public ParserHandler {
       return q ? group(makeRef<CSSContainerRule>(std::move(q))) : AtRuleBlock::Ignore;
     }
     if (n == "starting-style") return p.atEnd() ? group(makeRef<CSSStartingStyleRule>()) : AtRuleBlock::Ignore;
-    if (n == "scope") return group(scopeRule(p));
+    if (n == "scope") return group(scopeRule(p, inStyle));
     if (n == "layer") {
       if (hasBlock) {
         AtomicString name = AtomicString::empty();
@@ -335,11 +481,12 @@ class SheetBuilder final : public ParserHandler {
       f.rule = makeRef<CSSLayerStatementRule>(std::move(names));
       return AtRuleBlock::Statement;
     }
-    if (inStyle || parent.kind != Kind::Root) return AtRuleBlock::Ignore;   // the rest are top-level only
+    if (!plainContext) return AtRuleBlock::Ignore;   // the rest need a plain rule list
     if (n == "charset") return AtRuleBlock::Ignore;   // CSS Syntax §8.3: only an encoding hint
-    if (n == "import") return hasBlock || !allowImports_ || seenOther_ ? AtRuleBlock::Ignore : importRule(f, p);
+    bool atRoot = parent.kind == Kind::Root;
+    if (n == "import") return hasBlock || !atRoot || !allowImports_ || seenOther_ ? AtRuleBlock::Ignore : importRule(f, p);
     if (n == "namespace") {
-      if (hasBlock || seenNonNamespace_) return AtRuleBlock::Ignore;
+      if (hasBlock || !atRoot || seenNonNamespace_) return AtRuleBlock::Ignore;
       AtomicString prefix = AtomicString::empty();
       if (p.peek().type == TokenType::Ident) prefix = AtomicString(p.consumeIncludingWhitespace().value);
       auto uri = consumeUrlOrString(p);
@@ -353,20 +500,22 @@ class SheetBuilder final : public ParserHandler {
     if (n == "view-transition") return p.atEnd() ? descriptors(nullptr) : AtRuleBlock::Ignore;
     if (n == "counter-style" || n == "property" || n == "font-palette-values") {
       const Token& t = p.peek();
-      bool ok = p.size() == 1 && t.type == TokenType::Ident && (n == "counter-style" ? !isIdent(t, "none") : isDashed(t));
+      bool ok = p.size() == 1 && t.type == TokenType::Ident && (n == "counter-style" ? validCounterStyleRuleName(t.value) : isDashed(t));
       return ok ? descriptors(makeRef<CSSCounterStyleRule>(AtomicString(t.value), CSSDescriptors())) : AtRuleBlock::Ignore;
     }
     if (n == "keyframes" || n == "-webkit-keyframes") {
       const Token& t = p.peek();
-      if (!hasBlock || p.size() != 1 || (t.type != TokenType::String && t.type != TokenType::Ident) || isIdent(t, "none"))
+      if (!hasBlock || p.size() != 1 || (t.type != TokenType::String && t.type != TokenType::Ident) ||
+          !validKeyframesName(t.value, t.type == TokenType::String))
         return AtRuleBlock::Ignore;
       f.kind = Kind::Keyframes;
-      f.rule = makeRef<CSSKeyframesRule>(AtomicString(t.value));
+      f.rule = makeRef<CSSKeyframesRule>(AtomicString(t.value), n == "-webkit-keyframes");
       return AtRuleBlock::KeyframeList;
     }
     if (n == "page") {
       RefPtr<const SelectorList> selectors = p.atEnd() ? nullptr : parsePageSelectors(p);
-      if (!hasBlock || (!p.atEnd() && !selectors)) return AtRuleBlock::Ignore;
+      // Chrome takes a single page selector (`@page :left, :right` is dropped).
+      if (!hasBlock || (!p.atEnd() && (!selectors || selectors->size() != 1))) return AtRuleBlock::Ignore;
       f.kind = Kind::Page;
       f.props = CSSPropertyValueSet::create(ctx_.mode);
       f.rule = makeRef<CSSPageRule>(selectors, f.props, CSSDescriptors());
@@ -375,14 +524,16 @@ class SheetBuilder final : public ParserHandler {
     if (n == "position-try") {
       if (!hasBlock || p.size() != 1 || !isDashed(p.peek())) return AtRuleBlock::Ignore;
       f.kind = Kind::Declarations;
+      f.filter = Filter::PositionTry;
       f.props = CSSPropertyValueSet::create(ctx_.mode);
       f.rule = makeRef<CSSPositionTryRule>(AtomicString(p.peek().value), f.props);
       return AtRuleBlock::DeclarationList;
     }
     if (n == "font-feature-values") {
-      if (!hasBlock || p.atEnd()) return AtRuleBlock::Ignore;
+      String families = hasBlock ? normalizeFontFamilyList(p) : String();
+      if (families.isEmpty()) return AtRuleBlock::Ignore;
       f.kind = Kind::FontFeatureValues;
-      f.rule = makeRef<CSSFontFeatureValuesRule>(p.serialize(), std::vector<CSSFontFeatureValuesRule::Block>());
+      f.rule = makeRef<CSSFontFeatureValuesRule>(families, std::vector<CSSFontFeatureValuesRule::Block>());
       return AtRuleBlock::RuleList;
     }
     if (n == "function") return hasBlock ? functionRule(f, p) : AtRuleBlock::Ignore;
@@ -415,8 +566,9 @@ class SheetBuilder final : public ParserHandler {
   }
 
   // @scope [(<scope-start>)]? [to (<scope-end>)]? (CSS Cascade 6 §2.1).
-  RefPtr<CSSRule> scopeRule(TokenRange p) {
-    SelectorParserContext sc{ctx_.mode, ctx_.namespaces, false, false, false, false};
+  RefPtr<CSSRule> scopeRule(TokenRange p, bool nested) {
+    // Inside a style rule the scope selectors are relative to it: `@scope (.b)` serializes as `@scope (& .b)`.
+    SelectorParserContext sc{ctx_.mode, ctx_.namespaces, nested, false, false, false};
     RefPtr<const SelectorList> start, end;
     if (p.peek().type == TokenType::LeftParen) {
       if (!(start = parseSelectorList(p.consumeBlock(), sc))) return nullptr;
@@ -434,7 +586,7 @@ class SheetBuilder final : public ParserHandler {
   // @function <dashed-function> [<function-parameter>#]? ) [returns <css-type>]? (CSS Mixins 1 §2.1).
   AtRuleBlock functionRule(Frame& f, TokenRange p) {
     const Token& fn = p.peek();
-    if (fn.type != TokenType::Function || fn.value.size() < 3 || fn.value[0] != '-' || fn.value[1] != '-') return AtRuleBlock::Ignore;
+    if (fn.type != TokenType::Function || fn.value.empty()) return AtRuleBlock::Ignore;
     AtomicString name(fn.value);
     TokenRange args = p.consumeBlock();
     p.consumeWhitespace();
@@ -447,6 +599,12 @@ class SheetBuilder final : public ParserHandler {
       const Token* typeStart = args.begin();
       while (!args.atEnd() && args.peek().type != TokenType::Colon && args.peek().type != TokenType::Comma) args.consumeComponentValue();
       TokenRange type = TokenRange(args.base(), typeStart, args.begin()).trimmed();
+      if (type.size() > 0 && type.peek().type == TokenType::Function && identEquals(type.peek().value, "type")) {
+        TokenRange whole = type;   // type(<syntax>) serializes as the bare syntax
+        TokenRange inner = whole.consumeBlock().trimmed();
+        whole.consumeWhitespace();
+        if (whole.atEnd()) type = inner;
+      }
       if (!type.atEnd()) param.syntax = type.serialize();
       if (args.peek().type == TokenType::Colon) {
         args.consume();
@@ -466,6 +624,7 @@ class SheetBuilder final : public ParserHandler {
       return AtRuleBlock::Ignore;
     }
     f.kind = Kind::Function;
+    f.inFunction = true;
     f.rule = makeRef<CSSFunctionRule>(name, std::move(params), returns);
     return AtRuleBlock::StyleBlock;
   }
@@ -496,14 +655,34 @@ RefPtr<CSSRule> parseRuleText(const String& text, CSSStyleSheet* sheet, CSSRule*
   ParserContext ctx = sheet ? sheet->parserContext() : ParserContext();
   if (sheet) ctx.namespaces = &sheet->namespaces();
   RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(text.view());
+  // @import and @namespace parse but can only live at the top level of a sheet: inside a rule that is a
+  // HierarchyRequestError, not a SyntaxError (CSSOM "insert a CSS rule" step 7; Chrome agrees).
+  if (parent) {
+    TokenRange probe = tokens->range();
+    probe.consumeWhitespace();
+    if (probe.peek().type == TokenType::AtKeyword && (identEquals(probe.peek().value, "import") || identEquals(probe.peek().value, "namespace"))) {
+      SheetBuilder rootBuilder(nullptr, ctx, true, nullptr);
+      rootBuilder.collectAtRoot();
+      bool parsed = parseSingleRule(tokens->range(), rootBuilder) && rootBuilder.collected.size() == 1;
+      es.throwDOMException(parsed ? DOMExceptionCode::HierarchyRequestError : DOMExceptionCode::SyntaxError,
+                           parsed ? "This rule cannot be inserted here." : "Failed to parse the rule.");
+      return nullptr;
+    }
+  }
   SheetBuilder builder(sheet, ctx, true, nullptr);
   builder.collectAtRoot();
-  bool inStyle = false;
-  for (CSSRule* r = parent; r; r = r->parentRule()) inStyle |= r->type() == CSSRule::Type::Style;
+  bool inStyle = false, inFunction = false;
+  for (CSSRule* r = parent; r; r = r->parentRule()) {
+    inStyle |= r->type() == CSSRule::Type::Style;
+    inFunction |= r->type() == CSSRule::Type::Function;
+  }
   if (parent) {
     using K = SheetBuilder::Kind;
     CSSRule::Type t = parent->type();
-    builder.pushContext(t == CSSRule::Type::Keyframes ? K::Keyframes : t == CSSRule::Type::Style ? K::Style : K::Group, inStyle);
+    K kind = t == CSSRule::Type::Keyframes ? K::Keyframes : t == CSSRule::Type::Style ? K::Style : t == CSSRule::Type::Page ? K::Page : K::Group;
+    // Chrome parses the rule of an inserted @media inside @function without the function-body context (its
+    // `result:` is dropped); only a style rule can be inserted into the function itself.
+    builder.pushContext(kind, inStyle, false);
   }
   RefPtr<CSSRule> rule;
   if (parseSingleRule(tokens->range(), builder) && builder.collected.size() == 1) rule = builder.collected[0];

@@ -181,6 +181,7 @@ String CSSPropertyValueSet::cssText() const {
     }
     bool folded = false;
     for (PropertyId sh : shorthandsContaining(v.id)) {
+      if (!isEnabled(sh)) continue;   // shorthands Chrome does not ship (border-left-radius, ...) are never used to fold
       String text = serializeShorthandValue(sh, *this);
       if (text.isEmpty()) continue;
       appendDecl(propertyName(sh), String(), text, v.important);

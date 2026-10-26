@@ -20,38 +20,54 @@ namespace {
 
 bool isIdent(const Token& t, std::string_view lower) { return t.type == TokenType::Ident && identEquals(t.value, lower); }
 
-// <mf-value> = <number> | <dimension> | <ident> | <ratio>.
-bool parseValue(TokenRange r, String& text, double& number, Unit& unit) {
+// <mf-value> = <number> | <dimension> | <ident> | <ratio>, and Media Queries 4 §2.5 math functions in place of a
+// <number> or <dimension> (Chrome simplifies them: `calc(100px + 100px)` serializes as `calc(200px)`).
+bool parseValue(TokenRange r, MediaValue& v) {
   r = r.trimmed();
+  if (r.peek().type == TokenType::Function && isMathFunctionName(r.peek().value)) {
+    CalcParseOptions options{(1u << static_cast<unsigned>(UnitCategory::Length)) | (1u << static_cast<unsigned>(UnitCategory::Number)) |
+                                 (1u << static_cast<unsigned>(UnitCategory::Resolution)),
+                             ValueRange(), false};
+    RefPtr<const CSSCalcValue> calc = parseMathFunction(r, options, ParserContext());
+    r.consumeWhitespace();
+    if (!calc || !r.atEnd()) return false;
+    v.text = calc->cssText();
+    v.unit = calc->type().matches(UnitCategory::Length, false) ? Unit::Px
+             : calc->type().matches(UnitCategory::Resolution, false) ? Unit::Dppx : Unit::Number;
+    v.calc = std::move(calc);
+    return true;
+  }
   const Token& t = r.consumeIncludingWhitespace();
   StringBuilder b;
   if (t.type == TokenType::Ident) {
     if (!r.atEnd()) return false;
-    text = String(t.value).toLowerASCII();
+    v.text = String(t.value).toLowerASCII();
     return true;
   }
   if (t.type == TokenType::Number && r.peek().isDelim('/')) {   // <ratio>
     r.consumeIncludingWhitespace();
     const Token& d = r.consumeIncludingWhitespace();
     if (d.type != TokenType::Number || !r.atEnd() || t.number < 0 || d.number < 0) return false;
-    number = d.number == 0 ? INFINITY : t.number / d.number;
-    b.append(serializeNumber(t.number));
+    bool degenerate = t.number == 0 && d.number == 0;   // Blink: 0 / 0 is stored (and serialized) as 1 / 0
+    double num = degenerate ? 1 : t.number;
+    v.number = d.number == 0 ? INFINITY : num / d.number;
+    b.append(serializeNumber(num));
     b.append(" / ");
     b.append(serializeNumber(d.number));
   } else if (t.type == TokenType::Number || t.type == TokenType::Dimension) {
     if (!r.atEnd()) return false;
-    number = t.number;
+    v.number = t.number;
     b.append(serializeNumber(t.number));
     if (t.type == TokenType::Dimension) {
       auto u = unitFromName(t.unit);
       if (!u || *u == Unit::QuirkyEm) return false;
-      unit = *u;
+      v.unit = *u;
       b.appendLatin1(unitName(*u));
     }
   } else {
     return false;
   }
-  text = b.releaseString();
+  v.text = b.releaseString();
   return true;
 }
 
@@ -78,8 +94,34 @@ TokenRange untilComparison(TokenRange& r) {
   return TokenRange(r.base(), start, r.begin());
 }
 
-// <media-feature> = ( <mf-plain> | <mf-boolean> | <mf-range> ), given the inside of the parentheses.
-bool parseFeature(TokenRange r, Node& n) {
+bool isRatioFeature(const AtomicString& name) {
+  String f = name.string();
+  if (f.startsWith(u"min-") || f.startsWith(u"max-")) f = f.substring(4);
+  return f == "aspect-ratio" || f == "device-aspect-ratio";
+}
+
+// A plain number given to a ratio feature is a ratio with denominator 1 (Blink serializes `1.5` as `1.5 / 1`).
+void normalizeRatio(Node& n) {
+  if (!isRatioFeature(n.feature)) return;
+  auto fix = [](String& text, Unit u, const RefPtr<const CSSCalcValue>& calc) {
+    if (calc || u != Unit::Number || text.isEmpty() || isASCIIAlpha(text[0]) || text.contains(u'/')) return;
+    text = text + " / 1";
+  };
+  fix(n.value, n.unit, n.calc);
+  if (n.op2 != Op::Boolean) fix(n.value2, n.unit2, n.calc2);
+}
+
+bool parseFeatureValue(TokenRange r, String& text, double& number, Unit& unit, RefPtr<const CSSCalcValue>& calc) {
+  MediaValue v;
+  if (!parseValue(r, v)) return false;
+  text = std::move(v.text);
+  number = v.number;
+  unit = v.unit;
+  calc = std::move(v.calc);
+  return true;
+}
+
+bool parseFeatureImpl(TokenRange r, Node& n) {
   r = r.trimmed();
   n.kind = Node::Kind::Feature;
   if (r.peek().type == TokenType::Ident && (r.size() == 1 || r.peek(1).type == TokenType::Colon ||
@@ -88,7 +130,7 @@ bool parseFeature(TokenRange r, Node& n) {
     if (r.atEnd()) return true;
     r.consumeIncludingWhitespace();   // ':'
     n.op = Op::Colon;
-    return parseValue(r, n.value, n.number, n.unit);
+    return parseFeatureValue(r, n.value, n.number, n.unit, n.calc);
   }
   // <mf-range>: name op value | value op name | value op name op value.
   TokenRange first = untilComparison(r).trimmed();
@@ -99,19 +141,26 @@ bool parseFeature(TokenRange r, Node& n) {
   if (first.size() == 1 && first.peek().type == TokenType::Ident && !op2) {
     n.feature = AtomicString(String(first.peek().value).toLowerASCII());
     n.op = *op1;
-    return parseValue(second, n.value, n.number, n.unit);
+    return parseFeatureValue(second, n.value, n.number, n.unit, n.calc);
   }
   if (second.size() != 1 || second.peek().type != TokenType::Ident) return false;
   n.feature = AtomicString(String(second.peek().value).toLowerASCII());
   n.valueFirst = true;
   n.op = *op1;
-  if (!parseValue(first, n.value, n.number, n.unit)) return false;
+  if (!parseFeatureValue(first, n.value, n.number, n.unit, n.calc)) return false;
   if (!op2) return true;
   // Both comparisons must point the same way (§3.2 <mf-range>).
   bool lt1 = *op1 == Op::Lt || *op1 == Op::Le, lt2 = *op2 == Op::Lt || *op2 == Op::Le;
   if (*op1 == Op::Eq || *op2 == Op::Eq || lt1 != lt2) return false;
   n.op2 = *op2;
-  return parseValue(r, n.value2, n.number2, n.unit2);
+  return parseFeatureValue(r, n.value2, n.number2, n.unit2, n.calc2);
+}
+
+// <media-feature> = ( <mf-plain> | <mf-boolean> | <mf-range> ), given the inside of the parentheses.
+bool parseFeature(TokenRange r, Node& n) {
+  if (!parseFeatureImpl(r, n)) return false;
+  normalizeRatio(n);
+  return true;
 }
 
 // ARCHITECTURE.md §2.4: <media-in-parens> nests at most this deep (the CSS block-nesting cap); a deeper one is
@@ -119,29 +168,33 @@ bool parseFeature(TokenRange r, Node& n) {
 // has no limit (tests/probes/w0-css/deep_nesting.chrome.json). Container queries share this parser.
 constexpr int kMaxConditionNesting = 256;
 
-bool parseCondition(TokenRange r, Node& out, bool allowOr, int depth);
+bool parseCondition(TokenRange r, Node& out, bool allowOr, int depth, const ConditionLeaves& leaves);
 
 // <media-in-parens> = ( <media-condition> ) | <media-feature> | <general-enclosed>.
-bool parseInParens(TokenRange& r, Node& n, int depth) {
+bool parseInParens(TokenRange& r, Node& n, int depth, const ConditionLeaves& leaves) {
   const Token& t = r.peek();
-  if (t.type == TokenType::Function) {   // <general-enclosed>
+  if (t.type == TokenType::Function) {   // a container-query function, else <general-enclosed>
     TokenRange whole = r.consumeComponentValue();
+    if (leaves.function && leaves.function(whole, n)) return true;
+    n = Node();
     n.kind = Node::Kind::Unknown;
     n.text = whole.serialize();
     return true;
   }
   if (t.type != TokenType::LeftParen) return false;
   TokenRange whole = r;
+  bool closed = r.base()[t.blockEnd].type != TokenType::EndOfFile;
   TokenRange inside = r.consumeBlock();
   TokenRange probe = inside.trimmed();
-  if (depth >= kMaxConditionNesting) {
-    // Too deep: <general-enclosed> (below).
+  if (depth >= kMaxConditionNesting || !closed) {
+    // Too deep, or cut off by the end of the input: <general-enclosed> (below), kept as written.
   } else if (probe.peek().type == TokenType::LeftParen || probe.peek().type == TokenType::Function ||
              isIdent(probe.peek(), "not")) {
-    if (parseCondition(inside, n, true, depth + 1)) {
+    if (parseCondition(inside, n, true, depth + 1, leaves)) {
+      n.parens = n.kind != Node::Kind::Feature && n.kind != Node::Kind::Unknown && n.kind != Node::Kind::Function;
       return true;
     }
-  } else if (parseFeature(inside, n)) {
+  } else if ((leaves.feature ? leaves.feature : parseFeature)(inside, n)) {
     return true;
   }
   n = Node();
@@ -151,19 +204,19 @@ bool parseInParens(TokenRange& r, Node& n, int depth) {
 }
 
 // <media-condition> (allowOr) or <media-condition-without-or>.
-bool parseCondition(TokenRange r, Node& out, bool allowOr, int depth) {
+bool parseCondition(TokenRange r, Node& out, bool allowOr, int depth, const ConditionLeaves& leaves) {
   r = r.trimmed();
   if (isIdent(r.peek(), "not")) {
     r.consumeIncludingWhitespace();
     out = Node();
     out.kind = Node::Kind::Not;
     out.children.emplace_back();
-    if (!parseInParens(r, out.children[0], depth)) return false;
+    if (!parseInParens(r, out.children[0], depth, leaves)) return false;
     r.consumeWhitespace();
     return r.atEnd();
   }
   Node first;
-  if (!parseInParens(r, first, depth)) return false;
+  if (!parseInParens(r, first, depth, leaves)) return false;
   r.consumeWhitespace();
   if (r.atEnd()) {
     out = std::move(first);
@@ -178,7 +231,7 @@ bool parseCondition(TokenRange r, Node& out, bool allowOr, int depth) {
     if (!isIdent(r.peek(), isOr ? "or" : "and")) return false;
     r.consumeIncludingWhitespace();
     out.children.emplace_back();
-    if (!parseInParens(r, out.children.back(), depth)) return false;
+    if (!parseInParens(r, out.children.back(), depth, leaves)) return false;
     r.consumeWhitespace();
   }
   return true;
@@ -189,9 +242,10 @@ MediaQuerySet::Query parseQuery(TokenRange r) {
   MediaQuerySet::Query q;
   r = r.trimmed();
   if (r.peek().type == TokenType::LeftParen || r.peek().type == TokenType::Function ||
-      (isIdent(r.peek(), "not") && r.peek(1).type == TokenType::Whitespace && r.peek(2).type == TokenType::LeftParen)) {
+      (isIdent(r.peek(), "not") && r.peek(1).type == TokenType::Whitespace &&
+       (r.peek(2).type == TokenType::LeftParen || r.peek(2).type == TokenType::Function))) {
     q.hasCondition = true;
-    q.invalid = !parseCondition(r, q.condition, true, 0);
+    q.invalid = !parseCondition(r, q.condition, true, 0, ConditionLeaves());
     return q;
   }
   if (isIdent(r.peek(), "not") || isIdent(r.peek(), "only")) {
@@ -208,7 +262,7 @@ MediaQuerySet::Query parseQuery(TokenRange r) {
   if (!isIdent(r.peek(), "and")) return q.invalid = true, q;
   r.consumeIncludingWhitespace();
   q.hasCondition = true;
-  q.invalid = !parseCondition(r, q.condition, false, 0);
+  q.invalid = !parseCondition(r, q.condition, false, 0, ConditionLeaves());
   return q;
 }
 
@@ -223,45 +277,58 @@ const char* opText(Op op) {
   }
 }
 
-void serializeNode(const Node& n, StringBuilder& b, bool nested) {
+void serializeFeature(const Node& n, StringBuilder& b, bool parens) {
+  if (parens) b.append(u'(');
+  if (n.valueFirst) {
+    b.append(n.value);
+    b.appendLatin1(opText(n.op));
+    b.append(n.feature.string());
+    if (n.op2 != Op::Boolean) {
+      b.appendLatin1(opText(n.op2));
+      b.append(n.value2);
+    }
+  } else {
+    b.append(n.feature.string());
+    if (n.op != Op::Boolean) {
+      b.appendLatin1(opText(n.op));
+      b.append(n.value);
+    }
+  }
+  if (parens) b.append(u')');
+}
+
+void serializeNode(const Node& n, StringBuilder& b) {
   switch (n.kind) {
     case Node::Kind::Unknown: b.append(n.text); return;
-    case Node::Kind::Feature:
+    case Node::Kind::Feature: serializeFeature(n, b, true); return;
+    case Node::Kind::Function:   // style(--x: 1), scroll-state(stuck: top)
+      b.append(n.feature.string());
       b.append(u'(');
-      if (n.valueFirst) {
-        b.append(n.value);
-        b.appendLatin1(opText(n.op));
-        b.append(n.feature.string());
-        if (n.op2 != Op::Boolean) {
-          b.appendLatin1(opText(n.op2));
-          b.append(n.value2);
-        }
-      } else {
-        b.append(n.feature.string());
-        if (n.op != Op::Boolean) {
-          b.appendLatin1(opText(n.op));
-          b.append(n.value);
-        }
+      if (!n.children.empty()) {
+        if (n.children[0].kind == Node::Kind::Feature) serializeFeature(n.children[0], b, false);
+        else serializeNode(n.children[0], b);
       }
       b.append(u')');
       return;
     default: break;
   }
-  if (nested) b.append(u'(');
+  if (n.parens) b.append(u'(');
   if (n.kind == Node::Kind::Not) b.append("not ");
   for (size_t i = 0; i < n.children.size(); ++i) {
     if (i) b.append(n.kind == Node::Kind::Or ? " or " : " and ");
-    serializeNode(n.children[i], b, true);
+    serializeNode(n.children[i], b);
   }
-  if (nested) b.append(u')');
+  if (n.parens) b.append(u')');
 }
 
 // --- evaluation (Media Queries 4 §4-§7, Media Queries 5 §6-§12) ---------------------------
 
 double toPx(double v, Unit u, const MediaEnvironment& env) {
   switch (u) {
-    case Unit::Em: case Unit::Rem: case Unit::Lh: case Unit::Rlh: case Unit::Ic: case Unit::Ric: return v * env.initialFontSizePx;
-    case Unit::Ex: case Unit::Rex: case Unit::Ch: case Unit::Rch: case Unit::Cap: case Unit::Rcap: return v * env.initialFontSizePx / 2;
+    case Unit::Em: case Unit::Lh: case Unit::Ic: return v * env.initialFontSizePx;
+    case Unit::Rem: case Unit::Rlh: case Unit::Ric: return v * env.rootFontSizePx;
+    case Unit::Ex: case Unit::Ch: case Unit::Cap: return v * env.initialFontSizePx / 2;
+    case Unit::Rex: case Unit::Rch: case Unit::Rcap: return v * env.rootFontSizePx / 2;
     default: break;
   }
   if (u >= Unit::Vw && u <= Unit::Dvmax) {
@@ -273,6 +340,17 @@ double toPx(double v, Unit u, const MediaEnvironment& env) {
   }
   return toCanonical(v, u);
 }
+
+// Media Queries 4 §2.5: relative lengths in a media query resolve against the initial values.
+class EnvResolver final : public CalcResolver {
+ public:
+  explicit EnvResolver(const MediaEnvironment& e) : env_(e) {}
+  double lengthToPx(double value, Unit unit) const override { return toPx(value, unit, env_); }
+  std::optional<double> percentageBase() const override { return std::nullopt; }
+
+ private:
+  const MediaEnvironment& env_;
+};
 
 bool compare(double actual, Op op, double v, bool valueFirst) {
   if (valueFirst) {   // "v op actual"
@@ -333,23 +411,27 @@ std::string_view discreteFeature(std::string_view f, const Ctx& c, std::string_v
     return p == MediaEnvironment::Pointer::Fine ? "fine" : p == MediaEnvironment::Pointer::Coarse ? "coarse" : "none";
   }
   if (f == "forced-colors") return e.forcedColors ? "active" : "none";
-  if (f == "inverted-colors") return e.invertedColors ? "inverted" : "none";
   if (f == "scripting") return e.scripting ? "enabled" : "none";
   if (f == "update") return e.print ? "none" : "fast";
   if (f == "overflow-block") return e.print ? "paged" : "scroll";
   if (f == "overflow-inline") return e.print ? "none" : "scroll";
+  // Media Queries 5 features Chrome 155 does not ship are unknown unless the environment opts in.
+  if (e.unshippedFeatures) {
+    if (f == "inverted-colors") return e.invertedColors ? "inverted" : "none";
+    if (f == "scan") return falsy = "", e.scan == MediaEnvironment::Scan::Progressive ? "progressive" : "interlace";
+    if (f == "prefers-reduced-data") return falsy = "no-preference", e.reducedData ? "reduce" : "no-preference";
+    if (f == "video-dynamic-range") return falsy = "standard", e.highDynamicRange ? "high" : "standard";
+  }
   falsy = "";
-  if (f == "scan") return e.scan == MediaEnvironment::Scan::Progressive ? "progressive" : "interlace";
   if (f == "display-mode") {
     static const char* const k[] = {"browser", "standalone", "minimal-ui", "fullscreen", "picture-in-picture"};
     return k[static_cast<int>(e.displayMode)];
   }
-  if (f == "dynamic-range" || f == "video-dynamic-range") return falsy = "standard", e.highDynamicRange ? "high" : "standard";
+  if (f == "dynamic-range") return falsy = "standard", e.highDynamicRange ? "high" : "standard";
   if (f == "prefers-color-scheme") return e.colorScheme == MediaEnvironment::ColorScheme::Dark ? "dark" : "light";
   falsy = "no-preference";
   if (f == "prefers-reduced-motion") return e.reducedMotion ? "reduce" : "no-preference";
   if (f == "prefers-reduced-transparency") return e.reducedTransparency ? "reduce" : "no-preference";
-  if (f == "prefers-reduced-data") return e.reducedData ? "reduce" : "no-preference";
   if (f == "prefers-contrast") {
     static const char* const k[] = {"no-preference", "more", "less", "custom"};
     return k[static_cast<int>(e.contrast)];
@@ -357,65 +439,110 @@ std::string_view discreteFeature(std::string_view f, const Ctx& c, std::string_v
   return "";
 }
 
-bool evalFeature(const Node& n, const Ctx& c) {
+constexpr Tri toTri(bool b) { return b ? Tri::True : Tri::False; }
+
+// Media Queries 4 §6.1 color-gamut: a display matches every gamut it contains (sRGB < P3 < Rec. 2020).
+Tri evalColorGamut(const Node& n, const Ctx& c) {
+  if (c.flags) c.flags->device = true;
+  int have = static_cast<int>(c.env.gamut);
+  if (n.op == Op::Boolean) return Tri::True;
+  if (n.op != Op::Colon) return Tri::Unknown;
+  if (n.value == "srgb") return toTri(have >= 0);
+  if (n.value == "p3") return toTri(have >= 1);
+  if (n.value == "rec2020") return toTri(have >= 2);
+  return Tri::Unknown;
+}
+
+Tri evalFeature(const Node& n, const Ctx& c) {
   std::string name = n.feature.toUtf8();
   bool minMax = name.rfind("min-", 0) == 0 || name.rfind("max-", 0) == 0;
   UnitCategory cat;
   if (auto actual = rangeFeature(minMax ? std::string_view(name).substr(4) : std::string_view(name), c, cat)) {
-    if (minMax && name == "-webkit-transform-3d") return false;
+    if (minMax && name == "-webkit-transform-3d") return Tri::False;
     return matchRangeFeature(n, *actual, cat, c.env);
   }
-  if (minMax || (n.op != Op::Boolean && n.op != Op::Colon)) return false;
+  if (minMax) return Tri::Unknown;
+  if (name == "color-gamut") return evalColorGamut(n, c);
+  if (n.op != Op::Boolean && n.op != Op::Colon) return Tri::Unknown;
   std::string_view falsy;
   std::string_view current = discreteFeature(name, c, falsy);
-  if (current.empty()) return false;   // unknown feature (§3.1: false, not invalid)
-  if (n.op == Op::Boolean) return current != falsy;
-  return n.value == String::fromLatin1(current);
+  if (current.empty()) return Tri::Unknown;   // unknown feature (MQ4 §3.1: neither true nor false)
+  if (n.op == Op::Boolean) return toTri(current != falsy);
+  return toTri(n.value == String::fromLatin1(current));
 }
 
 }  // namespace
 
-bool parseMediaCondition(TokenRange r, Node& out, bool allowOr) { return parseCondition(r, out, allowOr, 0); }
+bool parseMediaCondition(TokenRange r, Node& out, bool allowOr, const ConditionLeaves& leaves) {
+  return parseCondition(r, out, allowOr, 0, leaves);
+}
+
+bool parseMediaFeature(TokenRange inside, Node& out) { return parseFeature(inside, out); }
+
+bool parseMediaValue(TokenRange r, MediaValue& out) { return parseValue(r, out); }
 
 String serializeMediaCondition(const Node& n) {
   StringBuilder b;
-  serializeNode(n, b, false);
+  serializeNode(n, b);
   return b.releaseString();
 }
 
-bool evaluateMediaCondition(const Node& n, const std::function<bool(const Node&)>& feature) {
+Tri evaluateMediaCondition(const Node& n, const std::function<Tri(const Node&)>& feature) {
   switch (n.kind) {
-    case Node::Kind::And:
-      for (const Node& k : n.children)
-        if (!evaluateMediaCondition(k, feature)) return false;
-      return true;
-    case Node::Kind::Or:
-      for (const Node& k : n.children)
-        if (evaluateMediaCondition(k, feature)) return true;
-      return false;
-    case Node::Kind::Not: return !n.children.empty() && !evaluateMediaCondition(n.children[0], feature);
+    case Node::Kind::And: {
+      Tri result = Tri::True;
+      for (const Node& k : n.children) {
+        Tri v = evaluateMediaCondition(k, feature);
+        if (v == Tri::False) return Tri::False;
+        if (v == Tri::Unknown) result = Tri::Unknown;
+      }
+      return result;
+    }
+    case Node::Kind::Or: {
+      Tri result = Tri::False;
+      for (const Node& k : n.children) {
+        Tri v = evaluateMediaCondition(k, feature);
+        if (v == Tri::True) return Tri::True;
+        if (v == Tri::Unknown) result = Tri::Unknown;
+      }
+      return result;
+    }
+    case Node::Kind::Not: {
+      if (n.children.empty()) return Tri::Unknown;
+      Tri v = evaluateMediaCondition(n.children[0], feature);
+      return v == Tri::Unknown ? Tri::Unknown : toTri(v == Tri::False);
+    }
     case Node::Kind::Feature: return feature(n);
-    case Node::Kind::Unknown: return false;
+    case Node::Kind::Function: return feature(n);
+    case Node::Kind::Unknown: return Tri::Unknown;
   }
-  return false;
+  return Tri::Unknown;
 }
 
-bool matchRangeFeature(const Node& n, double actual, UnitCategory cat, const MediaEnvironment& env) {
+Tri matchRangeFeature(const Node& n, double actual, UnitCategory cat, const MediaEnvironment& env) {
   int minMax = n.feature.string().startsWith(u"min-") ? 1 : n.feature.string().startsWith(u"max-") ? 2 : 0;
-  if (n.op == Op::Boolean) return !minMax && actual != 0;
-  auto operand = [&](double v, Unit u, const String& text) -> std::optional<double> {
+  if (n.op == Op::Boolean) return minMax ? Tri::Unknown : toTri(actual != 0);
+  auto operand = [&](double v, Unit u, const String& text, const RefPtr<const CSSCalcValue>& calc) -> std::optional<double> {
+    if (calc) {   // a math function: its canonical value (px, dppx or a number) must have the feature's type
+      EnvResolver resolver(env);
+      double value = evaluateCalc(calc->root(), resolver);
+      UnitCategory calcCat = u == Unit::Px ? UnitCategory::Length : u == Unit::Dppx ? UnitCategory::Resolution : UnitCategory::Number;
+      if (calcCat != cat) return std::nullopt;
+      return value;
+    }
     if (text.isEmpty() || isASCIIAlpha(text[0])) return std::nullopt;   // idents are not range values
     if (cat == UnitCategory::Number) return u == Unit::Number ? std::optional<double>(v) : std::nullopt;
     if (categoryOf(u) != cat && !(u == Unit::Number && v == 0 && cat == UnitCategory::Length)) return std::nullopt;
     return cat == UnitCategory::Length ? toPx(v, u, env) : toCanonical(v, u);
   };
-  auto v = operand(n.number, n.unit, n.value);
-  if (!v) return false;
-  if (n.op == Op::Colon) return compare(actual, minMax == 1 ? Op::Ge : minMax == 2 ? Op::Le : Op::Eq, *v, false);
-  if (minMax || !compare(actual, n.op, *v, n.valueFirst)) return false;
-  if (n.op2 == Op::Boolean) return true;
-  auto v2 = operand(n.number2, n.unit2, n.value2);
-  return v2 && compare(actual, n.op2, *v2, false);
+  auto v = operand(n.number, n.unit, n.value, n.calc);
+  if (!v) return Tri::Unknown;
+  if (n.op == Op::Colon) return toTri(compare(actual, minMax == 1 ? Op::Ge : minMax == 2 ? Op::Le : Op::Eq, *v, false));
+  if (minMax) return Tri::Unknown;
+  if (!compare(actual, n.op, *v, n.valueFirst)) return Tri::False;
+  if (n.op2 == Op::Boolean) return Tri::True;
+  auto v2 = operand(n.number2, n.unit2, n.value2, n.calc2);
+  return v2 ? toTri(compare(actual, n.op2, *v2, false)) : Tri::Unknown;
 }
 
 RefPtr<const MediaQuerySet> MediaQuerySet::create(std::vector<Query> q) {
@@ -451,9 +578,11 @@ bool MediaQuerySet::evaluate(const MediaEnvironment& env, MediaQueryResultFlags*
     if (q.invalid) continue;
     bool typeMatches = q.mediaType.isNull() || q.mediaType == "all" || (q.mediaType == "screen" && !env.print) ||
                        (q.mediaType == "print" && env.print);
-    bool result = typeMatches &&
-                  (!q.hasCondition || evaluateMediaCondition(q.condition, [&](const Node& n) { return evalFeature(n, c); }));
-    if (result != q.negated) return true;
+    // MQ4 §3.2: a query whose condition is Unknown does not match, even when negated.
+    Tri condition = !typeMatches ? Tri::False : !q.hasCondition ? Tri::True
+        : evaluateMediaCondition(q.condition, [&](const Node& n) { return evalFeature(n, c); });
+    if (condition == Tri::Unknown) continue;
+    if ((condition == Tri::True) != q.negated) return true;
   }
   return false;
 }
@@ -470,11 +599,13 @@ String MediaQuerySet::serialize() const {
     }
     if (q.negated) b.append("not ");
     if (q.only) b.append("only ");
-    if (!q.mediaType.isNull()) {
+    // Blink omits an unrestricted `all` in front of a condition: `all and (color)` is `(color)`.
+    bool dropType = q.mediaType == "all" && !q.negated && !q.only && q.hasCondition;
+    if (!q.mediaType.isNull() && !dropType) {
       b.append(q.mediaType.string());
       if (q.hasCondition) b.append(" and ");
     }
-    if (q.hasCondition) serializeNode(q.condition, b, false);
+    if (q.hasCondition) serializeNode(q.condition, b);
   }
   return b.releaseString();
 }

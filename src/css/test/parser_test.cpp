@@ -73,11 +73,11 @@ TEST(CSSParser, NestedRulesAndDeclarations) {
 }
 
 TEST(CSSParser, RuleSerialization) {
-  const char* rules[] = {"p { color: red; }", "@media screen {\n  a { }\n}", "@layer a.b, c;", "@keyframes x {\n  0%, 50% { opacity: 0; }\n}",
-                         "@supports (display: grid) {\n}", "@font-face { font-family: \"A\"; src: url(a.woff); }",
+  const char* rules[] = {"p { color: red; }", "@media screen {\n  a { }\n}", "@layer a.b, c;", "@keyframes x { \n  0%, 50% { opacity: 0; }\n}",
+                         "@supports (display: grid) {\n}", "@font-face { font-family: A; src: url(\"a.woff\"); }",
                          "@property --x { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
                          "@container card (min-width: 400px) {\n}", "@scope (.a) to (.b) {\n}", "@page :first { margin-top: 1in; }",
-                         "@function --f(--a <length>: 1px) returns <length> {\n  result: var(--a);\n}"};
+                         "@function --f(--a <length>: 1px) returns <length> { result: var(--a); }"};
   for (const char* r : rules) {
     auto s = sheet(r);
     ASSERT_EQ(s->rules().size(), 1u) << r;
