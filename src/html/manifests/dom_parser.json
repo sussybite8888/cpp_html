@@ -5,7 +5,7 @@
       "header": "html/xml/dom_parser.h",
       "class": "web::html::DOMParser",
       "members": {
-        "parseFromString": {"impl": "parseFromString"}
+        "parseFromString": {"unimplemented": true}
       }
     }
   },
