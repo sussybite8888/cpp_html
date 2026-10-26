@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 #include "base/base64.h"
 #include "base/json.h"
@@ -211,33 +212,20 @@ std::vector<const FaceRecord*> FontDatabase::facesForFamily(const String& family
 
 bool FontDatabase::hasFamily(const String& family) const { return !facesForFamily(family).empty(); }
 
-// system-ui is the font CTFontCreateUIFontForLanguage returns: the SFNS variable font, whose named instance nearest
-// the CSS weight Chrome reports as ".SFNS-<Weight>" (measured: 400 Regular, 700 Bold), SFNSItalic for italic.
+// system-ui is the font CTFontCreateUIFontForLanguage returns: the SFNS variable font. Chrome reports only two
+// PostScript names for it, ".SFNS-Regular" below weight 600 and ".SFNS-Bold" from 600 up (".SFNS-RegularItalic" and
+// ".SFNS-BoldItalic" from SFNSItalic for italic and oblique; measured in match-system-ui.ref.json for every weight from
+// 1 to 1000): the weight between is the variable font's wght coordinate, which makeFontFor sets to the CSS weight.
 const FaceRecord* FontDatabase::systemUiFace(const FontDescription& desc) const {
   const_cast<FontDatabase*>(this)->ensureScanned();
-  bool italic = desc.style != FontStyle::Normal;
-  const FaceRecord* best = nullptr;
-  int bestDist = 1 << 30;
-  for (const FaceRecord& f : faces_) {
-    if (!f.isHidden) continue;
-    const std::string fam = f.family.toUtf8();
-    if (fam != ".SF NS" && fam != ".SF NS Italic" && fam != "System Font") continue;
-    if (!f.isNamedInstance && f.isVariable) continue;
-    bool fItalic = f.style != FontStyle::Normal || f.path.find("Italic") != std::string::npos;
-    if (fItalic != italic) continue;
-    if (f.path.find("SFNS") == std::string::npos || f.path.find("SFNSMono") != std::string::npos || f.path.find("SFNSRounded") != std::string::npos) continue;
-    int dist = std::abs(f.weight - desc.weight);
-    if (dist < bestDist || (dist == bestDist && f.order < best->order)) {
-      bestDist = dist;
-      best = &f;
-    }
+  const bool italic = desc.style != FontStyle::Normal, bold = desc.weight >= 600;
+  const char* names[2][2] = {{".SFNS-Regular", ".SFNS-Bold"}, {".SFNS-RegularItalic", ".SFNS-BoldItalic"}};
+  for (int pass = 0; pass < 2; ++pass) {
+    const char* want = names[italic && pass == 0][bold];
+    auto it = byPostScript_.find(foldName(String(want)));
+    if (it != byPostScript_.end()) return &faces_[it->second];
   }
-  if (!best && italic) {
-    FontDescription upright = desc;
-    upright.style = FontStyle::Normal;
-    return systemUiFace(upright);
-  }
-  return best;
+  return nullptr;
 }
 
 // --- FontDatabase: style matching -------------------------------------------------------------------------------
@@ -412,9 +400,20 @@ const FallbackRun* findRun(const std::vector<FallbackRun>& runs, uint32_t cp, in
 FontDatabase::FallbackBase FontDatabase::fallbackBaseOf(const FaceRecord& base) {
   if (base.isHidden && base.path.find("SFNS") != std::string::npos) return FallbackBase::SystemUi;
   if (base.isFixedPitch || (base.appKitTraits & 0x400)) return FallbackBase::Mono;
-  // IBM font classes 1-5 and 7 are the serif styles (oldstyle, transitional, modern, clarendon, slab, freeform).
-  if ((base.familyClass >= 1 && base.familyClass <= 5) || base.familyClass == 7) return FallbackBase::Serif;
+  if (base.isSerif) return FallbackBase::Serif;
   return FallbackBase::Sans;
+}
+
+std::vector<std::string> FontDatabase::unresolvedFallbackNames(size_t* total) const {
+  const_cast<FontDatabase*>(this)->ensureScanned();
+  std::set<std::string> names;
+  for (const auto& [key, runs] : fallbackTable().byKey)
+    for (const FallbackRun& r : runs) names.insert(r.ps);
+  std::vector<std::string> missing;
+  for (const std::string& ps : names)
+    if (!byPostScript_.count(foldName(String::fromUtf8(ps)))) missing.push_back(ps);
+  if (total) *total = names.size();
+  return missing;
 }
 
 bool FontDatabase::isLoadable(const FaceRecord& rec) const { return rec.renderable && load(rec) != nullptr; }

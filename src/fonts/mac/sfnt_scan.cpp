@@ -404,6 +404,8 @@ bool scanFace(ByteSpan file, int index, ScannedFace* out) {
     out->weightClass = o.u16beAt(4);
     out->widthClass = o.u16beAt(6);
     out->familyClass = o.u16beAt(30) >> 8;
+    out->panoseFamilyType = o.u8At(32);
+    out->panoseSerifStyle = o.u8At(33);
     out->fsSelection = o.u16beAt(62);
   }
   ByteSpan post = dir.span(file, tag4('p', 'o', 's', 't'));

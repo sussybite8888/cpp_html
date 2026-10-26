@@ -50,6 +50,7 @@ struct ScannedFace {
   int weightClass = 0;  // OS/2 usWeightClass, 0 when OS/2 is absent
   int widthClass = 0;
   int familyClass = 0;  // OS/2 sFamilyClass high byte (IBM class: 1-5, 7 serifs, 8 sans serif, 10 scripts, 12 symbolic)
+  int panoseFamilyType = 0, panoseSerifStyle = 0;  // OS/2 panose bytes 0 and 1
   uint16_t fsSelection = 0;
   uint16_t macStyle = 0;  // head.macStyle
   bool hasOs2 = false;

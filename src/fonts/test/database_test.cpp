@@ -101,6 +101,7 @@ std::set<std::string> chosenFonts(const ProbeRow& row) {
   StringView text = row.text.view();
   std::vector<size_t> bounds = unicode::graphemeBoundaries(text);
   size_t start = 0;
+  list->beginRun();
   auto handle = [&](size_t end) {
     if (end <= start) return;
     StringView cluster = text.substr(start, end - start);
@@ -365,7 +366,7 @@ TEST(BlinkMacMatching, CssFontsFiveTwoForWebFonts) {
 TEST(BlinkMacMatching, WeightsAndStylesMatchChrome) {
   size_t total = 0, matched = 0;
   std::vector<std::string> mismatches;
-  for (const char* page : {"match-weights-00", "match-weights-01", "match-weights-02", "match-weights-odd"}) {
+  for (const char* page : {"match-weights-00", "match-weights-01", "match-weights-02", "match-weights-odd", "match-system-ui"}) {
     ProbeResult r = runProbe(page, 8);
     total += r.total;
     matched += r.matched;
@@ -722,4 +723,40 @@ TEST(FontList, UnknownFamiliesAndEmptyLists) {
   std::u16string lone = u"\xD800";
   EXPECT_TRUE(empty->fontForCluster(StringView(lone), unicode::Script::Common, EmojiPresentation::Default, String()) != nullptr);
   EXPECT_TRUE(empty->fontForCluster(StringView(u"\U0010FFFF"), unicode::Script::Common, EmojiPresentation::Default, String()) != nullptr);
+}
+
+TEST(SystemFallback, TableNamesResolveToInstalledFaces) {
+  size_t total = 0;
+  std::vector<std::string> missing = FontDatabase::instance().unresolvedFallbackNames(&total);
+  for (const auto& m : missing) std::printf("  unresolved fallback face: %s\n", m.c_str());
+  EXPECT_GT(total, 100u);
+  EXPECT_LE(missing.size(), total / 50);  // the table was measured on this machine's fonts
+  // Spot checks of the measured cascade (tests/probes/fonts-database/gen_fallback.py): emoji, symbols, CJK per locale.
+  FontDatabase& db = FontDatabase::instance();
+  FontDescription d;
+  auto name = [&](uint32_t cp, const char* locale = "") {
+    FontDescription x = d;
+    x.locale = String(locale);
+    const FaceRecord* f = db.fallbackFor(cp, unicode::script(cp), x, false);
+    return f ? f->postScriptName.toUtf8() : std::string("(none)");
+  };
+  EXPECT_EQ(name(0x1F600), std::string("AppleColorEmoji"));
+  EXPECT_EQ(name(0x76F4, "ja"), std::string("HiraKakuProN-W3"));
+  EXPECT_EQ(name(0x76F4, "zh-Hant"), std::string("PingFangTC-Regular"));
+  EXPECT_EQ(name(0x76F4, "ko"), std::string("AppleSDGothicNeo-Regular"));
+  EXPECT_EQ(name(0x0905), std::string("KohinoorDevanagari-Regular"));
+  d.weight = 700;
+  EXPECT_EQ(name(0x0E01), std::string("Thonburi-Bold"));
+}
+
+TEST(FontDiscovery, FamilyNamesAreNfcAndCaseInsensitive) {
+  FontDatabase& db = FontDatabase::instance();
+  EXPECT_TRUE(db.hasFamily(String("HELVETICA NEUE")));
+  EXPECT_TRUE(db.hasFamily(String("helvetica neue")));
+  // "ヒラギノ角ゴシック" (Hiragino Sans, localized) with the voiced kana decomposed matches its NFC form.
+  EXPECT_TRUE(db.hasFamily(String(u"\u30D2\u30E9\u30AD\u3099\u30CE\u89D2\u30B3\u3099\u30B7\u30C3\u30AF")));
+  EXPECT_FALSE(db.hasFamily(String("Helvetica Neue Light")));  // full names are not family names
+  EXPECT_TRUE(db.hasFamily(String("Avenir Next Medium")));     // legacy family names (name ID 1) are
+  EXPECT_FALSE(db.hasFamily(String("ui-monospace")));          // generic keywords Chrome ignores on macOS
+  EXPECT_FALSE(db.hasFamily(String(".SF NS")));                // hidden faces
 }

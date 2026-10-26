@@ -1,11 +1,13 @@
 // Font: a sized, styled face ready for shaping and painting, plus the
 // FontList that implements CSS font fallback across families.
 //
-// Sizes are CSS px. Metrics are rounded the way Blink rounds on macOS
-// (ascent/descent rounded to integers for line box computation when the
-// font is not subpixel-positioned; see SimpleFontData::PlatformInit) so
-// that line heights match Chrome to the pixel. `normal` line-height is
-// ascent + descent + lineGap from hhea (rounded individually).
+// Sizes are CSS px. Metrics follow Chrome on macOS (SimpleFontData::
+// PlatformInit; verified against canvas measureText and line boxes in
+// tests/probes/fonts-database/metrics.chrome.json): hhea ascent/descent/
+// lineGap, each rounded to an integer, except that ascent and descent stay
+// unrounded when -ascent < 3 or ascent + descent < 2; Times, Helvetica and
+// Courier get round(0.15 * (ascent + descent)) added to the ascent. `normal`
+// line-height is lineSpacing = round(ascent) + round(descent) + round(lineGap).
 #pragma once
 
 #include <map>
@@ -126,6 +128,11 @@ class FontList : public RefCounted<FontList> {
   // font-variant-emoji) takes the first colour font, text presentation (VS15)
   // avoids colour fonts; `locale` selects the CJK system fallback.
   RefPtr<Font> fontForCluster(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale);
+  // Starts a new shaping run: Blink shapes the characters a run's fonts lack with the system fallback font chosen for
+  // the first of them and gives it every later character it covers (FontFallbackIterator), instead of asking
+  // CoreText per character. fontForCluster keeps the fallback fonts it picked since the last beginRun() and tries
+  // them first; itemize() calls beginRun() at the start of each text run.
+  void beginRun() { runFallbacks_.clear(); }
   // True when `font` was chosen as a stand-in while a web font is still in
   // its block period: layout uses its metrics, paint draws it transparent.
   bool isLoadingFallback(const Font& font) const;
@@ -155,10 +162,12 @@ class FontList : public RefCounted<FontList> {
     const Entry* entry = nullptr;
     const FaceRecord* fallback = nullptr;
   };
+  void rememberFallback(const FaceRecord* face);
   Choice choose(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale, bool renderableOnly);
   std::vector<Entry> entries_;
   std::vector<RefPtr<Font>> fonts_;
   std::vector<const FaceRecord*> faces_;  // parallel to fonts_ (nullptr for web fonts)
+  std::vector<const FaceRecord*> runFallbacks_;  // most recent first, at most 3
   std::map<std::string, RefPtr<Font>> fallbackCache_;
   std::map<const Font*, const FaceRecord*> fallbackFaces_;
   uint32_t generation_ = 0;

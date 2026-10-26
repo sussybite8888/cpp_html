@@ -279,6 +279,18 @@ void FontDatabase::addFileImpl(const std::string& path) {
     base.style = italicBit ? FontStyle::Italic : obliqueBit ? FontStyle::Oblique : FontStyle::Normal;
     base.italicAngle = sf.italicAngle;
     base.familyClass = sf.familyClass;
+    // IBM font classes 1-5 and 7 are serif styles; panose serif styles 2-10 are cove/square/thin/oval/... serifs.
+    base.isSerif = (sf.familyClass >= 1 && sf.familyClass <= 5) || sf.familyClass == 7 ||
+                   (sf.panoseFamilyType == 2 && sf.panoseSerifStyle >= 2 && sf.panoseSerifStyle <= 10);
+    {
+      // Apple's own serif families carry no classification at all.
+      static const char* const kSerifFamilies[] = {"Times", "Palatino", "Hoefler Text", "Charter", "New York", "Baskerville", "Big Caslon", "Bodoni 72",
+                                                   "Cochin", "Didot", "Georgia", "Songti SC", "Songti TC", "STSong", "Hiragino Mincho ProN", "AppleMyungjo",
+                                                   "STIX Two Text", "STIX Two Math", "PT Serif"};
+      std::string fam = base.family.toUtf8();
+      for (const char* k : kSerifFamilies)
+        if (fam == k) base.isSerif = true;
+    }
     base.isFixedPitch = sf.isFixedPitch;
     base.isColor = sf.hasColorTables;
     base.renderable = sf.hasOutlines;

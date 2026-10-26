@@ -161,20 +161,37 @@ def build(a):
     info = {c: v for c, v in base.items() if v not in (None, 'Helvetica')}
     for lo, hi, ps in runs_from(info, 1):
         emit(lo, hi, ps)
-    # Weight/style variations: store only what family-level matching of the default entry does not predict.
+    # Weight/style variations: store only what family-level matching of the default entry does not predict. A sweep
+    # samples every `stride`-th code point, so an exception holds for a whole default run when every sample inside the
+    # run agrees on it, and otherwise only around the samples that differ.
+    default_runs = runs_from(info, 1)
+    run_of = {}
+    for idx, (lo, hi, ps) in enumerate(default_runs):
+        for c in range(lo, hi + 1):
+            run_of[c] = idx
     for name in sorted(os.listdir(a.raw_dir)):
         if not name.startswith('v_w'):
             continue
         meta = json.load(open(os.path.join(a.raw_dir, name)))
         weight, italic = int(meta['weight']), meta['style'] != 'normal'
-        diffs = {}
+        seen = {}
         for k, v in meta['cps'].items():
             c = int(k)
-            b0 = info.get(c)
-            if b0 is None or v in (None, 'Helvetica'):
+            if c in run_of and v is not None:
+                seen.setdefault(run_of[c], []).append((c, v))
+        diffs = {}
+        for idx, samples in seen.items():
+            lo, hi, b0 = default_runs[idx]
+            if b0 == 'Helvetica':
                 continue
-            if predict(fam_of, members, b0, weight, italic) != v:
-                diffs[c] = v
+            predicted = predict(fam_of, members, b0, weight, italic)
+            values = {v for _, v in samples}
+            if len(values) == 1 and next(iter(values)) not in (predicted, 'Helvetica'):
+                emit(lo, hi, next(iter(values)), w=weight, s=1 if italic else 0)
+                continue
+            for c, v in samples:
+                if v not in (predicted, 'Helvetica'):
+                    diffs[c] = v
         for lo, hi, ps in runs_from(diffs, meta['stride']):
             emit(lo, hi, ps, w=weight, s=1 if italic else 0)
     # Locale entries: where the language changes the answer.

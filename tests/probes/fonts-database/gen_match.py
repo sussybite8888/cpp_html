@@ -101,6 +101,16 @@ def main():
                 p.add('font:%s %d 16px %s' % (style, w, quoted(fam)), LATIN)
     p.write()
 
+    # 2b. system-ui (SF, the variable SFNS file's named instances) at every weight and style, and text sizes.
+    p = Page('match-system-ui')
+    for style in ('normal', 'italic', 'oblique'):
+        for w in (1, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000):
+            p.add('font:%s %d 16px system-ui' % (style, w), LATIN)
+    for lang in ('', 'ja', 'zh-CN', 'ko', 'ar', 'th', 'he', 'hi'):
+        for w in (400, 700):
+            p.add('font:%d 16px system-ui' % w, LATIN + ' ' + SCRIPT_TEXT['cjk-han'] + ' ' + SCRIPT_TEXT['arabic'] + ' ' + SCRIPT_TEXT['thai'], lang)
+    p.write()
+
     # 3. PostScript names, full names, legacy/typographic names, case variants, system UI names.
     p = Page('match-names')
     names = []

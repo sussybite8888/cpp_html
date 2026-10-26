@@ -184,6 +184,7 @@ struct FaceRecord {
   uint32_t order = 0;                 // position among the family's members (ties in weight distance go to the earlier member)
   bool isFixedPitch = false;
   int familyClass = 0;                // OS/2 sFamilyClass high byte
+  bool isSerif = false;               // serif per sFamilyClass, panose, or the Apple families without OS/2 classification
   bool renderable = true;             // false for 'hvgl' fonts (PingFang): names and cmap are known, outlines are not readable
   bool isHidden = false;              // ".SF NS" style names: reachable only through system-ui and fallback
   bool isNamedInstance = false;       // an fvar named instance of a variable font
@@ -256,6 +257,9 @@ class FontDatabase {
                                        bool renderableOnly = true, bool avoidColor = false, FallbackBase base = FallbackBase::Sans) const;
   // Loads (and caches) the FontData for a record, applying the instance coordinates and `variations`.
   RefPtr<FontData> load(const FaceRecord& record, const std::vector<std::pair<uint32_t, float>>& variations = {}) const;
+  // Names in the compiled-in Chrome fallback table that no installed face carries (a table measured on another machine
+  // or a font removed since); `total` receives the number of distinct names.
+  std::vector<std::string> unresolvedFallbackNames(size_t* total = nullptr) const;
   // True when the face can be drawn: its outlines are readable and FontData loads it (cached).
   bool isLoadable(const FaceRecord& record) const;
   // True when the record's cmap summary says it may cover the code point (page granularity, no file access).

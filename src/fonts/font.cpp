@@ -150,6 +150,10 @@ RefPtr<Font> makeFontFor(const FaceRecord& rec, const FontDescription& desc) {
   if (desc.opticalSizing == FontOpticalSizing::Auto)
     for (const VariationAxis& ax : rec.axes)
       if (ax.tag == makeTag('o', 'p', 's', 'z')) variations.emplace_back(ax.tag, std::clamp(desc.computedSize, ax.minValue, ax.maxValue));
+  // system-ui (SF): the weight is the wght coordinate of the variable file; the named instance only picks Regular/Bold.
+  if (rec.isHidden && rec.isVariable && rec.path.find("/SFNS") != std::string::npos)
+    for (const VariationAxis& ax : rec.axes)
+      if (ax.tag == makeTag('w', 'g', 'h', 't')) variations.emplace_back(ax.tag, std::clamp(static_cast<float>(desc.weight), ax.minValue, ax.maxValue));
   for (const auto& v : desc.variations) {
     auto it = std::find_if(variations.begin(), variations.end(), [&](const auto& e) { return e.first == v.first; });
     if (it != variations.end()) it->second = v.second;
@@ -321,6 +325,12 @@ EmojiPresentation resolvePresentation(const std::vector<uint32_t>& cps, EmojiPre
 
 // The font-selection core, shared by fontForCluster (renderable fonts only) and faceNameForCluster (Chrome's own
 // choice, including fonts whose outlines we cannot read).
+void FontList::rememberFallback(const FaceRecord* face) {
+  runFallbacks_.erase(std::remove(runFallbacks_.begin(), runFallbacks_.end(), face), runFallbacks_.end());
+  runFallbacks_.insert(runFallbacks_.begin(), face);
+  if (runFallbacks_.size() > 3) runFallbacks_.pop_back();
+}
+
 FontList::Choice FontList::choose(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale, bool renderableOnly) {
   Choice choice;
   std::vector<uint32_t> cps;
@@ -386,6 +396,16 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
     }
   }
 
+  // 1c. Sticky fallback (see beginRun): the system fonts already picked for this run come before a fresh lookup.
+  for (const FaceRecord* recent : runFallbacks_) {
+    bool all = !(presentation == EmojiPresentation::Emoji && !recent->isColor) && !(presentation == EmojiPresentation::Text && recent->isColor);
+    for (uint32_t cp : needed) all = all && db.covers(*recent, cp);
+    if (all && (!renderableOnly || db.isLoadable(*recent))) {
+      choice.fallback = recent;
+      return choice;
+    }
+  }
+
   // 2. A font that covers the base character at least, when no font covers the whole cluster and the cluster is a
   // base plus marks (the marks then render from the next font, as after HarfBuzz's per-cluster re-shape). Emoji
   // sequences do not get this treatment: they need the colour font.
@@ -393,6 +413,7 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
     const FaceRecord* whole = db.fallbackForCluster(needed, script, desc, renderableOnly, presentation == EmojiPresentation::Text, base);
     if (whole) {
       choice.fallback = whole;
+      rememberFallback(whole);
       return choice;
     }
     for (const Entry& e : entries_) {
@@ -414,6 +435,7 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
   }
   if (!rec) rec = db.fallbackFor(needed[0], script, desc, renderableOnly, presentation == EmojiPresentation::Text, base);
   choice.fallback = rec;
+  if (rec) rememberFallback(rec);
   return choice;
 }
 
