@@ -9,6 +9,7 @@
 #include <string>
 
 #include "dom/execution_context.h"
+#include "js/state.h"
 #include "js/structured_clone.h"
 #include "js/wrapper.h"
 #include "url/url.h"
@@ -64,15 +65,14 @@ JSValue createSimpleError(JSContext* ctx, ExceptionState::Kind kind, const Strin
     case ExceptionState::Kind::ReferenceError: error = JS_NewReferenceError(ctx, "%s", text.c_str()); break;
     case ExceptionState::Kind::EvalError:
     case ExceptionState::Kind::URIError: {
-      // No QuickJS helper: construct the intrinsic through the realm's global.
-      const char* name = kind == ExceptionState::Kind::EvalError ? "EvalError" : "URIError";
-      JSValue g = JS_GetGlobalObject(ctx);
-      JSValue ctor = JS_GetPropertyStr(ctx, g, name);
+      // No QuickJS helper: construct %EvalError% / %URIError% (captured at
+      // realm creation, so a script-replaced global is never used).
+      Realm* realm = realmFor(ctx);
+      Intrinsic which = kind == ExceptionState::Kind::EvalError ? Intrinsic::EvalError : Intrinsic::URIError;
+      JSValueConst ctor = realm && realm->isAlive() ? realm->state().intrinsic(which) : JS_UNDEFINED;
       JSValue msg = newString(ctx, message);
       error = JS_IsConstructor(ctx, ctor) ? JS_CallConstructor(ctx, ctor, 1, &msg) : JS_NewError(ctx);
       JS_FreeValue(ctx, msg);
-      JS_FreeValue(ctx, ctor);
-      JS_FreeValue(ctx, g);
       break;
     }
     default: error = JS_NewPlainError(ctx, "%s", text.c_str()); break;

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -89,6 +90,9 @@ struct Runtime::State {
   std::unordered_set<const void*> interfacePrototypes;
   // Private symbol keying a bridged JS promise's holder (promise_bridge.cpp).
   JSAtom promiseHolderAtom = 0;
+  // The well-known symbols (ECMA-262 §6.1.5.1, shared by every realm of the
+  // runtime), read from the first realm before any script ran (dup'ed).
+  std::unordered_map<std::string, JSAtom> wellKnownSymbols;
   // Class ids of built-in classes, read from live instances (structured clone).
   JSClassID plainObjectClass = 0, booleanClass = 0, numberClass = 0, stringClass = 0, bigIntClass = 0,
             symbolClass = 0;

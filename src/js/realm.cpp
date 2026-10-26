@@ -232,6 +232,26 @@ void captureIntrinsics(Realm::State& st, JSContext* ctx, JSValueConst g) {
     set(static_cast<Intrinsic>(static_cast<int>(Intrinsic::Error) + i), JS_GetPropertyStr(ctx, g, errors[i]));
 }
 
+// ECMA-262 §6.1.5.1 well-known symbols, captured once per runtime before
+// any script could replace globalThis.Symbol (bindings look up @@iterator,
+// @@asyncIterator, @@toStringTag and @@unscopables through the cache).
+constexpr const char* kWellKnownSymbols[] = {"asyncIterator", "hasInstance", "isConcatSpreadable", "iterator",
+                                             "match",         "matchAll",    "replace",            "search",
+                                             "species",       "split",       "toPrimitive",        "toStringTag",
+                                             "unscopables"};
+
+void captureWellKnownSymbols(Runtime& runtime, JSContext* ctx, JSValueConst g) {
+  auto& cache = runtime.state().wellKnownSymbols;
+  if (!cache.empty()) return;
+  JSValue symbol = JS_GetPropertyStr(ctx, g, "Symbol");
+  for (const char* name : kWellKnownSymbols) {
+    JSValue value = JS_GetPropertyStr(ctx, symbol, name);
+    if (JS_IsSymbol(value)) cache.emplace(name, JS_ValueToAtom(ctx, value));
+    JS_FreeValue(ctx, value);
+  }
+  JS_FreeValue(ctx, symbol);
+}
+
 // Built-in class ids read from live instances (structured clone needs to
 // recognise primitive wrapper objects; QuickJS has no public class enum).
 void detectBuiltinClasses(Runtime& runtime, JSContext* ctx) {
@@ -371,6 +391,7 @@ void Realm::create(const WrapperTypeInfo& globalType) {
   st.global = JS_GetGlobalObject(ctx);
   st.document = st.context->responsibleDocument();
   st.moduleMap = std::make_unique<ModuleMap>(*this);
+  captureWellKnownSymbols(runtime, ctx, st.global);
   captureIntrinsics(st, ctx, st.global);
   detectBuiltinClasses(runtime, ctx);
 
@@ -541,10 +562,17 @@ InterfaceInstaller interfaceInstaller() { return g_installer; }
 // --- quickjs_interop.h ---------------------------------------------------------------
 
 JSAtom wellKnownSymbol(JSContext* ctx, const char* name) {
+  if (Runtime* runtime = runtimeFor(ctx)) {
+    const auto& cache = runtime->state().wellKnownSymbols;
+    auto it = cache.find(name);
+    if (it != cache.end()) return JS_DupAtom(ctx, it->second);
+  }
+  // Not one of the captured names: the current global's Symbol[name].
   JSValue global = JS_GetGlobalObject(ctx);
   JSValue symbol = JS_GetPropertyStr(ctx, global, "Symbol");
-  JSValue value = JS_GetPropertyStr(ctx, symbol, name);
-  JSAtom atom = JS_ValueToAtom(ctx, value);
+  JSValue value = JS_IsException(symbol) ? JS_EXCEPTION : JS_GetPropertyStr(ctx, symbol, name);
+  JSAtom atom = JS_IsSymbol(value) ? JS_ValueToAtom(ctx, value) : JS_NewAtom(ctx, name);
+  if (JS_IsException(value)) JS_FreeValue(ctx, JS_GetException(ctx));
   JS_FreeValue(ctx, value);
   JS_FreeValue(ctx, symbol);
   JS_FreeValue(ctx, global);

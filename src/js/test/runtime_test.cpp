@@ -418,6 +418,30 @@ TEST(JsBindings, BufferSources) {
   });
 }
 
+// Bindings use the intrinsic well-known symbols and error constructors:
+// replacing globalThis.Symbol or URIError changes nothing they produce.
+TEST(JsBindings, IntrinsicsSurviveReplacedGlobals) {
+  runOnEngineThread([] {
+    Env env;
+    JSContext* ctx = js::context(*env.realm);
+    ScriptValue list = env.run("var list = [4, 5]; Symbol = {iterator: 'x'}; URIError = function() {}; list").value;
+    ExceptionState es;
+    std::vector<int32_t> seq = toSequence<int32_t>(
+        ctx, raw(list),
+        [](JSContext* c, JSValueConst v, ExceptionState& e) { return toLong(c, v, IntegerConversion::Normal, e); }, es);
+    ASSERT_EQ(seq.size(), 2u);
+    EXPECT_EQ(seq[1], 5);
+    JSValue error = createSimpleError(ctx, ExceptionState::Kind::URIError, String("u"));
+    EXPECT_EQ(toUtf8ForDisplay(ctx, error), std::string("URIError: u"));
+    JS_FreeValue(ctx, error);
+    JSAtom tag = wellKnownSymbol(ctx, "toStringTag");
+    JSValue tagValue = JS_AtomToValue(ctx, tag);
+    EXPECT_TRUE(JS_IsSymbol(tagValue));
+    JS_FreeValue(ctx, tagValue);
+    JS_FreeAtom(ctx, tag);
+  });
+}
+
 TEST(JsBindings, PromiseResolverAndStructuredClone) {
   runOnEngineThread([] {
     Env env;

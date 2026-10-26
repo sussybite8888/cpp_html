@@ -484,6 +484,8 @@ void Runtime::shutdown() {
   while (!s.heldWrapperRefs.empty()) releaseWrapperRefNow(**s.heldWrapperRefs.begin());
   for (auto& e : s.atoms) JS_FreeAtomRT(s.rt, e.first);
   s.atoms.clear();
+  for (auto& e : s.wellKnownSymbols) JS_FreeAtomRT(s.rt, e.second);
+  s.wellKnownSymbols.clear();
   clearPrototypeCache(*this);
   if (s.promiseHolderAtom) JS_FreeAtomRT(s.rt, s.promiseHolderAtom);
   s.promiseHolderAtom = 0;
