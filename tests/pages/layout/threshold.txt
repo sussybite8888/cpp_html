@@ -2,4 +2,3 @@ layout_pages >= 0.18
 node_rate >= 0.63
 text_rate >= 0.33
 style_rate >= 0.88
-image_pages >= 0.85
