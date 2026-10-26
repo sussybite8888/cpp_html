@@ -1,26 +1,34 @@
 // System font discovery and CSS font matching.
 //
 // FontDatabase enumerates installed fonts (macOS: /System/Library/Fonts,
-// /System/Library/Fonts/Supplemental, /Library/Fonts, ~/Library/Fonts; TTC
-// collections expand to faces) and records family/style metadata from the
-// name/OS/2 tables without keeping files open. Installed fonts are matched
-// the Blink-on-macOS way (family, then PostScript name, then full name, then
-// AppKit traits); web fonts (@font-face, style/FontFaceSet) use CSS Fonts 4
-// §5.2 (font-style, font-width, then font-weight with the 400/500 special
-// case). The family name is resolved through:
+// /System/Library/Fonts/Supplemental, /Library/Fonts, ~/Library/Fonts and the
+// PingFang container in FontServices.framework; TTC collections expand to
+// faces, fvar named instances to one face each) and records family/style
+// metadata from the name/OS/2/post/fvar/cmap tables without keeping files open
+// (src/fonts/mac/sfnt_scan.h). Installed fonts are matched the Blink-on-macOS
+// way (font_matcher_mac.mm): family name (case-insensitive, NFC; typographic,
+// legacy and localized names), else PostScript name, then AppKit traits and
+// AppKit weight distance. Web fonts (@font-face, style/FontFaceSet) use CSS
+// Fonts 4 section 5.2; matchStyleCss() is that algorithm. The family name is
+// resolved through:
 //   1. @font-face families registered for the document (FontFaceSet in style/)
-//   2. installed family names (case-insensitive, NFC)
-//   3. generic families mapped to Chrome's macOS defaults. ARCHITECTURE.md §15
-//      is the single source for this table; this comment repeats it:
-//        standard and serif: Times; sans-serif: Helvetica; monospace: Courier;
-//        cursive: Apple Chancery; fantasy: Papyrus;
-//        system-ui and ui-sans-serif: SF Pro (.AppleSystemUIFont, SFNS.ttf);
-//        ui-serif: New York; ui-monospace: SF Mono, then Menlo;
-//        ui-rounded: SF Pro Rounded; math: STIX Two Math;
-//        emoji: Apple Color Emoji; fangsong: STFangsong.
-//      Per-script defaults (Japanese, Chinese, Korean, Arabic, ...) follow
-//      Chrome's macOS font preference resources. fonts-database verifies every
-//      generic name against CSS.getPlatformFontsForNode output from Chrome.
+//   2. installed family names
+//   3. generic families mapped to Chrome's macOS defaults. Measured with
+//      CSS.getPlatformFontsForNode in Chrome 156 (tests/probes/fonts-database/
+//      generics.ref.json), which differs from ARCHITECTURE.md section 15 in
+//      the entries marked "differs":
+//        standard (-webkit-standard) and serif: Times; sans-serif: Helvetica;
+//        monospace: Menlo (differs: not Courier); cursive: Apple Chancery;
+//        fantasy: Papyrus; math: STIX Two Math;
+//        system-ui: SF (".SFNS-Regular", SFNS.ttf; a variable font whose named
+//        instances supply the weights);
+//        ui-sans-serif, ui-serif, ui-monospace, ui-rounded, emoji, fangsong,
+//        -apple-system, BlinkMacSystemFont (differ): not recognised by Chrome
+//        on macOS; they behave as an unknown family (the standard font).
+//      Script-specific defaults follow the locale of the FontDescription:
+//      Japanese, Korean, Simplified/Traditional Chinese and Devanagari replace
+//      the standard, serif, sans-serif (and for Chinese cursive) families
+//      (genericFamilyName).
 // Fallback for characters a font lacks: fallbackFor() uses system fallback
 // data measured from Chrome (src/fonts/mac/chrome_fallback.json), then a
 // coverage scan of all faces, caching results per (script, style).
@@ -156,50 +164,126 @@ struct FaceRecord {
   String family;       // typographic family, NFC
   String fullName;
   String postScriptName;
-  int weight = 400;
+  int weight = 400;    // OS/2 usWeightClass (variable fonts: the named instance's wght)
   int width = 5;       // usWidthClass
   FontStyle style = FontStyle::Normal;
   bool isVariable = false;
   bool isColor = false;
   std::vector<VariationAxis> axes;
-  // Unicode coverage summary (bitset over blocks) for fast fallback filtering.
+  // Unicode coverage summary for fast fallback filtering: one bit per 256-code-point page
+  // (fonts/mac/sfnt_scan.h coveragePage()).
   std::vector<uint64_t> coverageBlocks;
+
+  // --- matching data (Blink font_matcher_mac.mm inputs) ---
+  String legacyFamily;                // name ID 1 when it differs from `family`
+  String subfamily;                   // name ID 17, else 2
+  std::vector<String> familyNames;    // folded keys a CSS family name can match: appKitFamily, family, legacy and localized names
+  String appKitFamily;                // the NSFontManager family the face belongs to (== family for fonts AppKit does not list)
+  int appKitWeight = 5;               // NSFontManager weight 0-15 (5 = regular, 9 = bold)
+  unsigned appKitTraits = 0;          // NSFontTraitMask: 1 italic, 2 bold, 0x10 narrow, 0x20 expanded, 0x40 condensed, 0x400 fixed pitch
+  uint32_t order = 0;                 // position among the family's members (ties in weight distance go to the earlier member)
+  bool isFixedPitch = false;
+  int familyClass = 0;                // OS/2 sFamilyClass high byte
+  bool renderable = true;             // false for 'hvgl' fonts (PingFang): names and cmap are known, outlines are not readable
+  bool isHidden = false;              // ".SF NS" style names: reachable only through system-ui and fallback
+  bool isNamedInstance = false;       // an fvar named instance of a variable font
+  std::vector<std::pair<uint32_t, float>> instanceCoordinates;  // the instance's axis values
+  float italicAngle = 0;
+  // cmap subtables for exact coverage queries (file offset, format, kind): Unicode, (3,0) symbol, (1,0) Mac Roman.
+  struct CmapSlot {
+    uint32_t offset = 0;
+    uint16_t format = 0;  // 0 = absent
+    uint8_t kind = 0;     // 0 Unicode, 1 symbol (U+0020-00FF looked up at U+F020-F0FF), 2 Mac Roman
+  };
+  CmapSlot cmaps[3];
+  uint64_t id = 0;                    // stable hash of path#faceIndex#postScriptName
 };
 
 class FontDatabase {
  public:
   static FontDatabase& instance();
-  // Scans the system directories (idempotent). Called lazily by the first
-  // lookup; tests may call addFile() instead to use a fixed set.
+  // A database that scans nothing until files or directories are added (tests: a nonexistent or empty font
+  // directory must yield empty results, never a crash).
+  static std::unique_ptr<FontDatabase> createEmpty();
+  // The built-in last-resort font used when no installed font exists, so FontList::primaryFont() always exists.
+  static RefPtr<FontData> builtinFont();
+  // Scans the system directories (idempotent) and (re)builds the indexes. Called lazily by the first lookup; a
+  // caller that adds files or directories before the first lookup gets exactly that set (no system scan).
   void ensureScanned();
   void addFile(const std::string& path);
   void addDirectory(const std::string& path);
-  // Registers a web font face (from @font-face) under a document-scoped name;
-  // the style module uses its own FontFaceSet and only consults the
-  // database for installed fonts, so this is for tests and tools.
+  // Milliseconds ensureScanned() took (0 before the scan); the target is < 150 ms (ARCHITECTURE.md section 11).
+  double scanMilliseconds() const { return scanMs_; }
   size_t faceCount() const { return faces_.size(); }
   const std::vector<FaceRecord>& faces() const { return faces_; }
 
-  // Family lookup: case-insensitive exact family name match. Generic family
-  // keywords are mapped first (see header comment). Returns matching faces.
+  // Family lookup the way Blink on macOS resolves a CSS family name: case-insensitive match of an installed
+  // family (AppKit family, typographic, legacy and localized names), else a PostScript name (then the face is
+  // converted to bold/italic when the description asks and the face lacks it, NSFontManager convertFont:). Full
+  // names do not match (Chrome: "Helvetica Neue Light" is not a family). Generic keywords are mapped first (see
+  // header comment); `locale` selects the script-specific defaults. Hidden (dot-prefixed) faces never match.
   std::vector<const FaceRecord*> facesForFamily(const String& family) const;
+  std::vector<const FaceRecord*> facesForFamily(const String& family, const FontDescription& desc) const;
   bool hasFamily(const String& family) const;
-  // CSS Fonts 4 §5.2 matching among `candidates`.
+  // Exact lookups for @font-face local() and tools (case-insensitive, NFC): PostScript name, then full name.
+  const FaceRecord* findByPostScriptName(const String& name) const;
+  const FaceRecord* findByFullName(const String& name) const;
+  const FaceRecord* findByLocalName(const String& name) const;  // PostScript name, then full name
+  // Blink-mac face selection among a family's faces (AppKit traits + weight distance); see database.cpp.
   const FaceRecord* matchStyle(const std::vector<const FaceRecord*>& candidates, const FontDescription& desc) const;
-  // Maps a generic family or Chrome default to a concrete family name.
-  static String genericFamilyName(const String& generic, const String& language);
-  // Best face for `cp` given a script hint and the requested style; nullptr if
-  // no installed font covers it (the last resort is "LastResort").
-  const FaceRecord* fallbackFor(uint32_t codePoint, unicode::Script script, const FontDescription& desc) const;
-  // Loads (and caches) the FontData for a record, applying desc's variations.
+  // CSS Fonts 4 section 5.2 matching among `candidates` (web fonts and tests).
+  const FaceRecord* matchStyleCss(const std::vector<const FaceRecord*>& candidates, const FontDescription& desc) const;
+  // The face system-ui resolves to for a description (SFNS named instance nearest to the weight, italic file for
+  // italic); hidden from facesForFamily.
+  const FaceRecord* systemUiFace(const FontDescription& desc) const;
+  // Maps a generic family or Chrome default to a concrete family name for a locale (BCP 47). Returns a null
+  // String when `generic` is not a generic keyword Chrome supports on macOS.
+  static String genericFamilyName(const String& generic, const String& locale);
+  static bool isGenericKeyword(const String& name);  // CSS generic keywords, including ones Chrome ignores
+  // The standard font (-webkit-standard) of a locale: Times, or the script default (Hiragino, PingFang, ...).
+  static String standardFamilyName(const String& locale);
+  // Best face for `cp` given a script hint and the requested style; nullptr if no installed font covers it.
+  // The class of base font CoreText's cascade depends on (serif bases get Songti/Mincho/Myungjo, monospace ones their own
+  // CJK and Arabic choices, system-ui the SF scripts): measured as separate fallback tables.
+  enum class FallbackBase : uint8_t { Sans, Serif, Mono, SystemUi };
+  static FallbackBase fallbackBaseOf(const FaceRecord& base);
+  // `renderableOnly` = false returns Chrome's own choice even when its outlines are unreadable (PingFang's 'hvgl').
+  const FaceRecord* fallbackFor(uint32_t codePoint, unicode::Script script, const FontDescription& desc, bool renderableOnly = true,
+                                bool avoidColor = false, FallbackBase base = FallbackBase::Sans) const;
+  // The face for a whole cluster: the single-code-point fallback if it covers every code point, else the first
+  // visible face (NSFontManager order) that does; nullptr if none.
+  const FaceRecord* fallbackForCluster(const std::vector<uint32_t>& codePoints, unicode::Script script, const FontDescription& desc,
+                                       bool renderableOnly = true, bool avoidColor = false, FallbackBase base = FallbackBase::Sans) const;
+  // Loads (and caches) the FontData for a record, applying the instance coordinates and `variations`.
   RefPtr<FontData> load(const FaceRecord& record, const std::vector<std::pair<uint32_t, float>>& variations = {}) const;
+  // True when the face can be drawn: its outlines are readable and FontData loads it (cached).
+  bool isLoadable(const FaceRecord& record) const;
+  // True when the record's cmap summary says it may cover the code point (page granularity, no file access).
+  static bool mayCover(const FaceRecord& record, uint32_t cp);
+  // Exact cmap coverage (the face has a glyph for the code point), read straight from the mapped file: no FontData is
+  // constructed, so choosing among faces works for fonts the outline parser cannot load.
+  bool covers(const FaceRecord& record, uint32_t cp) const;
+  // Folds a family name for comparison: NFC then case folding (ASCII fast path).
+  static String foldName(const String& name);
 
  private:
   FontDatabase() = default;
+  void addFace(FaceRecord&& rec);
+  void addFileImpl(const std::string& path);
+  void addDirectoryImpl(const std::string& path);
+  void finishScan();
+  const FaceRecord* convertTrait(const FaceRecord* face, const FontDescription& desc) const;
   bool scanned_ = false;
+  bool dirty_ = false;  // faces were added since the indexes were built
+  double scanMs_ = 0;
   std::vector<FaceRecord> faces_;
-  std::multimap<String, size_t> byFamily_;  // lowercased family -> index
+  std::multimap<String, size_t> byFamily_;      // folded family key -> index (appKit family, typographic, legacy, localized)
+  std::map<String, size_t> byPostScript_;       // folded PostScript name -> index
+  std::multimap<String, size_t> byFullName_;    // folded full name -> index
   mutable std::map<std::string, RefPtr<FontData>> loaded_;
+  struct MappedFiles;
+  std::shared_ptr<MappedFiles> maps_;
+  mutable std::map<std::string, const FaceRecord*> fallbackCache_;
 };
 
 }  // namespace web::fonts

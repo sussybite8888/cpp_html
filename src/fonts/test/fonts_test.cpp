@@ -29,7 +29,6 @@ TEST(FontDatabase, FindsChromeDefaults) {
 }
 
 TEST(FontData, LoadsTimesAndMeasures) {
-  TEST_SKIP_UNTIL("fonts-database");  // needs the +15% Times/Helvetica/Courier ascent rule (ARCHITECTURE.md §11)
   FontDatabase& db = FontDatabase::instance();
   FontDescription desc;
   desc.families = {String("Times")};

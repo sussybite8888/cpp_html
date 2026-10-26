@@ -61,9 +61,15 @@ struct MetricsOverride {
   bool operator==(const MetricsOverride&) const = default;
 };
 
+class WebFontProvider;
+
 class Font : public RefCounted<Font> {
  public:
-  Font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::optional<MetricsOverride> metricsOverride = std::nullopt);
+  // `cssFamily` is the first family of the FontDescription the font was made for ("Helvetica", "serif"): Blink's
+  // HasValidAvgCharWidth exclusion list is keyed by that author-visible name, not by the font's own family. Empty when
+  // the font is made without a description (then every font with an OS/2 average width is valid).
+  Font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::optional<MetricsOverride> metricsOverride = std::nullopt,
+       String cssFamily = String());
 
   const FontData& data() const { return *data_; }
   RefPtr<FontData> dataRef() const { return data_; }
@@ -79,6 +85,10 @@ class Font : public RefCounted<Font> {
   // Outline scaled to px, y down (ready for ExtCanvas::drawGlyphs), cached.
   const gfx::Path& glyphPath(GlyphId g) const;
   gfx::Rect glyphBoundsPx(GlyphId g) const;  // y down
+  // Width of the extra stroke Skia adds for synthetic bold (SkFont::setEmbolden, kStdFakeBoldInterp: size/24 at 9px
+  // down to size/32 at 36px, interpolated in the size); 0 when the font is not synthetic bold. Paint fills the glyph
+  // path and strokes it with this width (stroke and fill); glyphPath() itself stays the plain outline.
+  float syntheticBoldExtra() const;
   uint64_t uniqueId() const { return uniqueId_; }
 
  private:
@@ -100,6 +110,9 @@ enum class EmojiPresentation : uint8_t { Default, Text, Emoji };
 class FontList : public RefCounted<FontList> {
  public:
   explicit FontList(FontDescription description);
+  // `webFonts` (may be null) is consulted before the installed fonts for every family, and for its metrics
+  // overrides; families whose web font is still loading get an invisible stand-in (isLoadingFallback).
+  FontList(FontDescription description, WebFontProvider* webFonts);
   const FontDescription& description() const { return description_; }
   // Primary font: the first available family (used for line metrics, units).
   const Font& primaryFont() const;
@@ -107,14 +120,24 @@ class FontList : public RefCounted<FontList> {
   // combining marks stay in one font; locale-sensitive CJK fallback): first
   // family in the list whose font covers the cluster, then system fallback
   // (FontDatabase::fallbackFor). Never null; returns the primary font (with
-  // .notdef) when nothing covers it. Wave-0 stub: first family covering the
-  // cluster's first code point (fonts-database implements the full rules).
+  // .notdef) when nothing covers it. A font covers a cluster when its cmap has
+  // every code point except default-ignorables (ZWJ, selectors, tags); emoji
+  // presentation (VS16, ZWJ/keycap/flag/modifier sequences, Emoji_Presentation,
+  // font-variant-emoji) takes the first colour font, text presentation (VS15)
+  // avoids colour fonts; `locale` selects the CJK system fallback.
   RefPtr<Font> fontForCluster(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale);
   // True when `font` was chosen as a stand-in while a web font is still in
   // its block period: layout uses its metrics, paint draws it transparent.
   bool isLoadingFallback(const Font& font) const;
   // All fonts tried so far (for the layout JSON dump / devtools).
   const std::vector<RefPtr<Font>>& fonts() const { return fonts_; }
+  // PostScript name of the installed face behind `font` (the CSS.getPlatformFontsForNode name): family fonts,
+  // loading stand-ins and system fallback fonts of this list; the data's own name for web fonts.
+  String postScriptNameFor(const Font& font) const;
+  // The PostScript name Chrome would report for the cluster (CSS.getPlatformFontsForNode), selected exactly like
+  // fontForCluster but also choosing fonts whose outlines the engine cannot read (PingFang's 'hvgl'): layout JSON
+  // dumps and the Chrome-parity tests use it.
+  String faceNameForCluster(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale);
   // Web fonts: the style module registers FontData for family names before
   // the list is resolved. A FontList is rebuilt when a web font finishes
   // loading (FontFaceSet bumps a generation the style system compares).
@@ -122,11 +145,23 @@ class FontList : public RefCounted<FontList> {
 
  private:
   FontDescription description_;
+  struct Entry {
+    const FaceRecord* face = nullptr;  // installed face (nullptr: web font or the built-in font)
+    RefPtr<Font> font;                 // null when the face's file cannot be loaded (e.g. PingFang's hvgl outlines)
+    bool substitute = false;           // added because no family produced a font
+    bool loadingStandIn = false;       // stands in for a web font in its block period
+  };
+  struct Choice {
+    const Entry* entry = nullptr;
+    const FaceRecord* fallback = nullptr;
+  };
+  Choice choose(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale, bool renderableOnly);
+  std::vector<Entry> entries_;
   std::vector<RefPtr<Font>> fonts_;
-  std::vector<bool> resolvedFamilies_;
-  std::map<uint32_t, RefPtr<Font>> fallbackCache_;
+  std::vector<const FaceRecord*> faces_;  // parallel to fonts_ (nullptr for web fonts)
+  std::map<std::string, RefPtr<Font>> fallbackCache_;
+  std::map<const Font*, const FaceRecord*> fallbackFaces_;
   uint32_t generation_ = 0;
-  RefPtr<Font> fontForCodePoint(uint32_t cp, unicode::Script script);
 };
 
 // Provider of web fonts (implemented by style::FontFaceSet). The fonts
@@ -139,6 +174,13 @@ class WebFontProvider {
   // has not finished loading (so the caller can use a fallback and remember
   // to relayout).
   virtual RefPtr<FontData> matchWebFont(const FontDescription& desc, const String& family, bool& stillLoading) = 0;
+  // Metrics descriptors (ascent-override, descent-override, line-gap-override, size-adjust) of the face
+  // matchWebFont returned for this family; the Font carries them and the FontCache keys on them.
+  virtual std::optional<MetricsOverride> metricsOverrideFor(const FontDescription& desc, const String& family) {
+    (void)desc;
+    (void)family;
+    return std::nullopt;
+  }
 };
 
 // Font cache: FontData per file/face/variations, Font per (data, size, style).
@@ -147,7 +189,7 @@ class FontCache {
   static FontCache& instance();
   // The cache key includes the data, size, synthesis and the metrics override.
   RefPtr<Font> font(RefPtr<FontData> data, float size, FontSynthesis synthesis,
-                    std::optional<MetricsOverride> metricsOverride = std::nullopt);
+                    std::optional<MetricsOverride> metricsOverride = std::nullopt, String cssFamily = String());
   RefPtr<FontList> fontList(const FontDescription& desc, WebFontProvider* webFonts);
   void setWebFontGeneration(uint32_t generation);  // invalidates FontLists using web fonts
   void clear();

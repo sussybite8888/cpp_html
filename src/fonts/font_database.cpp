@@ -1,51 +1,294 @@
-// Owner: fonts-database. FontDatabase lookup, generic family mapping, style matching and fallback.
-// Split out of fonts_stub.cpp by w0-lower-modules (moved verbatim).
-#include <algorithm>
-#include "base/string_utils.h"
+// Owner: fonts-database. FontDatabase lookup, generic family mapping, Blink-mac and CSS style matching, system
+// fallback (ARCHITECTURE.md section 11 "Matching" and "Fallback", section 15 "Generic families").
 #include "fonts/font_database.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "base/base64.h"
+#include "base/json.h"
+#include "base/string_utils.h"
+#include "fonts/mac/mac_font_data.h"
+#include "fonts/mac/sfnt_scan.h"
 #include "unicode/properties.h"
 
 namespace web::fonts {
 
-// --- FontDatabase -------------------------------------------------------------------
+namespace {
+
+// --- locale scripts and generic families ------------------------------------------------------------------------
+
+enum class LocaleScript : uint8_t { Other, Jpan, Hang, Hans, Hant, Deva };
+
+LocaleScript localeScript(const String& locale) {
+  std::string l = locale.toLowerASCII().toUtf8();
+  if (l.empty()) return LocaleScript::Other;
+  std::vector<std::string> parts;
+  size_t start = 0;
+  for (size_t i = 0; i <= l.size(); ++i)
+    if (i == l.size() || l[i] == '-' || l[i] == '_') {
+      parts.push_back(l.substr(start, i - start));
+      start = i + 1;
+    }
+  const std::string& lang = parts[0];
+  if (lang == "ja") return LocaleScript::Jpan;
+  if (lang == "ko") return LocaleScript::Hang;
+  if (lang == "hi" || lang == "mr" || lang == "ne" || lang == "sa") return LocaleScript::Deva;
+  if (lang == "zh" || lang == "yue") {
+    for (size_t i = 1; i < parts.size(); ++i) {
+      if (parts[i] == "hant" || parts[i] == "tw" || parts[i] == "hk" || parts[i] == "mo") return LocaleScript::Hant;
+      if (parts[i] == "hans" || parts[i] == "cn" || parts[i] == "sg") return LocaleScript::Hans;
+    }
+    return lang == "yue" ? LocaleScript::Hant : LocaleScript::Hans;
+  }
+  return LocaleScript::Other;
+}
+
+// Chrome's per-script defaults on macOS (webkit.webprefs.fonts.* for the scripts whose entries differ from the
+// Latin ones); measured from tests/probes/fonts-database/generics.ref.json. Only Latin-covering overrides appear:
+// for Arabic, Thai, Armenian, ... Chrome keeps Times/Helvetica and gets the script from system fallback.
+struct ScriptFonts {
+  const char* standard;
+  const char* serif;
+  const char* sansSerif;
+  const char* cursive;  // nullptr = the global default
+};
+
+const ScriptFonts* scriptFonts(LocaleScript s) {
+  static const ScriptFonts kJpan = {"Hiragino Kaku Gothic ProN", "Hiragino Mincho ProN", "Hiragino Kaku Gothic ProN", nullptr};
+  static const ScriptFonts kHang = {"Apple SD Gothic Neo", "AppleMyungjo", "Apple SD Gothic Neo", nullptr};
+  static const ScriptFonts kHans = {"PingFang SC", "Songti SC", "PingFang SC", "PingFang SC"};
+  static const ScriptFonts kHant = {"PingFang TC", "Songti TC", "PingFang TC", "PingFang TC"};
+  static const ScriptFonts kDeva = {"Times New Roman", "Times New Roman", "Kohinoor Devanagari", nullptr};
+  switch (s) {
+    case LocaleScript::Jpan: return &kJpan;
+    case LocaleScript::Hang: return &kHang;
+    case LocaleScript::Hans: return &kHans;
+    case LocaleScript::Hant: return &kHant;
+    case LocaleScript::Deva: return &kDeva;
+    default: return nullptr;
+  }
+}
+
+// --- AppKit weights ---------------------------------------------------------------------------------------------
+
+// Blink's CSS weight to NSFontManager weight (font_matcher_mac.mm ToAppKitFontWeight): the 100..900 anchors map to
+// 2,3,4,5,6,8,9,10,12. Blink rounds to an anchor, but the measured behaviour (5244 Chrome observations over every
+// installed family, tests/probes/fonts-database/match-weights-*.ref.json) is reproduced exactly by interpolating
+// between the anchors and applying the CSS-style directional search in matchStyle().
+float appKitTarget(int cssWeight) {
+  static const float kAnchors[9] = {2, 3, 4, 5, 6, 8, 9, 10, 12};
+  if (cssWeight <= 100) return kAnchors[0];
+  if (cssWeight >= 900) return kAnchors[8];
+  float pos = static_cast<float>(cssWeight) / 100.0f - 1.0f;
+  int i = static_cast<int>(pos);
+  return kAnchors[i] + (kAnchors[i + 1] - kAnchors[i]) * (pos - static_cast<float>(i));
+}
+
+constexpr unsigned kTraitItalic = 1, kTraitBold = 2, kTraitCondensed = 0x40;
+
+}  // namespace
+
+// --- FontDatabase: singleton, generics --------------------------------------------------------------------------
 
 FontDatabase& FontDatabase::instance() {
   static FontDatabase* db = new FontDatabase();
   return *db;
 }
 
-String FontDatabase::genericFamilyName(const String& generic, const String&) {
+std::unique_ptr<FontDatabase> FontDatabase::createEmpty() {
+  std::unique_ptr<FontDatabase> db(new FontDatabase());
+  db->scanned_ = true;
+  return db;
+}
+
+RefPtr<FontData> FontDatabase::builtinFont() {
+  static RefPtr<FontData>* font = [] {
+    auto* f = new RefPtr<FontData>();
+    if (auto bytes = base64Decode(mac::kBuiltinFontBase64)) *f = FontData::loadFromMemory(SharedBuffer::create(std::move(*bytes)), 0);
+    return f;
+  }();
+  return *font;
+}
+
+bool FontDatabase::isGenericKeyword(const String& name) {
+  String g = name.toLowerASCII();
+  static const char* const kKeywords[] = {"serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif",
+                                          "ui-monospace", "ui-rounded", "math", "emoji", "fangsong", "-webkit-body", "-webkit-standard",
+                                          "-apple-system", "blinkmacsystemfont"};
+  for (const char* k : kKeywords)
+    if (g == k) return true;
+  return false;
+}
+
+String FontDatabase::standardFamilyName(const String& locale) {
+  if (const ScriptFonts* f = scriptFonts(localeScript(locale))) return String(f->standard);
+  return String("Times");
+}
+
+String FontDatabase::genericFamilyName(const String& generic, const String& locale) {
   String g = generic.toLowerASCII();
-  if (g == "serif" || g == "-webkit-standard") return "Times";
-  if (g == "sans-serif") return "Helvetica";
-  if (g == "monospace") return "Courier";
-  if (g == "cursive") return "Apple Chancery";
-  if (g == "fantasy") return "Papyrus";
-  if (g == "system-ui" || g == "-apple-system" || g == "blinkmacsystemfont" || g == "ui-sans-serif") return ".AppleSystemUIFont";
-  if (g == "ui-serif") return "New York";
-  if (g == "ui-monospace") return "Menlo";
-  if (g == "ui-rounded") return ".AppleSystemUIFontRounded";
-  if (g == "math") return "STIX Two Math";
-  if (g == "emoji") return "Apple Color Emoji";
-  if (g == "fangsong") return "STFangsong";
-  return String();
+  const ScriptFonts* sf = scriptFonts(localeScript(locale));
+  if (g == "-webkit-standard" || g == "-webkit-body") return standardFamilyName(locale);
+  if (g == "serif") return String(sf ? sf->serif : "Times");
+  if (g == "sans-serif") return String(sf ? sf->sansSerif : "Helvetica");
+  if (g == "monospace") return String("Menlo");  // differs from ARCHITECTURE.md section 15 (Courier): Chrome 156 measured
+  if (g == "cursive") return String(sf && sf->cursive ? sf->cursive : "Apple Chancery");
+  if (g == "fantasy") return String("Papyrus");
+  if (g == "math") return String("STIX Two Math");
+  if (g == "system-ui") return String(".AppleSystemUIFont");
+  return String();  // ui-*, emoji, fangsong, -apple-system, BlinkMacSystemFont: unknown families in Chrome on macOS
+}
+
+// --- FontDatabase: lookups --------------------------------------------------------------------------------------
+
+bool FontDatabase::mayCover(const FaceRecord& rec, uint32_t cp) {
+  if (rec.coverageBlocks.empty()) return true;
+  if (mac::coveragePage(cp) < 0) return true;  // outside the summary: unknown, ask the font
+  return mac::coverageHas(rec.coverageBlocks, cp);
+}
+
+const FaceRecord* FontDatabase::findByPostScriptName(const String& name) const {
+  const_cast<FontDatabase*>(this)->ensureScanned();
+  auto it = byPostScript_.find(foldName(name));
+  return it == byPostScript_.end() ? nullptr : &faces_[it->second];
+}
+
+const FaceRecord* FontDatabase::findByFullName(const String& name) const {
+  const_cast<FontDatabase*>(this)->ensureScanned();
+  auto it = byFullName_.find(foldName(name));
+  return it == byFullName_.end() ? nullptr : &faces_[it->second];
+}
+
+const FaceRecord* FontDatabase::findByLocalName(const String& name) const {
+  if (const FaceRecord* f = findByPostScriptName(name)) return f;
+  return findByFullName(name);
 }
 
 std::vector<const FaceRecord*> FontDatabase::facesForFamily(const String& family) const {
+  return facesForFamily(family, FontDescription());
+}
+
+// A face found by PostScript name is not matched by weight like a family member, but Blink converts it when the
+// description asks for a trait it lacks (NSFontManager convertFont:toHaveTrait:). Measured behaviour
+// (match-names.ref.json): at weight >= 600 a face without the bold trait becomes the family member the regular
+// matcher would pick for that weight and style (HelveticaNeue-Light -> -Bold, Futura-CondensedMedium -> Futura-Bold:
+// the condensed trait is not kept); a face with the bold trait (HiraginoSans-W5, trait 2 at weight 6) is kept; an
+// italic request on an upright face does the same with the description's weight (AvenirNext-DemiBold at 400 italic
+// -> AvenirNext-Italic); otherwise the face stays as named (HelveticaNeue-Light at 400 is Light).
+const FaceRecord* FontDatabase::convertTrait(const FaceRecord* face, const FontDescription& desc) const {
+  const bool wantBold = desc.weight >= 600 && !(face->appKitTraits & kTraitBold);
+  const bool wantItalic = desc.style != FontStyle::Normal && !(face->appKitTraits & kTraitItalic);
+  if (!wantBold && !wantItalic) return face;
+  std::vector<const FaceRecord*> members;
+  for (const FaceRecord& f : faces_)
+    if (f.appKitFamily == face->appKitFamily && !f.isHidden) members.push_back(&f);
+  const FaceRecord* best = matchStyle(members, desc);
+  return best ? best : face;
+}
+
+std::vector<const FaceRecord*> FontDatabase::facesForFamily(const String& family, const FontDescription& desc) const {
   const_cast<FontDatabase*>(this)->ensureScanned();
   std::vector<const FaceRecord*> out;
-  String key = family.toLowerASCII();
-  String generic = genericFamilyName(family, String());
-  if (!generic.isNull()) key = generic.toLowerASCII();
+  String lower = family.toLowerASCII();
+  if (lower == "system-ui") {
+    if (const FaceRecord* f = systemUiFace(desc)) out.push_back(f);
+    return out;
+  }
+  String generic = genericFamilyName(family, desc.locale);
+  if (generic.isNull() && isGenericKeyword(family)) return out;  // generic keyword Chrome ignores on macOS
+  String key = foldName(generic.isNull() ? family : generic);
   auto range = byFamily_.equal_range(key);
   for (auto it = range.first; it != range.second; ++it) out.push_back(&faces_[it->second]);
+  if (out.empty() && generic.isNull()) {
+    auto ps = byPostScript_.find(key);
+    if (ps != byPostScript_.end() && !faces_[ps->second].isHidden) out.push_back(convertTrait(&faces_[ps->second], desc));
+  }
+  std::sort(out.begin(), out.end(), [](const FaceRecord* a, const FaceRecord* b) { return a->order < b->order; });
+  out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
 }
 
 bool FontDatabase::hasFamily(const String& family) const { return !facesForFamily(family).empty(); }
 
+// system-ui is the font CTFontCreateUIFontForLanguage returns: the SFNS variable font, whose named instance nearest
+// the CSS weight Chrome reports as ".SFNS-<Weight>" (measured: 400 Regular, 700 Bold), SFNSItalic for italic.
+const FaceRecord* FontDatabase::systemUiFace(const FontDescription& desc) const {
+  const_cast<FontDatabase*>(this)->ensureScanned();
+  bool italic = desc.style != FontStyle::Normal;
+  const FaceRecord* best = nullptr;
+  int bestDist = 1 << 30;
+  for (const FaceRecord& f : faces_) {
+    if (!f.isHidden) continue;
+    const std::string fam = f.family.toUtf8();
+    if (fam != ".SF NS" && fam != ".SF NS Italic" && fam != "System Font") continue;
+    if (!f.isNamedInstance && f.isVariable) continue;
+    bool fItalic = f.style != FontStyle::Normal || f.path.find("Italic") != std::string::npos;
+    if (fItalic != italic) continue;
+    if (f.path.find("SFNS") == std::string::npos || f.path.find("SFNSMono") != std::string::npos || f.path.find("SFNSRounded") != std::string::npos) continue;
+    int dist = std::abs(f.weight - desc.weight);
+    if (dist < bestDist || (dist == bestDist && f.order < best->order)) {
+      bestDist = dist;
+      best = &f;
+    }
+  }
+  if (!best && italic) {
+    FontDescription upright = desc;
+    upright.style = FontStyle::Normal;
+    return systemUiFace(upright);
+  }
+  return best;
+}
+
+// --- FontDatabase: style matching -------------------------------------------------------------------------------
+
+// Blink's FontMatcherMac, fitted to Chrome 156 (see appKitTarget). The desired traits are italic (for italic and
+// oblique styles); bold is not a trait Blink requests. Candidates are ranked by
+//   1. italic trait mismatch (a missing italic is synthesized, not replaced by a bold face),
+//   2. condensed trait (never wanted), plus the bold trait for weights strictly between 400 and 500,
+//   3. direction in the AppKit weight scale: below 400 lighter-or-equal faces come first, from 400 to 500 the faces
+//      up to 500 then lighter ones then heavier, above 500 heavier-or-equal faces first (CSS Fonts 4 5.2 shape),
+//   4. distance in the scale, 5. NSFontManager member order.
 const FaceRecord* FontDatabase::matchStyle(const std::vector<const FaceRecord*>& candidates, const FontDescription& desc) const {
-  // CSS Fonts 4 §5.2 step 4: width, then style, then weight.
+  if (candidates.empty()) return nullptr;
+  if (candidates.size() == 1) return candidates[0];
+  const float t = appKitTarget(desc.weight);
+  const bool wantItalic = desc.style != FontStyle::Normal;
+  struct Key {
+    int italic, traits, dir;
+    float dist;
+    uint32_t order;
+    bool operator<(const Key& o) const {
+      if (italic != o.italic) return italic < o.italic;
+      if (traits != o.traits) return traits < o.traits;
+      if (dir != o.dir) return dir < o.dir;
+      if (dist != o.dist) return dist < o.dist;
+      return order < o.order;
+    }
+  };
+  const FaceRecord* best = nullptr;
+  Key bestKey{};
+  for (const FaceRecord* f : candidates) {
+    float aw = static_cast<float>(f->appKitWeight);
+    float d = aw - t;
+    Key k;
+    k.italic = ((f->appKitTraits & kTraitItalic) != 0) != wantItalic;
+    k.traits = ((f->appKitTraits & kTraitCondensed) ? 1 : 0) + ((t > 5 && t < 6 && (f->appKitTraits & kTraitBold)) ? 1 : 0);
+    if (t <= 5) k.dir = d <= 0 ? 0 : 1;
+    else if (t <= 6) k.dir = (d >= 0 && aw <= 6) ? 0 : (d < 0 ? 1 : 2);
+    else k.dir = d >= 0 ? 0 : 1;
+    k.dist = std::fabs(d);
+    k.order = f->order;
+    if (!best || k < bestKey) {
+      best = f;
+      bestKey = k;
+    }
+  }
+  return best;
+}
+
+// CSS Fonts 4 section 5.2 "Font Matching Algorithm", step 4: font-width, then font-style, then font-weight.
+const FaceRecord* FontDatabase::matchStyleCss(const std::vector<const FaceRecord*>& candidates, const FontDescription& desc) const {
   if (candidates.empty()) return nullptr;
   std::vector<const FaceRecord*> pool = candidates;
   auto keepBest = [&](auto score) {
@@ -56,12 +299,12 @@ const FaceRecord* FontDatabase::matchStyle(const std::vector<const FaceRecord*>&
       if (score(f) == best) kept.push_back(f);
     pool = kept;
   };
-  double wantWidth = desc.width;
+  const double wantWidth = desc.width;
   keepBest([&](const FaceRecord* f) {
     static const double widthPct[10] = {100, 50, 62.5, 75, 87.5, 100, 112.5, 125, 150, 200};
     double w = widthPct[std::clamp(f->width, 1, 9)];
     double d = std::fabs(w - wantWidth);
-    return (wantWidth <= 100 ? (w > wantWidth ? 1000 + d : d) : (w < wantWidth ? 1000 + d : d));
+    return wantWidth <= 100 ? (w > wantWidth ? 1000 + d : d) : (w < wantWidth ? 1000 + d : d);
   });
   keepBest([&](const FaceRecord* f) {
     if (f->style == desc.style) return 0.0;
@@ -80,48 +323,206 @@ const FaceRecord* FontDatabase::matchStyle(const std::vector<const FaceRecord*>&
     if (want < 400) return w < want ? static_cast<double>(want - w) : 1000.0 + (w - want);
     return w > want ? static_cast<double>(w - want) : 1000.0 + (want - w);
   });
-  return pool.empty() ? nullptr : pool.front();
+  return pool.front();
 }
 
-const FaceRecord* FontDatabase::fallbackFor(uint32_t cp, unicode::Script script, const FontDescription& desc) const {
-  const_cast<FontDatabase*>(this)->ensureScanned();
-  // Script-based preferences mirroring CoreText/Chrome on macOS.
-  static const std::vector<std::pair<unicode::Script, const char*>> kPrefs = {
-      {unicode::Script::Han, "PingFang SC"}, {unicode::Script::Han, "Hiragino Sans"}, {unicode::Script::Han, "Heiti SC"},
-      {unicode::Script::Hiragana, "Hiragino Sans"}, {unicode::Script::Katakana, "Hiragino Sans"},
-      {unicode::Script::Hangul, "Apple SD Gothic Neo"}, {unicode::Script::Arabic, "Geeza Pro"},
-      {unicode::Script::Hebrew, "Arial Hebrew"}, {unicode::Script::Thai, "Thonburi"}, {unicode::Script::Devanagari, "Devanagari Sangam MN"},
-      {unicode::Script::Bengali, "Bangla Sangam MN"}, {unicode::Script::Tamil, "Tamil Sangam MN"}, {unicode::Script::Cyrillic, "Helvetica"},
-      {unicode::Script::Greek, "Helvetica"}, {unicode::Script::Armenian, "Mshtakan"}, {unicode::Script::Georgian, "Helvetica"}};
-  auto tryFamily = [&](const char* fam) -> const FaceRecord* {
-    auto faces = facesForFamily(String(fam));
-    const FaceRecord* best = matchStyle(faces, desc);
-    if (!best) return nullptr;
-    RefPtr<FontData> data = load(*best);
-    return data && data->hasGlyphFor(cp) ? best : nullptr;
-  };
-  if (unicode::isExtendedPictographic(cp) || unicode::isEmojiPresentation(cp))
-    if (auto* f = tryFamily("Apple Color Emoji")) return f;
-  for (const auto& [s, fam] : kPrefs)
-    if (s == script)
-      if (auto* f = tryFamily(fam)) return f;
-  for (const char* fam : {"Helvetica", "Arial Unicode MS", "Apple Symbols", "Geneva"})
-    if (auto* f = tryFamily(fam)) return f;
-  // Exhaustive scan (cached by callers).
-  for (const FaceRecord& rec : faces_) {
-    RefPtr<FontData> data = load(rec);
-    if (data && data->hasGlyphFor(cp)) return &rec;
+// --- FontDatabase: fallback -------------------------------------------------------------------------------------
+
+namespace {
+
+// chrome_fallback.json: one JSON object per line, {"lo":<cp>,"hi":<cp>,"ps":"<PostScript name>"} plus optional
+// "l" (locale class: ja, ko, zh-Hans, zh-Hant; absent = every locale without its own entry), "b" (base font class:
+// serif, mono, ui; absent = sans) and "w" (CSS weight) / "s" (0 normal, 1 italic) for entries valid only for that
+// weight/style. Entries are runs of consecutive code points
+// that Chrome renders with the same font when the base font lacks them.
+struct FallbackRun {
+  uint32_t lo, hi;
+  std::string ps;
+  int weight;  // 0 = any
+  int style;   // -1 = any
+};
+
+struct FallbackTable {
+  // Keyed "<locale>|<base>" (locale: "", ja, ko, zh-Hans, zh-Hant; base: "", serif, mono, ui); sorted by lo within a key.
+  std::map<std::string, std::vector<FallbackRun>> byKey;
+};
+
+const FallbackTable& fallbackTable() {
+  static const FallbackTable* table = [] {
+    auto* t = new FallbackTable();
+    std::string_view text(mac::kChromeFallbackJson);
+    size_t pos = 0;
+    while (pos < text.size()) {
+      size_t eol = text.find('\n', pos);
+      if (eol == std::string_view::npos) eol = text.size();
+      std::string_view line = text.substr(pos, eol - pos);
+      pos = eol + 1;
+      size_t brace = line.find('{');
+      if (brace == std::string_view::npos) continue;
+      std::string_view body = line.substr(brace);
+      while (!body.empty() && (body.back() == ',' || body.back() == ' ' || body.back() == '\r')) body.remove_suffix(1);
+      auto value = JsonValue::parse(body);
+      if (!value || !value->isObject()) continue;
+      FallbackRun run;
+      run.lo = static_cast<uint32_t>(value->get("lo").asNumber());
+      run.hi = static_cast<uint32_t>(value->get("hi").asNumber(run.lo));
+      run.ps = value->get("ps").asString("");
+      run.weight = value->get("w").asInt(0);
+      run.style = value->get("s").asInt(-1);
+      if (run.ps.empty() || run.hi < run.lo) continue;
+      t->byKey[value->get("l").asString("") + "|" + value->get("b").asString("")].push_back(std::move(run));
+    }
+    for (auto& [key, runs] : t->byKey)
+      std::stable_sort(runs.begin(), runs.end(), [](const FallbackRun& a, const FallbackRun& b) { return a.lo < b.lo; });
+    return t;
+  }();
+  return *table;
+}
+
+std::string localeClass(const String& locale) {
+  switch (localeScript(locale)) {
+    case LocaleScript::Jpan: return "ja";
+    case LocaleScript::Hang: return "ko";
+    case LocaleScript::Hans: return "zh-Hans";
+    case LocaleScript::Hant: return "zh-Hant";
+    default: return "";
   }
-  return nullptr;
+}
+
+const FallbackRun* findRun(const std::vector<FallbackRun>& runs, uint32_t cp, int weight, int style) {
+  // Runs of one locale may overlap only through weight/style exceptions: scan the candidates around the position.
+  auto it = std::upper_bound(runs.begin(), runs.end(), cp, [](uint32_t c, const FallbackRun& r) { return c < r.lo; });
+  const FallbackRun* general = nullptr;
+  size_t back = 0;
+  for (auto p = it; p != runs.begin() && back < 64; --p, ++back) {
+    const FallbackRun& r = *(p - 1);
+    if (cp < r.lo || cp > r.hi) continue;
+    if (r.weight == weight && r.style == style) return &r;
+    if (r.weight == 0 && r.style == -1 && !general) general = &r;
+  }
+  return general;
+}
+
+}  // namespace
+
+FontDatabase::FallbackBase FontDatabase::fallbackBaseOf(const FaceRecord& base) {
+  if (base.isHidden && base.path.find("SFNS") != std::string::npos) return FallbackBase::SystemUi;
+  if (base.isFixedPitch || (base.appKitTraits & 0x400)) return FallbackBase::Mono;
+  // IBM font classes 1-5 and 7 are the serif styles (oldstyle, transitional, modern, clarendon, slab, freeform).
+  if ((base.familyClass >= 1 && base.familyClass <= 5) || base.familyClass == 7) return FallbackBase::Serif;
+  return FallbackBase::Sans;
+}
+
+bool FontDatabase::isLoadable(const FaceRecord& rec) const { return rec.renderable && load(rec) != nullptr; }
+
+const FaceRecord* FontDatabase::fallbackFor(uint32_t cp, unicode::Script script, const FontDescription& desc, bool renderableOnly,
+                                            bool avoidColor, FallbackBase base) const {
+  (void)script;
+  const_cast<FontDatabase*>(this)->ensureScanned();
+  std::string lc = localeClass(desc.locale);
+  int styleKey = desc.style == FontStyle::Normal ? 0 : 1;
+  int weightBucket = desc.weight < 250 ? 200 : desc.weight < 550 ? 400 : desc.weight < 800 ? 700 : 900;
+  std::string cacheKey = std::to_string(cp) + "|" + lc + "|" + std::to_string(weightBucket) + "|" + std::to_string(styleKey) + (renderableOnly ? "|r" : "|a") + (avoidColor ? "|t" : "") + "|b" + std::to_string(static_cast<int>(base));
+  auto cached = fallbackCache_.find(cacheKey);
+  if (cached != fallbackCache_.end()) return cached->second;
+
+  auto pickFromRun = [&](const FallbackRun* run) -> const FaceRecord* {
+    if (!run) return nullptr;
+    auto it = byPostScript_.find(foldName(String::fromUtf8(run->ps)));
+    if (it == byPostScript_.end()) return nullptr;
+    const FaceRecord* face = &faces_[it->second];
+    // Hidden faces and runs measured for one weight/style name their face; so does the baseline run (400, normal).
+    if (run->weight != 0 || face->isHidden || (desc.weight == 400 && desc.style == FontStyle::Normal)) return covers(*face, cp) ? face : nullptr;
+    // The run names the face Chrome picked for the measured style; other weights/styles take the same family's
+    // member that the matcher selects (CoreText keeps the cascade entry's family and re-matches the traits).
+    std::vector<const FaceRecord*> members;
+    for (const FaceRecord& f : faces_)
+      if (f.appKitFamily == face->appKitFamily && f.isHidden == face->isHidden) members.push_back(&f);
+    const FaceRecord* chosen = members.size() > 1 ? matchStyle(members, desc) : face;
+    return chosen && covers(*chosen, cp) ? chosen : (covers(*face, cp) ? face : nullptr);
+  };
+  auto acceptable = [&](const FaceRecord* f) { return f && !(avoidColor && f->isColor) && (!renderableOnly || isLoadable(*f)); };
+
+  const FaceRecord* result = nullptr;
+  const FallbackTable& table = fallbackTable();
+  const char* baseKey = base == FallbackBase::Serif ? "serif" : base == FallbackBase::Mono ? "mono" : base == FallbackBase::SystemUi ? "ui" : "";
+  // Most specific first: locale + base class, locale, base class, the default table.
+  const std::string keys[4] = {lc + "|" + baseKey, lc + "|", "|" + std::string(baseKey), "|"};
+  for (int i = 0; i < 4 && !result; ++i) {
+    if ((i < 2 && lc.empty()) || (i == 2 && baseKey[0] == 0) || (i == 1 && lc.empty())) continue;
+    auto it = table.byKey.find(keys[i]);
+    if (it == table.byKey.end()) continue;
+    const FaceRecord* picked = pickFromRun(findRun(it->second, cp, desc.weight, styleKey));
+    if (acceptable(picked)) result = picked;
+  }
+  if (!acceptable(result)) result = nullptr;  // PingFang (hvgl), fonts the outline parser cannot load, colour fonts for text
+  if (!result) {
+    // Coverage scan: the first visible face (NSFontManager order, system fonts first) whose cmap has the code point.
+    // Hidden faces and LastResort are not candidates (Chrome would draw the LastResort box; the caller draws the
+    // primary font's .notdef instead).
+    for (const FaceRecord& f : faces_) {
+      if (f.isHidden || (avoidColor && f.isColor) || (renderableOnly && !f.renderable) || !covers(f, cp) || (renderableOnly && !isLoadable(f))) continue;
+      {
+        std::vector<const FaceRecord*> members;
+        for (const FaceRecord& g : faces_)
+          if (g.appKitFamily == f.appKitFamily && !g.isHidden && (!renderableOnly || isLoadable(g)) && !(avoidColor && g.isColor) && covers(g, cp)) members.push_back(&g);
+        result = members.size() > 1 ? matchStyle(members, desc) : &f;
+        break;
+      }
+    }
+  }
+  const_cast<FontDatabase*>(this)->fallbackCache_[cacheKey] = result;
+  return result;
+}
+
+const FaceRecord* FontDatabase::fallbackForCluster(const std::vector<uint32_t>& cps, unicode::Script script, const FontDescription& desc,
+                                                   bool renderableOnly, bool avoidColor, FallbackBase base) const {
+  if (cps.empty()) return nullptr;
+  auto coversAll = [&](const FaceRecord& f) {
+    for (uint32_t cp : cps)
+      if (!covers(f, cp)) return false;
+    return true;
+  };
+  const FaceRecord* single = fallbackFor(cps[0], script, desc, renderableOnly, avoidColor, base);
+  if (single && coversAll(*single)) return single;
+  std::string key = "cluster";
+  for (uint32_t cp : cps) key += "," + std::to_string(cp);
+  key += "|" + desc.locale.toUtf8() + "|" + std::to_string(desc.weight / 100) + (desc.style == FontStyle::Normal ? "n" : "i") + (renderableOnly ? "r" : "a") + (avoidColor ? "t" : "") + std::to_string(static_cast<int>(base));
+  auto cached = fallbackCache_.find(key);
+  if (cached != fallbackCache_.end()) return cached->second;
+  const FaceRecord* result = nullptr;
+  std::vector<const FaceRecord*> members;
+  for (const FaceRecord& f : faces_) {
+    if (f.isHidden || (avoidColor && f.isColor) || (renderableOnly && !f.renderable) || !coversAll(f) || (renderableOnly && !isLoadable(f))) continue;
+    for (const FaceRecord& g : faces_)
+      if (g.appKitFamily == f.appKitFamily && !g.isHidden && (!renderableOnly || isLoadable(g)) && !(avoidColor && g.isColor) && coversAll(g)) members.push_back(&g);
+    result = members.size() > 1 ? matchStyle(members, desc) : &f;
+    break;
+  }
+  const_cast<FontDatabase*>(this)->fallbackCache_[key] = result;
+  return result;
 }
 
 RefPtr<FontData> FontDatabase::load(const FaceRecord& rec, const std::vector<std::pair<uint32_t, float>>& variations) const {
   std::string key = rec.path + "#" + std::to_string(rec.faceIndex);
-  for (auto& [tag, v] : variations) key += ";" + std::to_string(tag) + "=" + std::to_string(v);
+  std::vector<std::pair<uint32_t, float>> coords = rec.instanceCoordinates;
+  for (const auto& [tag, v] : variations) {
+    auto it = std::find_if(coords.begin(), coords.end(), [&](const auto& c) { return c.first == tag; });
+    if (it != coords.end()) it->second = v;
+    else coords.emplace_back(tag, v);
+  }
+  for (auto& [tag, v] : coords) key += ";" + std::to_string(tag) + "=" + std::to_string(v);
   auto it = loaded_.find(key);
   if (it != loaded_.end()) return it->second;
   RefPtr<FontData> data = FontData::loadFromFile(rec.path, rec.faceIndex);
-  if (data && !variations.empty()) data = data->instance(variations);
+  if (data && !coords.empty() && !data->variationAxes().empty()) {
+    if (RefPtr<FontData> inst = data->instance(coords)) data = inst;
+  }
+  // Bound the cache: probing fallback candidates loads many large files. Entries nobody else references are dropped
+  // oldest-name-first once the map grows past 48 (FontCache keeps the ones in use alive).
+  if (loaded_.size() >= 48)
+    for (auto victim = loaded_.begin(); victim != loaded_.end() && loaded_.size() > 32;)
+      victim = (!victim->second || victim->second->refCount() == 1) ? loaded_.erase(victim) : std::next(victim);
   loaded_[key] = data;
   return data;
 }

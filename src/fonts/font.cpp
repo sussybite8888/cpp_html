@@ -1,11 +1,12 @@
-// Owner: fonts-database. Font, FontList and FontCache.
-// Split out of fonts_stub.cpp by w0-lower-modules (moved, then extended with the ARCHITECTURE.md §3.7 contracts).
+// Owner: fonts-database. Font (scaled metrics), FontList (CSS family list + per-cluster fallback) and FontCache.
+#include "fonts/font.h"
+
 #include <algorithm>
 #include <cmath>
+
 #include "base/assert.h"
 #include "base/log.h"
 #include "base/utf.h"
-#include "fonts/font.h"
 #include "fonts/font_database.h"
 #include "unicode/properties.h"
 
@@ -13,22 +14,58 @@ namespace web::fonts {
 
 // --- Font -------------------------------------------------------------------------
 
-Font::Font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::optional<MetricsOverride> metricsOverride)
+namespace {
+
+// Blink's HasValidAvgCharWidth exclusion list (LayoutTextControl): families whose OS/2 xAvgCharWidth is unusable for
+// text-control sizing. For these (and fonts without an average width) the control uses the advance of '0'.
+bool avgCharWidthExcluded(const std::string& family) {
+  static const char* const kExcluded[] = {
+      "American Typewriter", "Arial Hebrew", "Chalkboard", "Cochin", "Corsiva Hebrew", "Courier", "Euphemia UCAS", "Geneva", "Gill Sans",
+      "Hei", "Helvetica", "Hoefler Text", "InaiMathi", "Kai", "Lucida Grande", "Marker Felt", "Monaco", "Mshtakan", "New Peninim MT",
+      "Osaka", "Raanana", "STHeiti", "Symbol", "Times", "Apple Braille", "Apple LiGothic", "Apple LiSung", "Apple Symbols", "AppleGothic",
+      "AppleMyungjo", "#GungSeo", "#HeadLineA", "#PCMyungjo", "#PilGi"};
+  for (const char* e : kExcluded)
+    if (family == e) return true;
+  return false;
+}
+
+// The families whose ascent Blink inflates on macOS (SimpleFontData::PlatformInit, kept from WebKit): without it
+// 16px Helvetica would have ascent 12 instead of Chrome's 14.
+bool ascentAdjustedFamily(const std::string& family) { return family == "Times" || family == "Helvetica" || family == "Courier"; }
+
+}  // namespace
+
+Font::Font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::optional<MetricsOverride> metricsOverride, String cssFamily)
     : data_(std::move(data)), size_(size), synthesis_(synthesis), override_(metricsOverride) {
   const FontMetrics& m = data_->metrics();
+  const std::string family = data_->styleInfo().family.toUtf8();
   float sizeAdjust = override_ ? override_->sizeAdjust : 1.0f;
   scale_ = size_ * sizeAdjust / static_cast<float>(m.unitsPerEm);
-  // Blink (SimpleFontData::PlatformInit on Mac): ascent and descent are
-  // rounded; line gap is rounded; lineSpacing is their sum.
-  metrics_.ascent = std::round(m.ascent * scale_);
-  metrics_.descent = std::round(m.descent * scale_);
-  metrics_.lineGap = std::round(m.lineGap * scale_);
+  // Chrome on macOS (SimpleFontData::PlatformInit over Skia's CoreText scaler = CTFontGetAscent/Descent/Leading):
+  // hhea always (OS/2 USE_TYPO_METRICS ignored, verified with the ProbeTypo web font in metrics.chrome.json), each
+  // value rounded to an integer, except that ascent and descent stay unrounded for tiny fonts (-ascent < 3 or
+  // ascent + descent < 2, Blink's subpixel_ascent_descent). Times, Helvetica and Courier get
+  // round(0.15 * (ascent + descent)) added to the rounded ascent.
+  const float rawAscent = static_cast<float>(m.ascent) * scale_;
+  const float rawDescent = static_cast<float>(m.descent) * scale_;
+  const float rawGap = static_cast<float>(m.lineGap) * scale_;
+  if (rawAscent < 3 || rawAscent + rawDescent < 2) {
+    metrics_.ascent = rawAscent;
+    metrics_.descent = rawDescent;
+  } else {
+    metrics_.ascent = std::round(rawAscent);
+    metrics_.descent = std::round(rawDescent);
+    if (ascentAdjustedFamily(family)) metrics_.ascent += std::round(0.15f * (metrics_.ascent + metrics_.descent));
+  }
+  // Round half to even: Optima at 100px has a 2.5 px gap and Chrome's line box is 121 (92 + 27 + 2), not 122.
+  metrics_.lineGap = std::nearbyint(rawGap);
   if (override_) {  // @font-face ascent-override / descent-override / line-gap-override (fractions of the size)
     if (override_->ascent) metrics_.ascent = std::round(*override_->ascent * size_);
     if (override_->descent) metrics_.descent = std::round(*override_->descent * size_);
     if (override_->lineGap) metrics_.lineGap = std::round(*override_->lineGap * size_);
   }
-  metrics_.lineSpacing = metrics_.ascent + metrics_.descent + metrics_.lineGap;
+  // FontMetrics::SetLineSpacing(lroundf(ascent) + lroundf(descent) + lroundf(lineGap)).
+  metrics_.lineSpacing = std::round(metrics_.ascent) + std::round(metrics_.descent) + std::round(metrics_.lineGap);
   metrics_.xHeight = m.xHeight ? m.xHeight * scale_ : glyphBoundsPx(data_->glyphForCodePoint('x')).height;
   metrics_.capHeight = m.capHeight ? m.capHeight * scale_ : glyphBoundsPx(data_->glyphForCodePoint('H')).height;
   GlyphId zero = data_->glyphForCodePoint('0');
@@ -42,11 +79,13 @@ Font::Font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::opti
   metrics_.underlineThickness = m.underlineThickness ? m.underlineThickness * scale_ : std::max(1.f, size_ / 14);
   metrics_.strikeoutPosition = m.strikeoutPosition * scale_;
   metrics_.strikeoutThickness = m.strikeoutThickness ? m.strikeoutThickness * scale_ : metrics_.underlineThickness;
-  // Text-control sizing and canvas TextMetrics baselines. The stub accepts any
-  // positive OS/2 average width; fonts-database applies Blink's exclusion list.
+  // Text-control sizing (LayoutTextControl::PreferredContentLogicalWidth): OS/2 xAvgCharWidth and hhea
+  // advanceWidthMax, unrounded; consumers add maxCharWidth - avgCharWidth only when hasValidAvgCharWidth.
   metrics_.avgCharWidth = m.avgCharWidth * scale_;
   metrics_.maxCharWidth = m.maxCharWidth * scale_;
-  metrics_.hasValidAvgCharWidth = m.avgCharWidth > 0;
+  metrics_.hasValidAvgCharWidth = m.avgCharWidth > 0 && !avgCharWidthExcluded(cssFamily.toUtf8());
+  // Canvas TextMetrics baselines (verified against measureText in metrics.chrome.json): ideographic = -descent,
+  // hanging = 0.8 * ascent, both from the rounded metrics.
   metrics_.ideographicBaseline = -metrics_.descent;
   metrics_.hangingBaseline = metrics_.ascent * 0.8f;
   uniqueId_ = data_->uniqueId() ^ (static_cast<uint64_t>(size_ * 64) << 1) ^ (synthesis_.bold ? 1 : 0) ^ (synthesis_.italic ? 2 : 0);
@@ -70,78 +109,342 @@ const gfx::Path& Font::glyphPath(GlyphId g) const {
 
 gfx::Rect Font::glyphBoundsPx(GlyphId g) const { return glyphPath(g).bounds(); }
 
-// --- FontList / FontCache ----------------------------------------------------------
+float Font::syntheticBoldExtra() const {
+  if (!synthesis_.bold) return 0;
+  // SkScalerContext fake bold: scale = interp(size; 9 -> 1/24, 36 -> 1/32), clamped outside; extra = size * scale.
+  constexpr float kAt9 = 1.0f / 24.0f, kAt36 = 1.0f / 32.0f;
+  float t = std::clamp((size_ - 9.0f) / (36.0f - 9.0f), 0.0f, 1.0f);
+  return size_ * (kAt9 + (kAt36 - kAt9) * t);
+}
+
+// --- FontList -----------------------------------------------------------------------
 
 namespace {
+
+constexpr uint32_t kZwj = 0x200D, kZwnj = 0x200C, kVs15 = 0xFE0E, kVs16 = 0xFE0F, kKeycap = 0x20E3;
+
+bool isRegionalIndicator(uint32_t cp) { return cp >= 0x1F1E6 && cp <= 0x1F1FF; }
+bool isTagChar(uint32_t cp) { return cp >= 0xE0020 && cp <= 0xE007F; }
+
+// A code point a font need not cover: HarfBuzz treats default-ignorable characters (ZWJ, variation selectors, tag
+// characters, ...) as invisible when the font lacks them, so they never send a cluster to the next font.
+bool needsGlyph(uint32_t cp) {
+  if (cp == kZwj || cp == kZwnj || cp == kVs15 || cp == kVs16) return false;
+  if (isTagChar(cp)) return false;
+  if (unicode::isDefaultIgnorable(cp) || unicode::isVariationSelector(cp)) return false;
+  return true;
+}
+
+// Skia's fake italic is exactly 1/4 (-0.25 skew); oblique with an explicit angle uses its tangent.
+float syntheticSkew(const FontDescription& desc) {
+  if (desc.style == FontStyle::Oblique && std::fabs(desc.obliqueAngle - 14) > 0.01f) return std::tan(desc.obliqueAngle * 3.14159265f / 180);
+  return 0.25f;
+}
+
+String firstFamily(const FontDescription& desc) { return desc.families.empty() ? String() : desc.families.front(); }
+
 RefPtr<Font> makeFontFor(const FaceRecord& rec, const FontDescription& desc) {
-  RefPtr<FontData> data = FontDatabase::instance().load(rec, desc.variations);
+  FontDatabase& db = FontDatabase::instance();
+  std::vector<std::pair<uint32_t, float>> variations;
+  // Automatic optical size: font-optical-sizing: auto sets opsz to the used font size in CSS px (CSS Fonts 4 5.5.3).
+  if (desc.opticalSizing == FontOpticalSizing::Auto)
+    for (const VariationAxis& ax : rec.axes)
+      if (ax.tag == makeTag('o', 'p', 's', 'z')) variations.emplace_back(ax.tag, std::clamp(desc.computedSize, ax.minValue, ax.maxValue));
+  for (const auto& v : desc.variations) {
+    auto it = std::find_if(variations.begin(), variations.end(), [&](const auto& e) { return e.first == v.first; });
+    if (it != variations.end()) it->second = v.second;
+    else variations.push_back(v);
+  }
+  RefPtr<FontData> data = db.load(rec, variations);
   if (!data) return nullptr;
-  bool synthBold = desc.synthesizeBold && desc.weight >= 600 && rec.weight < 600;
-  bool synthItalic = desc.synthesizeItalic && desc.style != FontStyle::Normal && rec.style == FontStyle::Normal;
+  // font_cache_mac.mm: synthetic bold when the requested AppKit weight is bold (CSS >= 600) and the face's is not
+  // (< 7); synthetic italic when an italic/oblique style is requested and the face lacks the italic trait.
   FontSynthesis synthesis;
-  synthesis.bold = synthBold;
-  synthesis.italic = synthItalic;
-  synthesis.obliqueSkew = std::tan(desc.obliqueAngle * 3.14159265f / 180);
+  synthesis.bold = desc.synthesizeBold && desc.weight >= 600 && rec.appKitWeight < 7;
+  synthesis.italic = desc.synthesizeItalic && desc.style != FontStyle::Normal && !(rec.appKitTraits & 1);
+  synthesis.obliqueSkew = syntheticSkew(desc);
   std::optional<MetricsOverride> override;
   if (desc.sizeAdjust != 1) {  // @font-face size-adjust descriptor
     override = MetricsOverride{};
     override->sizeAdjust = desc.sizeAdjust;
   }
-  return FontCache::instance().font(data, desc.computedSize, synthesis, override);
+  return FontCache::instance().font(data, desc.computedSize, synthesis, override, firstFamily(desc));
 }
+
+// A web font returned by the provider: synthesis from the face's own weight/style (CSS Fonts 4 5.4).
+RefPtr<Font> makeWebFont(RefPtr<FontData> data, const FontDescription& desc, std::optional<MetricsOverride> override) {
+  const FontStyleInfo& info = data->styleInfo();
+  FontSynthesis synthesis;
+  synthesis.bold = desc.synthesizeBold && desc.weight >= 600 && info.weight < 600;
+  synthesis.italic = desc.synthesizeItalic && desc.style != FontStyle::Normal && !info.italic && !info.oblique;
+  synthesis.obliqueSkew = syntheticSkew(desc);
+  if (desc.sizeAdjust != 1) {
+    if (!override) override = MetricsOverride{};
+    override->sizeAdjust = desc.sizeAdjust;
+  }
+  return FontCache::instance().font(std::move(data), desc.computedSize, synthesis, override, firstFamily(desc));
+}
+
 }  // namespace
 
-FontList::FontList(FontDescription description) : description_(std::move(description)) {
+FontList::FontList(FontDescription description) : FontList(std::move(description), nullptr) {}
+
+FontList::FontList(FontDescription description, WebFontProvider* webFonts) : description_(std::move(description)) {
   FontDatabase& db = FontDatabase::instance();
+  std::vector<size_t> pendingLoading;  // positions in entries_ where a still-loading web font's stand-in goes
   for (const String& family : description_.families) {
-    auto faces = db.facesForFamily(family);
-    const FaceRecord* rec = db.matchStyle(faces, description_);
+    if (webFonts) {
+      bool stillLoading = false;
+      if (RefPtr<FontData> data = webFonts->matchWebFont(description_, family, stillLoading)) {
+        Entry e;
+        e.font = makeWebFont(data, description_, webFonts->metricsOverrideFor(description_, family));
+        entries_.push_back(std::move(e));
+        continue;
+      }
+      if (stillLoading) {
+        pendingLoading.push_back(entries_.size());
+        continue;  // the stand-in is added below, once the rest of the list is known
+      }
+    }
+    const FaceRecord* rec = db.matchStyle(db.facesForFamily(family, description_), description_);
     if (!rec) continue;
-    if (RefPtr<Font> f = makeFontFor(*rec, description_)) fonts_.push_back(std::move(f));
+    Entry e;
+    e.face = rec;
+    e.font = makeFontFor(*rec, description_);
+    entries_.push_back(std::move(e));
   }
-  if (fonts_.empty()) {
-    for (const char* fallback : {"Times", "Helvetica", "Arial", "Geneva"}) {
-      const FaceRecord* rec = db.matchStyle(db.facesForFamily(String(fallback)), description_);
-      if (rec)
-        if (RefPtr<Font> f = makeFontFor(*rec, description_)) {
-          fonts_.push_back(std::move(f));
-          break;
-        }
+  auto usable = [&]() {
+    for (const Entry& e : entries_)
+      if (e.font) return true;
+    return false;
+  };
+  if (!usable()) {
+    // No family produced a font: the locale's standard font (Blink's last-resort fallback: Times, or Hiragino /
+    // PingFang / ...), then the other defaults. These entries are substitutes: the Chrome-parity selection of
+    // faceNameForCluster ignores them while a real family exists. A standard font whose file cannot be loaded still
+    // gets an entry (without a Font) so that selection by name stays Chrome's; the first loadable one ends the search.
+    for (const String& name : {FontDatabase::standardFamilyName(description_.locale), String("Times"), String("Helvetica"), String("Arial"), String("Geneva")}) {
+      const FaceRecord* rec = db.matchStyle(db.facesForFamily(name, description_), description_);
+      if (!rec) continue;
+      Entry e;
+      e.face = rec;
+      e.font = makeFontFor(*rec, description_);
+      e.substitute = true;
+      bool loaded = e.font != nullptr;
+      entries_.push_back(std::move(e));
+      if (loaded) break;
     }
   }
-  if (fonts_.empty()) {
-    // No usable system font (e.g. sandboxed test): synthesize an empty face.
-    LOG(Warning) << "no system fonts found; text will not render";
+  if (!usable()) {
+    // No installed font at all (sandbox, missing font directory): the built-in last-resort font keeps primaryFont()
+    // valid so layout and painting never dereference nothing.
+    LOG(Warning) << "no system fonts found; using the built-in last-resort font";
+    if (RefPtr<FontData> builtin = FontDatabase::builtinFont()) {
+      Entry e;
+      e.font = FontCache::instance().font(builtin, description_.computedSize, FontSynthesis());
+      e.substitute = true;
+      entries_.push_back(std::move(e));
+    }
   }
+  // A web font in its block period: layout uses the fallback's metrics, paint draws it transparent. The stand-in is a
+  // distinct copy of the font that takes the family's place (the next family, or the standard font).
+  if (!entries_.empty())
+    for (size_t k = pendingLoading.size(); k-- > 0;) {
+      size_t at = pendingLoading[k], src = std::min(at, entries_.size() - 1);
+      while (src + 1 < entries_.size() && !entries_[src].font) ++src;
+      if (!entries_[src].font) continue;
+      Entry copy = entries_[src];
+      copy.font = makeRef<Font>(copy.font->dataRef(), copy.font->size(), copy.font->synthesis(), copy.font->metricsOverride(), firstFamily(description_));
+      copy.loadingStandIn = true;
+      entries_.insert(entries_.begin() + static_cast<long>(at), std::move(copy));
+    }
+  for (const Entry& e : entries_)
+    if (e.font) {
+      fonts_.push_back(e.font);
+      faces_.push_back(e.face);
+    }
 }
 
 const Font& FontList::primaryFont() const {
-  static RefPtr<Font> empty;
   if (!fonts_.empty()) return *fonts_.front();
-  CHECK_MSG(false, "FontList has no fonts");
-  return *empty;
+  // Only reachable if even the built-in font failed to load (a bug): fail loudly instead of returning garbage.
+  CHECK_MSG(false, "FontList has no fonts and the built-in font did not load");
+  return *fonts_.front();
 }
 
-RefPtr<Font> FontList::fontForCluster(StringView cluster, unicode::Script script, EmojiPresentation, const String&) {
-  // Wave-0 stub: the first family covering the cluster's first code point.
-  size_t i = 0;
-  uint32_t cp = cluster.empty() ? 0 : decodeUtf16(cluster, i);
-  return fontForCodePoint(cp, script);
+bool FontList::isLoadingFallback(const Font& font) const {
+  for (const Entry& e : entries_)
+    if (e.loadingStandIn && e.font.get() == &font) return true;
+  return false;
 }
 
-bool FontList::isLoadingFallback(const Font&) const { return false; }
-
-RefPtr<Font> FontList::fontForCodePoint(uint32_t cp, unicode::Script script) {
-  for (auto& f : fonts_)
-    if (f->data().hasGlyphFor(cp)) return f;
-  auto it = fallbackCache_.find(cp);
-  if (it != fallbackCache_.end()) return it->second;
-  RefPtr<Font> result = fonts_.empty() ? nullptr : fonts_.front();
-  if (const FaceRecord* rec = FontDatabase::instance().fallbackFor(cp, script, description_))
-    if (RefPtr<Font> f = makeFontFor(*rec, description_)) result = f;
-  fallbackCache_[cp] = result;
-  return result;
+String FontList::postScriptNameFor(const Font& font) const {
+  for (const Entry& e : entries_)
+    if (e.font.get() == &font) return e.face ? e.face->postScriptName : font.data().styleInfo().postScriptName;
+  auto it = fallbackFaces_.find(&font);
+  if (it != fallbackFaces_.end() && it->second) return it->second->postScriptName;
+  return font.data().styleInfo().postScriptName;
 }
+
+namespace {
+
+// UTS #51 presentation of a cluster: explicit selectors win, then sequence structure, then the first code point's
+// Emoji_Presentation property; font-variant-emoji can force either side for emoji-capable code points.
+EmojiPresentation resolvePresentation(const std::vector<uint32_t>& cps, EmojiPresentation requested, FontVariantEmoji variant) {
+  bool vs15 = false, vs16 = false, zwj = false, keycap = false, modifier = false, flag = false, anyEmoji = false;
+  for (uint32_t cp : cps) {
+    if (cp == kVs15) vs15 = true;
+    else if (cp == kVs16) vs16 = true;
+    else if (cp == kZwj) zwj = true;
+    else if (cp == kKeycap) keycap = true;
+    else if (unicode::isEmojiModifier(cp)) modifier = true;
+    else if (isRegionalIndicator(cp)) flag = true;
+    if (unicode::isEmoji(cp) || unicode::isExtendedPictographic(cp)) anyEmoji = true;
+  }
+  if (vs15) return EmojiPresentation::Text;
+  if (vs16 || keycap || modifier || flag || (zwj && anyEmoji)) return EmojiPresentation::Emoji;
+  if (requested != EmojiPresentation::Default) return requested;
+  uint32_t first = cps.empty() ? 0 : cps[0];
+  switch (variant) {
+    case FontVariantEmoji::Text:
+      if (anyEmoji) return EmojiPresentation::Text;
+      break;
+    case FontVariantEmoji::Emoji:
+      if (anyEmoji) return EmojiPresentation::Emoji;
+      break;
+    default: break;
+  }
+  return unicode::isEmojiPresentation(first) ? EmojiPresentation::Emoji : EmojiPresentation::Default;
+}
+
+}  // namespace
+
+// The font-selection core, shared by fontForCluster (renderable fonts only) and faceNameForCluster (Chrome's own
+// choice, including fonts whose outlines we cannot read).
+FontList::Choice FontList::choose(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale, bool renderableOnly) {
+  Choice choice;
+  std::vector<uint32_t> cps;
+  for (size_t i = 0; i < cluster.size();) cps.push_back(decodeUtf16(cluster, i));
+  std::vector<uint32_t> needed;
+  for (uint32_t cp : cps)
+    if (needsGlyph(cp)) needed.push_back(cp);
+  if (needed.empty()) return choice;  // empty, or only joiners/selectors: the primary font (caller default)
+
+  FontDatabase& db = FontDatabase::instance();
+  const EmojiPresentation presentation = resolvePresentation(cps, emoji, description_.variantEmoji);
+  bool hasRealEntry = false;
+  FontDatabase::FallbackBase base = FontDatabase::FallbackBase::Sans;  // CoreText's cascade depends on the primary font
+  for (const Entry& e : entries_)
+    if (!e.substitute && (e.face || e.font)) {
+      if (!hasRealEntry && e.face) base = FontDatabase::fallbackBaseOf(*e.face);
+      hasRealEntry = true;
+    }
+  auto entryCovers = [&](const Entry& e) {
+    for (uint32_t cp : needed) {
+      bool ok = e.face ? db.covers(*e.face, cp) : (e.font && e.font->data().hasGlyphFor(cp));
+      if (!ok) return false;
+    }
+    return true;
+  };
+  auto entryIsColor = [&](const Entry& e) { return e.face ? e.face->isColor : (e.font && e.font->data().styleInfo().isColor); };
+  auto entryUsable = [&](const Entry& e) {
+    if (renderableOnly) return e.font != nullptr;
+    return !(e.substitute && hasRealEntry) && (e.face || e.font);
+  };
+
+  // 1. The family list in order. Emoji presentation wants a colour font; text presentation avoids the colour font.
+  for (const Entry& e : entries_) {
+    if (!entryUsable(e) || e.loadingStandIn) continue;
+    if (presentation == EmojiPresentation::Emoji && !entryIsColor(e)) continue;
+    if (presentation == EmojiPresentation::Text && entryIsColor(e)) continue;
+    if (entryCovers(e)) {
+      choice.entry = &e;
+      return choice;
+    }
+  }
+  // The loading stand-in is the font for text whose web font is still loading (the stand-in is invisible).
+  for (const Entry& e : entries_)
+    if (e.loadingStandIn && entryUsable(e) && entryCovers(e)) {
+      choice.entry = &e;
+      return choice;
+    }
+
+  // 1b. The locale's standard font (Times, or Hiragino/PingFang/... for CJK locales) with the requested weight and
+  // style comes before system fallback: measured with Latin text in fonts that lack Latin (every Arabic, Hebrew or
+  // Indic family in match-weights-*.ref.json reports "<family> + Times-<style>" for the letters). Colour emoji skip it.
+  FontDescription desc = description_;
+  if (!locale.isEmpty()) desc.locale = locale;
+  if (presentation != EmojiPresentation::Emoji) {
+    const FaceRecord* standard = db.matchStyle(db.facesForFamily(FontDatabase::standardFamilyName(desc.locale), desc), desc);
+    if (standard && (!renderableOnly || db.isLoadable(*standard))) {
+      bool all = true;
+      for (uint32_t cp : needed) all = all && db.covers(*standard, cp);
+      if (all && !(presentation == EmojiPresentation::Text && standard->isColor)) {
+        choice.fallback = standard;
+        return choice;
+      }
+    }
+  }
+
+  // 2. A font that covers the base character at least, when no font covers the whole cluster and the cluster is a
+  // base plus marks (the marks then render from the next font, as after HarfBuzz's per-cluster re-shape). Emoji
+  // sequences do not get this treatment: they need the colour font.
+  if (presentation != EmojiPresentation::Emoji && needed.size() > 1 && unicode::isMark(needed[1])) {
+    const FaceRecord* whole = db.fallbackForCluster(needed, script, desc, renderableOnly, presentation == EmojiPresentation::Text, base);
+    if (whole) {
+      choice.fallback = whole;
+      return choice;
+    }
+    for (const Entry& e : entries_) {
+      if (!entryUsable(e)) continue;
+      bool base = e.face ? db.covers(*e.face, needed[0]) : (e.font && e.font->data().hasGlyphFor(needed[0]));
+      if (base) {
+        choice.entry = &e;
+        return choice;
+      }
+    }
+  }
+
+  // 3. System fallback measured from Chrome, then the coverage scan.
+  const FaceRecord* rec = nullptr;
+  if (presentation == EmojiPresentation::Emoji) {
+    // Colour emoji font: Apple Color Emoji (the CoreText answer for every emoji code point in the measured table).
+    rec = db.matchStyle(db.facesForFamily(String("Apple Color Emoji"), desc), desc);
+    if (rec && !db.covers(*rec, needed[0])) rec = nullptr;
+  }
+  if (!rec) rec = db.fallbackFor(needed[0], script, desc, renderableOnly, presentation == EmojiPresentation::Text, base);
+  choice.fallback = rec;
+  return choice;
+}
+
+RefPtr<Font> FontList::fontForCluster(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale) {
+  if (fonts_.empty()) return nullptr;
+  Choice c = choose(cluster, script, emoji, locale, true);
+  if (c.entry) return c.entry->font;
+  if (c.fallback) {
+    FontDescription desc = description_;
+    if (!locale.isEmpty()) desc.locale = locale;
+    std::string key = c.fallback->postScriptName.toUtf8() + "|" + desc.locale.toUtf8();
+    auto cached = fallbackCache_.find(key);
+    if (cached != fallbackCache_.end()) return cached->second ? cached->second : fonts_.front();
+    RefPtr<Font> f = makeFontFor(*c.fallback, desc);
+    fallbackCache_[key] = f;
+    if (f) fallbackFaces_[f.get()] = c.fallback;
+    if (f) return f;
+  }
+  return fonts_.front();  // nothing covers it: the primary font's .notdef
+}
+
+String FontList::faceNameForCluster(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale) {
+  Choice c = choose(cluster, script, emoji, locale, false);
+  if (c.entry) return c.entry->face ? c.entry->face->postScriptName : (c.entry->font ? c.entry->font->data().styleInfo().postScriptName : String());
+  if (c.fallback) return c.fallback->postScriptName;
+  for (const Entry& e : entries_)
+    if (!e.substitute && e.face) return e.face->postScriptName;
+  return fonts_.empty() ? String() : postScriptNameFor(*fonts_.front());
+}
+
+// --- FontCache --------------------------------------------------------------------
 
 struct FontCache::Impl {
   std::map<std::string, RefPtr<Font>> fonts;
@@ -189,10 +492,10 @@ FontCache& FontCache::instance() {
   return *cache;
 }
 
-RefPtr<Font> FontCache::font(RefPtr<FontData> data, float size, FontSynthesis synthesis,
-                             std::optional<MetricsOverride> metricsOverride) {
+RefPtr<Font> FontCache::font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::optional<MetricsOverride> metricsOverride,
+                             String cssFamily) {
   std::string key = std::to_string(data->uniqueId()) + "/" + std::to_string(size) + (synthesis.bold ? "b" : "") +
-                    (synthesis.italic ? "i" + std::to_string(synthesis.obliqueSkew) : "");
+                    (synthesis.italic ? "i" + std::to_string(synthesis.obliqueSkew) : "") + "@" + cssFamily.toUtf8();
   if (metricsOverride) {
     key += "/o" + std::to_string(metricsOverride->sizeAdjust);
     for (const std::optional<float>& v : {metricsOverride->ascent, metricsOverride->descent, metricsOverride->lineGap})
@@ -200,21 +503,28 @@ RefPtr<Font> FontCache::font(RefPtr<FontData> data, float size, FontSynthesis sy
   }
   auto it = impl_->fonts.find(key);
   if (it != impl_->fonts.end()) return it->second;
-  auto f = makeRef<Font>(std::move(data), size, synthesis, metricsOverride);
+  auto f = makeRef<Font>(std::move(data), size, synthesis, metricsOverride, std::move(cssFamily));
   impl_->fonts[key] = f;
   return f;
 }
 
-RefPtr<FontList> FontCache::fontList(const FontDescription& desc, WebFontProvider*) {
-  std::string key = descriptionKey(desc) + "|" + std::to_string(impl_->webFontGeneration);
+RefPtr<FontList> FontCache::fontList(const FontDescription& desc, WebFontProvider* webFonts) {
+  std::string key = descriptionKey(desc) + "|" + std::to_string(impl_->webFontGeneration) + "|" +
+                    std::to_string(reinterpret_cast<uintptr_t>(webFonts));
   auto it = impl_->lists.find(key);
   if (it != impl_->lists.end()) return it->second;
-  auto list = makeRef<FontList>(desc);
+  auto list = makeRef<FontList>(desc, webFonts);
   impl_->lists[key] = list;
   return list;
 }
 
-void FontCache::setWebFontGeneration(uint32_t generation) { impl_->webFontGeneration = generation; }
+void FontCache::setWebFontGeneration(uint32_t generation) {
+  if (impl_->webFontGeneration == generation) return;
+  impl_->webFontGeneration = generation;
+  // FontLists built with a web font provider are stale; system-only lists stay valid but are cheap to rebuild.
+  impl_->lists.clear();
+}
+
 void FontCache::clear() {
   impl_->fonts.clear();
   impl_->lists.clear();
