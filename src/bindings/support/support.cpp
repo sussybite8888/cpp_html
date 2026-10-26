@@ -267,11 +267,6 @@ void defineSymbolFunction(JSContext* ctx, JSValueConst object, const char* symbo
   JS_FreeAtom(ctx, atom);
 }
 
-JSValue globalAwareToJS(js::Realm& realm, ScriptWrappable* object) {
-  if (object && realm.isAlive() && object == &realm.globalObject()) return JS_DupValue(js::context(realm), js::global(realm));
-  return js::toJS(realm, object);
-}
-
 void installUnforgeableCached(js::Realm& realm, JSValueConst instance, const void* key,
                               void (*install)(js::Realm&, JSValue)) {
   JSContext* ctx = js::context(realm);

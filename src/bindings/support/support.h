@@ -297,12 +297,10 @@ ScriptWrappable* asWrappable(const T& v) {
     return nullptr;
   }
 }
-// js::toJS, except that the global object of `realm` (a plain object, js.md section 2) is returned for the
-// realm's own global ScriptWrappable (window.window, self.self, [Global] results).
-JSValue globalAwareToJS(js::Realm& realm, ScriptWrappable* object);
+// js::toJS (a realm's global ScriptWrappable converts to the realm's global object, js.md section 2).
 template <class T>
 JSValue wrappableToJS(js::Realm& realm, const T& v) {
-  return globalAwareToJS(realm, const_cast<ScriptWrappable*>(static_cast<const ScriptWrappable*>(asWrappable(v))));
+  return js::toJS(realm, const_cast<ScriptWrappable*>(static_cast<const ScriptWrappable*>(asWrappable(v))));
 }
 
 template <class T>
