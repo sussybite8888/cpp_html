@@ -92,12 +92,17 @@ class Realm {
   // "Prepare to run script" / "clean up after running script" (HTML §8.1.4.4):
   // pushes the realm on the host execution-context stack; when the stack
   // becomes empty again a microtask checkpoint runs.
+  // A realm destroyed while it is on the stack leaves a null entry (its
+  // scope still pops exactly one entry; current() / entry() read null).
   class Scope {
    public:
     explicit Scope(Realm& realm);
     ~Scope();
     Scope(const Scope&) = delete;
     Scope& operator=(const Scope&) = delete;
+
+   private:
+    Runtime* runtime_ = nullptr;
   };
   static size_t executionContextDepth();
 

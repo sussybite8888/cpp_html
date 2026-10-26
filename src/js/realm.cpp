@@ -401,14 +401,14 @@ void Realm::create(const WrapperTypeInfo& globalType) {
   }
 
   // Step 5: virtual-clock Date; deterministic Math.random; no
-  // SharedArrayBuffer in Window realms (not cross-origin isolated).
+  // SharedArrayBuffer (never cross-origin isolated). Chrome parity over the
+  // design text ("in Window realms"): Chrome hides it from every global of a
+  // non-isolated agent cluster, dedicated workers included.
   installVirtualDate(*this, ctx, st.global);
   if (runtime.isDeterministic()) installDeterministicRandom(*this, ctx, st.global, index);
-  if (st.kind == GlobalKind::Window) {
-    JSAtom sab = JS_NewAtom(ctx, "SharedArrayBuffer");
-    JS_DeleteProperty(ctx, st.global, sab, 0);
-    JS_FreeAtom(ctx, sab);
-  }
+  JSAtom sab = JS_NewAtom(ctx, "SharedArrayBuffer");
+  JS_DeleteProperty(ctx, st.global, sab, 0);
+  JS_FreeAtom(ctx, sab);
 
   // Wave-0 bootstrap globals for the names the registry did not define.
   installBootstrapGlobals(*this);
@@ -417,7 +417,10 @@ void Realm::create(const WrapperTypeInfo& globalType) {
 
 Realm::~Realm() {
   State& st = *state_;
-  for (auto it = g_scopeStack.begin(); it != g_scopeStack.end();) it = *it == this ? g_scopeStack.erase(it) : it + 1;
+  // Entries stay (each Scope pops exactly its own), they just stop naming us.
+  for (Realm*& entry : g_scopeStack) {
+    if (entry == this) entry = nullptr;
+  }
   liveRealms().erase(this);
   if (st.detached || !Runtime::isLive(st.runtime) || st.runtime->isShutdown()) return;
   detachRealmForShutdown(*this);
@@ -512,18 +515,19 @@ Realm* Realm::relevantFor(const ScriptValue& object) {
 }
 
 // HTML §8.1.4.4 "prepare to run script" / "clean up after running script".
-Realm::Scope::Scope(Realm& realm) {
+Realm::Scope::Scope(Realm& realm) : runtime_(&realm.runtime()) {
   g_scopeStack.push_back(&realm);
   if (g_scopeStack.size() == 1) realm.runtime().scriptStarted();
 }
 
 Realm::Scope::~Scope() {
   if (g_scopeStack.empty()) return;
-  Realm* realm = g_scopeStack.back();
   g_scopeStack.pop_back();
   // Step 3 of "clean up after running script": a microtask checkpoint when
-  // the JavaScript execution context stack is empty.
-  if (g_scopeStack.empty() && realm->isAlive()) realm->runtime().eventLoop().performMicrotaskCheckpoint();
+  // the JavaScript execution context stack is empty (also when the realm
+  // went away meanwhile: its runtime's other realms may have queued jobs).
+  if (g_scopeStack.empty() && Runtime::isLive(runtime_) && !runtime_->isShutdown())
+    runtime_->eventLoop().performMicrotaskCheckpoint();
 }
 
 void setInterfaceInstaller(InterfaceInstaller installer) { g_installer = installer; }

@@ -204,7 +204,7 @@ Realm* Realm::forDocument(dom::Document& document) {
   return it == documentRealms().end() ? nullptr : it->second;
 }
 Realm* Realm::relevantFor(const ScriptValue&) { return nullptr; }
-Realm::Scope::Scope(Realm&) {}
+Realm::Scope::Scope(Realm& realm) : runtime_(&realm.runtime()) {}
 Realm::Scope::~Scope() {}
 size_t Realm::executionContextDepth() { return 0; }
 void setInterfaceInstaller(InterfaceInstaller installer) { g_installer = installer; }

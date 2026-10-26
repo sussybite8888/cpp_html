@@ -4,6 +4,7 @@
 // globals, and the reused about:blank realm.
 #if CPP_HTML_ENABLE_JS
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -266,6 +267,33 @@ TEST(JsCallbacks, ReusedRealmFollowsItsNewDocument) {
     env.realm->setDocument(*env.doc);
     EXPECT_EQ(Realm::forDocument(*env.doc), env.realm.get());
     EXPECT_EQ(Realm::forDocument(*next), nullptr);
+  });
+}
+
+// A realm destroyed while it is on the execution-context stack (an iframe
+// removed by its own script) leaves a null entry: each scope still pops its
+// own entry and the outer realm is current again.
+TEST(JsCallbacks, RealmDestroyedWhileOnTheStack) {
+  runOnEngineThread([] {
+    DomEnv env;
+    RefPtr<dom::Document> doc2 = dom::Document::createHTML();
+    RefPtr<jstest::TestWindow> window2 = makeRef<jstest::TestWindow>();
+    auto other = std::make_unique<Realm>(*env.runtime, Realm::GlobalKind::Window, *window2,
+                                         static_cast<dom::ExecutionContext&>(*doc2));
+    {
+      Realm::Scope outer(*env.realm);
+      {
+        Realm::Scope inner(*other);
+        EXPECT_EQ(Realm::current(), other.get());
+        other.reset();
+        EXPECT_EQ(Realm::current(), nullptr);
+        EXPECT_EQ(Realm::executionContextDepth(), 2u);
+      }
+      EXPECT_EQ(Realm::current(), env.realm.get());
+      EXPECT_EQ(Realm::entry(), env.realm.get());
+    }
+    EXPECT_EQ(Realm::executionContextDepth(), 0u);
+    EXPECT_EQ(Realm::forDocument(*doc2), nullptr);
   });
 }
 
