@@ -1,9 +1,10 @@
 // Range, StaticRange, AbstractRange (DOM §5) and Selection (Selection API).
 //
-// Live Ranges register with their Document and are updated by the mutation
-// algorithms (DOM §4.2.3 "live range pre-remove steps" and the insert/
-// replace-data steps). Selection holds one live range (or none); the
-// browser's editing code manipulates it and layout paints it.
+// A live Range registers with the Document that owns its boundary nodes (Document::attachRange). Node and
+// CharacterData call the hooks nodeWillBeRemoved / didInsertNode / didReplaceData / didSplitText / didMergeText on
+// every Range in Document::liveRanges(), which implement the live-range steps of the DOM insert, remove, replace
+// data, split and normalize algorithms. Selection holds one live Range (or none) and a direction; the browser's
+// editing code manipulates it and layout paints it. selectionchange is scheduled by Selection::didChange().
 #pragma once
 
 #include <functional>
@@ -166,7 +167,7 @@ class Selection final : public RefCounted<Selection>, public ScriptWrappable {
   // Non-spec: the anchor/focus direction flag.
   bool isBackward() const { return backward_; }
   Range* range() const { return range_.get(); }
-  // Fires selectionchange (queued) when the selection changes.
+  // Selection API "schedule a selectionchange event": queues one coalesced task that fires the event at the document.
   void didChange();
   const ScriptWrappable* wrapperOwner() const override;
 

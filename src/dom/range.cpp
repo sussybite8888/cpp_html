@@ -171,9 +171,10 @@ void Range::setBoth(const BoundaryPoint& start, const BoundaryPoint& end) {
   // Live-range updates are driven by the document that owns the boundary nodes (their tree's node document).
   registerWith(start.node->document());
   BoundaryPoint s = start, e = end;  // `start`/`end` may alias start_/end_
+  bool differs = !(s == start_) || !(e == end_);
   start_ = std::move(s);
   end_ = std::move(e);
-  changed();
+  if (differs) changed();
 }
 
 Node* Range::commonAncestorContainer() const {
