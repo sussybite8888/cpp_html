@@ -1,190 +1,233 @@
-// Owner: fonts-outlines. FontData: sfnt tables, cmap, hmtx and TrueType glyf outlines.
-// Split out of fonts_stub.cpp by w0-lower-modules (moved verbatim).
+// Owner: fonts-outlines. FontData: loads one face of an sfnt file and exposes metrics, cmap, advances, outlines and
+// variable-font instances. The table parsers live in opentype/*.{h,cpp}; this file wires them together.
+#include "fonts/font_data.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <mutex>
+#include <optional>
 #include <unordered_map>
+
 #include "base/file.h"
 #include "base/log.h"
-#include "fonts/font_data.h"
+#include "fonts/opentype/cff.h"
+#include "fonts/opentype/cff2.h"
+#include "fonts/opentype/cmap.h"
+#include "fonts/opentype/glyf.h"
+#include "fonts/opentype/metrics.h"
+#include "fonts/opentype/sfnt.h"
+#include "fonts/opentype/variations.h"
 #include "gfx/canvas_ext.h"
 
 namespace web::fonts {
 
-// --- FontData ---------------------------------------------------------------------
+using namespace opentype;
+
+namespace {
+FontData::ContainerDecoder gWoff1Decoder = nullptr;
+FontData::ContainerDecoder gWoff2Decoder = nullptr;
+
+uint64_t fnv(uint64_t h, const uint8_t* p, size_t n) {
+  for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 1099511628211ULL;
+  return h;
+}
+
+// Weight, width and slant implied by wght / wdth / slnt / ital coordinates.
+void applyAxisStyle(FontStyleInfo& s, const std::vector<std::pair<uint32_t, float>>& coords) {
+  for (auto& [tag, v] : coords) {
+    if (tag == makeTag('w', 'g', 'h', 't')) s.weight = std::max(1, std::min(1000, static_cast<int>(std::lround(v))));
+    else if (tag == makeTag('w', 'd', 't', 'h')) {
+      static const float kPercent[9] = {50, 62.5f, 75, 87.5f, 100, 112.5f, 125, 150, 200};  // usWidthClass 1..9
+      int best = 0;
+      for (int i = 1; i < 9; ++i)
+        if (std::fabs(kPercent[i] - v) < std::fabs(kPercent[best] - v)) best = i;
+      s.width = best + 1;
+    } else if (tag == makeTag('s', 'l', 'n', 't')) {
+      s.slantDegrees = v;
+      if (v != 0) s.oblique = true;
+    } else if (tag == makeTag('i', 't', 'a', 'l') && v >= 0.5f) s.italic = true;
+  }
+}
+}  // namespace
+
+// --- internal state ----------------------------------------------------------------------------------
+
+namespace detail {
+// Everything parsed from the file once; shared between a font and its variation instances. Spans point into the
+// SharedBuffer that every FontData of the family keeps alive.
+struct FontShared {
+  SfntDirectory dir;
+  FaceTables ft;
+  std::optional<Cmap> cmap;
+  GlyfTable glyf;
+  std::unique_ptr<CffFont> cff;
+  std::unique_ptr<Cff2Font> cff2;
+  Fvar fvar;
+  bool haveFvar = false;
+  Avar avar;
+  bool haveGvar = false;
+  Gvar gvar;
+  MetricsVariations hvar, vvar;
+  Mvar mvar;
+  FontMetrics baseMetrics;
+  FontStyleInfo baseStyle;
+  uint64_t baseId = 0;  // uniqueId of the default master; instances derive theirs from it
+};
+
+class GvarVariator : public GlyfVariator {
+ public:
+  GvarVariator(const Gvar& gvar, const NormalizedCoords& coords) : gvar_(gvar), coords_(coords) {}
+  void pointDeltas(GlyphId g, const std::vector<gfx::Point>& points, const std::vector<uint16_t>& ends, std::vector<gfx::Point>& deltas) const override {
+    gvar_.deltas(g, coords_, points, ends, deltas);
+  }
+
+ private:
+  const Gvar& gvar_;
+  const NormalizedCoords& coords_;
+};
+}  // namespace detail
 
 struct FontData::Impl {
-  std::map<uint32_t, std::pair<uint32_t, uint32_t>> tables;  // tag -> (offset, length)
-  uint32_t cmapSubtable = 0;
-  uint16_t cmapFormat = 0;
-  int16_t indexToLocFormat = 0;
-  uint16_t numberOfHMetrics = 0;
+  std::shared_ptr<const detail::FontShared> s;
+  NormalizedCoords coords;  // empty = default master
+  std::unique_ptr<detail::GvarVariator> variator;
+  mutable std::mutex mutex;
   mutable std::unordered_map<GlyphId, gfx::Path> outlines;
-  mutable std::unordered_map<uint32_t, GlyphId> cmapCache;
+  mutable std::unordered_map<GlyphId, std::array<int, 2>> phantomAdvances;  // gvar-derived (horizontal, vertical)
+
+  bool varying() const { return !coords.empty() && !allZero(coords); }
+  GlyfContext glyfContext(const FontMetrics& m) const {
+    GlyfContext c;
+    c.hmtx = &s->ft.hmtx;
+    c.vmtx = s->ft.vmtx.valid() ? &s->ft.vmtx : nullptr;
+    c.ascent = m.ascent;
+    c.descent = m.descent;
+    c.variator = varying() && s->haveGvar ? variator.get() : nullptr;
+    return c;
+  }
 };
 
 FontData::~FontData() = default;
 
+void FontData::setContainerDecoders(ContainerDecoder woff1, ContainerDecoder woff2) {
+  gWoff1Decoder = woff1;
+  gWoff2Decoder = woff2;
+}
+
 bool FontData::sniff(ByteSpan b) {
   if (b.size() < 4) return false;
   uint32_t tag = ByteReader(b).u32be();
-  return tag == 0x00010000 || tag == makeTag('t', 'r', 'u', 'e') || tag == makeTag('O', 'T', 'T', 'O') ||
-         tag == makeTag('t', 't', 'c', 'f') || tag == makeTag('w', 'O', 'F', 'F') || tag == makeTag('w', 'O', 'F', '2');
+  return tag == kSfntTrueType || tag == kSfntTrue || tag == kSfntOtto || tag == kSfntTyp1 || tag == kTtcTag ||
+         tag == makeTag('w', 'O', 'F', 'F') || tag == makeTag('w', 'O', 'F', '2');
 }
 
-int FontData::faceCount(ByteSpan b) {
-  if (!sniff(b)) return 0;
-  ByteReader r(b);
-  if (r.u32be() == makeTag('t', 't', 'c', 'f')) {
-    r.u32be();
-    return static_cast<int>(r.u32be());
-  }
-  return 1;
-}
+int FontData::faceCount(ByteSpan b) { return SfntDirectory::faceCount(b); }
 
-namespace {
-String readNameRecord(ByteReader& r, ByteSpan nameTable, uint16_t wantedId) {
-  // Prefer platform 0/3 Unicode (UTF-16BE), fall back to Macintosh Roman.
-  ByteReader n(nameTable);
-  n.u16be();
-  uint16_t count = n.u16be();
-  uint16_t stringOffset = n.u16be();
-  String mac;
-  for (uint16_t i = 0; i < count && !n.failed(); ++i) {
-    uint16_t platform = n.u16be(), encoding = n.u16be(), language = n.u16be(), nameId = n.u16be();
-    uint16_t length = n.u16be(), offset = n.u16be();
-    if (nameId != wantedId) continue;
-    size_t at = static_cast<size_t>(stringOffset) + offset;
-    if (at + length > nameTable.size()) continue;
-    ByteSpan s = nameTable.subspan(at, length);
-    if (platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10))) {
-      if (platform == 3 && language != 0x409 && language != 0) continue;
-      std::u16string u;
-      for (size_t k = 0; k + 1 < s.size(); k += 2) u.push_back(static_cast<char16_t>((s[k] << 8) | s[k + 1]));
-      return String(StringView(u));
-    }
-    if (platform == 1 && encoding == 0 && mac.isNull()) mac = String::fromLatin1(asStringView(s));
-  }
-  (void)r;
-  return mac;
-}
-}  // namespace
+// --- loading ---------------------------------------------------------------------------------------------
 
 RefPtr<FontData> FontData::loadFromMemory(RefPtr<SharedBuffer> bytes, int faceIndex) {
   if (!bytes || !sniff(bytes->span())) return nullptr;
-  ByteSpan data = bytes->span();
-  ByteReader r(data);
-  uint32_t tag = r.u32be();
-  if (tag == makeTag('w', 'O', 'F', 'F') || tag == makeTag('w', 'O', 'F', '2')) return nullptr;  // fonts-webfonts package
-  size_t base = 0;
-  if (tag == makeTag('t', 't', 'c', 'f')) {
-    r.u32be();
-    uint32_t numFonts = r.u32be();
-    if (faceIndex < 0 || static_cast<uint32_t>(faceIndex) >= numFonts) return nullptr;
-    r.skip(static_cast<size_t>(faceIndex) * 4);
-    base = r.u32be();
-    r.seek(base);
-    tag = r.u32be();
+  uint32_t tag = ByteReader(bytes->span()).u32be();
+  if (tag == makeTag('w', 'O', 'F', 'F') || tag == makeTag('w', 'O', 'F', '2')) {
+    ContainerDecoder decode = tag == makeTag('w', 'O', 'F', 'F') ? gWoff1Decoder : gWoff2Decoder;
+    Bytes sfnt;
+    if (!decode || !decode(bytes->span(), sfnt) || sfnt.size() < 12) return nullptr;
+    uint32_t inner = ByteReader(ByteSpan(sfnt)).u32be();
+    if (inner == makeTag('w', 'O', 'F', 'F') || inner == makeTag('w', 'O', 'F', '2')) return nullptr;
+    return loadFromMemory(SharedBuffer::create(std::move(sfnt)), faceIndex);
   }
-  if (tag == makeTag('O', 'T', 'T', 'O')) return nullptr;  // CFF: fonts-cff package
-  if (tag != 0x00010000 && tag != makeTag('t', 'r', 'u', 'e')) return nullptr;
+  ByteSpan data = bytes->span();
+  std::optional<SfntDirectory> dir = SfntDirectory::parse(data, faceIndex);
+  if (!dir) return nullptr;
+
+  auto shared = std::make_shared<detail::FontShared>();
+  shared->dir = *dir;
+  FontMetrics metrics;
+  FontStyleInfo style;
+  parseFaceTables(shared->dir, shared->ft, metrics, style);
+  const FaceTables& ft = shared->ft;
+  if (!ft.head.valid || ft.numGlyphs <= 0) return nullptr;
+
+  int glyphCount = ft.numGlyphs;
+  ByteSpan glyf = shared->dir.table(makeTag('g', 'l', 'y', 'f')), loca = shared->dir.table(makeTag('l', 'o', 'c', 'a'));
+  if (!glyf.empty() && !loca.empty()) {
+    shared->glyf.init(glyf, loca, ft.head.indexToLocFormat, glyphCount);
+  } else if (shared->dir.hasTable(makeTag('C', 'F', 'F', '2'))) {
+    shared->cff2 = Cff2Font::parse(shared->dir.table(makeTag('C', 'F', 'F', '2')));
+    if (shared->cff2) glyphCount = static_cast<int>(std::min<uint32_t>(shared->cff2->glyphCount(), 65535));
+  } else if (shared->dir.hasTable(makeTag('C', 'F', 'F', ' '))) {
+    shared->cff = CffFont::parse(shared->dir.table(makeTag('C', 'F', 'F', ' ')));
+    if (shared->cff) glyphCount = static_cast<int>(std::min<uint32_t>(shared->cff->glyphCount(), 65535));
+  }
+  const bool hasOutlines = shared->glyf.valid() || shared->cff || shared->cff2;
+  const bool bitmapOnly = shared->dir.hasTable(makeTag('s', 'b', 'i', 'x')) || shared->dir.hasTable(makeTag('C', 'B', 'D', 'T')) ||
+                          shared->dir.hasTable(makeTag('E', 'B', 'D', 'T')) || shared->dir.hasTable(makeTag('S', 'V', 'G', ' ')) ||
+                          shared->dir.hasTable(makeTag('b', 'd', 'a', 't'));
+  if ((!hasOutlines && !bitmapOnly) || (hasOutlines && !shared->dir.hasTable(makeTag('h', 'h', 'e', 'a')))) return nullptr;
+
+  shared->cmap = Cmap::parse(shared->dir.table(makeTag('c', 'm', 'a', 'p')));
+
+  // Variations (fvar needs gvar for TrueType outlines or CFF2 for PostScript ones to have any effect).
+  if (shared->dir.hasTable(makeTag('f', 'v', 'a', 'r')) && shared->fvar.init(shared->dir.table(makeTag('f', 'v', 'a', 'r')))) {
+    shared->haveFvar = true;
+    shared->avar.init(shared->dir.table(makeTag('a', 'v', 'a', 'r')));
+    if (shared->glyf.valid()) shared->haveGvar = shared->gvar.init(shared->dir.table(makeTag('g', 'v', 'a', 'r')), static_cast<uint32_t>(glyphCount));
+    shared->hvar.init(shared->dir.table(makeTag('H', 'V', 'A', 'R')), false);
+    shared->vvar.init(shared->dir.table(makeTag('V', 'V', 'A', 'R')), true);
+    shared->mvar.init(shared->dir.table(makeTag('M', 'V', 'A', 'R')));
+  }
+
   auto font = adoptRef(new FontData());
-  font->impl_ = std::make_unique<Impl>();
   font->bytes_ = bytes;
   font->faceIndex_ = faceIndex;
-  uint16_t numTables = r.u16be();
-  r.skip(6);
-  for (uint16_t i = 0; i < numTables; ++i) {
-    uint32_t t = r.u32be();
-    r.u32be();
-    uint32_t off = r.u32be(), len = r.u32be();
-    if (r.failed()) return nullptr;
-    if (off <= data.size()) font->impl_->tables[t] = {off, std::min<uint32_t>(len, static_cast<uint32_t>(data.size() - off))};
-  }
-  ByteSpan head = font->table(makeTag('h', 'e', 'a', 'd'));
-  ByteSpan maxp = font->table(makeTag('m', 'a', 'x', 'p'));
-  ByteSpan hhea = font->table(makeTag('h', 'h', 'e', 'a'));
-  if (head.size() < 54 || maxp.size() < 6 || !font->hasTable(makeTag('g', 'l', 'y', 'f')) || !font->hasTable(makeTag('l', 'o', 'c', 'a')))
-    return nullptr;
-  ByteReader hr(head);
-  hr.skip(18);
-  font->metrics_.unitsPerEm = hr.u16be();
-  if (!font->metrics_.unitsPerEm) font->metrics_.unitsPerEm = 1000;
-  font->impl_->indexToLocFormat = ByteReader(head).i16beAt(50);
-  font->glyphCount_ = ByteReader(maxp).u16beAt(4);
-  if (hhea.size() >= 36) {
-    ByteReader h(hhea);
-    h.skip(4);
-    font->metrics_.ascent = h.i16be();
-    font->metrics_.descent = -h.i16be();
-    font->metrics_.lineGap = h.i16be();
-    font->metrics_.maxCharWidth = h.u16be();  // hhea advanceWidthMax
-    font->impl_->numberOfHMetrics = ByteReader(hhea).u16beAt(34);
-  }
-  ByteSpan os2 = font->table(makeTag('O', 'S', '/', '2'));
-  if (os2.size() >= 78) {
-    ByteReader o(os2);
-    font->metrics_.avgCharWidth = ByteReader(os2).i16beAt(2);  // OS/2 xAvgCharWidth
-    o.skip(4);
-    font->style_.weight = o.u16be();
-    font->style_.width = o.u16be();
-    uint16_t fsSelection = ByteReader(os2).u16beAt(62);
-    font->style_.italic = (fsSelection & 1) != 0;
-    font->style_.oblique = (fsSelection & 0x200) != 0;
-    font->metrics_.strikeoutThickness = ByteReader(os2).u16beAt(26);
-    font->metrics_.strikeoutPosition = ByteReader(os2).u16beAt(28);
-    if (os2.size() >= 90) {
-      font->metrics_.xHeight = ByteReader(os2).u16beAt(86);
-      font->metrics_.capHeight = ByteReader(os2).u16beAt(88);
-    }
-  }
-  ByteSpan post = font->table(makeTag('p', 'o', 's', 't'));
-  if (post.size() >= 32) {
-    ByteReader p(post);
-    p.skip(4);
-    font->style_.slantDegrees = static_cast<float>(p.fixed16_16());
-    font->metrics_.underlinePosition = p.i16be();
-    font->metrics_.underlineThickness = p.i16be();
-    font->style_.isMonospace = p.u32be() != 0;
-  }
-  ByteSpan name = font->table(makeTag('n', 'a', 'm', 'e'));
-  if (name.size() >= 6) {
-    ByteReader nr(name);
-    font->style_.family = readNameRecord(nr, name, 16);
-    if (font->style_.family.isEmpty()) font->style_.family = readNameRecord(nr, name, 1);
-    font->style_.subfamily = readNameRecord(nr, name, 17);
-    if (font->style_.subfamily.isEmpty()) font->style_.subfamily = readNameRecord(nr, name, 2);
-    font->style_.fullName = readNameRecord(nr, name, 4);
-    font->style_.postScriptName = readNameRecord(nr, name, 6);
-  }
-  font->style_.isVariable = font->hasTable(makeTag('f', 'v', 'a', 'r'));
-  font->style_.isColor = font->hasTable(makeTag('s', 'b', 'i', 'x')) || font->hasTable(makeTag('C', 'O', 'L', 'R'));
-  // cmap: prefer (3,10)/(0,4) format 12, then (3,1)/(0,3) format 4.
-  ByteSpan cmap = font->table(makeTag('c', 'm', 'a', 'p'));
-  if (cmap.size() >= 4) {
-    ByteReader c(cmap);
-    c.u16be();
-    uint16_t n = c.u16be();
-    int bestScore = -1;
-    for (uint16_t i = 0; i < n && !c.failed(); ++i) {
-      uint16_t platform = c.u16be(), encoding = c.u16be();
-      uint32_t offset = c.u32be();
-      if (offset >= cmap.size()) continue;
-      uint16_t format = ByteReader(cmap).u16beAt(offset);
-      int score = -1;
-      if (platform == 3 && encoding == 10 && format == 12) score = 4;
-      else if (platform == 0 && (encoding == 4 || encoding == 6) && format == 12) score = 3;
-      else if (platform == 3 && encoding == 1 && format == 4) score = 2;
-      else if (platform == 0 && format == 4) score = 1;
-      if (score > bestScore) {
-        bestScore = score;
-        font->impl_->cmapSubtable = offset;
-        font->impl_->cmapFormat = format;
+  font->glyphCount_ = glyphCount;
+  font->metrics_ = metrics;
+  font->style_ = style;
+  font->impl_ = std::make_unique<Impl>();
+  font->impl_->s = shared;
+  if (shared->haveFvar) {
+    NameTable names(shared->dir.table(makeTag('n', 'a', 'm', 'e')));
+    for (const FvarAxis& a : shared->fvar.axes()) {
+      VariationAxis axis{a.tag, a.minValue, a.defaultValue, a.maxValue, names.get(a.nameId), (a.flags & 1) != 0};
+      if (axis.name.isEmpty()) {
+        char t[5] = {static_cast<char>(a.tag >> 24), static_cast<char>(a.tag >> 16), static_cast<char>(a.tag >> 8), static_cast<char>(a.tag), 0};
+        axis.name = String(t);
       }
+      font->axes_.push_back(std::move(axis));
     }
+    for (const FvarInstance& in : shared->fvar.instances()) {
+      NamedInstance ni;
+      ni.name = names.get(in.nameId);
+      if (in.postScriptNameId != 0xFFFF) ni.postScriptName = names.get(in.postScriptNameId);
+      for (size_t i = 0; i < in.coordinates.size() && i < shared->fvar.axes().size(); ++i) ni.coordinates.emplace_back(shared->fvar.axes()[i].tag, in.coordinates[i]);
+      font->namedInstances_.push_back(std::move(ni));
+    }
+    font->style_.isVariable = true;
   }
-  font->uniqueId_ = std::hash<std::string>()(std::string(asStringView(data.subspan(0, std::min<size_t>(data.size(), 4096))))) ^
-                    (static_cast<uint64_t>(data.size()) << 20) ^ static_cast<uint64_t>(faceIndex);
+  // x-height and cap height fall back to the glyph bounds of 'x' and 'H' (what Skia does for fonts without OS/2 v2).
+  if (font->metrics_.xHeight <= 0) {
+    GlyphId g = font->glyphForCodePoint('x');
+    if (g) font->metrics_.xHeight = static_cast<int>(std::lround(font->glyphBounds(g).bottom()));
+  }
+  if (font->metrics_.capHeight <= 0) {
+    GlyphId g = font->glyphForCodePoint('H');
+    if (g) font->metrics_.capHeight = static_cast<int>(std::lround(font->glyphBounds(g).bottom()));
+  }
+  shared->baseMetrics = font->metrics_;
+  shared->baseStyle = font->style_;
+
+  // Identity: sampled content hash + size + face (hashing a 20 MB CJK font in full would cost milliseconds per load).
+  uint64_t h = 14695981039346656037ULL;
+  size_t n = data.size();
+  h = fnv(h, reinterpret_cast<const uint8_t*>(&n), sizeof n);
+  h = fnv(h, data.data(), std::min<size_t>(n, 4096));
+  if (n > 8192) h = fnv(h, data.data() + n - 4096, 4096);
+  for (size_t i = 1; i < 32 && n > 65536; ++i) h = fnv(h, data.data() + n / 32 * i, 64);
+  h = fnv(h, reinterpret_cast<const uint8_t*>(&faceIndex), sizeof faceIndex);
+  font->uniqueId_ = h;
+  shared->baseId = h;
   return font;
 }
 
@@ -196,253 +239,192 @@ RefPtr<FontData> FontData::loadFromFile(const std::string& path, int faceIndex) 
   return font;
 }
 
-bool FontData::hasTable(uint32_t tag) const { return impl_ && impl_->tables.count(tag) > 0; }
+// --- tables --------------------------------------------------------------------------------------------------
 
-ByteSpan FontData::table(uint32_t tag) const {
-  if (!impl_) return {};
-  auto it = impl_->tables.find(tag);
-  if (it == impl_->tables.end()) return {};
-  return bytes_->span().subspan(it->second.first, it->second.second);
+bool FontData::hasTable(uint32_t tag) const { return impl_ && impl_->s->dir.hasTable(tag); }
+ByteSpan FontData::table(uint32_t tag) const { return impl_ ? impl_->s->dir.table(tag) : ByteSpan(); }
+bool FontData::isCff() const { return impl_ && (impl_->s->cff || impl_->s->cff2); }
+const std::vector<float>& FontData::normalizedCoordinates() const {
+  static const std::vector<float> kNone;
+  return impl_ ? impl_->coords : kNone;
 }
+
+std::vector<LocalizedName> FontData::localizedNames(uint16_t nameId) const {
+  std::vector<LocalizedName> out;
+  if (!impl_) return out;
+  for (NameEntry& e : NameTable(impl_->s->dir.table(makeTag('n', 'a', 'm', 'e'))).all(nameId)) out.push_back({e.platform, e.language, std::move(e.value)});
+  return out;
+}
+
+// --- cmap ----------------------------------------------------------------------------------------------------
 
 GlyphId FontData::glyphForCodePoint(uint32_t cp) const {
-  if (!impl_ || !impl_->cmapSubtable) return kMissingGlyph;
-  auto cached = impl_->cmapCache.find(cp);
-  if (cached != impl_->cmapCache.end()) return cached->second;
-  ByteSpan cmap = table(makeTag('c', 'm', 'a', 'p'));
-  ByteReader r(cmap, impl_->cmapSubtable);
-  GlyphId result = kMissingGlyph;
-  if (impl_->cmapFormat == 4 && cp <= 0xFFFF) {
-    r.skip(6);
-    uint16_t segX2 = r.u16be();
-    r.skip(6);
-    size_t ends = r.position();
-    size_t starts = ends + segX2 + 2;
-    size_t deltas = starts + segX2;
-    size_t rangeOffsets = deltas + segX2;
-    for (uint16_t s = 0; s < segX2 / 2; ++s) {
-      uint16_t end = r.u16beAt(ends + s * 2);
-      if (cp > end) continue;
-      uint16_t start = r.u16beAt(starts + s * 2);
-      if (cp < start) break;
-      uint16_t delta = r.u16beAt(deltas + s * 2);
-      uint16_t rangeOffset = r.u16beAt(rangeOffsets + s * 2);
-      if (rangeOffset == 0) {
-        result = static_cast<GlyphId>((cp + delta) & 0xFFFF);
-      } else {
-        size_t addr = rangeOffsets + s * 2 + rangeOffset + (cp - start) * 2;
-        uint16_t g = r.u16beAt(addr);
-        result = g ? static_cast<GlyphId>((g + delta) & 0xFFFF) : 0;
-      }
-      break;
-    }
-  } else if (impl_->cmapFormat == 12) {
-    r.skip(12);
-    uint32_t nGroups = r.u32be();
-    size_t groups = r.position();
-    uint32_t lo = 0, hi = nGroups;
-    while (lo < hi) {
-      uint32_t mid = (lo + hi) / 2;
-      size_t at = groups + static_cast<size_t>(mid) * 12;
-      uint32_t start = r.u32beAt(at), end = r.u32beAt(at + 4), startGlyph = r.u32beAt(at + 8);
-      if (cp < start) hi = mid;
-      else if (cp > end) lo = mid + 1;
-      else {
-        result = static_cast<GlyphId>(startGlyph + (cp - start));
-        break;
-      }
-    }
-  }
-  impl_->cmapCache[cp] = result;
-  return result;
+  if (!impl_ || !impl_->s->cmap) return kMissingGlyph;
+  GlyphId g = impl_->s->cmap->lookup(cp);
+  return g < glyphCount_ ? g : kMissingGlyph;
 }
 
-GlyphId FontData::glyphForCodePointWithVariation(uint32_t cp, uint32_t) const { return glyphForCodePoint(cp); }
+FontData::VariationSequence FontData::variationSequence(uint32_t cp, uint32_t selector, GlyphId& glyph) const {
+  glyph = kMissingGlyph;
+  if (!impl_ || !impl_->s->cmap) return VariationSequence::NotListed;
+  switch (impl_->s->cmap->lookupVariation(cp, selector, glyph)) {
+    case Cmap::VariationResult::NonDefault: return glyph < glyphCount_ ? VariationSequence::VariantGlyph : VariationSequence::NotListed;
+    case Cmap::VariationResult::UseDefault: glyph = glyphForCodePoint(cp); return VariationSequence::DefaultGlyph;
+    case Cmap::VariationResult::NotInSequence: break;
+  }
+  return VariationSequence::NotListed;
+}
+
+GlyphId FontData::glyphForCodePointWithVariation(uint32_t cp, uint32_t selector) const {
+  GlyphId g;
+  return variationSequence(cp, selector, g) == VariationSequence::VariantGlyph ? g : glyphForCodePoint(cp);
+}
+
+std::vector<std::pair<uint32_t, uint32_t>> FontData::codePointRanges() const {
+  return impl_ && impl_->s->cmap ? impl_->s->cmap->ranges() : std::vector<std::pair<uint32_t, uint32_t>>();
+}
+
+// --- metrics and advances -------------------------------------------------------------------------------------
+
+int FontData::leftSideBearing(GlyphId g) const { return impl_ ? impl_->s->ft.hmtx.bearing(g) : 0; }
 
 int FontData::advance(GlyphId g) const {
-  ByteSpan hmtx = table(makeTag('h', 'm', 't', 'x'));
-  if (!impl_ || hmtx.empty() || !impl_->numberOfHMetrics) return metrics_.unitsPerEm / 2;
-  uint16_t index = std::min<uint16_t>(g, impl_->numberOfHMetrics - 1);
-  return ByteReader(hmtx).u16beAt(static_cast<size_t>(index) * 4);
+  if (!impl_) return 0;
+  const detail::FontShared& s = *impl_->s;
+  int base = s.ft.hmtx.valid() ? s.ft.hmtx.advance(g) : metrics_.unitsPerEm;  // HarfBuzz: default advance = upem
+  if (!impl_->varying()) return base;
+  if (s.hvar.valid()) return std::max(0, base + static_cast<int>(std::lround(s.hvar.delta(MetricsVariations::Kind::Advance, g, impl_->coords))));
+  if (s.haveGvar) {  // no HVAR: advance = right phantom - left phantom after gvar deltas
+    {
+      std::lock_guard<std::mutex> lock(impl_->mutex);
+      auto it = impl_->phantomAdvances.find(g);
+      if (it != impl_->phantomAdvances.end()) return it->second[0];
+    }
+    GlyphOutline o;
+    int adv = base;
+    if (s.glyf.load(g, impl_->glyfContext(metrics_), o)) adv = std::max(0, static_cast<int>(std::lround(o.phantom[1].x - o.phantom[0].x)));
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->phantomAdvances[g] = {adv, 0};
+    return adv;
+  }
+  return base;
 }
 
-int FontData::verticalAdvance(GlyphId) const { return metrics_.ascent + metrics_.descent; }
+int FontData::verticalAdvance(GlyphId g) const {
+  if (!impl_) return 0;
+  const detail::FontShared& s = *impl_->s;
+  int base = s.ft.vmtx.valid() ? s.ft.vmtx.advance(g) : metrics_.ascent + metrics_.descent;
+  if (!impl_->varying() || !s.ft.vmtx.valid()) return base;
+  if (s.vvar.valid()) return std::max(0, base + static_cast<int>(std::lround(s.vvar.delta(MetricsVariations::Kind::Advance, g, impl_->coords))));
+  return base;
+}
 
-namespace {
-struct GlyphBuilder {
-  const FontData& font;
-  const ByteReader glyf;
-  const ByteReader loca;
-  int16_t locFormat;
-  int glyphCount;
-
-  bool glyphRange(GlyphId g, uint32_t& off, uint32_t& len) const {
-    if (g >= glyphCount) return false;
-    if (locFormat == 0) {
-      off = static_cast<uint32_t>(loca.u16beAt(g * 2)) * 2;
-      len = static_cast<uint32_t>(loca.u16beAt(g * 2 + 2)) * 2 - off;
-    } else {
-      off = loca.u32beAt(g * 4);
-      len = loca.u32beAt(g * 4 + 4) - off;
-    }
-    return off + len <= glyf.data().size() && len >= 10;
+int FontData::verticalOriginY(GlyphId g) const {
+  if (!impl_) return metrics_.ascent;
+  const detail::FontShared& s = *impl_->s;
+  if (s.ft.vorg.valid()) {
+    int y = s.ft.vorg.originY(g);
+    if (impl_->varying() && s.vvar.has(MetricsVariations::Kind::VerticalOrigin))
+      y += static_cast<int>(std::lround(s.vvar.delta(MetricsVariations::Kind::VerticalOrigin, g, impl_->coords)));
+    return y;
   }
+  if (s.ft.vmtx.valid()) return static_cast<int>(std::lround(glyphBounds(g).bottom())) + s.ft.vmtx.bearing(g);  // y up: bottom() is yMax
+  return metrics_.ascent;
+}
 
-  void build(GlyphId g, gfx::Path& out, const gfx::AffineTransform& xf, int depth) const {
-    uint32_t off, len;
-    if (depth > 8 || !glyphRange(g, off, len)) return;
-    ByteReader r(glyf.data(), off);
-    int16_t contours = r.i16be();
-    r.skip(8);
-    if (contours >= 0) buildSimple(r, contours, out, xf);
-    else buildComposite(r, out, xf, depth);
-  }
-
-  void buildSimple(ByteReader& r, int contours, gfx::Path& out, const gfx::AffineTransform& xf) const {
-    std::vector<uint16_t> ends(contours);
-    for (int i = 0; i < contours; ++i) ends[i] = r.u16be();
-    int points = contours ? ends.back() + 1 : 0;
-    if (points <= 0 || points > 10000) return;
-    uint16_t insLen = r.u16be();
-    r.skip(insLen);
-    std::vector<uint8_t> flags(points);
-    for (int i = 0; i < points;) {
-      uint8_t f = r.u8();
-      flags[i++] = f;
-      if (f & 8) {
-        int rep = r.u8();
-        while (rep-- > 0 && i < points) flags[i++] = f;
-      }
-    }
-    std::vector<int> xs(points), ys(points);
-    int v = 0;
-    for (int i = 0; i < points; ++i) {
-      uint8_t f = flags[i];
-      if (f & 2) {
-        int d = r.u8();
-        v += (f & 16) ? d : -d;
-      } else if (!(f & 16)) {
-        v += r.i16be();
-      }
-      xs[i] = v;
-    }
-    v = 0;
-    for (int i = 0; i < points; ++i) {
-      uint8_t f = flags[i];
-      if (f & 4) {
-        int d = r.u8();
-        v += (f & 32) ? d : -d;
-      } else if (!(f & 32)) {
-        v += r.i16be();
-      }
-      ys[i] = v;
-    }
-    if (r.failed()) return;
-    int start = 0;
-    for (int c = 0; c < contours; ++c) {
-      int end = ends[c];
-      if (end < start) break;
-      int n = end - start + 1;
-      auto pt = [&](int i) { return xf.map(gfx::Point(static_cast<float>(xs[start + i % n]), static_cast<float>(ys[start + i % n]))); };
-      auto onCurve = [&](int i) { return (flags[start + i % n] & 1) != 0; };
-      // Find a starting on-curve point (or synthesize a midpoint).
-      int firstOn = -1;
-      for (int i = 0; i < n; ++i)
-        if (onCurve(i)) {
-          firstOn = i;
-          break;
-        }
-      gfx::Point startPt;
-      if (firstOn < 0) {
-        gfx::Point a = pt(0), b = pt(1);
-        startPt = gfx::Point((a.x + b.x) / 2, (a.y + b.y) / 2);
-        firstOn = 0;
-      } else {
-        startPt = pt(firstOn);
-      }
-      out.moveTo(startPt);
-      gfx::Point prevCtrl;
-      bool haveCtrl = false;
-      for (int k = 1; k <= n; ++k) {
-        int i = firstOn + k;
-        gfx::Point p = pt(i);
-        bool on = onCurve(i);
-        if (k == n && !(flags[start + firstOn % n] & 1)) {
-          p = startPt;
-          on = true;
-        }
-        if (on) {
-          if (haveCtrl) out.quadTo(prevCtrl, p);
-          else out.lineTo(p);
-          haveCtrl = false;
-        } else {
-          if (haveCtrl) {
-            gfx::Point mid((prevCtrl.x + p.x) / 2, (prevCtrl.y + p.y) / 2);
-            out.quadTo(prevCtrl, mid);
-          }
-          prevCtrl = p;
-          haveCtrl = true;
-        }
-      }
-      if (haveCtrl) out.quadTo(prevCtrl, startPt);
-      out.close();
-      start = end + 1;
-    }
-  }
-
-  void buildComposite(ByteReader& r, gfx::Path& out, const gfx::AffineTransform& xf, int depth) const {
-    while (true) {
-      uint16_t flags = r.u16be();
-      GlyphId glyphIndex = r.u16be();
-      if (r.failed()) return;
-      float dx, dy;
-      if (flags & 1) {
-        dx = static_cast<float>(r.i16be());
-        dy = static_cast<float>(r.i16be());
-      } else {
-        dx = static_cast<float>(static_cast<int8_t>(r.u8()));
-        dy = static_cast<float>(static_cast<int8_t>(r.u8()));
-      }
-      double a = 1, b = 0, c = 0, d = 1;
-      if (flags & 8) {
-        a = d = r.f2dot14();
-      } else if (flags & 0x40) {
-        a = r.f2dot14();
-        d = r.f2dot14();
-      } else if (flags & 0x80) {
-        a = r.f2dot14();
-        b = r.f2dot14();
-        c = r.f2dot14();
-        d = r.f2dot14();
-      }
-      gfx::AffineTransform sub(a, b, c, d, dx, dy);
-      build(glyphIndex, out, xf * sub, depth + 1);
-      if (!(flags & 0x20)) break;
-    }
-  }
-};
-}  // namespace
+// --- outlines ---------------------------------------------------------------------------------------------------
 
 const gfx::Path& FontData::outline(GlyphId g) const {
   static const gfx::Path empty;
   if (!impl_) return empty;
-  auto it = impl_->outlines.find(g);
-  if (it != impl_->outlines.end()) return it->second;
-  gfx::Path path;
-  ByteSpan glyf = table(makeTag('g', 'l', 'y', 'f')), loca = table(makeTag('l', 'o', 'c', 'a'));
-  if (!glyf.empty() && !loca.empty()) {
-    GlyphBuilder builder{*this, ByteReader(glyf), ByteReader(loca), impl_->indexToLocFormat, glyphCount_};
-    builder.build(g, path, gfx::AffineTransform(), 0);
+  {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto it = impl_->outlines.find(g);
+    if (it != impl_->outlines.end()) return it->second;
   }
+  const detail::FontShared& s = *impl_->s;
+  gfx::Path path;
+  if (g < glyphCount_) {
+    if (s.glyf.valid()) {
+      GlyphOutline o;
+      if (s.glyf.load(g, impl_->glyfContext(metrics_), o)) GlyfTable::toPath(o, path);
+    } else if (s.cff2) {
+      s.cff2->outline(g, impl_->coords, path);
+    } else if (s.cff) {
+      s.cff->outline(g, path);
+    }
+  }
+  if (!path.isFinite()) path.clear();
+  std::lock_guard<std::mutex> lock(impl_->mutex);
   return impl_->outlines.emplace(g, std::move(path)).first->second;
 }
 
 gfx::Rect FontData::glyphBounds(GlyphId g) const { return outline(g).bounds(); }
+
+// Color glyph support belongs to fonts-containers-color; these stay inert until its decoders are wired in.
 bool FontData::hasColorGlyph(GlyphId) const { return false; }
 RefPtr<gfx::Bitmap> FontData::colorBitmap(GlyphId, float, float*, gfx::Point*) const { return nullptr; }
 std::vector<ColorGlyphLayer> FontData::colorLayers(GlyphId) const { return {}; }
 gfx::Color FontData::paletteColor(int, int) const { return gfx::Color::black(); }
 bool FontData::paintColorGlyph(GlyphId, gfx::ExtCanvas&, float, gfx::Color) const { return false; }
-RefPtr<FontData> FontData::instance(const std::vector<std::pair<uint32_t, float>>&) const { return RefPtr<FontData>(const_cast<FontData*>(this)); }
+
+// --- variable-font instances ------------------------------------------------------------------------------------------
+
+RefPtr<FontData> FontData::instance(const std::vector<std::pair<uint32_t, float>>& requested) const {
+  if (!impl_ || !impl_->s->haveFvar) return RefPtr<FontData>(const_cast<FontData*>(this));
+  const detail::FontShared& s = *impl_->s;
+  NormalizedCoords nc = normalizeCoordinates(s.fvar, &s.avar, requested);
+  if (allZero(nc) && !impl_->varying()) return RefPtr<FontData>(const_cast<FontData*>(this));
+
+  auto font = adoptRef(new FontData());
+  font->bytes_ = bytes_;
+  font->path_ = path_;
+  font->faceIndex_ = faceIndex_;
+  font->glyphCount_ = glyphCount_;
+  font->axes_ = axes_;
+  font->namedInstances_ = namedInstances_;
+  font->impl_ = std::make_unique<Impl>();
+  font->impl_->s = impl_->s;
+  font->impl_->coords = allZero(nc) ? NormalizedCoords() : nc;
+  if (!allZero(nc)) font->impl_->variator = std::make_unique<detail::GvarVariator>(s.gvar, font->impl_->coords);
+
+  // Effective user coordinates: every axis, clamped, defaults for the unspecified. The default master has none
+  // (coordinates() empty, the base identity), so equal coordinates give equal ids whichever font instance() was called on.
+  uint64_t h = fnv(14695981039346656037ULL, reinterpret_cast<const uint8_t*>(&s.baseId), sizeof s.baseId);
+  for (const FvarAxis& a : s.fvar.axes()) {
+    if (allZero(nc)) break;
+    float v = a.defaultValue;
+    for (auto it = requested.rbegin(); it != requested.rend(); ++it)
+      if (it->first == a.tag && std::isfinite(it->second)) {
+        v = std::max(a.minValue, std::min(a.maxValue, it->second));
+        break;
+      }
+    font->coordinates_.emplace_back(a.tag, v);
+    h = fnv(h, reinterpret_cast<const uint8_t*>(&a.tag), sizeof a.tag);
+    h = fnv(h, reinterpret_cast<const uint8_t*>(&v), sizeof v);
+  }
+  font->uniqueId_ = allZero(nc) ? s.baseId : h;
+  if (allZero(nc)) font->coordinates_.clear();
+
+  font->style_ = s.baseStyle;
+  applyAxisStyle(font->style_, font->coordinates_);
+  font->metrics_ = s.baseMetrics;
+  if (s.mvar.valid() && !allZero(nc)) {  // §MVAR value tags
+    auto d = [&](const char* t) { return static_cast<int>(std::lround(s.mvar.delta(makeTag(t[0], t[1], t[2], t[3]), nc))); };
+    FontMetrics& m = font->metrics_;
+    m.ascent += d("hasc");
+    m.descent -= d("hdsc");  // hdsc moves the (negative) descender; descent is its negation
+    m.lineGap += d("hlgp");
+    m.verticalAscent += d("vasc");
+    m.verticalDescent -= d("vdsc");
+    m.xHeight += d("xhgt");
+    m.capHeight += d("cpht");
+    m.underlinePosition += d("undo");
+    m.underlineThickness += d("unds");
+    m.strikeoutPosition += d("stro");
+    m.strikeoutThickness += d("strs");
+  }
+  return font;
+}
 
 }  // namespace web::fonts

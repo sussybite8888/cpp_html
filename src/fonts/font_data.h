@@ -2,7 +2,9 @@
 //
 // FontData wraps one face from a font file: TrueType (glyf/loca), CFF/CFF2
 // (OpenType 'OTTO'), a face inside a TrueType Collection (ttcf), a WOFF 1.0
-// (zlib) or WOFF 2.0 (brotli + transformed glyf/loca/hmtx) file. Variable
+// (zlib) or WOFF 2.0 (brotli + transformed glyf/loca/hmtx) file (unwrapped by
+// the decoders installed with setContainerDecoders). The table parsers live in
+// fonts/opentype/*.h (sfnt, cmap, metrics, glyf, cff, cff2, variations). Variable
 // fonts (fvar/avar/gvar/HVAR/VVAR/MVAR) are supported through
 // FontData::instance(); color fonts through sbix (Apple), COLRv0/v1 + CPAL,
 // and SVG-in-OpenType. Parsing is lazy per table and bounds-checked
@@ -57,6 +59,10 @@ struct FontMetrics {
   int hangingBaselineOffset = 0;
   bool hasVerticalMetrics = false;  // vhea/vmtx present
   int verticalAscent = 0, verticalDescent = 0;
+  // Raw OS/2 values for the database's metric rules (Chrome/macOS ignores them when hhea is present):
+  int typoAscent = 0, typoDescent = 0, typoLineGap = 0;  // sTypoAscender/Descender (descender is negative)
+  int winAscent = 0, winDescent = 0;                      // usWinAscent/usWinDescent (both positive)
+  bool useTypoMetrics = false;                            // OS/2 fsSelection bit 7 (version >= 4)
 };
 
 struct FontStyleInfo {
@@ -78,6 +84,20 @@ struct VariationAxis {
   uint32_t tag;  // 'wght', 'wdth', 'slnt', 'ital', 'opsz', custom
   float minValue, defaultValue, maxValue;
   String name;
+  bool hidden = false;  // fvar HIDDEN_AXIS flag
+};
+
+// fvar named instance: a name and a full set of axis values.
+struct NamedInstance {
+  String name;
+  String postScriptName;  // empty when the record has none
+  std::vector<std::pair<uint32_t, float>> coordinates;
+};
+
+// One 'name' table record for a name ID (any platform and language), decoded to UTF-16.
+struct LocalizedName {
+  uint16_t platformId = 0, languageId = 0;  // Windows language IDs are LCIDs (0x409 = en-US); Mac IDs are Mac codes
+  String value;
 };
 
 struct ColorGlyphLayer {
@@ -96,6 +116,12 @@ class FontData : public RefCounted<FontData> {
   // Is this bytes blob a font we can parse (sfnt/ttcf/WOFF/WOFF2)?
   static bool sniff(ByteSpan bytes);
 
+  // WOFF 1.0 / WOFF 2.0 files are unwrapped to sfnt bytes (or a TrueType Collection) by decoders that
+  // fonts-containers-color installs; until then loadFromMemory returns nullptr for them. A decoder returns false
+  // on malformed input.
+  using ContainerDecoder = bool (*)(ByteSpan input, Bytes& sfntOut);
+  static void setContainerDecoders(ContainerDecoder woff1, ContainerDecoder woff2);
+
   ~FontData() override;
 
   const FontMetrics& metrics() const { return metrics_; }
@@ -105,15 +131,31 @@ class FontData : public RefCounted<FontData> {
   ByteSpan table(uint32_t tag) const;  // empty span if absent
   const std::string& sourcePath() const { return path_; }
 
-  // cmap lookup (formats 4, 6, 12, 13; format 14 for variation selectors).
+  int unitsPerEm() const { return metrics_.unitsPerEm; }
+  // True for PostScript-flavoured outlines ('CFF ' or CFF2), false for glyf or no outlines.
+  bool isCff() const;
+  // 'name' table records for a name ID in every language (family lookup by localized name).
+  std::vector<LocalizedName> localizedNames(uint16_t nameId) const;
+
+  // cmap lookup (formats 0, 2, 4, 6, 10, 12, 13; format 14 for variation selectors).
   GlyphId glyphForCodePoint(uint32_t cp) const;
+  // The variant glyph when (cp, selector) is a non-default Unicode Variation Sequence of the font, else the
+  // nominal glyph for cp.
   GlyphId glyphForCodePointWithVariation(uint32_t cp, uint32_t variationSelector) const;
   bool hasGlyphFor(uint32_t cp) const { return glyphForCodePoint(cp) != kMissingGlyph; }
+  enum class VariationSequence : uint8_t { NotListed, DefaultGlyph, VariantGlyph };
+  // Format 14 lookup for the shaper: `glyph` is set for VariantGlyph.
+  VariationSequence variationSequence(uint32_t cp, uint32_t variationSelector, GlyphId& glyph) const;
+  // Covered code points as sorted inclusive ranges (database coverage summaries).
+  std::vector<std::pair<uint32_t, uint32_t>> codePointRanges() const;
   // Vertical glyph substitutions (vert/vrt2 features) handled by the shaper.
 
   // Horizontal advance in font units (hmtx + HVAR for variable instances).
   int advance(GlyphId g) const;
-  int verticalAdvance(GlyphId g) const;  // vmtx or ascent+descent fallback
+  int verticalAdvance(GlyphId g) const;  // vmtx (+VVAR) or ascent+descent fallback
+  // Vertical origin Y (font units, y up): VORG, else glyph top + vmtx top side bearing, else the ascent.
+  int verticalOriginY(GlyphId g) const;
+  int leftSideBearing(GlyphId g) const;  // hmtx
   // Outline in font units, y up. Cached. Empty path for blank glyphs.
   const gfx::Path& outline(GlyphId g) const;
   gfx::Rect glyphBounds(GlyphId g) const;  // font units, y up
@@ -130,9 +172,17 @@ class FontData : public RefCounted<FontData> {
   // Variable fonts.
   const std::vector<VariationAxis>& variationAxes() const { return axes_; }
   // Returns a new FontData with the given axis values applied (gvar/HVAR
-  // deltas baked into outlines and advances). Unknown axes are ignored.
+  // deltas baked into outlines and advances). Unknown axes are ignored; axes
+  // not mentioned take their default (the coordinates are not merged with the
+  // receiver's). Returns the receiver itself when the result would be the
+  // receiver (a non-variable font, or the default master asked for the default).
   RefPtr<FontData> instance(const std::vector<std::pair<uint32_t, float>>& coordinates) const;
   const std::vector<std::pair<uint32_t, float>>& coordinates() const { return coordinates_; }
+  // fvar named instances (empty for non-variable fonts).
+  const std::vector<NamedInstance>& namedInstances() const { return namedInstances_; }
+  // Normalized (-1..1, F2Dot14-quantized) coordinates of this instance, one per fvar axis in axis order; empty
+  // for the default master. GDEF/GPOS variation indices (shaping) evaluate their ItemVariationStore with these.
+  const std::vector<float>& normalizedCoordinates() const;
 
   // Layout tables for the shaper (raw spans; shaping/opentype parses them).
   ByteSpan gsub() const { return table(0x47535542); }
@@ -158,6 +208,7 @@ class FontData : public RefCounted<FontData> {
   FontStyleInfo style_;
   std::vector<VariationAxis> axes_;
   std::vector<std::pair<uint32_t, float>> coordinates_;
+  std::vector<NamedInstance> namedInstances_;
   uint64_t uniqueId_ = 0;
 };
 
