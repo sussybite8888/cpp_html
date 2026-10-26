@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>image-05</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}canvas{border:1px solid #ccc}</style>
+<body><canvas id=c width=300 height=200></canvas>
+<script>var c=document.getElementById("c").getContext("2d");
+var o=document.createElement("canvas");o.width=o.height=50;var x=o.getContext("2d");x.fillStyle="#c30";x.fillRect(0,0,50,50);x.fillStyle="#fff";x.fillRect(10,10,30,30);c.drawImage(o,20,20);c.drawImage(o,100,20,100,100);
+</script>

@@ -1,0 +1,3 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>shadow-01</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}</style>
+<body><div id=h></div><script>var s=h.attachShadow({mode:"open"});s.innerHTML="<style>:host{display:block;border:2px solid #06c;padding:6px}::slotted(b){color:#c30}</style><slot></slot><p part=p>shadow p</p>";h.innerHTML="<b>slotted</b>";</script>

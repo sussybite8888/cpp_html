@@ -1,0 +1,4 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>timer-05</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}</style>
+<body><div id=d>init</div>
+<script>var e=new CustomEvent("x",{detail:5});d.addEventListener("x",function(v){d.textContent="detail "+v.detail});d.dispatchEvent(e);</script>

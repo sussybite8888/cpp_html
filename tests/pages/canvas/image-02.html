@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>image-02</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}canvas{border:1px solid #ccc}</style>
+<body><canvas id=c width=300 height=200></canvas>
+<script>var c=document.getElementById("c").getContext("2d");
+var i=new Image();i.src="../images/assets/tiny.png";i.onload=function(){c.imageSmoothingEnabled=false;c.drawImage(i,10,10,160,160);c.imageSmoothingEnabled=true;c.drawImage(i,180,10,100,100);};
+</script>
