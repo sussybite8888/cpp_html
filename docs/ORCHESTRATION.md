@@ -15,6 +15,7 @@ Paused 2026-10-16 after wave 0 + wave 1 (`w1-gate`), at the user's request (to s
 2. **Batch merges from wave 2 on** (user decision): merge several file-disjoint packages, then run one merge gate. If a batch gate fails, bisect within the batch.
 3. **Models** (user's standing instruction): pick the right model per job, as WORKPLAN assigns (opus / sonnet / haiku only; no fable). The session model is Opus 5.5.
 4. **Git identity:** `sussybite8888 <sussybite88@gmail.com>`, set in the repo config. History was rewritten to it on 2026-10-16 (`git filter-branch`, trees unchanged). Commit hashes quoted in `docs/STATUS.md` and `_tools/wave0_results.json` predate the rewrite: map them by commit subject (`git log --oneline main`). The old objects stay reachable through the reflog for about 90 days.
+6. **No WebAssembly** (user decision, 2026-10-26): QuickJS-ng has no Wasm, and the user declined adding a Wasm package.
 5. **Chrome auto-update was NOT disabled.** That needs the user's consent. Chrome is 155.0.8059.80; re-check the version at every status update.
 
 ## Infrastructure
@@ -157,3 +158,8 @@ Follow-ups for the next status package (in addition to the earlier ones above):
   in src/dom/test/range_test.cpp (both pass now), and update the stale live-range comments in src/dom/range.{h,cpp}.
 - Update CSSProperties.RegistryAndLonghandStub in src/css/test/parser_test.cpp: author-mode `1__qem` must be rejected, as Chrome does.
   Then make parseLonghandValue reject `__qem` outside UA mode.
+
+## 2026-10-26: part 2c started
+
+The user asked to start 2c and not to add WASM (decision 6). The five 2c worktrees were fast-forwarded to main b6a09f1.
+Run with `_tools/wave2_part.js`, part "2c" (args in `_tools/wave2_2c_args.json`).
