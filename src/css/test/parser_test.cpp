@@ -6,7 +6,9 @@
 #include "css/conditional/supports.h"
 #include "css/om/css_style_sheet.h"
 #include "css/om/serialize.h"
+#include "css/parser/an_plus_b.h"
 #include "css/parser/parser.h"
+#include "css/parser/tokenizer.h"
 #include "css/properties/property_parser.h"
 #include "css/properties/property_registry.h"
 #include "css/selectors/selector_parser.h"
@@ -383,4 +385,96 @@ TEST(CSSParser, FuzzedInputsNeverHang) {
       driveAllEntryPoints(String::fromUtf8(s.c_str()));
     }
   }
+}
+
+// ---- the CSS Syntax 3 §5 entry points, observed through a recording handler -----------------------------------------
+
+namespace {
+
+class Recorder final : public ParserHandler {
+ public:
+  AtRuleBlock startAtRule(StringView name, TokenRange prelude, bool hasBlock, bool nested) override {
+    log += "@" + String(name).toUtf8() + "(" + prelude.trimmed().serialize().toUtf8() + ")" + (hasBlock ? "{" : ";") + (nested ? "n" : "") + " ";
+    return hasBlock ? AtRuleBlock::StyleBlock : AtRuleBlock::Ignore;
+  }
+  void endAtRule() override { log += "/@ "; }
+  bool startQualifiedRule(TokenRange prelude, bool nested) override {
+    log += "[" + prelude.trimmed().serialize().toUtf8() + "]" + (nested ? "n" : "") + " ";
+    return true;
+  }
+  void endQualifiedRule() override { log += "/[] "; }
+  void declaration(StringView name, TokenRange value, bool important, uint32_t) override {
+    log += String(name).toUtf8() + ":" + value.serialize().toUtf8() + (important ? "!" : "") + " ";
+  }
+  std::string log;
+};
+
+std::string recorded(const char* css, void (*run)(TokenRange, ParserHandler&)) {
+  RefPtr<const TokenizedText> t = TokenizedText::tokenize(String::fromUtf8(css).view());
+  Recorder r;
+  run(t->range(), r);
+  return r.log;
+}
+
+}  // namespace
+
+TEST(CSSParser, EntryPointsFollowSyntax3) {
+  EXPECT_EQ(recorded("a{b:c}", [](TokenRange r, ParserHandler& h) { EXPECT_TRUE(parseSingleRule(r, h)); }), "[a] b:c /[] ");
+  EXPECT_EQ(recorded(" a{b:c} d{}", [](TokenRange r, ParserHandler& h) { EXPECT_FALSE(parseSingleRule(r, h)); }), "");   // two rules
+  EXPECT_EQ(recorded("", [](TokenRange r, ParserHandler& h) { EXPECT_FALSE(parseSingleRule(r, h)); }), "");
+  EXPECT_EQ(recorded("a b", [](TokenRange r, ParserHandler& h) { EXPECT_FALSE(parseSingleRule(r, h)); }), "");        // no block
+  EXPECT_EQ(recorded("@x y;", [](TokenRange r, ParserHandler& h) { EXPECT_TRUE(parseSingleRule(r, h)); }), "@x(y); /@ ");
+  EXPECT_EQ(recorded("color : red !important", [](TokenRange r, ParserHandler& h) { EXPECT_TRUE(parseSingleDeclaration(r, h)); }), "color:red! ");
+  EXPECT_EQ(recorded("color: red; width: 1px", [](TokenRange r, ParserHandler& h) { EXPECT_TRUE(parseSingleDeclaration(r, h)); }), "color:red; width: 1px ");
+  EXPECT_EQ(recorded("a b", [](TokenRange r, ParserHandler& h) { EXPECT_FALSE(parseSingleDeclaration(r, h)); }), "");
+  // Declaration lists skip what is not a declaration up to the next ';'.
+  EXPECT_EQ(recorded("a:b; ;; c d; e:f !IMPORTANT; g:h ! important", parseDeclarationList), "a:b e:f! g:h! ");
+  // Block contents also take nested rules and at-rules (the nested flag is set).
+  EXPECT_EQ(recorded("a:b; &:hover{c:d} @media x{e:f} g:h", parseBlockContents), "a:b [&:hover]n c:d /[] @media(x){n e:f /@ g:h ");
+  // Rule lists: qualified rules, at-rules, no declarations at the top.
+  EXPECT_EQ(recorded("@a; b{} @c{d{}}", [](TokenRange r, ParserHandler& h) { parseRuleList(r, h, false); }), "@a(); /@ [b] /[] @c(){ [d] /[] /@ ");
+}
+
+TEST(CSSParser, SheetLevelRecovery) {
+  // CDO/CDC are ignored at the top level, an unterminated block ends at EOF, @charset is only a hint.
+  auto s = sheet("<!-- a{b:c} --> @charset \"x\"; d{e:f");
+  ASSERT_EQ(s->rules().size(), 2u);
+  EXPECT_EQ(s->rules()[1]->cssText(), String("d { }"));   // `e:f` is not a property
+  // A rule inside an unknown at-rule block is skipped as a whole.
+  EXPECT_EQ(sheet("@unknown { a { b: c } } p { color: red }")->rules().size(), 1u);
+  // An escaped at-keyword is still that at-rule.
+  EXPECT_EQ(sheet("@\\6d edia screen { a { color: red } }")->rules().size(), 1u);
+  // !important with comments and case variants.
+  auto imp = sheet("a { color: red ! /*c*/ IMPORTANT; width: 1px!important }");
+  EXPECT_EQ(imp->rules()[0]->cssText(), String("a { color: red !important; width: 1px !important; }"));
+  // Custom property values keep their tokens verbatim, including braces and semicolons inside blocks.
+  auto cp = sheet("a { --x: {;} [;] (;) ; --y: 1 }");
+  EXPECT_EQ(cp->rules()[0]->cssText(), String("a { --x: {;} [;] (;); --y: 1; }"));
+}
+
+TEST(CSSParser, AnPlusBGrammar) {
+  struct Case { const char* text; bool ok; int a, b; };
+  const Case cases[] = {{"odd", true, 2, 1}, {"EVEN", true, 2, 0}, {"2n+1", true, 2, 1}, {"-n+3", true, -1, 3}, {"n", true, 1, 0},
+                        {"+n", true, 1, 0}, {"3", true, 0, 3}, {"-3", true, 0, -3}, {"2n - 1", true, 2, -1}, {"2n-1", true, 2, -1},
+                        {"+ n", false, 0, 0}, {"2 n", false, 0, 0}, {"n- 1", true, 1, -1}, {"1n+ 2", true, 1, 2}, {"2n+ -1", false, 0, 0},
+                        {"-n-1", true, -1, -1}, {"n+", false, 0, 0}, {"3.5", false, 0, 0}, {"2.5n", false, 0, 0}, {"", false, 0, 0}};
+  for (const Case& c : cases) {
+    RefPtr<const TokenizedText> t = TokenizedText::tokenize(String::fromUtf8(c.text).view());
+    TokenRange r = t->range();
+    auto nth = parseAnPlusB(r);
+    r.consumeWhitespace();
+    bool ok = nth && r.atEnd();
+    EXPECT_EQ(ok, c.ok) << c.text;
+    if (ok && c.ok) {
+      EXPECT_EQ(nth->a, c.a) << c.text;
+      EXPECT_EQ(nth->b, c.b) << c.text;
+    }
+  }
+  NthData nth{2, 1, nullptr};
+  EXPECT_TRUE(nth.matchesIndex(1));
+  EXPECT_TRUE(nth.matchesIndex(5));
+  EXPECT_FALSE(nth.matchesIndex(4));
+  NthData down{-1, 3, nullptr};
+  EXPECT_TRUE(down.matchesIndex(3) && down.matchesIndex(1));
+  EXPECT_FALSE(down.matchesIndex(4));
 }

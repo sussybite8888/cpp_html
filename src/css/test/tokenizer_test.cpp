@@ -115,3 +115,40 @@ TEST(CSSTokenizer, CorruptInputNeverCrashes) {
     }
   }
 }
+
+TEST(CSSTokenizer, UnicodeRangeTokensAreOptIn) {
+  // Blink tokenizes <urange> only while parsing the unicode-range descriptor (Syntax 3 §4.3.? / 2014 tokenizer).
+  auto plain = tok("U+0-7F");
+  EXPECT_TRUE(plain->tokens()[0].type == TokenType::Ident);
+  auto t = TokenizedText::tokenize(u"U+0025-00FF, u+4??, U+1F600", TokenizerOptions{.unicodeRanges = true});
+  ASSERT_TRUE(t->tokens()[0].type == TokenType::UnicodeRange);
+  EXPECT_EQ(t->tokens()[0].urangeStart, 0x25u);
+  EXPECT_EQ(t->tokens()[0].urangeEnd, 0xFFu);
+  ASSERT_TRUE(t->tokens()[3].type == TokenType::UnicodeRange);
+  EXPECT_EQ(t->tokens()[3].urangeStart, 0x400u);
+  EXPECT_EQ(t->tokens()[3].urangeEnd, 0x4FFu);
+  EXPECT_EQ(t->tokens()[6].urangeEnd, 0x1F600u);
+}
+
+TEST(CSSTokenizer, BlockMatchingAndSourceText) {
+  auto t = tok("a( b [ c ) d ] ( e");
+  const Token& fn = t->tokens()[0];
+  ASSERT_TRUE(fn.type == TokenType::Function);
+  // A ')' inside an open '[' is an ordinary token for that block; the function closes at the later ')'? No: the '['
+  // block swallows it, so the function stays open to EOF (Syntax 3 §5.4.8).
+  EXPECT_EQ(t->tokens()[fn.blockEnd].type, TokenType::EndOfFile);
+  EXPECT_EQ(t->sourceText(t->tokens()[0], t->tokens()[2]), StringView(u"a( b"));
+  auto closed = tok("f(a (b) c)");
+  EXPECT_TRUE(closed->tokens()[closed->tokens()[0].blockEnd].type == TokenType::RightParen);
+  EXPECT_EQ(closed->tokens()[0].blockEnd, closed->tokens().size() - 2);
+}
+
+TEST(CSSTokenizer, NumbersKeepTheirKind) {
+  auto t = tok("1 +1 -1.5 1e3 .5 1E-2 +.5e+1 1px 1% 1\\78");
+  EXPECT_TRUE(t->tokens()[0].numericKind == NumericKind::Integer);
+  EXPECT_TRUE(t->tokens()[2].numericKind == NumericKind::Integer);   // "+1" has an explicit sign (An+B needs it)
+  EXPECT_TRUE(t->tokens()[2].hasSign);
+  EXPECT_TRUE(t->tokens()[4].numericKind == NumericKind::Number);
+  EXPECT_EQ(t->tokens()[6].number, 1000.0);
+  EXPECT_TRUE(t->tokens()[6].numericKind == NumericKind::Number);
+}
