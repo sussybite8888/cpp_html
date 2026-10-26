@@ -330,11 +330,11 @@ const FaceRecord* FontDatabase::matchStyleCss(const std::vector<const FaceRecord
 
 namespace {
 
-// chrome_fallback.json: one JSON object per line, {"lo":<cp>,"hi":<cp>,"ps":"<PostScript name>"} plus optional
+// chrome_fallback.json: one JSON object per line, {"ps":"<PostScript name>","r":[[lo,hi],...]} plus optional
 // "l" (locale class: ja, ko, zh-Hans, zh-Hant; absent = every locale without its own entry), "b" (base font class:
 // serif, mono, ui; absent = sans) and "w" (CSS weight) / "s" (0 normal, 1 italic) for entries valid only for that
-// weight/style. Entries are runs of consecutive code points
-// that Chrome renders with the same font when the base font lacks them.
+// weight/style. The ranges are runs of consecutive code points that Chrome renders with that font when the base
+// font lacks them.
 struct FallbackRun {
   uint32_t lo, hi;
   std::string ps;
@@ -363,14 +363,18 @@ const FallbackTable& fallbackTable() {
       while (!body.empty() && (body.back() == ',' || body.back() == ' ' || body.back() == '\r')) body.remove_suffix(1);
       auto value = JsonValue::parse(body);
       if (!value || !value->isObject()) continue;
-      FallbackRun run;
-      run.lo = static_cast<uint32_t>(value->get("lo").asNumber());
-      run.hi = static_cast<uint32_t>(value->get("hi").asNumber(run.lo));
-      run.ps = value->get("ps").asString("");
-      run.weight = value->get("w").asInt(0);
-      run.style = value->get("s").asInt(-1);
-      if (run.ps.empty() || run.hi < run.lo) continue;
-      t->byKey[value->get("l").asString("") + "|" + value->get("b").asString("")].push_back(std::move(run));
+      std::string ps = value->get("ps").asString("");
+      int weight = value->get("w").asInt(0), style = value->get("s").asInt(-1);
+      std::vector<FallbackRun>& runs = t->byKey[value->get("l").asString("") + "|" + value->get("b").asString("")];
+      for (const JsonValue& range : value->get("r").asArray()) {
+        FallbackRun run;
+        run.lo = static_cast<uint32_t>(range[0].asNumber());
+        run.hi = static_cast<uint32_t>(range[1].asNumber(run.lo));
+        run.ps = ps;
+        run.weight = weight;
+        run.style = style;
+        if (!ps.empty() && run.hi >= run.lo) runs.push_back(std::move(run));
+      }
     }
     for (auto& [key, runs] : t->byKey)
       std::stable_sort(runs.begin(), runs.end(), [](const FallbackRun& a, const FallbackRun& b) { return a.lo < b.lo; });

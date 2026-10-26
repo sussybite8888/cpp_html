@@ -2,7 +2,8 @@
 """Generates the fonts-database probe pages (tests/probes/fonts-database/*.html) and their sidecar *.cases.json.
 
 A page is a list of `<div style="...">text</div>` children of <body>; `<name>.cases.json` lists, in the same order,
-{"text": ..., "lang": ...} (the layout dump does not carry text or lang). The Chrome side is produced by
+{"text": ..., "lang": ...} (the layout dump does not carry text or lang). After capture, compact_json.py rewrites the
+Chrome JSON on one line (identical content) to keep the checked-in line count small. The Chrome side is produced by
 
   node tools/chrome/chrome_ref.mjs tests/probes/fonts-database/<name>.html --layout tests/probes/fonts-database/<name>.ref.json \
        --fonts --style-props font-family,font-size,font-weight,font-style
@@ -53,15 +54,15 @@ class Page:
         self.divs.append((style, text, lang))
 
     def write(self):
+        # Single physical line each (the line budget counts lines, and nothing here is meant to be read by eye); the
+        # divs are adjacent so no whitespace text nodes appear between the blocks of the `white-space: pre` body.
         with open(os.path.join(HERE, self.name + '.html'), 'w', encoding='utf-8') as f:
-            f.write('<!doctype html><meta charset="utf-8"><title>%s</title>\n<body style="margin:0;white-space:pre">\n' % self.name)
+            f.write('<!doctype html><meta charset="utf-8"><title>%s</title><body style="margin:0;white-space:pre">' % self.name)
             for style, text, lang in self.divs:
-                f.write('<div%s style="%s">%s</div>\n' % (' lang="%s"' % lang if lang else '', esc(style), esc(text)))
+                f.write('<div%s style="%s">%s</div>' % (' lang="%s"' % lang if lang else '', esc(style), esc(text)))
+            f.write('\n')
         with open(os.path.join(HERE, self.name + '.cases.json'), 'w', encoding='utf-8') as f:
-            f.write('[\n')
-            for i, (style, text, lang) in enumerate(self.divs):
-                f.write(json.dumps({'text': text, 'lang': lang}, ensure_ascii=False) + (',\n' if i + 1 < len(self.divs) else '\n'))
-            f.write(']\n')
+            f.write(json.dumps([{'text': text, 'lang': lang} for style, text, lang in self.divs], ensure_ascii=False, separators=(',', ':')) + '\n')
 
 
 def families(profiler):

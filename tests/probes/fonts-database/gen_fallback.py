@@ -215,12 +215,20 @@ def build(a):
                 diffs[c] = v
         for lo, hi, ps in runs_from(diffs, stride):
             emit(lo, hi, ps, b=cls)
+    # One entry per (PostScript name, locale class, base class, weight, style) listing its code point ranges.
+    groups = collections.OrderedDict()
+    for e in sorted(lines, key=lambda e: (e.get('l', ''), e.get('b', ''), e.get('w', 0), e.get('s', -1), e['ps'], e['lo'])):
+        key = tuple((k, e[k]) for k in ('ps', 'l', 'b', 'w', 's') if k in e)
+        groups.setdefault(key, []).append([e['lo'], e['hi']])
     with open(a.out, 'w', encoding='utf-8') as f:
         f.write('[\n')
-        for i, e in enumerate(lines):
-            f.write(json.dumps(e, ensure_ascii=False, separators=(',', ':')) + (',\n' if i + 1 < len(lines) else '\n'))
+        items = list(groups.items())
+        for i, (key, ranges) in enumerate(items):
+            entry = dict(key)
+            entry['r'] = ranges
+            f.write(json.dumps(entry, ensure_ascii=False, separators=(',', ':')) + (',\n' if i + 1 < len(items) else '\n'))
         f.write(']\n')
-    print(len(lines), 'entries', file=sys.stderr)
+    print(len(lines), 'runs in', len(groups), 'entries', file=sys.stderr)
 
 
 def main():
