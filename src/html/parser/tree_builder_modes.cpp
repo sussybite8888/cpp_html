@@ -771,7 +771,7 @@ void TreeBuilder::Impl::inBodyStartTag(Token& t) {
   if (name == kInput) {
     // Customizable select: an input closes an open select. Chrome 156 does
     // not apply the standard's "fragment context is a select: ignore the
-    // token" step (tests/probes/html-parser/parser_cases.chrome.json).
+    // token" step (tests_innerHTML_1.dat #79 in tests/probes/html-parser/parser.chrome.json).
     if (stack.inScope(kSelect, Scope::Default)) {
       error("unexpected-input-in-select");
       popUntilHTML(kSelect);
