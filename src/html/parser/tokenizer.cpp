@@ -27,7 +27,7 @@ InputStream::~InputStream() = default;
 void InputStream::append(StringView text) {
   if (!saved_.empty()) {
     // Network data goes after everything set aside at insertion points.
-    saved_.front().append(text);
+    saved_.front().buffer.append(text);
     return;
   }
   if (pos_ > 65536 && pos_ * 2 > buffer_.size()) discardConsumed();
@@ -45,19 +45,28 @@ void InputStream::insertAtCurrentPosition(StringView text) {
   buffer_.insert(pos_, text);
 }
 
+// The unconsumed input moves aside without a copy (a document with many
+// scripts would otherwise copy the rest of its input at every </script>).
 void InputStream::beginInsertionPoint() {
-  saved_.emplace_back(buffer_.substr(pos_));
-  buffer_.clear();
+  saved_.push_back(Saved{std::move(buffer_), pos_});
+  buffer_ = std::u16string();
   pos_ = 0;
 }
 
 void InputStream::endInsertionPoint() {
   if (saved_.empty()) return;
-  std::u16string rest = std::move(saved_.back());
+  Saved rest = std::move(saved_.back());
   saved_.pop_back();
-  buffer_.erase(0, pos_);
-  pos_ = 0;
-  buffer_.append(rest);
+  if (pos_ < buffer_.size()) {
+    // Written text the tokenizer has not reached yet comes first.
+    std::u16string merged = buffer_.substr(pos_);
+    merged.append(StringView(rest.buffer).substr(rest.pos));
+    buffer_ = std::move(merged);
+    pos_ = 0;
+    return;
+  }
+  buffer_ = std::move(rest.buffer);
+  pos_ = rest.pos;
 }
 
 int InputStream::peekChar() {

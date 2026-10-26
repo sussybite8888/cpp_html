@@ -158,7 +158,13 @@ class InputStream {
  private:
   std::u16string buffer_;
   size_t pos_ = 0;
-  std::vector<std::u16string> saved_;  // input set aside at insertion points
+  // Input set aside at insertion points: the buffer (moved, not copied) and
+  // its read position.
+  struct Saved {
+    std::u16string buffer;
+    size_t pos = 0;
+  };
+  std::vector<Saved> saved_;
   int line_ = 1, column_ = 1;
   bool eof_ = false;
   bool skipNextLF_ = false;  // a CR was consumed; a following LF belongs to it
