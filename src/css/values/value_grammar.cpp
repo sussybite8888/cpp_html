@@ -1124,17 +1124,24 @@ RefPtr<const CSSValue> functionValue(const std::string& name, const RefPtr<const
   return normalizeFunction(name, f);
 }
 
-void collectUnresolved(const GrammarNode& n, std::vector<std::string>& out, int depth) {
-  if (depth > 32) return;
+// Transitive: the named productions a definition reaches are checked too (each once, via `seen`).
+void collectUnresolved(const GrammarNode& n, std::vector<std::string>& out, std::vector<const ValueGrammar*>& seen,
+                       int depth) {
+  if (depth > 64) return;
   if (n.kind == GrammarNode::Kind::Type && n.native == Native::None) {
     const ValueGrammar* g = grammarForProduction("<" + n.name + ">");
     if (!g) g = grammarForProduction(n.name);
-    if (!g || !g->valid()) out.push_back("<" + n.name + ">");
+    if (!g || !g->valid()) {
+      out.push_back("<" + n.name + ">");
+    } else if (std::find(seen.begin(), seen.end(), g) == seen.end()) {
+      seen.push_back(g);
+      collectUnresolved(*g->root(), out, seen, 0);
+    }
   }
   if (n.kind == GrammarNode::Kind::Property) {
     if (n.property == PropertyId::Invalid || !grammarForProperty(n.property)->valid()) out.push_back("<'" + n.name + "'>");
   }
-  for (const auto& k : n.kids) collectUnresolved(*k, out, depth + 1);
+  for (const auto& k : n.kids) collectUnresolved(*k, out, seen, depth + 1);
 }
 
 }  // namespace
@@ -1180,7 +1187,8 @@ RefPtr<const CSSValue> ValueGrammar::run(TokenRange range, const ParserContext& 
 
 std::vector<std::string> ValueGrammar::unresolvedReferences() const {
   std::vector<std::string> out;
-  if (root_) collectUnresolved(*root_, out, 0);
+  std::vector<const ValueGrammar*> seen;
+  if (root_) collectUnresolved(*root_, out, seen, 0);
   return out;
 }
 

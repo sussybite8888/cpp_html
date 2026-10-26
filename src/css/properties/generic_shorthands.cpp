@@ -16,6 +16,7 @@
 //
 // Serialization (CSSOM §6.7.2 "serialize a CSS value" for shorthands) folds the same patterns; `||`-style
 // shorthands omit components equal to their initial value, as Blink's StylePropertySerializer does.
+#include <algorithm>
 #include <functional>
 #include <string>
 
@@ -52,6 +53,15 @@ bool isSideGroup(std::span<const PropertyId> l) {
   if (g == std::string(propertyName(l[0]))) return false;
   for (PropertyId p : l)
     if (sideless(p) != g) return false;
+  return true;
+}
+
+// A shorthand whose grammar is its longhands' common grammar (marker: none | <marker-ref>) sets them all at once.
+bool isUniform(PropertyId shorthand, std::span<const PropertyId> l) {
+  const ValueGrammar* g = grammarForProperty(shorthand);
+  if (!g || g->syntax().empty() || l.size() < 2) return false;
+  for (PropertyId p : l)
+    if (grammarForProperty(p)->syntax() != g->syntax()) return false;
   return true;
 }
 
@@ -158,13 +168,18 @@ bool Expander::expand(PropertyId shorthand, TokenRange tokens, std::vector<RefPt
     for (size_t i = 0; i < 4; ++i) values[i] = CSSPairValue::create(h[i], vv[i], true);
     return true;
   }
+  if (isUniform(shorthand, longhands)) {
+    for (size_t i = 0; i < longhands.size(); ++i)
+      if (!(values[i] = reparse(longhands[i], *v, ctx_))) return false;
+    return true;
+  }
   std::vector<const CSSValue*> captured;
   for (const GrammarCapture& c : captures) {
     captured.push_back(c.value.get());
     size_t idx = 0;
     while (idx < longhands.size() && longhands[idx] != c.property) ++idx;
     if (idx < longhands.size()) {
-      if (!values[idx]) values[idx] = c.value;
+      if (!values[idx]) values[idx] = normalizeLonghandValue(c.property, c.value);
       continue;
     }
     if (isShorthand(c.property)) {
@@ -195,6 +210,11 @@ bool Expander::expand(PropertyId shorthand, TokenRange tokens, std::vector<RefPt
   CSSValueVector components;
   std::function<void(const RefPtr<const CSSValue>&)> collect = [&](const RefPtr<const CSSValue>& x) {
     if (!x || isCaptured(x.get())) return;
+    // `a / b` (grid-row, container): the slash-separated parts are components in order.
+    if (x->is<CSSValueList>() && x->to<CSSValueList>().separator() == CSSValueList::Separator::Slash) {
+      for (const auto& i : x->to<CSSValueList>().items()) collect(i);
+      return;
+    }
     if (x->is<CSSValueList>() && x->to<CSSValueList>().separator() == CSSValueList::Separator::Space) {
       bool nested = false;
       std::function<bool(const CSSValue&)> hasCapture = [&](const CSSValue& y) {
@@ -225,8 +245,11 @@ bool Expander::expand(PropertyId shorthand, TokenRange tokens, std::vector<RefPt
   }
   for (const auto& c : components)
     if (!assign(longhands, values, c, true)) unplaced = true;
-  // Chrome copies the first value into an omitted second longhand that accepts it (gap, place-*, overflow, ...).
-  if (longhands.size() == 2 && values[0] && !values[1] && !unplaced) values[1] = reparse(longhands[1], *values[0], ctx_);
+  // Chrome copies the first value into an omitted second longhand that accepts it (gap, place-*, overflow, ...);
+  // across a `/` (grid-row: a) only a lone <custom-ident> is copied (grid-row: 1 leaves grid-row-end auto).
+  bool slashed = syntax.find(" / ") != std::string::npos;
+  if (longhands.size() == 2 && values[0] && !values[1] && !unplaced && (!slashed || values[0]->is<CSSCustomIdentValue>()))
+    values[1] = reparse(longhands[1], *values[0], ctx_);
   return true;
 }
 
@@ -282,7 +305,7 @@ bool Expander::layers(PropertyId shorthand, TokenRange tokens, std::vector<RefPt
     for (const GrammarCapture& c : captures) {
       for (size_t i = 0; i < longhands.size(); ++i) {
         if (longhands[i] == c.property && !layer[i]) {
-          layer[i] = c.value;
+          layer[i] = normalizeLonghandValue(c.property, c.value);
           captured.push_back(c.value.get());
         }
       }
@@ -394,7 +417,15 @@ std::vector<String> compressSideTexts(std::vector<String> t) {
 
 }  // namespace
 
-// CSSOM §6.7.2 "serialize a CSS value" for shorthands, folding the expansion patterns above.
+namespace {
+String foldedText(PropertyId shorthand, std::span<const PropertyId> longhands, const std::vector<const CSSPropertyValue*>& v);
+String minimalText(PropertyId shorthand, std::span<const PropertyId> longhands, const std::vector<const CSSPropertyValue*>& v);
+bool roundTrips(PropertyId shorthand, std::span<const PropertyId> longhands, const std::vector<const CSSPropertyValue*>& v,
+                const String& text);
+}  // namespace
+
+// CSSOM §6.7.2 "serialize a CSS value" for shorthands, folding the expansion patterns above. A text that would
+// not expand back to the same longhands is never returned: the longhands are serialized instead, as in Blink.
 String serializeShorthandValue(PropertyId shorthand, const CSSPropertyValueSet& set) {
   if (ShorthandSerializer s = PropertyParserRegistry::instance().serializer(shorthand)) return s(shorthand, set);
   std::span<const PropertyId> longhands = longhandsOf(shorthand);
@@ -418,8 +449,110 @@ String serializeShorthandValue(PropertyId shorthand, const CSSPropertyValueSet& 
     }
     return v[0]->value->kind() == CSSValue::Kind::Unparsed ? String::emptyString() : v[0]->value->cssText();
   }
+  if (shorthand == PropertyId::All) return String::emptyString();   // only CSS-wide keywords
+  String folded = foldedText(shorthand, longhands, v);
+  if (!folded.isEmpty() && roundTrips(shorthand, longhands, v, folded)) return folded;
+  return minimalText(shorthand, longhands, v);
+}
+
+namespace {
+
+bool sameValue(PropertyId id, const CSSPropertyValue& a, const CSSPropertyValue& b) {
+  if (a.implicit || b.implicit) {
+    if (a.implicit && b.implicit) return true;
+    const CSSPropertyValue& explicitOne = a.implicit ? b : a;
+    RefPtr<const CSSValue> init = initialValueOf(id);
+    return init && (init->equals(*explicitOne.value) || init->cssText() == explicitOne.value->cssText());
+  }
+  return a.value->equals(*b.value) || a.value->cssText() == b.value->cssText();
+}
+
+bool roundTrips(PropertyId shorthand, std::span<const PropertyId> longhands, const std::vector<const CSSPropertyValue*>& v,
+                const String& text) {
+  RefPtr<const TokenizedText> t = TokenizedText::tokenize(text.view());
+  std::vector<CSSPropertyValue> out;
+  if (!parseDeclarationValue(shorthand, AtomicString(), t->range(), false, ParserContext{}, out)) return false;
+  for (size_t i = 0; i < longhands.size(); ++i) {
+    const CSSPropertyValue* e = nullptr;
+    for (const CSSPropertyValue& o : out)
+      if (o.id == longhands[i]) e = &o;
+    if (!e || !e->value || e->value->kind() == CSSValue::Kind::PendingSubstitution || !sameValue(longhands[i], *e, *v[i]))
+      return false;
+  }
+  return true;
+}
+
+// The longhands whose <'reference'> the shorthand's grammar puts after a `/` (offset / anchor, container-name /
+// container-type); a grammar of positional parts (grid-row: <grid-line> [ / <grid-line> ]?) separates all of them.
+std::vector<bool> slashBefore(std::span<const PropertyId> longhands, const std::string& syntax) {
+  std::vector<bool> out(longhands.size(), false);
+  bool anyRef = false, slash = false;
+  for (size_t p = 0; p < syntax.size(); ++p) {
+    if (syntax[p] == '/' && (p == 0 || syntax[p - 1] == ' ')) slash = true;
+    if (syntax.compare(p, 2, "<'") != 0) continue;
+    size_t end = syntax.find("'>", p + 2);
+    if (end == std::string::npos) break;
+    std::string name = syntax.substr(p + 2, end - p - 2);
+    for (size_t i = 0; i < longhands.size(); ++i) {
+      if (propertyName(longhands[i]) != name) continue;
+      anyRef = true;
+      out[i] = slash;
+    }
+    slash = false;
+    p = end;
+  }
+  if (!anyRef && syntax.find(" / ") != std::string::npos)
+    for (size_t i = 1; i < out.size(); ++i) out[i] = true;
+  return out;
+}
+
+// Every component in grammar order with its `/`, then the initial-valued ones dropped one at a time (first to last)
+// wherever the text still expands to the same longhands (offset-distance: 10px -> `none 10px`).
+String minimalText(PropertyId shorthand, std::span<const PropertyId> longhands, const std::vector<const CSSPropertyValue*>& v) {
+  const ValueGrammar* g = grammarForProperty(shorthand);
+  if (!g || !g->valid() || longhands.size() > 8) return String::emptyString();
+  std::vector<bool> slash = slashBefore(longhands, g->syntax());
+  std::vector<String> parts(longhands.size());
+  std::vector<bool> keep(longhands.size(), true), initial(longhands.size(), false);
+  for (size_t i = 0; i < longhands.size(); ++i) {
+    RefPtr<const CSSValue> init = initialValueOf(longhands[i]);
+    if (v[i]->implicit) {
+      if (!init) keep[i] = false;
+      else parts[i] = init->cssText();
+      initial[i] = true;
+    } else {
+      parts[i] = v[i]->value->cssText();
+      initial[i] = init && (init->equals(*v[i]->value) || init->cssText() == parts[i]);
+    }
+  }
+  auto build = [&] {
+    StringBuilder b;
+    bool first = true;
+    for (size_t i = 0; i < parts.size(); ++i) {
+      if (!keep[i]) continue;
+      if (!first) b.append(slash[i] ? " / " : " ");
+      b.append(parts[i]);
+      first = false;
+    }
+    return b.releaseString();
+  };
+  String text = build();
+  if (!roundTrips(shorthand, longhands, v, text)) return String::emptyString();
+  for (size_t i = 0; i < parts.size(); ++i) {
+    if (!keep[i] || !initial[i]) continue;
+    keep[i] = false;
+    String shorter = build();
+    if (!shorter.isEmpty() && roundTrips(shorthand, longhands, v, shorter)) text = shorter;
+    else keep[i] = true;
+  }
+  return text;
+}
+
+String foldedText(PropertyId shorthand, std::span<const PropertyId> longhands, const std::vector<const CSSPropertyValue*>& v) {
   std::vector<String> text;
   for (const CSSPropertyValue* p : v) text.push_back(p->implicit ? String::emptyString() : p->value->cssText());
+  if (isUniform(shorthand, longhands))
+    return std::all_of(text.begin(), text.end(), [&](const String& t) { return t == text[0]; }) ? text[0] : String::emptyString();
   if (isCornerGroup(longhands)) {
     std::vector<String> h, vv;
     for (const CSSPropertyValue* p : v) {
@@ -506,5 +639,7 @@ String serializeShorthandValue(PropertyId shorthand, const CSSPropertyValueSet& 
   }
   return join(parts, " ");
 }
+
+}  // namespace
 
 }  // namespace web::css

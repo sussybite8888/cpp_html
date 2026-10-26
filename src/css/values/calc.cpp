@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
 #include "base/string_utils.h"
@@ -23,8 +24,12 @@ namespace web::css {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr int kMaxCalcDepth = 64;      // nested functions and parentheses (stack safety on hostile input)
-constexpr int kMaxCalcNodes = 4096;
+// Blink's kMaxExpressionDepth: 100 nested math functions or parentheses parse, 101 do not (the outermost function
+// is depth 0). It also bounds the recursion of simplification and serialization on hostile input.
+constexpr int kMaxCalcDepth = 99;
+// Chrome has no term limit (calc() with 20000 terms parses); the node budget only stops pathological inputs, and each
+// node consumes at least one token, so memory stays proportional to the input.
+constexpr int kMaxCalcNodes = 1 << 20;
 
 int baseFor(UnitCategory c) {
   switch (c) {
@@ -416,7 +421,7 @@ noStrategy:
   size_t n = kids.size();
   auto arity = [&](size_t lo, size_t hi) { return n >= lo && n <= hi; };
   switch (*op) {
-    case CalcOp::Min: case CalcOp::Max: case CalcOp::Hypot: if (!arity(1, 1000)) return nullptr; break;
+    case CalcOp::Min: case CalcOp::Max: case CalcOp::Hypot: if (!arity(1, SIZE_MAX)) return nullptr; break;
     case CalcOp::Clamp: {
       if (n != 3 || none[1]) return nullptr;
       // Values 4 §10.3: clamp(none, V, MAX) is min(V, MAX), clamp(MIN, V, none) is max(MIN, V).

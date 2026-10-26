@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -90,7 +91,10 @@ TEST(CSSValues, ChromeProbe) {
   }
   double pct = 100.0 * double(exact) / double(total);
   std::printf("  css-values probe: %zu/%zu exact (%.2f%%)\n", exact, total, pct);
-  EXPECT_GE(pct, 99.2);   // floor measured by css-values: 699/704 (WORKPLAN: >= 98%)
+  // Floor measured by css-values: 746/754 (WORKPLAN: >= 98%). Besides 1__qem (contract request), fit-content() and
+  // font-variant-numeric order, the misses are normal forms the props-* packages own: animation-range offsets and
+  // an omitted end (`cover`), and url() inside a cursor's image-set().
+  EXPECT_GE(pct, 98.9);
 }
 
 namespace {
@@ -151,6 +155,11 @@ TEST(CSSValues, EveryEnabledProperty) {
     }
     ++checked;
     bool ok = !valid.empty();
+    // Every <type> and <'property'> the grammar reaches resolves (gen_css_properties.py --check reports the same).
+    for (const std::string& ref : grammarForProperty(id)->unresolvedReferences()) {
+      std::printf("  %s: unresolved reference %s\n", name.c_str(), ref.c_str());
+      ok = false;
+    }
     // The serialization round-trips: parsing it again gives the same text.
     if (ok && setGet(name, got) != got) ok = false;
     // Grammatical CSS that no property accepts (block tokens, an unknown function, over-long lists and
@@ -390,6 +399,105 @@ TEST(CSSValues, GenericShorthands) {
   EXPECT_EQ(setGet("--x", "  a  {b}  "), "a  {b}");
   EXPECT_EQ(setGet("border", "1px 2px solid"), "");
   EXPECT_GT(longhandsOf(PropertyId::All).size(), 400u);
+  // Longhands to shorthand: the text expands back to the same longhands, or is empty (Chrome 156 results).
+  auto shorthandOf = [](const char16_t* css, PropertyId shorthand) {
+    return CSSPropertyValueSet::parseDeclarations(css, ParserContext{})->getPropertyValue(shorthand).toUtf8();
+  };
+  EXPECT_EQ(shorthandOf(u"alignment-baseline: central; baseline-shift: 3px", PropertyId::VerticalAlign), "");
+  EXPECT_EQ(shorthandOf(u"vertical-align: middle; baseline-shift: 2px", PropertyId::VerticalAlign), "");
+  EXPECT_EQ(shorthandOf(u"alignment-baseline: auto; baseline-shift: 0px", PropertyId::VerticalAlign), "");
+  EXPECT_EQ(shorthandOf(u"vertical-align: sub", PropertyId::VerticalAlign), "sub");
+  EXPECT_EQ(shorthandOf(u"container-name: a; container-type: size", PropertyId::Container), "a / size");
+  EXPECT_EQ(shorthandOf(u"container-name: a; container-type: normal", PropertyId::Container), "a");
+  EXPECT_EQ(shorthandOf(u"container: none / size", PropertyId::ContainerType), "size");
+  EXPECT_EQ(shorthandOf(u"marker-start: url(#a); marker-mid: none; marker-end: none", PropertyId::Marker), "");
+  EXPECT_EQ(shorthandOf(u"marker: url(#a)", PropertyId::Marker), "url(\"#a\")");
+  EXPECT_EQ(shorthandOf(u"offset-distance: 10px; offset-position: normal; offset-path: none; offset-rotate: auto; "
+                        u"offset-anchor: auto", PropertyId::Offset), "none 10px");
+  EXPECT_EQ(shorthandOf(u"grid-row-start: 1; grid-row-end: 2", PropertyId::GridRow), "1 / 2");
+  EXPECT_EQ(shorthandOf(u"grid-row: span 2 / a", PropertyId::GridRow), "span 2 / a");
+  EXPECT_NE(shorthandOf(u"grid-row: 1", PropertyId::GridRowEnd), "1");   // grid-row-end stays auto
+  EXPECT_EQ(shorthandOf(u"marker: url(#a)", PropertyId::MarkerEnd), "url(\"#a\")");
+  EXPECT_EQ(shorthandOf(u"grid-row: a", PropertyId::GridRowEnd), "a");
+  EXPECT_EQ(shorthandOf(u"grid-area: 1 / 2 / 3 / 4", PropertyId::GridArea), "1 / 2 / 3 / 4");
+  EXPECT_EQ(shorthandOf(u"place-items: first baseline legacy left", PropertyId::PlaceItems), "baseline legacy left");
+  EXPECT_EQ(setGet("grid-column-start", "span 2"), "span 2");
+  EXPECT_EQ(setGet("grid-column-start", "a 2"), "2 a");
+  EXPECT_EQ(setGet("grid-column-start", "span a 2"), "span 2 a");
+  EXPECT_EQ(setGet("align-self", "first baseline"), "baseline");
+  EXPECT_EQ(setGet("align-self", "last baseline"), "last baseline");
+}
+
+// Every generic shorthand's serialization of longhands set one at a time re-parses to the same longhands.
+TEST(CSSValues, ShorthandSerializationRoundTrips) {
+  const char* pool[] = {"none", "auto", "normal", "0", "1", "2", "red", "10px", "50%", "1s", "hidden", "solid", "a",
+                        "--a", "x", "block", "center", "url(\"a.png\")", "inset", "10deg", "start", "wrap", "column"};
+  size_t checked = 0, failures = 0;
+  for (size_t i = 2; i < kPropertyCount; ++i) {
+    auto sh = static_cast<PropertyId>(i);
+    if (!isEnabled(sh) || isInternal(sh) || !isShorthand(sh) || sh == PropertyId::All) continue;
+    std::span<const PropertyId> longhands = longhandsOf(sh);
+    if (longhands.size() > 8) continue;
+    for (size_t k = 0; k < longhands.size(); ++k) {
+      for (const char* value : pool) {
+        std::string css;
+        for (size_t j = 0; j < longhands.size(); ++j) {
+          RefPtr<const CSSValue> init = initialValueOf(longhands[j]);
+          std::string v = j == k ? value : init ? init->cssText().toUtf8() : "";
+          if (!v.empty()) css += std::string(propertyName(longhands[j])) + ": " + v + "; ";
+        }
+        auto set = CSSPropertyValueSet::parseDeclarations(String::fromUtf8(css).view(), ParserContext{});
+        String text = set->getPropertyValue(sh);
+        if (text.isEmpty()) continue;
+        ++checked;
+        auto again = CSSPropertyValueSet::create(ParserMode::Standards);
+        again->setFromString(sh, AtomicString(), text.view(), false, ParserContext{});
+        for (PropertyId l : longhands) {
+          String a = set->getPropertyValue(l), b = again->getPropertyValue(l);
+          RefPtr<const CSSValue> init = initialValueOf(l);
+          if (a.isEmpty() && init) a = init->cssText();
+          if (b == String("initial") && init) b = init->cssText();
+          if (a == b) continue;
+          ++failures;
+          std::printf("  %s: \"%s\" from {%s} sets %s to \"%s\", not \"%s\"\n", std::string(propertyName(sh)).c_str(),
+                      text.toUtf8().c_str(), css.c_str(), std::string(propertyName(l)).c_str(), b.toUtf8().c_str(),
+                      a.toUtf8().c_str());
+          break;
+        }
+      }
+    }
+  }
+  std::printf("  shorthand serializations checked: %zu, not round-tripping: %zu\n", checked, failures);
+  EXPECT_GT(checked, 300u);
+  EXPECT_EQ(failures, 0u);
+}
+
+// Blink's math-function limits: 100 nested functions or parentheses parse, 101 do not; terms are unlimited.
+TEST(CSSValues, CalcLimits) {
+  auto nest = [](int n, const std::string& open, const std::string& close) {
+    std::string s;
+    for (int i = 0; i < n; ++i) s += open;
+    s += "1px";
+    for (int i = 0; i < n; ++i) s += close;
+    return s;
+  };
+  EXPECT_TRUE(supports("width", nest(100, "calc(", ")")));
+  EXPECT_FALSE(supports("width", nest(101, "calc(", ")")));
+  EXPECT_TRUE(supports("width", "calc" + nest(100, "(", ")")));
+  EXPECT_FALSE(supports("width", "calc" + nest(101, "(", ")")));
+  EXPECT_TRUE(supports("width", nest(100, "min(", ")")));
+  EXPECT_FALSE(supports("width", nest(101, "min(", ")")));
+  std::string plus = "calc(1px", times = "calc(1px", args = "min(1px";
+  for (int i = 1; i < 5000; ++i) {
+    plus += " + 1px";
+    times += " * 1";
+    args += ", 1px";
+  }
+  EXPECT_EQ(setGet("width", plus + ")"), "calc(5000px)");
+  EXPECT_EQ(setGet("width", times + ")"), "calc(1px)");
+  EXPECT_EQ(setGet("width", args + ")"), "calc(1px)");
+  for (int i = 5000; i < 20000; ++i) plus += " + 1em";
+  EXPECT_EQ(setGet("width", plus + ")"), "calc(15000em + 5000px)");
 }
 
 // vertical-align takes Chrome's values (CSS 2.1 plus -webkit-baseline-middle) and places them in the

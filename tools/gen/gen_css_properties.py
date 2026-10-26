@@ -177,6 +177,36 @@ def load_chrome_properties(path):
     return names
 
 
+GRAMMAR_REF = re.compile(r"<('?)([a-zA-Z0-9-]+(?:\(\))?)'?(?:\s*\[[^\]]*\])?>")
+
+
+def unresolved_references(source_dir, productions, ids, grammar_of, resolve_alias, enabled):
+    """(where, reference) for every <type> or <'property'> an enabled grammar reaches that nothing defines.
+
+    Mirrors ValueGrammar::unresolvedReferences(): the basic types are the kNatives names of value_grammar.cpp."""
+    natives = set(re.findall(r'\{"([a-z0-9()-]+)", Native::', read_text(
+        os.path.join(source_dir, "src", "css", "values", "value_grammar.cpp"))))
+    out, seen = [], set()
+    pending = [(n, grammar_of(n)) for n in enabled]
+    while pending:
+        where, syntax = pending.pop()
+        for quoted, name in GRAMMAR_REF.findall(syntax):
+            if quoted:
+                target = resolve_alias(name)
+                if target not in ids:
+                    out.append((where, "<'%s'>" % name))
+                continue
+            if name in natives:
+                continue
+            key = "<%s>" % name if "<%s>" % name in productions else name
+            if key not in productions:
+                out.append((where, "<%s>" % name))
+            elif key not in seen:
+                seen.add(key)
+                pending.append((key, productions[key][2]))
+    return sorted(set(out))
+
+
 def main():
     def extra(parser):
         parser.add_argument("--check", action="store_true", help="list Chrome-supported names lacking a grammar")
@@ -297,7 +327,12 @@ def main():
         for n in missing:
             print("missing grammar: %s (add an `add` entry with its Blink grammar)" % n)
         print("gen_css_properties --check: %d Chrome-supported name(s) lack a grammar" % len(missing))
-        sys.exit(1 if missing else 0)
+        unresolved = unresolved_references(args.source_dir, productions, ids, grammar_of, resolve_alias,
+                                           sorted(n for n in chrome if n in ids))
+        for n, ref in unresolved:
+            print("unresolved reference: %s in %s (add it to the overrides' `productions`)" % (ref, n))
+        print("gen_css_properties --check: %d unresolved grammar reference(s)" % len(unresolved))
+        sys.exit(1 if missing or unresolved else 0)
 
     # Keywords: identifiers from every grammar and named production, plus overrides.
     keywords = set(overrides.get("keywords", []))

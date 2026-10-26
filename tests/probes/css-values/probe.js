@@ -124,6 +124,16 @@ const cases = [
   ['text-decoration', 'underline dotted'], ['transition', 'opacity 1s'], ['transition', 'opacity 1s, color 2s ease-in 1s'],
   ['scroll-margin', '1px 2px'], ['overscroll-behavior', 'contain auto'], ['contain-intrinsic-size', '10px 20px'],
   ['outline', 'auto'], ['columns', 'auto'], ['place-self', 'auto auto'], ['gap', 'normal normal'],
+  ['container', 'a / size'], ['container', 'a / normal'], ['grid-row', '1 / 2'], ['grid-row', 'span 2 / a'],
+  ['grid-column-start', 'span 2'], ['grid-column-start', 'a 2'], ['place-items', 'first baseline legacy left'],
+  ['align-self', 'first baseline'], ['offset', 'none 10px'], ['marker', 'url(#a)'],
+  // Productions webref leaves to prose (<timeline-range-name>, <page-size>, <animation-action>, <url-set>).
+  ['animation-range-start', 'entry 10%'], ['animation-range', 'entry 10% exit 90%'], ['animation-range', 'cover'],
+  ['animation-range', 'entry-crossing 0% contain 100%'], ['animation-range-end', 'scroll'],
+  ['timeline-trigger-activation-range-start', 'exit-crossing 5%'], ['size', 'A4'], ['size', 'jis-b5 landscape'],
+  ['size', 'a6'], ['animation-trigger', '--t play'], ['animation-trigger', '--t play-once pause, --u reset'],
+  ['animation-trigger', '--t play pause reset'], ['cursor', 'image-set("a.png" 1x) 1 2, auto'],
+  ['content', 'element(#a)'], ['content', '"a" counter(x)'],
   // CSS-wide keywords and substitution functions.
   ['all', 'initial'], ['margin', 'inherit'], ['width', 'revert-layer'], ['width', 'REVERT'], ['margin', 'var(--x)'],
   ['margin', '1px var(--x)'], ['width', 'var(--x, 10px)'], ['width', 'env(safe-area-inset-top)'],

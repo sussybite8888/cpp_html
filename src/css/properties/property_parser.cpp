@@ -205,7 +205,18 @@ RefPtr<const CSSValue> parseLonghandValue(PropertyId id, TokenRange value, const
     return internalAutoBase(id, r, ctx);
   const ValueGrammar* g = grammarForProperty(id);
   if (!g || !g->valid()) return nullptr;
-  return g->parse(r, ctx, grammarOptionsFor(id));
+  return normalizeLonghandValue(id, g->parse(r, ctx, grammarOptionsFor(id)));
+}
+
+RefPtr<const CSSValue> normalizeLonghandValue(PropertyId id, RefPtr<const CSSValue> v) {
+  // Blink's <baseline-position> normal form: `first baseline` is `baseline` (align-items: first baseline -> baseline).
+  if (v && v->is<CSSValueList>() && v->to<CSSValueList>().size() == 2 && v->to<CSSValueList>().items()[0] &&
+      v->to<CSSValueList>().items()[0]->isKeyword(Keyword::First) && v->to<CSSValueList>().items()[1] &&
+      v->to<CSSValueList>().items()[1]->isKeyword(Keyword::Baseline) &&
+      (id == PropertyId::AlignItems || id == PropertyId::AlignSelf || id == PropertyId::AlignContent ||
+       id == PropertyId::JustifyItems || id == PropertyId::JustifySelf || id == PropertyId::JustifyContent))
+    return CSSKeywordValue::get(Keyword::Baseline);
+  return v;
 }
 
 RefPtr<const CSSUnparsedValue> parseCustomPropertyValue(TokenRange value, const ParserContext& ctx) {

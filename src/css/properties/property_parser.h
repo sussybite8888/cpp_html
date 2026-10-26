@@ -57,6 +57,9 @@ String serializeShorthandValue(PropertyId shorthand, const CSSPropertyValueSet&)
 
 // The generic grammar switches for a property: quirks (CSS Quirks §3.1-§3.2), anchor(), anchor-size(), calc-size().
 GrammarParseOptions grammarOptionsFor(PropertyId);
+// Blink normal forms the generic grammar does not produce (`first baseline` -> `baseline` in the alignment
+// properties); applied to longhand values and to <'longhand'> components of shorthands.
+RefPtr<const CSSValue> normalizeLonghandValue(PropertyId, RefPtr<const CSSValue>);
 // The property's initial value parsed from its definition (null when the definition's text is not a value).
 RefPtr<const CSSValue> initialValueOf(PropertyId);
 
