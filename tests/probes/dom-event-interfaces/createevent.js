@@ -1,0 +1,8 @@
+// dom-event-interfaces: Document.createEvent for every DOM §4.5 interface name and legacy alias, plus near misses.
+const names = ['Event','Events','HTMLEvents','SVGEvents','CustomEvent','UIEvent','UIEvents','MouseEvent','MouseEvents','KeyboardEvent','KeyEvents','FocusEvent','CompositionEvent','TextEvent','DeviceMotionEvent','DeviceOrientationEvent','DragEvent','HashChangeEvent','MessageEvent','StorageEvent','BeforeUnloadEvent','TouchEvent','PointerEvent','WheelEvent','InputEvent','ProgressEvent','ErrorEvent','CloseEvent','AnimationEvent','TransitionEvent','ToggleEvent','SubmitEvent','PopStateEvent','PageTransitionEvent','ClipboardEvent','FormDataEvent','PromiseRejectionEvent','SecurityPolicyViolationEvent','TrackEvent','CommandEvent','MutationEvent','MutationEvents','SVGZoomEvent','SVGZoomEvents','OverconstrainedError','BlobEvent','PageRevealEvent','PageSwapEvent','TextEvent','Text','Document','event','MOUSEEVENT','mouseevent','uievent','customevent','keyboardevent','keyevents','htmlevents','svgevents','textevent','devicemotionevent','deviceorientationevent','dragevent','hashchangeevent','messageevent','storageevent','beforeunloadevent','touchevent','pointerevent','wheelevent','inputevent','progressevent','errorevent','closeevent','animationevent','transitionevent','compositionevent','focusevent','',' Event','Event '];
+const out = [];
+for (const n of names) {
+  try { const e = document.createEvent(n); out.push(n + '\t' + Object.getPrototypeOf(e).constructor.name + '\t' + e.type + '\t' + e.isTrusted + '\t' + e.bubbles + '\t' + e.cancelable); }
+  catch (x) { out.push(n + '\tthrows ' + x.name); }
+}
+return out.join('\n');
