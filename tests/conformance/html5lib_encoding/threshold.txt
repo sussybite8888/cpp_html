@@ -1,3 +1,6 @@
-# html5lib-tests encoding sniffing floor in percent passing (framework/threshold.h),
-# raised by html-parser to its achieved floor, rounded down.
-encoding >= 0
+# html5lib-tests encoding sniffing floor in percent passing (framework/threshold.h), raised by
+# html-parser to its achieved floor, rounded down: 82/82 (tests1.dat, tests2.dat,
+# test-yahoo-jp.dat). scripted/tests1.dat needs JavaScript (its document.write'd <meta> case is
+# covered by html_unit HtmlEncoding.MetaWrittenByAScriptChangesTheEncoding); chardet/ is not in
+# the .dat format (statistical detection, which ARCHITECTURE.md §12 approximates).
+encoding >= 100

@@ -435,10 +435,16 @@ TEST(HtmlTreeBuilder, TextIsOneNodePerRunAcrossChunks) {
   std::vector<String> texts = textChildren(*p);
   ASSERT_EQ(texts.size(), 1u);
   EXPECT_EQ(texts[0], String("abcd&ef"));
-  // Chrome 156 no longer splits long text nodes at 65536 characters.
-  std::u16string longText = u"<p>" + std::u16string(70000, u'a');
-  doc = parseHTMLString(longText, blankURL());
-  EXPECT_EQ(textChildren(*doc->body()->firstElementChild()).size(), 1u);
+  // Chrome 156 no longer splits long text nodes at 65536 characters
+  // (probe keys "textnodes:<n>").
+  int cases = 0;
+  for (const auto& [key, value] : probe().asObject()) {
+    if (key.rfind("textnodes:", 0) != 0) continue;
+    ++cases;
+    doc = parseHTMLString(u"<p>" + std::u16string(static_cast<size_t>(std::stoi(key.substr(10))), u'a'), blankURL());
+    EXPECT_EQ(textChildren(*doc->body()->firstElementChild()).size(), static_cast<size_t>(value.asInt())) << key;
+  }
+  EXPECT_TRUE(cases > 0);
 }
 
 // --- scripts, the driver and dynamic markup insertion ---------------------------------------------

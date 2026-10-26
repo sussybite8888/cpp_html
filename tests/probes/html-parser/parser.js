@@ -9,6 +9,7 @@
 //   dsdfrag:<markup>                 setHTMLUnsafe on a <div>
 //   selectedcontent:<markup>         <selectedcontent> cloning (element behaviour of html-forms-dom)
 //   depth:<n>                        n nested <div>s then "x<span>y</span>z" (Blink's 512 depth limit)
+//   textnodes:<n>                    Text children of "<p>" + n "a"s (Chrome no longer splits long text)
 const TREE = [
   ["foreign-fragment.dat", 0, "<nobr>X", "svg path", null],
   ["foreign-fragment.dat", 1, "<font color></font>X", "svg path", null],
@@ -279,4 +280,6 @@ for (const m of DSD) {
 }
 for (const m of SELECTED) out['selectedcontent:' + m] = dump(new DOMParser().parseFromString(m, 'text/html'));
 for (const n of [511, 512, 513, 515]) out['depth:' + n] = dump(new DOMParser().parseFromString('<div>'.repeat(n) + 'x<span>y</span>z', 'text/html'));
+for (const n of [65536, 70000, 140000])
+  out['textnodes:' + n] = new DOMParser().parseFromString('<p>' + 'a'.repeat(n), 'text/html').querySelector('p').childNodes.length;
 return out;

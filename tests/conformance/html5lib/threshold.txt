@@ -1,5 +1,24 @@
-# html5lib-tests floors in percent passing (framework/threshold.h), rounded down. Measured on
-# the wave-0 baseline: tokenizer 6135/7053; tree 558/1604 with empty element-registration
-# stubs. The owners (w0-existing, html-parser) raise them to their achieved floor.
-tokenizer >= 86.98
-tree >= 34.78
+# html5lib-tests floors in percent passing (framework/threshold.h), rounded down; html-parser
+# raised them to its achieved floor (Chrome 156.0.8078.48).
+#
+# tokenizer: 7049/7049. xmlViolation.test is not run (it tests the "coercing an HTML DOM into
+# an infoset" mode, tokenizer/README.md).
+#
+# tree: 3208/3208 runs; every test without #script-on/#script-off runs with the scripting flag
+# on and off, so both variants count. 60 runs (30 tests) compare with Chrome's tree captured in
+# tests/probes/html-parser/parser.chrome.json ("tree:" keys) instead of the html5lib
+# expectation, which predates the standard Chrome ships or differs from Chrome (deliberate
+# Chrome-parity deviations). Against the html5lib expectations alone: 3148/3208 (98.13%).
+#   customizable <select> parsing (select content is no longer dropped; select is a scope
+#   boundary; nested select / input / keygen / textarea handling):
+#     tests1.dat #29 #101, tests7.dat #30, tests9.dat #4 #5 #17 #18, tests10.dat #3 #4 #16 #17,
+#     tests_innerHTML_1.dat #79 #80 #81, webkit02.dat #17, menuitem-element.dat #13
+#   processing instructions ("<?target data>" is a ProcessingInstruction node, not a bogus
+#   comment): tests1.dat #39 #43 #46, html5test-com.dat #11
+#   <menuitem> is an ordinary element: menuitem-element.dat #3 #4 #5 #9
+#   foreign-fragment breakout (HTML start tags in an svg/math fragment context):
+#     foreign-fragment.dat #0 #1 #38 #40 #47 #48
+# The tree run also does the --fuzz robustness sweep (every truncation, mutations, chunked and
+# byte-split streaming, hostile shapes); a crash or a streaming mismatch fails it.
+tokenizer >= 100
+tree >= 100
