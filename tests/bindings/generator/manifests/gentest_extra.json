@@ -1,0 +1,13 @@
+{
+  "partials": {
+    "TestThing": {"idl": ["test_partial.idl"], "header": "test_extra.h", "freeFunctions": "gentest::extra"},
+    "TestSharedMixin": {
+      "idl": ["test_partial.idl"], "header": "test_extra.h", "freeFunctions": "gentest::extra",
+      "members": {"sharedB": {}}
+    },
+    "TestGlobalMixin": {"idl": ["test_partial.idl"], "header": "test_extra.h", "freeFunctions": "gentest::extra"}
+  },
+  "enums": {
+    "TestExtraEnum": {"header": "test_extra.h", "enum": "gentest::extra::ExtraEnum"}
+  }
+}

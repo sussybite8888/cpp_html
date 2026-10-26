@@ -1,144 +1,108 @@
-"""WebIDL -> QuickJS bindings generator (contract: docs/design/js.md section 6).
+"""WebIDL -> QuickJS bindings generator (contract: docs/design/js.md sections 4-6).
 
-STATUS: wave-0 skeleton. It reads every src/*/manifests/*.json, rejects a second
-claim of an interface or partial fragment, and emits the output layout the
-build expects. The WebIDL parser (tools/gen/webidl/) and the per-interface
-emitter are the "bindings-generator" package; until then nothing is bound and
-the js bootstrap globals (src/js/bootstrap/) stand in.
+Inputs: every third_party/webref/idl/*.idl, parsed by the WebIDL front end in tools/gen/webidl/
+(parser.py, model.py), and every src/*/manifests/*.json (manifest.py documents the format and the
+ownership rules). Outputs, under <out-dir>/<subdir>/ (subdir "bindings"):
 
-  gen_bindings.py --source-dir <repo> --out-dir <build>/generated
-      build time: <out-dir>/bindings/registry.{h,cpp} (registerWrapperTypes()
-      fills every bound class's WrapperTypeKey::info; installAll(js::Realm&) is
-      the js::InterfaceInstaller), wrapper_types.h (extern WrapperTypeInfos),
-      unclaimed.txt (IDL names no manifest claims) and, from bindings-generator
-      on, <module>/<Interface>.cpp and <module>/conversions.{h,cpp}.
-  ... --emit-source-list <path>
-      configure time: writes only <path> (bindings/sources.cmake), setting
-      CPP_HTML_BINDINGS_GENERATED_SOURCES to the per-interface outputs relative
-      to <out-dir>; src/bindings/CMakeLists.txt includes it.
+  <module>/<Interface>.cpp      one file per claimed interface or namespace: member functions, function
+                                lists, overload dispatch, exotic methods, constructor, WrapperTypeInfo
+  <module>/conversions.{h,cpp}  the module's dictionaries, enumerations and callbacks
+  wrapper_types.h               extern WrapperTypeInfo of every interface
+  registry.{h,cpp}              registerWrapperTypes() (fills every WrapperTypeKey::info) and installAll()
+  unclaimed.txt                 unclaimed interfaces and members, blocked members of lenient manifests
+
+Usage:
+  gen_bindings.py --source-dir <repo> --out-dir <build>/generated         (build time)
+  gen_bindings.py ... --emit-source-list <path>                            (configure time: sources.cmake)
+  gen_bindings.py --check                                                  (parse every IDL file, validate
+                                                                            the manifests, generate in memory)
+  --idl-dir, --manifests and --subdir select another input set (tests/bindings/generator).
 """
 
+import argparse
 import glob
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I drops the script dir
 
-from genlib import header, parse_args, read_json, read_text, write_if_changed
+from genlib import write_if_changed  # noqa: E402
+from webidl import emit, manifest, model, parser  # noqa: E402
 
-SOURCE_DESC = "third_party/webref/idl/*.idl and src/*/manifests/*.json"
-
-
-def load_manifests(source_dir):
-    """Returns (interfaces, partials): name -> info with "_file" and "_module"."""
-    interfaces, partials = {}, {}
-    for path in sorted(glob.glob(os.path.join(source_dir, "src", "*", "manifests", "*.json"))):
-        rel = os.path.relpath(path, source_dir)
-        module = rel.split(os.sep)[1]
-        data = read_json(path)
-        for name, info in data.get("interfaces", {}).items():
-            if name in interfaces:
-                raise SystemExit("gen_bindings: interface %s claimed by both %s and %s"
-                                 % (name, interfaces[name]["_file"], rel))
-            interfaces[name] = dict(info, _file=rel, _module=module)
-        # Exactly one manifest claims each (interface, IDL fragment) pair (js.md section 6).
-        for name, info in data.get("partials", {}).items():
-            for fragment in info.get("idl", []) or ["<members>"]:
-                key = (name, fragment, tuple(sorted(info.get("members", {}))))
-                if key in partials:
-                    raise SystemExit("gen_bindings: partial %s (%s) claimed by both %s and %s"
-                                     % (name, fragment, partials[key]["_file"], rel))
-                partials[key] = dict(info, _file=rel, _module=module)
-    return interfaces, partials
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-_IDL_INTERFACE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?(partial\s+)?(interface|namespace)\s+(mixin\s+)?(\w+)", re.M)
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="Generate the WebIDL bindings (docs/design/js.md section 6)")
+    p.add_argument("--source-dir", default=REPO)
+    p.add_argument("--out-dir")
+    p.add_argument("--emit-source-list", metavar="PATH", help="write only the configure-time source list")
+    p.add_argument("--check", action="store_true", help="parse and validate everything; write nothing")
+    p.add_argument("--idl-dir", help="IDL directory (default third_party/webref/idl)")
+    p.add_argument("--manifests", nargs="*", help="manifest globs, relative to --source-dir")
+    p.add_argument("--subdir", default="bindings", help="output subdirectory and include prefix")
+    args = p.parse_args(argv)
+    if not args.check and not args.out_dir and not args.emit_source_list:
+        p.error("--out-dir is required (or --check)")
+    return args
 
 
-def idl_interfaces(source_dir):
-    """Interface, mixin and namespace names per IDL file (a light scan, not a parser)."""
-    found = {}
-    for path in sorted(glob.glob(os.path.join(source_dir, "third_party", "webref", "idl", "*.idl"))):
-        text = re.sub(r"//[^\n]*|/\*.*?\*/", "", read_text(path), flags=re.S)
-        for m in _IDL_INTERFACE.finditer(text):
-            found.setdefault(m.group(4), set()).add(os.path.basename(path))
-    return found
+def load(args):
+    idl_dir = args.idl_dir or os.path.join("third_party", "webref", "idl")
+    if not os.path.isabs(idl_dir):
+        idl_dir = os.path.join(args.source_dir, idl_dir)
+    files = sorted(glob.glob(os.path.join(idl_dir, "*.idl")))
+    try:
+        m = model.load(idl_dir, files)
+    except parser.IDLError as e:
+        raise SystemExit("gen_bindings: %s" % e)
+    pats = args.manifests if args.manifests is not None else None
+    paths = manifest.find_manifests(args.source_dir, pats)
+    try:
+        mf = manifest.load(paths, args.source_dir)
+        assignment = manifest.validate(m, mf)
+    except manifest.ManifestError as e:
+        raise SystemExit("gen_bindings: %s" % e)
+    classes = {}
+    for name, c in mf.interfaces.items():  # one WrapperTypeKey per C++ class (ARCHITECTURE.md 6.2)
+        if c.cls and m.interfaces[name].kind == "interface":
+            if c.cls in classes:
+                raise SystemExit("gen_bindings: %s: interfaces %s and %s both map to C++ class %s"
+                                 % (c.file, classes[c.cls], name, c.cls))
+            classes[c.cls] = name
+    return m, mf, assignment, files
 
 
-def interface_sources(interfaces):
-    """Per-interface outputs, relative to the generated root. The wave-0 skeleton
-    binds nothing, so the list is empty; bindings-generator returns
-    bindings/<module>/<Interface>.cpp for every claimed, non-custom interface plus
-    bindings/<module>/conversions.{h,cpp} per module."""
-    return []
-
-
-def emit_source_list(path, interfaces):
-    lines = ["# " + header("gen_bindings.py", SOURCE_DESC).strip().lstrip("/ "),
-             "set(CPP_HTML_BINDINGS_GENERATED_SOURCES"]
-    lines += ["  \"%s\"" % s for s in interface_sources(interfaces)]
-    lines.append(")")
-    write_if_changed(path, "\n".join(lines) + "\n")
-
-
-def emit_outputs(out_dir, interfaces, partials, idl):
-    bdir = os.path.join(out_dir, "bindings")
-    names = sorted(interfaces)
-
-    h = [header("gen_bindings.py", SOURCE_DESC), "#pragma once", "",
-         "namespace web::js {", "class Realm;", "}  // namespace web::js", "",
-         "namespace web::bindings {", "",
-         "// Fills WrapperTypeKey::info of every bound C++ class with its generated",
-         "// js::WrapperTypeInfo (ARCHITECTURE.md 6.2). Idempotent.",
-         "void registerWrapperTypes();",
-         "// Defines every exposed interface object on the realm's global, eagerly",
-         "// (docs/design/js.md 2 step 3). The js::InterfaceInstaller target.",
-         "void installAll(js::Realm& realm);",
-         "// Interfaces claimed by manifests.",
-         "constexpr unsigned kClaimedInterfaceCount = %d;" % len(names),
-         "", "}  // namespace web::bindings"]
-    write_if_changed(os.path.join(bdir, "registry.h"), "\n".join(h) + "\n")
-
-    c = [header("gen_bindings.py", SOURCE_DESC), '#include "generated/bindings/registry.h"', "",
-         '#include "generated/bindings/wrapper_types.h"', "", "namespace web::bindings {", "",
-         "// Claimed interfaces (wave-0 skeleton: no per-interface code is emitted yet):"]
-    c += ["//   %s  (%s)" % (n, interfaces[n]["_file"]) for n in names]
-    c += ["", "void registerWrapperTypes() {", "  static bool done = false;", "  if (done) return;",
-          "  done = true;", "}", "",
-          "void installAll(js::Realm& realm) {", "  registerWrapperTypes();", "  (void)realm;", "}", "",
-          "}  // namespace web::bindings"]
-    write_if_changed(os.path.join(bdir, "registry.cpp"), "\n".join(c) + "\n")
-
-    w = [header("gen_bindings.py", SOURCE_DESC), "#pragma once", "",
-         "// extern const web::js::WrapperTypeInfo k<Interface>WrapperTypeInfo; for every",
-         "// generated interface (none in the wave-0 skeleton).", "",
-         "namespace web::js {", "struct WrapperTypeInfo;", "}  // namespace web::js"]
-    write_if_changed(os.path.join(bdir, "wrapper_types.h"), "\n".join(w) + "\n")
-
-    claimed = set(names) | {key[0] for key in partials}
-    u = ["# " + header("gen_bindings.py", SOURCE_DESC).strip().lstrip("/ "),
-         "# IDL interfaces, mixins and namespaces that no manifest claims (not exposed).",
-         "# Members of claimed interfaces missing from their claimed fragments are listed",
-         "# once the WebIDL parser lands (bindings-generator)."]
-    for name in sorted(idl):
-        if name not in claimed:
-            u.append("%s\t%s" % (name, ",".join(sorted(idl[name]))))
-    write_if_changed(os.path.join(bdir, "unclaimed.txt"), "\n".join(u) + "\n")
-
-
-def main():
-    def extra(parser):
-        parser.add_argument("--emit-source-list", metavar="PATH",
-                            help="write only the configure-time source list (sources.cmake)")
-
-    args = parse_args("Generate WebIDL bindings (wave-0 skeleton)", extra)
-    interfaces, partials = load_manifests(args.source_dir)
+def main(argv=None):
+    args = parse_args(argv)
+    m, mf, assignment, files = load(args)
+    gen = emit.Generator(m, mf, assignment, args.subdir)
     if args.emit_source_list:
-        emit_source_list(args.emit_source_list, interfaces)
-        return
-    emit_outputs(args.out_dir, interfaces, partials, idl_interfaces(args.source_dir))
+        lines = ["# GENERATED FILE - DO NOT EDIT. Produced by tools/gen/gen_bindings.py --emit-source-list.",
+                 "set(CPP_HTML_BINDINGS_GENERATED_SOURCES"]
+        lines += ['  "%s"' % s for s in gen.source_list()]
+        lines.append(")")
+        write_if_changed(args.emit_source_list, "\n".join(lines) + "\n")
+        return 0
+    try:
+        out = gen.run()
+    except (emit.GenError, model.ModelError) as e:
+        raise SystemExit("gen_bindings: %s" % e)
+    if args.check:
+        problems = list(m.errors)
+        for p in problems:
+            print("warning: %s" % p)
+        print("gen_bindings --check: parsed %d IDL files (%d interfaces, %d mixins, %d dictionaries, %d enums, "
+              "%d callbacks, %d typedefs); %d manifests, %d claimed interfaces, %d generated files, %d unclaimed "
+              "members, %d blocked members"
+              % (len(files), len(m.interfaces), len(m.mixins), len(m.dictionaries), len(m.enums), len(m.callbacks),
+                 len(m.typedefs), len(mf.files), len(assignment.exposed), len(out), len(assignment.unclaimed),
+                 len(gen.blocked)))
+        return 0
+    for rel, content in sorted(out.items()):
+        write_if_changed(os.path.join(args.out_dir, rel), content)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -1,0 +1,348 @@
+// The generator test set (tests/bindings/generator): one IDL that exercises every feature of
+// tools/gen/gen_bindings.py (docs/design/js.md sections 5-6) against the C++ classes of test_classes.h.
+
+[Global=Window, Exposed=Window]
+interface TestGlobal {
+  attribute DOMString globalName;
+  long globalTwice(long x);
+  [LegacyUnforgeable] readonly attribute TestGlobal selfRef;
+  [Replaceable] readonly attribute long replaceableCounter;
+  undefined collectGarbage();
+  undefined defineElement(DOMString name, Function constructor);
+  unsigned long takeReportedErrors();
+  Element makeElement(DOMString localName, optional boolean connected = true);
+};
+
+enum TestColor { "red", "green", "dark-blue", "" };
+
+dictionary TestBaseDict {
+  long baseValue = 7;
+  DOMString baseOnly;
+};
+
+dictionary TestDict : TestBaseDict {
+  boolean flag = false;
+  DOMString? label = null;
+  unsigned short count;
+  sequence<long> numbers;
+  TestColor color = "green";
+  TestThing thing;
+  record<DOMString, long> scores;
+  (long or DOMString) either;
+  TestCallback callback;
+  boolean specifiedFlag;
+  [EnforceRange] long strictNumber;
+  TestInnerDict inner = {};
+};
+
+dictionary TestInnerDict {
+  DOMString note = "none";
+};
+
+dictionary TestRequiredDict {
+  required DOMString id;
+  long extra;
+};
+
+// An unmapped parent: its members are converted into the derived C++ struct.
+dictionary TestUnmappedBase {
+  long fromBase = 1;
+};
+dictionary TestFlattened : TestUnmappedBase {
+  long own = 2;
+};
+
+dictionary TestIterOptions {
+  long limit = 3;
+};
+
+callback TestCallback = long (long x, DOMString s);
+callback TestVoidCallback = undefined (TestThing thing);
+callback TestSequenceCallback = sequence<DOMString> (sequence<long> values);
+callback interface TestCallbackInterface {
+  DOMString handle(long value);
+};
+
+// A legacy callback interface object with constants (WebIDL section 3.12).
+callback interface TestFilter {
+  const unsigned short ACCEPT = 1;
+  const unsigned short REJECT = 2;
+  unsigned short accept(TestThing thing);
+};
+
+[Exposed=Window]
+interface TestBase {
+  readonly attribute long baseAttr;
+  [Default] object toJSON();
+};
+
+interface mixin TestMixin {
+  readonly attribute long mixinValue;
+  undefined mixinOp();
+};
+
+[Exposed=Window]
+interface TestThing : TestBase {
+  constructor();
+  constructor(DOMString name);
+  constructor(long id, optional DOMString name = "numbered");
+
+  attribute DOMString name;
+  readonly attribute long id;
+  attribute unrestricted double ratio;
+  attribute double strictRatio;
+  attribute [EnforceRange] long enforced;
+  attribute [Clamp] octet clamped;
+  attribute [LegacyNullToEmptyString] DOMString nullToEmpty;
+  attribute TestColor color;
+  attribute TestColor? optionalColor;
+  attribute DOMString? maybeName;
+  attribute TestThing? peer;
+  attribute USVString usv;
+  attribute ByteString bytes;
+  attribute long long big;
+  attribute unsigned long long ubig;
+  attribute boolean? maybeFlag;
+  attribute short? maybeShort;
+  [SameObject] readonly attribute TestChild child;
+  [Replaceable] readonly attribute long replaceable;
+  [PutForwards=name] readonly attribute TestThing forwarded;
+  [LegacyLenientSetter] readonly attribute long lenientSetter;
+  [LegacyLenientThis] readonly attribute long lenientThis;
+  readonly attribute TestHidden hidden;
+  static attribute long staticCounter;
+  [Reflect] attribute DOMString reflected;
+  [Reflect=data-count] attribute long reflectedCount;
+  [Reflect] attribute boolean reflectedFlag;
+  attribute EventHandler onping;
+
+  const unsigned short CONST_A = 1;
+  const long CONST_NEG = -5;
+  const double CONST_PI = 3.5;
+  const boolean CONST_T = true;
+  const unsigned long long CONST_BIG = 4294967296;
+
+  static DOMString staticHello(DOMString who);
+  [NewObject] TestChild makeChild();
+  TestThing? self();
+
+  // Overload resolution (WebIDL section 3.6.8).
+  DOMString describe(long n);
+  DOMString describe(DOMString s);
+  DOMString describe(TestThing t);
+  DOMString describe(sequence<long> list);
+  DOMString describe(TestDict dict);
+  DOMString describe(boolean b, long extra);
+  DOMString describe(TestCallback cb, long extra);
+  DOMString pick(optional long n);
+  DOMString pick(TestThing? t, long n);
+
+  long sum(long... values);
+  DOMString optionals(optional long a, optional DOMString b = "dflt", optional TestDict d = {});
+  DOMString takeDict(optional TestDict dict = {});
+  DOMString takeRequired(TestRequiredDict dict);
+  DOMString takeFlattened(optional TestFlattened dict = {});
+  TestDict roundTrip(optional TestDict dict = {});
+  DOMString unionArg((long or DOMString or TestThing or sequence<DOMString> or TestCallback) u);
+  DOMString nullableUnion((TestColor or long)? u);
+  (long or DOMString) unionResult(boolean asNumber);
+  sequence<DOMString> sequenceResult();
+  sequence<TestThing> thingsResult();
+  FrozenArray<long> frozenResult();
+  record<DOMString, long> recordArg(record<DOMString, long> r);
+  record<USVString, DOMString> usvRecord(record<USVString, DOMString> r);
+  TestColor enumArg(TestColor c);
+  DOMString nullableArgs(DOMString? s, TestThing? t, long? n);
+  long invokeCallback(TestCallback cb, long x);
+  DOMString invokeInterface(TestCallbackInterface cb, long v);
+  sequence<DOMString> invokeSequenceCallback(TestSequenceCallback cb);
+  undefined storeCallback(TestVoidCallback? cb);
+  undefined fireStored();
+  boolean invokeRethrowing(TestCallback cb);
+  Promise<long> asyncValue(long x);
+  Promise<undefined> asyncFail(DOMString message);
+  Promise<long> asyncEnforced([EnforceRange] long x);
+  Promise<TestThing> asyncThing();
+  undefined throwDOM(DOMString name);
+  undefined throwType(DOMString message);
+  undefined throwRange();
+  any echoAny(any v);
+  object echoObject(object o);
+  ArrayBuffer copyBytes(BufferSource source);
+  undefined fillBytes([AllowShared] ArrayBufferView view, octet value);
+  ArrayBufferView reverseView(ArrayBufferView view);
+  unsigned long detach(ArrayBuffer buffer);
+  [Unscopable] undefined unscopableOp();
+  [CEReactions] undefined ceOp();
+  [Exposed=DedicatedWorker] undefined workerOnly();
+  [SecureContext] undefined secureOnly();
+  undefined unimplementedOp();
+  DOMString customOp(long x);
+  undefined clampArg([Clamp] octet v, [EnforceRange] unsigned short w);
+};
+TestThing includes TestMixin;
+
+[Exposed=Window]
+interface TestChild : TestThing {
+  readonly attribute DOMString childOnly;
+};
+
+[Exposed=Window, LegacyNoInterfaceObject]
+interface TestHidden {
+  readonly attribute long hiddenValue;
+};
+
+// A legacy platform object (WebIDL section 3.9) with a value iterator (section 3.7.9).
+[Exposed=Window]
+interface TestList {
+  constructor();
+  readonly attribute unsigned long length;
+  getter TestThing? item(unsigned long index);
+  getter TestThing? namedItem(DOMString name);
+  undefined append(TestThing thing);
+  undefined removeLast();
+  iterable<TestThing>;
+};
+
+[Exposed=Window, LegacyOverrideBuiltIns]
+interface TestNamedMap {
+  constructor();
+  readonly attribute long builtIn;
+  getter DOMString? (DOMString name);
+  setter undefined (DOMString name, DOMString value);
+  deleter undefined (DOMString name);
+};
+
+[Exposed=Window, LegacyUnenumerableNamedProperties]
+interface TestIndexedSetter {
+  constructor();
+  readonly attribute unsigned long length;
+  getter long (unsigned long index);
+  setter undefined (unsigned long index, long value);
+};
+
+[Exposed=Window]
+interface TestPairs {
+  constructor();
+  undefined set(DOMString key, long value);
+  undefined remove(DOMString key);
+  iterable<DOMString, long>;
+};
+
+[Exposed=Window]
+interface TestSet {
+  constructor();
+  setlike<DOMString>;
+};
+
+[Exposed=Window]
+interface TestReadonlySet {
+  constructor();
+  readonly setlike<long>;
+};
+
+[Exposed=Window]
+interface TestMap {
+  constructor();
+  maplike<DOMString, long>;
+};
+
+[Exposed=Window]
+interface TestStream {
+  constructor();
+  async_iterable<long>(optional TestIterOptions options = {});
+};
+
+[Exposed=Window]
+interface TestStringified {
+  constructor(DOMString value);
+  stringifier;
+};
+
+[Exposed=Window]
+interface TestHref {
+  constructor(USVString href);
+  stringifier attribute USVString href;
+};
+
+[Exposed=Window]
+interface TestUnforgeable {
+  constructor();
+  [LegacyUnforgeable] readonly attribute long locked;
+  [LegacyUnforgeable] long lockedOp();
+};
+
+[Exposed=Window, LegacyWindowAlias=(TestAlias, TestAlias2)]
+interface TestAliased {
+  constructor();
+};
+
+[Exposed=Window, LegacyNamespace=TestNamespace]
+interface TestNamespaced {
+  constructor();
+};
+
+[Exposed=Window, LegacyFactoryFunction=TestFactory(optional long size = 4)]
+interface TestFactoryProduct {
+  readonly attribute long size;
+};
+
+[Exposed=DedicatedWorker]
+interface TestWorkerOnly {
+  constructor();
+};
+
+[Exposed=Window, SecureContext]
+interface TestSecureOnly {
+  constructor();
+};
+
+[Exposed=Window, CrossOriginIsolated]
+interface TestIsolatedOnly {
+  constructor();
+};
+
+namespace TestNamespace {
+  const long ANSWER = 42;
+  readonly attribute DOMString version;
+  long twice(long x);
+  DOMString join(sequence<DOMString> parts, optional DOMString separator = ",");
+};
+
+// [HTMLConstructor] (HTML section 3.2.3) over the real dom::Node / dom::Element classes.
+[Exposed=Window]
+interface Node {
+  readonly attribute Node? parentNode;
+  readonly attribute Node? firstChild;
+  Node appendChild(Node node);
+};
+
+[Exposed=Window]
+interface Element : Node {
+  readonly attribute DOMString localName;
+};
+
+[Exposed=Window]
+interface HTMLElement : Element {
+  [HTMLConstructor] constructor();
+};
+
+// The real DOMException class (js/exceptions.h): a module class bound by the generator, [Serializable] through
+// its serializableOps() convention.
+[Exposed=*, Serializable]
+interface DOMException {
+  constructor(optional DOMString message = "", optional DOMString name = "Error");
+  readonly attribute DOMString name;
+  readonly attribute DOMString message;
+  readonly attribute unsigned short code;
+
+  const unsigned short INDEX_SIZE_ERR = 1;
+  const unsigned short NOT_FOUND_ERR = 8;
+  const unsigned short INVALID_STATE_ERR = 11;
+  const unsigned short SYNTAX_ERR = 12;
+  const unsigned short DATA_CLONE_ERR = 25;
+};
+
+callback Function = any (any... arguments);
+[LegacyTreatNonObjectAsNull] callback EventHandlerNonNull = any (Event event);
+typedef EventHandlerNonNull? EventHandler;

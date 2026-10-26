@@ -1,0 +1,78 @@
+{
+  "globals": {
+    "TestGlobal": {"header": "test_classes.h", "class": "gentest::TestGlobal"}
+  },
+  "interfaces": {
+    "TestGlobal": {
+      "idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestGlobal",
+      "members": {
+        "collectGarbage": {"custom": true},
+        "defineElement": {"custom": true},
+        "takeReportedErrors": {"custom": true},
+        "makeElement": {"custom": true}
+      }
+    },
+    "TestBase": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestBase"},
+    "TestThing": {
+      "idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestThing",
+      "members": {
+        "customOp": {"custom": true},
+        "fillBytes": {"bufferMode": "inPlace"},
+        "detach": {"bufferMode": "transfer"},
+        "name": {"get": "name", "set": "setName"}
+      },
+      "unimplemented": ["unimplementedOp"]
+    },
+    "TestChild": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestChild"},
+    "TestHidden": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestHidden"},
+    "TestList": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestList"},
+    "TestNamedMap": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestNamedMap"},
+    "TestIndexedSetter": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestIndexedSetter"},
+    "TestPairs": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestPairs"},
+    "TestSet": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestSet"},
+    "TestReadonlySet": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestReadonlySet"},
+    "TestMap": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestMap"},
+    "TestStream": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestStream"},
+    "TestStringified": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestStringified"},
+    "TestHref": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestHref"},
+    "TestUnforgeable": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestUnforgeable"},
+    "TestAliased": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestAliased"},
+    "TestNamespaced": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestNamespaced"},
+    "TestFactoryProduct": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestFactoryProduct"},
+    "TestWorkerOnly": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestWorkerOnly"},
+    "TestSecureOnly": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestSecureOnly"},
+    "TestIsolatedOnly": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestIsolatedOnly"},
+    "TestNamespace": {"idl": ["test.idl"], "header": "test_classes.h", "freeFunctions": "gentest::ns"},
+    "TestFilter": {"idl": ["test.idl"]},
+    "DOMException": {"idl": ["test.idl"], "header": "js/exceptions.h", "class": "web::js::DOMException"},
+    "Node": {"idl": ["test.idl"], "header": "dom/node.h", "class": "web::dom::Node"},
+    "Element": {"idl": ["test.idl"], "header": "dom/element.h", "class": "web::dom::Element"},
+    "HTMLElement": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestHTMLElement"}
+  },
+  "partials": {
+    "TestSharedMixin": {
+      "idl": ["test_partial.idl"], "header": "test_classes.h", "class": "gentest::TestThing",
+      "members": {"sharedA": {}}
+    }
+  },
+  "dictionaries": {
+    "TestBaseDict": {"header": "test_classes.h", "struct": "gentest::TestBaseDict"},
+    "TestDict": {
+      "header": "test_classes.h", "struct": "gentest::TestDict",
+      "fields": {"specifiedFlag": {"field": "specifiedFlag", "specified": "hasSpecifiedFlag"}}
+    },
+    "TestInnerDict": {"header": "test_classes.h", "struct": "gentest::TestInnerDict"},
+    "TestRequiredDict": {"header": "test_classes.h", "struct": "gentest::TestRequiredDict"},
+    "TestFlattened": {"header": "test_classes.h", "struct": "gentest::TestFlattened"},
+    "TestIterOptions": {"header": "test_classes.h", "struct": "gentest::TestIterOptions"}
+  },
+  "enums": {
+    "TestColor": {"header": "test_classes.h", "enum": "gentest::TestColor", "values": {"": "None"}}
+  },
+  "callbacks": {
+    "TestCallback": {"header": "test_classes.h", "class": "gentest::TestCallback", "method": "call"},
+    "TestVoidCallback": {"header": "test_classes.h", "class": "gentest::TestVoidCallback", "method": "call"},
+    "TestSequenceCallback": {"header": "test_classes.h", "class": "gentest::TestSequenceCallback", "method": "call"},
+    "TestCallbackInterface": {"header": "test_classes.h", "class": "gentest::TestCallbackInterface"}
+  }
+}

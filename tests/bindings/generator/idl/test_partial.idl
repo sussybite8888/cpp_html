@@ -1,0 +1,29 @@
+// Partials, mixins and includes statements in a second file, claimed by a second manifest
+// (manifests/gentest_extra.json): free functions, shared mixin fragments, a lenient claim, a cross-module enum.
+
+partial interface TestThing {
+  readonly attribute DOMString partialAttr;
+  long partialOp(long x);
+  TestExtraEnum extraEnum(TestExtraEnum e);
+};
+
+interface mixin TestSharedMixin {
+  readonly attribute DOMString sharedA;
+  readonly attribute DOMString sharedB;
+  readonly attribute DOMString sharedUnclaimed;
+};
+TestThing includes TestSharedMixin;
+
+interface mixin TestGlobalMixin {
+  long globalMixinOp(long x);
+  readonly attribute DOMString contextUrl;
+};
+TestGlobal includes TestGlobalMixin;
+
+// Claimed by a lenient manifest whose C++ is missing: not installed (and no build failure).
+partial interface TestChild {
+  readonly attribute long lenientMissing;
+  readonly attribute long lenientPresent;
+};
+
+enum TestExtraEnum { "one", "two" };

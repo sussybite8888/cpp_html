@@ -5,7 +5,11 @@
 // API: test(fn, name) / test(name, fn), promise_test(fn, name), async_test(fn?, name?) returning a Test with
 // step/step_func/step_func_done/step_timeout/unreached_func/add_cleanup/done; assert_true, assert_false,
 // assert_equals, assert_not_equals, assert_array_equals, assert_throws_dom, assert_throws_js, assert_unreached,
-// setup, done. bindings-generator adds the rest of testharness.js's assertions.
+// setup, done; and (bindings-generator) assert_throws_exactly, assert_approx_equals, assert_array_approx_equals,
+// assert_less_than(_equal), assert_greater_than(_equal), assert_between_exclusive/inclusive, assert_in_array,
+// assert_regexp_match, assert_class_string, assert_own_property, assert_not_own_property, assert_inherits,
+// assert_idl_attribute, assert_readonly, assert_object_equals, assert_implements(_optional),
+// promise_rejects_js / _dom / _exactly, format_value, step_timeout, generate_tests, add_completion_callback.
 // Results: html_render reads __cppHtmlHarness.report() and prints one "PASS <name>" or "FAIL <name>: <message>"
 // line per test; it exits 1 on any FAIL or when no test ran.
 (function (global) {
@@ -279,6 +283,162 @@
     }
     fail(description, 'did not throw (expected ' + (constructor && constructor.name) + ')');
   };
+  global.assert_throws_exactly = function (exception, fn, description) {
+    try {
+      fn();
+    } catch (e) {
+      check(sameValue(e, exception), description, 'threw ' + format(e) + ' but we expected it to throw ' + format(exception));
+      return;
+    }
+    fail(description, 'did not throw (expected ' + format(exception) + ')');
+  };
+
+  // --- the rest of testharness.js's assertions (bindings-generator) ------------------------------------------
+
+  function checkNumber(value, description, what) {
+    check(typeof value === 'number', description, what + ' ' + format(value) + ' is not a number');
+  }
+  global.assert_approx_equals = function (actual, expected, epsilon, description) {
+    checkNumber(actual, description, 'value');
+    check(actual === expected || Math.abs(actual - expected) <= epsilon, description,
+          'expected ' + format(expected) + ' +/- ' + format(epsilon) + ' but got ' + format(actual));
+  };
+  global.assert_array_approx_equals = function (actual, expected, epsilon, description) {
+    check(actual !== null && typeof actual === 'object' && 'length' in actual, description,
+          'value is ' + format(actual) + ', expected array');
+    check(actual.length === expected.length, description, 'lengths differ, expected ' + expected.length + ' got ' + actual.length);
+    for (var i = 0; i < expected.length; i++)
+      check(typeof actual[i] === 'number' && Math.abs(actual[i] - expected[i]) <= epsilon, description,
+            'expected property ' + i + ' to be ' + format(expected[i]) + ' +/- ' + format(epsilon) + ' but got ' + format(actual[i]));
+  };
+  function comparison(name, test, words) {
+    global[name] = function (actual, expected, description) {
+      checkNumber(actual, description, 'value');
+      check(test(actual, expected), description, 'expected a number ' + words + ' ' + format(expected) + ' but got ' + format(actual));
+    };
+  }
+  comparison('assert_less_than', function (a, e) { return a < e; }, 'less than');
+  comparison('assert_greater_than', function (a, e) { return a > e; }, 'greater than');
+  comparison('assert_less_than_equal', function (a, e) { return a <= e; }, 'less than or equal to');
+  comparison('assert_greater_than_equal', function (a, e) { return a >= e; }, 'greater than or equal to');
+  global.assert_between_exclusive = function (actual, lower, upper, description) {
+    checkNumber(actual, description, 'value');
+    check(actual > lower && actual < upper, description,
+          'expected a number greater than ' + format(lower) + ' and less than ' + format(upper) + ' but got ' + format(actual));
+  };
+  global.assert_between_inclusive = function (actual, lower, upper, description) {
+    checkNumber(actual, description, 'value');
+    check(actual >= lower && actual <= upper, description,
+          'expected a number between ' + format(lower) + ' and ' + format(upper) + ' but got ' + format(actual));
+  };
+  global.assert_in_array = function (actual, expected, description) {
+    check(expected.indexOf(actual) !== -1, description, 'value ' + format(actual) + ' not in array ' + format(expected));
+  };
+  global.assert_regexp_match = function (actual, expected, description) {
+    check(expected.test(actual), description, 'expected ' + format(actual) + ' to match ' + String(expected));
+  };
+  global.assert_class_string = function (object, classString, description) {
+    var actual = Object.prototype.toString.call(object);
+    var expected = '[object ' + classString + ']';
+    check(actual === expected, description, 'expected ' + format(expected) + ' but got ' + format(actual));
+  };
+  global.assert_own_property = function (object, name, description) {
+    check(Object.prototype.hasOwnProperty.call(object, name), description, 'expected property ' + format(name) + ' missing');
+  };
+  global.assert_not_own_property = function (object, name, description) {
+    check(!Object.prototype.hasOwnProperty.call(object, name), description, 'unexpected property ' + format(name) + ' is found on object');
+  };
+  global.assert_inherits = function (object, name, description) {
+    check(typeof object === 'object' || typeof object === 'function', description, 'provided value is not an object');
+    check(!Object.prototype.hasOwnProperty.call(object, name), description,
+          'property ' + format(name) + ' found on object expected in prototype chain');
+    check(name in object, description, 'property ' + format(name) + ' not found in prototype chain');
+  };
+  global.assert_idl_attribute = global.assert_inherits;
+  global.assert_readonly = function (object, name, description) {
+    var initial = object[name];
+    try {
+      object[name] = initial + 'a';
+      check(sameValue(object[name], initial), description, 'changing property ' + format(name) + ' succeeded');
+    } finally {
+      try {
+        object[name] = initial;
+      } catch (e) {
+      }
+    }
+  };
+  function objectEquals(actual, expected, stack) {
+    if (sameValue(actual, expected)) return true;
+    if (typeof actual !== 'object' || typeof expected !== 'object' || actual === null || expected === null) return false;
+    if (stack.indexOf(actual) !== -1) return true;
+    stack.push(actual);
+    var ka = Object.keys(actual), ke = Object.keys(expected);
+    if (ka.length !== ke.length) return false;
+    for (var i = 0; i < ke.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(actual, ke[i])) return false;
+      if (!objectEquals(actual[ke[i]], expected[ke[i]], stack)) return false;
+    }
+    stack.pop();
+    return true;
+  }
+  global.assert_object_equals = function (actual, expected, description) {
+    check(objectEquals(actual, expected, []), description, 'expected ' + format(expected) + ' but got ' + format(actual));
+  };
+  global.assert_implements = function (condition, description) {
+    check(!!condition, description, 'feature not implemented');
+  };
+  global.assert_implements_optional = global.assert_implements;
+
+  // promise_rejects_*: the returned promise fulfils when `promise` rejects as expected.
+  function rejects(test, promise, description, verify) {
+    return Promise.resolve(promise).then(function () {
+      fail(description, 'promise was fulfilled, expected a rejection');
+    }, function (e) {
+      verify(e);
+    });
+  }
+  global.promise_rejects_js = function (test, constructor, promise, description) {
+    return rejects(test, promise, description, function (e) {
+      check(e instanceof constructor, description, 'rejected with ' + describe(e) + ' instead of ' + (constructor && constructor.name));
+    });
+  };
+  global.promise_rejects_dom = function (test, type, promise, description) {
+    if (typeof promise === 'function' || (promise && typeof promise.then !== 'function' && arguments.length > 4)) {
+      promise = arguments[3];  // (test, type, constructor, promise, description)
+      description = arguments[4];
+    }
+    return rejects(test, promise, description, function (e) {
+      checkDOMException(e, type, description);
+    });
+  };
+  global.promise_rejects_exactly = function (test, exception, promise, description) {
+    return rejects(test, promise, description, function (e) {
+      check(sameValue(e, exception), description, 'rejected with ' + format(e) + ' but expected ' + format(exception));
+    });
+  };
+
+  global.format_value = format;
+  global.step_timeout = function (fn, ms) {
+    var args = Array.prototype.slice.call(arguments, 2);
+    return setTimeout(function () {
+      fn.apply(null, args);
+    }, ms);
+  };
+  // generate_tests(fn, [[name, args...], ...]): one sync test per entry.
+  global.generate_tests = function (fn, cases) {
+    for (var i = 0; i < cases.length; i++) {
+      (function (entry) {
+        global.test(function () {
+          fn.apply(this, entry.slice(1));
+        }, entry[0]);
+      })(cases[i]);
+    }
+  };
+  var completionCallbacks = [];
+  global.add_completion_callback = function (fn) {
+    completionCallbacks.push(fn);
+  };
+
   // Uncaught errors in callbacks (window `error` events) are harness errors, as in testharness.js.
   if (typeof global.addEventListener === 'function') {
     global.addEventListener('error', function (event) {
@@ -305,6 +465,15 @@
       promiseQueue = [];
     },
     report: function () {
+      var callbacks = completionCallbacks;
+      completionCallbacks = [];
+      for (var c = 0; c < callbacks.length; c++) {
+        try {
+          callbacks[c](tests, {status: 0});
+        } catch (e) {
+          harnessErrors.push('completion callback threw: ' + describe(e));
+        }
+      }
       var lines = [], passed = 0, failed = 0;
       for (var i = 0; i < tests.length; i++) {
         var t = tests[i];

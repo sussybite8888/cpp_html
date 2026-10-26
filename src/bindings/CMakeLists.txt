@@ -14,8 +14,9 @@
 set(_bindings_gen_dir "${CPP_HTML_GENERATED_DIR}/generated/bindings")
 file(GLOB _bindings_idl CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/webref/idl/*.idl")
 file(GLOB _bindings_manifests CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*/manifests/*.json")
+file(GLOB _bindings_py CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/gen/webidl/*.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  ${_bindings_idl} ${_bindings_manifests} "${CMAKE_SOURCE_DIR}/tools/gen/gen_bindings.py")
+  ${_bindings_idl} ${_bindings_manifests} ${_bindings_py} "${CMAKE_SOURCE_DIR}/tools/gen/gen_bindings.py")
 
 execute_process(
   COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_SOURCE_DIR}/tools/gen/gen_bindings.py"
@@ -30,7 +31,7 @@ set(CPP_HTML_BINDINGS_GENERATED_SOURCES "")
 include("${_bindings_gen_dir}/sources.cmake")
 
 cpp_html_add_generator(gen_bindings gen_bindings.py
-  INPUTS ${_bindings_idl} ${_bindings_manifests}
+  INPUTS ${_bindings_idl} ${_bindings_manifests} ${_bindings_py}
   OUTPUTS bindings/registry.h bindings/registry.cpp bindings/wrapper_types.h bindings/unclaimed.txt
           ${CPP_HTML_BINDINGS_GENERATED_SOURCES})
 

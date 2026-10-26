@@ -1,0 +1,6 @@
+{
+  "strict": false,
+  "partials": {
+    "TestChild": {"idl": ["test_partial.idl"], "header": "test_classes.h", "class": "gentest::TestChild"}
+  }
+}
