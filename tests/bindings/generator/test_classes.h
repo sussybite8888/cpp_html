@@ -242,6 +242,7 @@ class TestThing : public TestBase {
   RefPtr<web::Promise> asyncFail(const String& message, ExceptionState& es);
   RefPtr<web::Promise> asyncEnforced(int32_t x);
   RefPtr<web::Promise> asyncThing();
+  RefPtr<web::Promise> passPromise(RefPtr<web::Promise> p) { return p; }
   void throwDOM(const String& name, ExceptionState& es);
   void throwType(const String& message, ExceptionState& es) { es.throwTypeError(message); }
   void throwRange(ExceptionState& es) { es.throwRangeError(String("out of range")); }
@@ -345,6 +346,17 @@ class TestIndexedSetter final : public RefCounted<TestIndexedSetter>, public Scr
 
  private:
   std::vector<int32_t> values_{10, 20};
+};
+
+class TestAllLike final : public RefCounted<TestAllLike>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  static RefPtr<TestAllLike> create(web::dom::ExecutionContext&);
+  TestThing* item(const std::optional<String>& name) const;
+
+ private:
+  RefPtr<TestThing> only_;
 };
 
 class TestPairs final : public RefCounted<TestPairs>, public ScriptWrappable {

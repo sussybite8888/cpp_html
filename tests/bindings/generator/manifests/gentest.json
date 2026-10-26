@@ -28,6 +28,8 @@
     "TestList": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestList"},
     "TestNamedMap": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestNamedMap"},
     "TestIndexedSetter": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestIndexedSetter"},
+    "TestAllLike": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestAllLike",
+                    "legacyCaller": "item", "htmlDDA": true},
     "TestPairs": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestPairs"},
     "TestSet": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestSet"},
     "TestReadonlySet": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestReadonlySet"},

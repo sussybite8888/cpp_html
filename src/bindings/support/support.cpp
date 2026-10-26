@@ -395,8 +395,9 @@ JSValue prototypeFromNewTarget(JSContext* ctx, JSValueConst newTarget, const js:
   if (JS_IsException(proto)) return proto;
   if (JS_IsObject(proto)) return proto;
   JS_FreeValue(ctx, proto);
-  // Step 3.b: the realm of NewTarget's default prototype; the current realm approximates
-  // GetFunctionRealm(newTarget) (no cross-realm constructors in this engine's tests).
+  // Step 3.b: the interface prototype object in GetFunctionRealm(newTarget). Deliberate deviation: QuickJS
+  // exposes no GetFunctionRealm, so the current realm is used; only a cross-realm Reflect.construct whose
+  // newTarget.prototype is not an object observes the difference.
   return js::prototypeFor(currentRealm(ctx), type);
 }
 

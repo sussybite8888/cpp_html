@@ -68,6 +68,89 @@ def main():
             errors += 1
     print("parser_fuzz: %d webref files parse; %d mutated inputs (%d rejected with IDLError), no crash"
           % (len(files), cases, errors))
+    generator_sweep(args.source_dir, rng)
+
+
+def generator_sweep(source_dir, rng):
+    """Corrupted manifests and IDL run through the whole generator (load, validate, emit): every failure must
+    be a ManifestError, GenError, ModelError, IDLError or SystemExit diagnostic, never another exception."""
+    import copy
+    import json
+    import tempfile
+    from webidl import emit, manifest, model, parser
+
+    here = os.path.join(source_dir, "tests", "bindings", "generator")
+    idl_files = sorted(glob.glob(os.path.join(here, "idl", "*.idl")))
+    idl_texts = {}
+    for f in idl_files:
+        with open(f, encoding="utf-8") as fh:
+            idl_texts[os.path.basename(f)] = fh.read()
+    manifests = {}
+    for f in sorted(glob.glob(os.path.join(here, "manifests", "*.json"))):
+        with open(f, encoding="utf-8") as fh:
+            manifests[os.path.basename(f)] = json.load(fh)
+    junk = [None, 0, 7, -1, "", "x", "web::nope", [], ["test.idl"], {}, {"x": 1}, True, 2.5, ["nope.idl"]]
+    clean = (manifest.ManifestError, emit.GenError, model.ModelError, parser.IDLError, SystemExit)
+
+    def mutate(value, depth=0):
+        if isinstance(value, dict) and value and depth < 6:
+            k = rng.choice(sorted(value))
+            r = rng.random()
+            if r < 0.25:
+                del value[k]
+            elif r < 0.5:
+                value[k] = copy.deepcopy(rng.choice(junk))
+            elif r < 0.6:
+                value[rng.choice(["idl", "members", "class", "header", "get", "legacyCaller", "bufferMode",
+                                  "unimplemented", "fields", "values", "custom", "strict"])] = copy.deepcopy(rng.choice(junk))
+            else:
+                mutate(value[k], depth + 1)
+        elif isinstance(value, list) and value and depth < 6:
+            i = rng.randrange(len(value))
+            value[i] = copy.deepcopy(rng.choice(junk))
+
+    def run(idl, mans):
+        m = model.Model()
+        for name, text in sorted(idl.items()):
+            for d in parser.parse(text, name):
+                m._add(d)
+            m.files[name] = parser.parse(text, name)
+        m.finish()
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name, data in mans.items():
+                path = os.path.join(tmp, name)
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(data, fh)
+                paths.append(path)
+            mf = manifest.load(paths, tmp)
+            assignment = manifest.validate(m, mf)
+            emit.Generator(m, mf, assignment, "bindings_test").run()
+
+    run(idl_texts, manifests)  # the unmodified test set generates
+    cases = rejected = 0
+    for _ in range(300):
+        mans = copy.deepcopy(manifests)
+        for _ in range(rng.randrange(1, 4)):
+            mutate(mans[rng.choice(sorted(mans))])
+        cases += 1
+        try:
+            run(idl_texts, mans)
+        except clean:
+            rejected += 1
+    for _ in range(150):
+        name = rng.choice(sorted(idl_texts))
+        text = idl_texts[name]
+        pos = rng.randrange(len(text))
+        idl = dict(idl_texts)
+        idl[name] = text[:pos] + text[pos + rng.randrange(1, 60):]
+        cases += 1
+        try:
+            run(idl, manifests)
+        except clean:
+            rejected += 1
+    print("parser_fuzz: %d corrupted manifest / IDL generator runs (%d rejected with a diagnostic), no crash"
+          % (cases, rejected))
 
 
 if __name__ == "__main__":

@@ -15,6 +15,9 @@ A manifest is one JSON object per src/<module>/manifests/*.json file:
       constructorContext  "context" (dom::ExecutionContext&, default) or "realm" (js::Realm&)
       bufferMode     default buffer mode of the interface's members
       active         the class has pending activity (WrapperTypeInfo::isActive)
+      legacyCaller   an operation name: the wrappers are callable and [[Call]] runs that operation with the
+                     wrapper as this (HTMLAllCollection: "item", HTML section 2.6.2.1)
+      htmlDDA        the wrappers get the [[IsHTMLDDA]] slot (JS_SetIsHTMLDDA; typeof is "undefined")
       serializable   {"serialize": fn, "deserialize": fn, "transfer": fn} for [Serializable]/[Transferable]
   "partials": {Name: {...}}     members of an interface partial or of a mixin implemented by this module:
       idl, header, members (as above); class (members are methods of that class, the bound object being
@@ -49,7 +52,7 @@ LENIENT_SEEDS = {
 
 _TOP_KEYS = {"interfaces", "partials", "dictionaries", "enums", "callbacks", "globals", "strict"}
 _CLAIM_KEYS = {"idl", "header", "class", "members", "unimplemented", "custom", "constructorContext", "bufferMode",
-               "active", "serializable", "freeFunctions", "strict"}
+               "active", "serializable", "freeFunctions", "strict", "legacyCaller", "htmlDDA"}
 _MEMBER_KEYS = {"get", "set", "impl", "throws", "custom", "unimplemented", "bufferMode", "reflect", "static"}
 BUFFER_MODES = {"copy", "inPlace", "transfer"}
 
@@ -79,6 +82,8 @@ class Claim:
         self.buffer_mode = info.get("bufferMode", "copy")
         self.active = bool(info.get("active", False))
         self.serializable = info.get("serializable")
+        self.legacy_caller = info.get("legacyCaller")  # operation the platform object's [[Call]] forwards to
+        self.html_dda = bool(info.get("htmlDDA", False))  # [[IsHTMLDDA]] (HTML section 2.6.2.1, ECMA-262 B.3.6)
 
     def override(self, name):
         return self.members.get(name, {}) if name else {}
@@ -159,10 +164,37 @@ def load(paths, source_dir):
                 need = {"dictionaries": "struct", "enums": "enum", "callbacks": "class", "globals": "class"}[section]
                 if not isinstance(info.get(need), str):
                     _fail(rel, "%s.%s needs \"%s\"" % (section, name, need))
+                _check_mapping(rel, section, name, info)
                 if name in table:
                     _fail(rel, "%s %s is already mapped by %s" % (section[:-1], name, table[name].file))
                 table[name] = Mapping(name, info, rel, module)
     return out
+
+
+def _check_mapping(rel, section, name, info):
+    """Value types of a "dictionaries" / "enums" / "callbacks" / "globals" entry."""
+    for key, value in info.items():
+        where = "%s.%s.%s" % (section, name, key)
+        if key in ("header", "struct", "enum", "class", "method"):
+            if not isinstance(value, str):
+                _fail(rel, "%s must be a string" % where)
+        elif key == "strict":
+            if not isinstance(value, bool):
+                _fail(rel, "%s must be true or false" % where)
+        elif key == "values" and section == "enums":
+            if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) and v.isidentifier()
+                                                      for k, v in value.items()):
+                _fail(rel, "%s must map IDL values to C++ enumerator names" % where)
+        elif key == "fields" and section == "dictionaries":
+            if not isinstance(value, dict):
+                _fail(rel, "%s must be an object" % where)
+            for f, spec in value.items():
+                ok = isinstance(spec, str) or (isinstance(spec, dict) and set(spec) <= {"field", "specified"} and
+                                               all(isinstance(x, str) for x in spec.values()))
+                if not ok:
+                    _fail(rel, "%s.%s must be a field name or {\"field\", \"specified\"}" % (where, f))
+        else:
+            _fail(rel, "%s: unknown key" % where)
 
 
 def _check_claim(rel, section, name, info):
@@ -182,12 +214,34 @@ def _check_claim(rel, section, name, info):
     for m, o in members.items():
         if not isinstance(o, dict) or set(o) - _MEMBER_KEYS:
             _fail(rel, "%s.%s.members.%s: an object with keys from %s" % (section, name, m, sorted(_MEMBER_KEYS)))
-        if "bufferMode" in o and o["bufferMode"] not in BUFFER_MODES:
+        for key, value in o.items():
+            if key in ("get", "set", "impl") and not (isinstance(value, str) and value):
+                _fail(rel, "%s.%s.members.%s.%s must be a C++ name" % (section, name, m, key))
+            if key in ("throws", "custom", "unimplemented", "static") and not isinstance(value, bool):
+                _fail(rel, "%s.%s.members.%s.%s must be true or false" % (section, name, m, key))
+            if key == "reflect" and not (value is True or (isinstance(value, str) and value)):
+                _fail(rel, "%s.%s.members.%s.reflect must be true or a content attribute name" % (section, name, m))
+        if "bufferMode" in o and not (isinstance(o["bufferMode"], str) and o["bufferMode"] in BUFFER_MODES):
             _fail(rel, "%s.%s.members.%s: bufferMode must be one of %s" % (section, name, m, sorted(BUFFER_MODES)))
-    if info.get("bufferMode", "copy") not in BUFFER_MODES:
+    if not (isinstance(info.get("bufferMode", "copy"), str) and info.get("bufferMode", "copy") in BUFFER_MODES):
         _fail(rel, "%s.%s: bufferMode must be one of %s" % (section, name, sorted(BUFFER_MODES)))
-    if info.get("constructorContext", "context") not in ("context", "realm"):
+    if info.get("constructorContext", "context") not in ("context", "realm") or \
+            not isinstance(info.get("constructorContext", "context"), str):
         _fail(rel, "%s.%s: constructorContext must be \"context\" or \"realm\"" % (section, name))
+    if "legacyCaller" in info and not isinstance(info["legacyCaller"], str):
+        _fail(rel, "%s.%s.legacyCaller must be an operation name" % (section, name))
+    for key in ("custom", "active", "htmlDDA", "strict"):
+        if key in info and not isinstance(info[key], bool):
+            _fail(rel, "%s.%s.%s must be true or false" % (section, name, key))
+    for key in ("header", "class", "freeFunctions"):
+        if key in info and not isinstance(info[key], str):
+            _fail(rel, "%s.%s.%s must be a string" % (section, name, key))
+    ser = info.get("serializable")
+    if ser is not None and not (isinstance(ser, dict) and set(ser) <= {"serialize", "deserialize", "transfer",
+                                                                      "receiveTransfer"} and
+                                all(isinstance(v, str) and v for v in ser.values())):
+        _fail(rel, "%s.%s.serializable must map serialize/deserialize/transfer/receiveTransfer to functions"
+              % (section, name))
     un = info.get("unimplemented", [])
     if not isinstance(un, list) or not all(isinstance(u, str) for u in un):
         _fail(rel, "%s.%s.unimplemented must be a list of member names" % (section, name))
@@ -335,6 +389,10 @@ def validate(model, manifests):
                 found.add(key)
             else:
                 seen_partial_members.setdefault(id(claim), set()).add(key)
+        if c.legacy_caller and not any(m.kind == "operation" and m.name == c.legacy_caller and not m.static
+                                       for m in it.all_members):
+            _fail(c.file, "interfaces.%s.legacyCaller: %s is not a regular operation of the interface"
+                  % (name, c.legacy_caller))
         for key in list(c.members) + list(c.unimplemented):
             if key not in found and key not in _factory_names(it):
                 _fail(c.file, "interfaces.%s: member %s is not in the claimed IDL fragments %s" % (name, key, c.idl))

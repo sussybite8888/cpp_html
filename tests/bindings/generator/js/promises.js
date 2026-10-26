@@ -61,3 +61,19 @@ promise_test(() => {
   order.push('sync');
   return p.then(() => assert_array_equals(order, ['sync', 'then:2']));
 }, 'reactions run as microtasks');
+
+promise_test(async () => {
+  const t = new TestThing();
+  assert_equals(await t.passPromise(5), 5, 'a non-promise argument becomes a resolved promise');
+  const p = t.passPromise(Promise.resolve('later'));
+  assert_true(p instanceof Promise);
+  assert_equals(await p, 'later', 'a Promise<T> argument follows the JS promise');
+  const reason = new Error('no');
+  let caught;
+  try {
+    await t.passPromise(Promise.reject(reason));
+  } catch (e) {
+    caught = e;
+  }
+  assert_equals(caught, reason, 'rejections keep the reason');
+}, 'Promise<T> arguments');

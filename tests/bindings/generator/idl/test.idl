@@ -163,6 +163,7 @@ interface TestThing : TestBase {
   Promise<undefined> asyncFail(DOMString message);
   Promise<long> asyncEnforced([EnforceRange] long x);
   Promise<TestThing> asyncThing();
+  Promise<any> passPromise(Promise<any> p);
   undefined throwDOM(DOMString name);
   undefined throwType(DOMString message);
   undefined throwRange();
@@ -193,7 +194,7 @@ interface TestHidden {
 };
 
 // A legacy platform object (WebIDL section 3.9) with a value iterator (section 3.7.9).
-[Exposed=Window]
+[Exposed=Window, LegacyUnenumerableNamedProperties]
 interface TestList {
   constructor();
   readonly attribute unsigned long length;
@@ -219,6 +220,13 @@ interface TestIndexedSetter {
   readonly attribute unsigned long length;
   getter long (unsigned long index);
   setter undefined (unsigned long index, long value);
+};
+
+// A callable [[IsHTMLDDA]] object like HTMLAllCollection (manifest "legacyCaller" and "htmlDDA").
+[Exposed=Window]
+interface TestAllLike {
+  constructor();
+  TestThing? item(optional DOMString name);
 };
 
 [Exposed=Window]

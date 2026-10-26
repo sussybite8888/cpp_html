@@ -235,6 +235,7 @@ class InterfaceEmitter:
         self.json_attrs = []
         self.lifts = {}
         self.lift_code = []
+        self.op_fns = {}
         self.fallbacks = set()
 
     # --- helpers ---------------------------------------------------------------------------------------
@@ -327,8 +328,21 @@ class InterfaceEmitter:
             return self.finish_namespace()
         return self.finish_interface(groups)
 
+    def check_special(self, m):
+        """WebIDL section 2.5.6: getters and deleters take one argument, setters two; the first is
+        `unsigned long` (indexed) or DOMString (named)."""
+        want = 2 if m.special == "setter" else 1
+        first = self.model.resolve(m.args[0].type) if m.args else None
+        if len(m.args) != want or any(a.optional or a.variadic for a in m.args) or first is None or \
+                first.union is not None or first.name not in ("unsigned long", "DOMString"):
+            raise GenError("%s: %s.%s: a %s takes %d argument(s), the first unsigned long or DOMString"
+                           % (m.origin.file if m.origin else "?", self.it.name, m.name or m.special, m.special, want))
+
     def emit_bound(self, b):
         m = b.m
+        if m.kind == "operation" and m.special:
+            for x in b.members:
+                self.check_special(x)
         if m.kind == "const":
             self.emit_const(b)
         elif m.kind == "attribute":
@@ -535,6 +549,8 @@ class InterfaceEmitter:
             fn = self.emit_overloads(b, fn, "static" if static else "op", name)
             if fn is None:
                 return
+            if not static:
+                self.op_fns[name] = fn
         length = min(self.required_count(x.args) for x in b.members)
         unforgeable = m.ext_attrs.has("LegacyUnforgeable") or self.it.ext_attrs.has("LegacyUnforgeable")
         flags = "JS_PROP_ENUMERABLE" if unforgeable else "JS_PROP_C_W_E"
@@ -1429,7 +1445,11 @@ class InterfaceEmitter:
                                 % (e, self.stringifier_fn))
             (self.unforgeable_installs if self.is_global else self.proto_installs).append(
                 "  support::install(ctx, %s, %s);\n" % ("instance" if self.is_global else "proto", e))
-        exotic = self.emit_exotic() if not self.is_global else None
+        try:
+            exotic = self.emit_exotic() if not self.is_global else None
+        except Unbindable as e:
+            self.gen.block(n, "indexed/named properties", str(e), self.c)
+            exotic = None
         # [Default] toJSON support: this interface's JSON attributes.
         json = []
         has_default_json = any(m.kind == "operation" and m.name == "toJSON" and m.ext_attrs.has("Default")
@@ -1508,6 +1528,21 @@ class InterfaceEmitter:
             body.append("  support::defineHidden(ctx, global, %s, support::createFactoryFunction(realm, %s, %s, %d, &%s));\n"
                         % (cpp_string(fname), self.info, cpp_string(fname), length, fn))
         body.append("}\n\n")
+        call = "nullptr"
+        if self.c.legacy_caller:
+            op = self.op_fns.get(self.c.legacy_caller)
+            if op is None:
+                self.gen.block(n, "legacyCaller", "operation %s is not bound" % self.c.legacy_caller, self.c)
+            else:
+                # The platform object's [[Call]] (HTML section 2.6.2.1 for HTMLAllCollection): the operation, with
+                # the callee object as this; never a constructor.
+                body.append("JSValue legacyCall(JSContext* ctx, JSValueConst funcObj, JSValueConst, int argc, "
+                            "JSValueConst* argv, int flags) {\n"
+                            "  if (flags & JS_CALL_FLAG_CONSTRUCTOR) return JS_ThrowTypeError(ctx, %s);\n"
+                            "  return %s(ctx, funcObj, argc, argv);\n}\n\n"
+                            % (cpp_string("%s is not a constructor" % n), op))
+                call = "&legacyCall"
+        has_unforgeable = bool(self.unforgeable_installs) or self.c.html_dda
         if self.unforgeable_installs:
             body.append("template <class T>\nvoid installUnforgeableMembers([[maybe_unused]] js::Realm& realm, "
                         "[[maybe_unused]] JSValue instance) {\n  [[maybe_unused]] JSContext* ctx = js::context(realm);\n")
@@ -1518,8 +1553,11 @@ class InterfaceEmitter:
                 body.append("void installUnforgeable(js::Realm& realm, JSValue instance) { installUnforgeableMembers<%s>(realm, instance); }\n\n" % T)
             else:
                 body.append("const char kUnforgeableKey = 0;\n"
-                            "void installUnforgeable(js::Realm& realm, JSValue instance) {\n"
-                            "  support::installUnforgeableCached(realm, instance, &kUnforgeableKey, &installUnforgeableMembers<%s>);\n}\n\n" % T)
+                            "void installUnforgeable(js::Realm& realm, JSValue instance) {\n%s"
+                            "  support::installUnforgeableCached(realm, instance, &kUnforgeableKey, &installUnforgeableMembers<%s>);\n}\n\n"
+                            % ("  JS_SetIsHTMLDDA(js::context(realm), instance);\n" if self.c.html_dda else "", T))
+        elif self.c.html_dda:
+            body.append("void installUnforgeable(js::Realm& realm, JSValue instance) { JS_SetIsHTMLDDA(js::context(realm), instance); }\n\n")
         body.append("ScriptWrappable* toNative(void* opaque) { return static_cast<ScriptWrappable*>(opaque); }\n\n")
         body.append("}  // namespace\n\n")
         body.append("".join(json))
@@ -1529,11 +1567,11 @@ class InterfaceEmitter:
             "extern const js::WrapperTypeInfo %s = {\n"
             "    .interfaceName = %s,\n    .parent = %s,\n    .installPrototype = &installPrototype,\n"
             "    .installInterface = &installInterface,\n    .installUnforgeable = %s,\n    .toNative = &toNative,\n"
-            "    .exotic = %s,\n    .call = nullptr,\n    .exposureMask = %d,\n    .sameObjectSlotCount = %d,\n"
+            "    .exotic = %s,\n    .call = %s,\n    .exposureMask = %d,\n    .sameObjectSlotCount = %d,\n"
             "    .serializable = %s,\n    .isNode = %s,\n    .isGlobal = %s,\n    .isLegacyPlatformObject = %s,\n"
             "    .isActive = %s,\n};\n\n"
             % (self.info, cpp_string(n), "&k%sWrapperTypeInfo" % parent if parent else "nullptr",
-               "&installUnforgeable" if self.unforgeable_installs else "nullptr", exotic or "nullptr", mask,
+               "&installUnforgeable" if has_unforgeable else "nullptr", exotic or "nullptr", call, mask,
                same_object_total, serial[1], "true" if is_node else "false", "true" if self.is_global else "false",
                "true" if exotic else "false", "true" if self.c.active else "false"))
         body.append("void register%s() {\n  %s::kWrapperTypeKey.info = &%s;\n  js::registerWrapperTypeInfo(%s);\n}\n\n"

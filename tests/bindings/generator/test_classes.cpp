@@ -208,6 +208,18 @@ void TestIndexedSetter::setItem(uint32_t index, int32_t value, ExceptionState& e
   else values_[index] = value;
 }
 
+RefPtr<TestAllLike> TestAllLike::create(web::dom::ExecutionContext& context) {
+  RefPtr<TestAllLike> all = web::makeRef<TestAllLike>();
+  ExceptionState es;
+  all->only_ = TestThing::create(context, String("only"), es);
+  return all;
+}
+
+TestThing* TestAllLike::item(const std::optional<String>& name) const {
+  if (!name || *name != only_->name()) return nullptr;
+  return only_.get();
+}
+
 void TestPairs::set(const String& key, int32_t value) {
   for (auto& p : pairs_) {
     if (p.first == key) {

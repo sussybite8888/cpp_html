@@ -76,7 +76,10 @@ FileResult runFile(const std::string& harness, const std::string& path) {
     return result;
   }
   gentest::TestGlobal::reportedErrors = 0;
-  RefPtr<dom::Document> doc = dom::Document::createHTML(url::URL::parse(std::string_view("file:///gentest/page.html")));
+  // A file named *.insecure.js runs in a non-secure http: document ([SecureContext] tests).
+  bool insecure = path.find(".insecure.") != std::string::npos;
+  RefPtr<dom::Document> doc = dom::Document::createHTML(url::URL::parse(
+      std::string_view(insecure ? "http://insecure.test/page.html" : "file:///gentest/page.html")));
   doc->setCustomElementRegistry(makeRef<dom::CustomElementRegistry>());
   EventLoop& loop = doc->eventLoop();
   loop.setVirtualTime(true);

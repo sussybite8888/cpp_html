@@ -39,6 +39,10 @@ test(() => {
   assert_equals(list.expando, 5, 'expandos still work');
   assert_array_equals(Object.getOwnPropertyNames(list), ['expando', '0', '1', 'alpha'],
                       '[[OwnPropertyKeys]]: expandos (QuickJS order), indices, then visible names');
+  assert_array_equals(Object.keys(list), ['expando', '0', '1'],
+                      '[LegacyUnenumerableNamedProperties]: named properties are not enumerable');
+  assert_false(Object.getOwnPropertyDescriptor(list, 'alpha').enumerable);
+  assert_true(Object.getOwnPropertyDescriptor(list, 0).enumerable);
 }, 'named getter and the visibility algorithm');
 
 test(() => {
@@ -76,3 +80,18 @@ test(() => {
   assert_false(delete s[0], 'indexed properties cannot be deleted');
   assert_equals(s[0], 10);
 }, 'indexed setter');
+
+test(() => {
+  const all = new TestAllLike();
+  assert_equals(typeof all, 'undefined', '[[IsHTMLDDA]]: typeof is "undefined"');
+  assert_true(all == undefined, 'loosely equal to undefined');
+  assert_true(all == null);
+  assert_false(all === undefined);
+  assert_false(!!all, 'falsy');
+  assert_equals(all('only').name, 'only', '[[Call]] runs the legacy caller operation');
+  assert_equals(all('other'), null);
+  assert_equals(all(), null);
+  assert_equals(all.item('only'), all('only'));
+  assert_throws_js(TypeError, () => new all('only'), 'not a constructor');
+  assert_class_string(all, 'TestAllLike');
+}, 'a callable [[IsHTMLDDA]] object (legacyCaller, htmlDDA)');

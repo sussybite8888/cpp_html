@@ -135,7 +135,7 @@ class Ptr {
 class OptString {
  public:
   OptString() = default;
-  explicit OptString(String s) : s_(std::move(s)) {}
+  OptString(String s) : s_(std::move(s)) {}  // NOLINT: implicit, from the converted value
   operator const String&() const { return s_; }
   operator AtomicString() const { return s_.isNull() ? AtomicString() : AtomicString(s_); }
   operator std::optional<String>() const { return s_.isNull() ? std::nullopt : std::optional<String>(s_); }
