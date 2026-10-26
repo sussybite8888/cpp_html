@@ -31,7 +31,10 @@ struct MediaEnvironment {     // filled by style from browser settings (ARCHITEC
   // they are unknown features (false, tests/probes/css-cssom-conditional/conditional.chrome.json). Embedders and tests
   // that want the Media Queries 5 semantics set this; the fields above then decide.
   bool unshippedFeatures = false;
-  double rootFontSizePx = 16;   // rem / rlh: the root element's font size (em uses initialFontSizePx)
+  // rem / rlh: Media Queries 4 §2.6 resolves relative units in a media query against the INITIAL values, so a page-level
+  // media environment must leave this at 16 (Chrome: `html { font-size: 100px }` does not change `(min-width: 50rem)`).
+  // Only container queries set it, from the root font size (ContainerInfo::rootFontSizePx); em uses initialFontSizePx.
+  double rootFontSizePx = 16;
   enum class Gamut : uint8_t { Srgb, P3, Rec2020 } gamut = Gamut::Srgb; bool highDynamicRange = false;
   enum class DisplayMode : uint8_t { Browser, Standalone, MinimalUi, Fullscreen, PictureInPicture } displayMode{};
 };

@@ -115,7 +115,7 @@ bool validScrollValue(Feature f, const String& v) {
         if (v == e) return true;
       return f == kScrolled ? in({"x", "y", "block", "inline"}) : false;
     case kSnapped: return in({"none", "x", "y", "block", "inline", "both"});
-    case kScrollable: return in({"none", "top", "right", "bottom", "left", "x", "y", "block", "inline"});
+    case kScrollable: return in({"none", "top", "right", "bottom", "left", "x", "y", "block", "inline", "block-start", "block-end", "inline-start", "inline-end"});
     case kNone: break;
   }
   return false;

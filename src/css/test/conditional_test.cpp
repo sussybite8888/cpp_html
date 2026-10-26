@@ -254,6 +254,7 @@ TEST(CSSConditional, MediaRangesAndValues) {
   MediaEnvironment env;
   env.viewportWidth = 800;
   env.viewportHeight = 600;
+  EXPECT_TRUE(mq("(min-width: 50rem) and (max-width: 50rem)", env));   // rem is the initial 16px in a media query (MQ4 2.6)
   EXPECT_TRUE(mq("(width: 800px)", env));
   EXPECT_TRUE(mq("(min-width: 800px) and (max-width: 800px)", env));
   EXPECT_TRUE(mq("(400px < width < 900px)", env));
@@ -529,6 +530,14 @@ TEST(CSSConditional, ScrollStateMapsLogicalValuesToPhysicalEdges) {
   sc.writingMode = gfx::WritingMode::VerticalRl;   // block runs along x, inline along y
   EXPECT_TRUE(cq("scroll-state(scrollable: inline)")->evaluate(sc));
   EXPECT_FALSE(cq("scroll-state(scrollable: block)")->evaluate(sc));
+  {
+    ContainerInfo lg;   // horizontal-tb ltr, scrollable towards the bottom and right: the logical edges are accepted and mapped
+    lg.scrollState.scrollableEdges = E::kBottom | E::kRight;
+    EXPECT_TRUE(cq("scroll-state(scrollable: block-end)")->evaluate(lg));
+    EXPECT_TRUE(cq("scroll-state(scrollable: inline-end)")->evaluate(lg));
+    EXPECT_FALSE(cq("scroll-state(scrollable: block-start)")->evaluate(lg));
+    EXPECT_FALSE(cq("scroll-state(scrollable: inline-start)")->evaluate(lg));
+  }
   EXPECT_TRUE(cq("scroll-state(scrollable: none)")->evaluate(ContainerInfo()));
   // snapped and scrolled.
   ContainerInfo snap;
