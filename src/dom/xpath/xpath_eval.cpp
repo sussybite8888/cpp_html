@@ -24,7 +24,7 @@ namespace {
 using EK = Expr::Kind;
 using VT = Value::Type;
 
-constexpr uint64_t kWorkBudget = 300'000'000;  // node visits / characters per evaluation
+constexpr uint64_t kWorkBudget = 100'000'000;  // node visits / characters per evaluation
 constexpr const char16_t* kXMLNSNamespace = u"http://www.w3.org/2000/xmlns/";
 constexpr const char16_t* kXMLNamespace = u"http://www.w3.org/XML/1998/namespace";
 constexpr const char16_t* kXHTMLNamespace = u"http://www.w3.org/1999/xhtml";
@@ -77,7 +77,8 @@ double stringToNumber(const String& str) {
 double xpathRound(double x) {
   if (std::isnan(x) || std::isinf(x) || x == 0 || std::fabs(x) >= 4503599627370496.0) return x;
   if (x < 0 && x >= -0.5) return -0.0;
-  return std::floor(x + 0.5);
+  const double f = std::floor(x);
+  return (x - f >= 0.5) ? f + 1 : f;
 }
 
 bool sameNamespace(const String& test, const AtomicString& node) {
@@ -315,6 +316,7 @@ class Evaluator {
 
   void evalStep(const Step& st, const std::vector<Node*>& in, std::vector<Node*>& out) {
     std::vector<Node*> axisNodes, filtered;
+    std::unordered_set<const Node*> seen;  // per-step dedup bounds `out` by the node count
     for (Node* n : in) {
       axisNodes.clear();
       filtered.clear();
@@ -326,7 +328,13 @@ class Evaluator {
         applyPredicate(*p, filtered);
       }
       if (isReverse(st.axis)) std::reverse(filtered.begin(), filtered.end());
-      out.insert(out.end(), filtered.begin(), filtered.end());
+      if (in.size() == 1) {
+        out.insert(out.end(), filtered.begin(), filtered.end());
+      } else {
+        for (Node* m : filtered)
+          if (seen.insert(m).second) out.push_back(m);
+        tick(filtered.size());
+      }
     }
     if (in.size() > 1) sortUnique(out);
   }

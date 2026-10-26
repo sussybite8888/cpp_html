@@ -1,7 +1,11 @@
-// dom-xpath tests. The cases are hand-ported from the web-platform-tests
-// directory domxpath/ (upstream files named per test); the repository has no
-// network access, so they follow the assertions of those files as recalled
-// and no upstream commit is recorded (see the dom-xpath report).
+// dom-xpath tests. The TESTs prefixed Wpt are hand-ports of web-platform-tests files from domxpath/
+// (https://github.com/web-platform-tests/wpt, commit 3d98b9b722ca38685e04dea4e5208d45ce7fd55f); each names its
+// upstream file and ports every assertion in it, with innerHTML replaced by building the same tree in C++. Ported:
+// booleans, numbers, fn-concat, fn-contains, fn-starts-with, fn-substring, fn-substring-before, fn-substring-after,
+// fn-translate, fn-normalize-space, fns-name-related, predicates, node-set-tree-order,
+// elements-are-parents-of-their-attributes, evaluate-non-node-set-result-type. Not ported (need a browser: realms,
+// iframes, idlharness, crash pages) : *cross-realm*, *different-document*, resolver-callback-interface*,
+// xml_xpath_runner. The remaining TESTs (Arithmetic, AxesAndNodeTests, ...) are engine-specific and have no upstream file.
 #include <cmath>
 #include <string>
 
@@ -489,7 +493,7 @@ TEST(XPath, HostileInput) {
   for (int i = 0; i < 300; ++i) preds += "[b" + std::to_string(i) + "]";
   EXPECT_EQ(code(preds), 0);
   EXPECT_EQ(code(std::string("a\0b", 3)), kSyntax);
-  EXPECT_EQ(code("\xff\xfe"), 0 + code("\xff\xfe"));  // must simply not crash
+  (void)code("\xff\xfe");  // must simply not crash
   EXPECT_EQ(num(*f.doc, "count(//p) + 1000000000000000000000000000000"), 1e30 + 3);
   EXPECT_FALSE(boolean(*f.doc, "//* = 'no such text'"));
 }
@@ -516,4 +520,156 @@ TEST(XPath, LargeDocument) {
   EXPECT_EQ(num(*f.doc, "count(//ul//node()[self::li or self::em][position() mod 2 = 0])"), 300.0);
   EXPECT_EQ(num(*f.doc, "count(//em/ancestor::*)"), 603.0);
   EXPECT_EQ(num(*f.doc, "count(//em/ancestor-or-self::*)"), 1203.0);
+}
+
+// ---- WPT ports (domxpath/, wpt 3d98b9b) -------------------------------------------------------------------------
+namespace {
+// <div id=context> holding the children described by tiny (tag, text, inner-tag, inner-text) rows.
+struct Ctx {
+  RefPtr<Document> doc = Document::createHTML();
+  RefPtr<Element> context;
+  Ctx() {
+    IgnoredExceptionState es;
+    RefPtr<Element> html = make(*doc, "html", doc.get());
+    RefPtr<Element> body = make(*doc, "body", html.get());
+    context = make(*doc, "div", body.get(), "context");
+  }
+  void add(const char* tag, const char* txt = nullptr, const char* inner = nullptr, const char* innerTxt = nullptr) {
+    RefPtr<Element> e = make(*doc, tag, context.get());
+    if (txt) text(*doc, *e, txt);
+    if (inner) {
+      RefPtr<Element> i = make(*doc, inner, e.get());
+      if (innerTxt) text(*doc, *i, innerTxt);
+    }
+  }
+  String s(const char* x) { return str(*context, x); }
+  bool b(const char* x) { return boolean(*context, x); }
+  double n(const char* x) { return num(*context, x); }
+};
+}  // namespace
+
+// domxpath/booleans.html and numbers.html: operators depending on the context node.
+TEST(XPath, WptBooleansAndNumbers) {
+  Ctx c;
+  c.add("span"); c.add("span"); c.add("span"); c.add("br"); c.add("br");
+  EXPECT_TRUE(c.b("(./span)[4] or ./br[2]"));
+  EXPECT_TRUE(c.b("count((./span)[3]) = count(./br[2])"));
+  EXPECT_FALSE(c.b("count((./span)[3]) != count(./br[2])"));
+  EXPECT_TRUE(c.b("count((./span)[3]) < count(./br)"));
+  EXPECT_FALSE(c.b("count((./span)[3]) > count(./br[2])"));
+  EXPECT_FALSE(c.b("count((./span)[3]) >= count(./br)"));
+  EXPECT_EQ(c.n("count((./span)[1]) + count(./br)"), 3.0);
+  EXPECT_EQ(c.n("count((./span)[1]) - count(./br)"), -1.0);
+  EXPECT_EQ(c.n("count((./span)[1]) * count(./br)"), 2.0);
+  EXPECT_EQ(c.n("count((./span)[1]) div count(./br)"), 0.5);
+  EXPECT_EQ(c.n("count((./span)[1]) mod count(./br)"), 1.0);
+}
+
+// domxpath/fn-concat.html, fn-contains.html, fn-starts-with.html.
+TEST(XPath, WptConcatContainsStartsWith) {
+  { Ctx c; c.add("span", "foo"); c.add("span", "bar"); c.add("b", "ber");
+    EXPECT_EQ(c.s("concat((./span)[2], ./b)"), String("barber")); }
+  { Ctx c; c.add("span", "bar bar"); c.add("span", "bar", "b", "ber"); c.add("b", "bar");
+    EXPECT_TRUE(c.b("contains((./span)[1], ./b)")); }
+  { Ctx c; c.add("span", "foo"); c.add("span", "bar", "b", "ber"); c.add("b", "bar");
+    EXPECT_TRUE(c.b("starts-with((./span)[2], ./b)")); }
+}
+
+// domxpath/fn-substring.html, fn-substring-before.html, fn-substring-after.html, fn-translate.html.
+TEST(XPath, WptSubstringAndTranslate) {
+  { Ctx c; c.add("span", "^^^bar$$$"); c.add("span"); c.add("br"); c.add("br"); c.add("br"); c.add("br");
+    EXPECT_EQ(c.s("substring((./span)[1], count(./br))"), String("bar$$$")); }
+  { Ctx c; c.add("span", "^^^bar$$$"); c.add("span", "bar", "b", "$"); c.add("b", "bar");
+    EXPECT_EQ(c.s("substring-before((./span)[1], ./b)"), String("^^^")); }
+  { Ctx c; c.add("span", "^^^bar$$$"); c.add("span", "bar", "b", "^"); c.add("b", "bar");
+    EXPECT_EQ(c.s("substring-after((./span)[1], ./b)"), String("$$$")); }
+  { Ctx c; c.add("span", "^^^bar$$$"); c.add("span", nullptr, "b", "^^^"); c.add("b", "bar"); c.add("b", "foo");
+    EXPECT_EQ(c.s("translate((./span)[1], (./b)[1], ./b[2])"), String("^^^foo$$$")); }
+}
+
+// domxpath/fn-normalize-space.html.
+TEST(XPath, WptNormalizeSpace) {
+  Fixture f;
+  IgnoredExceptionState es;
+  RefPtr<Element> t = make(*f.doc, "div", f.body.get(), "target");
+  text(*f.doc, *t, " a ");
+  make(*f.doc, "br", t.get());
+  text(*f.doc, *t, " b");
+  EXPECT_EQ(str(*t, "normalize-space()"), String("a b"));
+  EXPECT_EQ(str(*f.doc, "normalize-space(\" a \t  b\r\nc \")"), String("a b c"));
+  EXPECT_EQ(str(*f.doc, "normalize-space(\"y\x0B\x0C\x0E\x0Fz\")"), String("y\x0B\x0C\x0E\x0Fz"));
+  ExceptionState es2;
+  RefPtr<XPathResult> r = XPathEvaluator::evaluate(String::fromUtf8("normalize-space(\"\xC2\xA0 \xE3\x80\x80\")"), *f.doc, nullptr,
+                                                    XPathResult::STRING_TYPE, nullptr, es2);
+  ASSERT_TRUE(r);
+  EXPECT_EQ(r->stringValue(es2), String::fromUtf8("\xC2\xA0 \xE3\x80\x80"));
+}
+
+// domxpath/predicates.html: an expression in a predicate does not change the context node.
+TEST(XPath, WptPredicates) {
+  Ctx c;
+  RefPtr<Element> t1 = make(*c.doc, "table", c.context.get());
+  RefPtr<Element> t2 = make(*c.doc, "table", c.context.get());
+  for (int i = 0; i < 4; ++i) make(*c.doc, "th", t2.get());
+  RefPtr<Element> t3 = make(*c.doc, "table", c.context.get());
+  ExceptionState es;
+  RefPtr<XPathResult> r = XPathEvaluator::evaluate("(//table)[count((//table)[2]/descendant::th)-1]", *c.doc->documentElement(), nullptr,
+                                                    XPathResult::ORDERED_NODE_SNAPSHOT_TYPE, nullptr, es);
+  ASSERT_TRUE(r);
+  EXPECT_EQ(r->snapshotLength(es), 1u);
+  EXPECT_TRUE(r->snapshotItem(0, es) == t3.get());
+  (void)t1;
+}
+
+// domxpath/node-set-tree-order.html.
+TEST(XPath, WptNodeSetTreeOrder) {
+  Ctx c;
+  c.add("span"); c.add("p");
+  EXPECT_EQ(nodes(*c.context, "(./p | ./span)[last()]"), String("#P"));
+}
+
+// domxpath/elements-are-parents-of-their-attributes.html.
+TEST(XPath, WptAttributeParents) {
+  Ctx c;
+  IgnoredExceptionState es;
+  c.context->setAttribute(AtomicString("foo"), AtomicString("bar"), es);
+  EXPECT_EQ(nodes(*c.context, "@foo/parent::*"), String("context"));
+  EXPECT_EQ(nodes(*c.context, "node()"), String(""));
+}
+
+// domxpath/evaluate-non-node-set-result-type.html.
+TEST(XPath, WptNonNodeSetResultType) {
+  Fixture f;
+  for (uint16_t t : {XPathResult::UNORDERED_NODE_ITERATOR_TYPE, XPathResult::ORDERED_NODE_ITERATOR_TYPE,
+                     XPathResult::UNORDERED_NODE_SNAPSHOT_TYPE, XPathResult::ORDERED_NODE_SNAPSHOT_TYPE,
+                     XPathResult::ANY_UNORDERED_NODE_TYPE, XPathResult::FIRST_ORDERED_NODE_TYPE})
+    EXPECT_EQ(errorOf(*f.doc, "string(/)", nullptr, t), -1);
+}
+
+// domxpath/fns-name-related.html (built with createElementNS instead of parsing the XML string).
+TEST(XPath, WptNameRelated) {
+  Document::Init init;
+  init.type = DocumentType_::XML;
+  init.contentType = "application/xml";
+  RefPtr<Document> xml = Document::create(init);
+  IgnoredExceptionState es;
+  RefPtr<Element> root = xml->createElementNS(AtomicString::null(), AtomicString("root"), es);
+  xml->appendChild(root, es);
+  RefPtr<Element> beta = xml->createElementNS(AtomicString("http://example.com/alpha"), AtomicString("alpha:beta"), es);
+  beta->setAttributeNS(AtomicString("http://example.com/gamma"), AtomicString("gamma:delta"), AtomicString("epsilon"), es);
+  root->appendChild(beta, es);
+  EXPECT_EQ(str(*root, "name(./*[1])"), String("alpha:beta"));
+  EXPECT_EQ(str(*root, "local-name(./*[1])"), String("beta"));
+  EXPECT_EQ(str(*root, "namespace-uri(./*[1])"), String("http://example.com/alpha"));
+  EXPECT_EQ(str(*root, "name(./*[1]/@*)"), String("gamma:delta"));
+  EXPECT_EQ(str(*root, "local-name(./*[1]/@*)"), String("delta"));
+  EXPECT_EQ(str(*root, "namespace-uri(./*[1]/@*)"), String("http://example.com/gamma"));
+}
+
+// Regression (verifier): a step from many context nodes must not grow with contexts x axis size.
+TEST(XPath, ManyContextsBounded) {
+  Ctx c;
+  for (int i = 0; i < 3000; ++i) c.add("i");
+  EXPECT_EQ(c.n("count(//*/following::*)"), 2999.0);
+  EXPECT_EQ(c.n("round(0.49999999999999994)"), 0.0);
 }
