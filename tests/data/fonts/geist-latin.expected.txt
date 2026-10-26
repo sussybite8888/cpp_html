@@ -1,0 +1,19 @@
+font geist-latin
+table GDEF 679 d935037df2dbbcd6
+table GPOS 17504 b2f47782fe9d6dc0
+table GSUB 970 2b42eca15aab2351
+table HVAR 956 49f0f20fe893428a
+table MVAR 60 05f769d9f3775407
+table OS/2 96 e7fd9645fcae0331
+table STAT 184 2ee6f55771bc0f41
+table cmap 644 2bfa66fe64415983
+table fvar 126 86583b7097303ba7
+table gasp 8 cf2141a6c71dc14a
+table gvar 21388 791213fbcd57f06a
+table head 54 06e90c8d27806aa8
+table hhea 36 b9e92eee459fc9e2
+table hmtx 1140 031092d80caab432
+table maxp 32 9e1b337456de7619
+table name 1058 ecd3f343c1f65a97
+table post 1433 30d10edcbb63a3dd
+glyf 285 bbf594c3a525b4e2
