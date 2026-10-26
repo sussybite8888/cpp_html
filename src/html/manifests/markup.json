@@ -1,0 +1,52 @@
+{
+  "interfaces": {
+    "XMLSerializer": {
+      "idl": ["html.idl"],
+      "header": "html/markup/xml_serializer.h",
+      "class": "web::html::XMLSerializer",
+      "members": {
+        "serializeToString": {"unimplemented": true}
+      }
+    }
+  },
+  "partials": {
+    "Element": {
+      "idl": ["html.idl"],
+      "header": "html/serializer.h",
+      "freeFunctions": "web::html",
+      "members": {
+        "innerHTML": {"get": "web::html::innerHTML", "set": "web::html::setInnerHTML"},
+        "outerHTML": {"get": "web::html::outerHTML", "set": "web::html::setOuterHTML"},
+        "insertAdjacentHTML": {"impl": "web::html::insertAdjacentHTML"},
+        "getHTML": {"unimplemented": true},
+        "setHTMLUnsafe": {"impl": "web::html::setHTMLUnsafe"}
+      }
+    },
+    "ShadowRoot": {
+      "idl": ["html.idl"],
+      "header": "html/serializer.h",
+      "freeFunctions": "web::html",
+      "members": {
+        "innerHTML": {"get": "web::html::shadowRootInnerHTML", "set": "web::html::setShadowRootInnerHTML"},
+        "getHTML": {"unimplemented": true},
+        "setHTMLUnsafe": {"impl": "web::html::setHTMLUnsafe"}
+      }
+    },
+    "Document": {
+      "idl": ["html.idl"],
+      "header": "html/serializer.h",
+      "freeFunctions": "web::html",
+      "members": {
+        "parseHTMLUnsafe": {"impl": "web::html::parseHTMLUnsafe"}
+      }
+    },
+    "Range": {
+      "idl": ["html.idl"],
+      "header": "html/serializer.h",
+      "freeFunctions": "web::html",
+      "members": {
+        "createContextualFragment": {"impl": "web::html::createContextualFragment"}
+      }
+    }
+  }
+}
