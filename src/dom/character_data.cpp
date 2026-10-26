@@ -6,6 +6,17 @@
 
 namespace web::dom {
 
+namespace {
+// DOM §5.4 updates "each live range". A range stays registered with the document it was set in after its boundary
+// nodes are adopted elsewhere (Document::liveRanges() would miss it), so the process-wide set is filtered by the
+// boundary nodes' current document; both boundary points always share one root, hence one document.
+template <typename F>
+void forEachLiveRange(const Document& document, F&& f) {
+  for (Range* r : Range::allLiveRanges())
+    if (&r->startContainer()->document() == &document) f(*r);
+}
+}  // namespace
+
 void CharacterData::setData(const String& data) { replaceDataInternal(0, length(), data.isNull() ? String::emptyString() : data); }
 
 String CharacterData::substringData(unsigned offset, unsigned count, ExceptionState& es) const {
@@ -67,7 +78,7 @@ void CharacterData::replaceDataInternal(unsigned offset, unsigned count, const S
   sb.append(data);
   sb.append(data_.view().substr(offset + count));
   data_ = sb.releaseString();
-  for (Range* r : document().liveRanges()) r->didReplaceData(*this, offset, count, static_cast<unsigned>(data.length()));
+  forEachLiveRange(document(), [&](Range& r) { r.didReplaceData(*this, offset, count, static_cast<unsigned>(data.length())); });
   document().incrementTreeVersion();
   if (ContainerNode* p = parentNode()) {
     Node::ChildrenChange change{Node::ChildrenChange::Type::TextChanged, this, previousSibling(), nextSibling(), false};
@@ -99,7 +110,7 @@ RefPtr<Text> Text::splitText(unsigned offset, ExceptionState& es) {
   RefPtr<Text> protect(this);
   if (RefPtr<ContainerNode> parent = parentNode()) {
     parent->insertBeforeInternal(newNode, nextSibling(), false);
-    for (Range* r : document().liveRanges()) r->didSplitText(*this, *newNode, offset);
+    forEachLiveRange(document(), [&](Range& r) { r.didSplitText(*this, *newNode, offset); });
   }
   replaceDataInternal(offset, count, String::emptyString());
   return newNode;

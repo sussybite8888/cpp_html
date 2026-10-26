@@ -36,6 +36,15 @@ class NodeRareData {
 };
 
 namespace {
+// DOM §5.4 updates "each live range". A range stays registered with the document it was set in after its boundary
+// nodes are adopted elsewhere (Document::liveRanges() would miss it), so the process-wide set is filtered by the
+// boundary nodes' current document; both boundary points always share one root, hence one document.
+template <typename F>
+void forEachLiveRange(const Document& document, F&& f) {
+  for (Range* r : Range::allLiveRanges())
+    if (&r->startContainer()->document() == &document) f(*r);
+}
+
 // Children of a dying node are released from this list, not recursively, so
 // destroying a deep tree uses constant stack (ARCHITECTURE.md §2.4).
 struct NodeGraveyard {
@@ -570,9 +579,16 @@ void Node::insertBeforeInternal(RefPtr<Node> node, Node* child, bool suppressObs
     MutationObserver::queueChildListRecord(*node, {}, nodes, nullptr, nullptr);
   }
   RefPtr<Node> keepChild(child);
-  if (child && !document().liveRanges().empty()) {
+  // Deliberate deviation (Chrome's ContainerNode::InsertBefore, CollectChildrenAndRemoveFromOldParent): a node
+  // that has a parent is removed from it before the live-range insert steps, so `child`'s index and the ranges
+  // the removal adjusted are those of the tree after the removal. The spec removes in step 7.1 (adopt) after them,
+  // which leaves a boundary point between the old and new positions off by one.
+  if (!node->isDocumentFragment())
+    if (ContainerNode* oldParent = node->parentNode()) oldParent->removeChildInternal(*node, false);
+  if (child && child->parentNode() != this) child = nullptr;  // defensive: script cannot run here
+  if (child && !Range::allLiveRanges().empty()) {
     unsigned index = NodeTraversal::index(*child);
-    for (Range* r : document().liveRanges()) r->didInsertNode(*this, index, static_cast<unsigned>(nodes.size()));
+    forEachLiveRange(document(), [&](Range& r) { r.didInsertNode(*this, index, static_cast<unsigned>(nodes.size())); });
   }
   RefPtr<Node> previousSibling = child ? child->previousSibling() : lastChild();
   bool inShadow = isInShadowTree_ || isShadowRoot();
@@ -627,7 +643,7 @@ void Node::removeChildInternal(Node& child, bool suppressObservers) {
   // Rendering is told first, while the parent is still set (style walks
   // `:has()` ancestors and siblings, layout detaches synchronously).
   if (RenderingHost* rendering = document().renderingHost()) rendering->nodeWillBeRemoved(child);
-  for (Range* r : document().liveRanges()) r->nodeWillBeRemoved(child);  // live range pre-remove steps
+  forEachLiveRange(document(), [&](Range& r) { r.nodeWillBeRemoved(child); });  // live range pre-remove steps
   child.document().forEachNodeIterator([&](NodeIterator& it) { it.nodeWillBeRemoved(child); });
   RefPtr<Node> oldPrevious = child.previous_;
   RefPtr<Node> oldNext = child.next_;
@@ -701,7 +717,7 @@ void Node::moveBefore(Node& node, Node* child, ExceptionState& es) {
   }
   RefPtr<Node> keep(&node), keepOld(oldParent), keepRef(referenceChild), protect(this);
   if (RenderingHost* rendering = document().renderingHost()) rendering->nodeWillBeRemoved(node);
-  for (Range* r : document().liveRanges()) r->nodeWillBeRemoved(node);
+  forEachLiveRange(document(), [&](Range& r) { r.nodeWillBeRemoved(node); });
   document().forEachNodeIterator([&](NodeIterator& it) { it.nodeWillBeRemoved(node); });
   RefPtr<Node> oldPrevious = node.previous_, oldNext = node.next_;
   Element* oldAssignedSlot = node.assignedSlotInternal();
@@ -714,9 +730,9 @@ void Node::moveBefore(Node& node, Node* child, ExceptionState& es) {
     rendering->subtreeRemoved(node);
     rendering->childrenChanged(*oldParent, ChildChange{ChildChange::Type::Removed, oldPrevious.get(), oldNext.get(), &node});
   }
-  if (referenceChild && !document().liveRanges().empty()) {
+  if (referenceChild && !Range::allLiveRanges().empty()) {
     unsigned index = NodeTraversal::index(*referenceChild);
-    for (Range* r : document().liveRanges()) r->didInsertNode(*this, index, 1);
+    forEachLiveRange(document(), [&](Range& r) { r.didInsertNode(*this, index, 1); });
   }
   RefPtr<Node> newPrevious = referenceChild ? referenceChild->previousSibling() : lastChild();
   linkBefore(*newParent, keep, referenceChild);
@@ -794,11 +810,11 @@ void Node::normalize() {
       for (auto& current : siblings) {
         ContainerNode* parent = current->parentNode();
         unsigned index = NodeTraversal::index(*current);
-        for (Range* r : document().liveRanges()) {
-          r->didMergeText(*current, *node, length);
-          if (r->startContainer() == parent && r->startOffset() == index) r->setStartInternal(*node, length);
-          if (r->endContainer() == parent && r->endOffset() == index) r->setEndInternal(*node, length);
-        }
+        forEachLiveRange(document(), [&](Range& r) {
+          r.didMergeText(*current, *node, length);
+          if (r.startContainer() == parent && r.startOffset() == index) r.setStartInternal(*node, length);
+          if (r.endContainer() == parent && r.endOffset() == index) r.setEndInternal(*node, length);
+        });
         length += current->length();
       }
       for (auto& current : siblings) current->remove();

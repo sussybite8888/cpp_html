@@ -263,6 +263,52 @@ TEST(Dom, RangesFollowMutations) {
   EXPECT_EQ(r->endOffset(), 7u);
 }
 
+// A node moved within its parent is removed before the range insert steps, as in Chrome (probe: [6,6]).
+TEST(Dom, RangesFollowMoveWithinParent) {
+  RefPtr<Document> doc = Document::createHTML();
+  ExceptionState es;
+  RefPtr<Element> p = make(*doc, "div");
+  std::vector<RefPtr<Element>> c;
+  for (int i = 0; i < 6; ++i) p->appendChild(c.emplace_back(make(*doc, "i")), es);
+  RefPtr<Range> r = doc->createRange();
+  r->setStart(*p, 5, es);
+  r->setEnd(*p, 5, es);
+  p->insertBefore(c[5], c[2].get(), es);
+  EXPECT_EQ(r->startOffset(), 6u);
+  EXPECT_EQ(r->endOffset(), 6u);
+  p->appendChild(c[0], es);  // c1 c5 c2 c3 c4 c0: removing c0 shifts the point down to sit before c0
+  EXPECT_EQ(r->startOffset(), 5u);
+  p->insertBefore(c[4], c[5].get(), es);  // c1 c4 c5 c2 c3 c0: the point (p,5) sits before c0
+  EXPECT_EQ(r->endOffset(), 5u);
+}
+
+// Ranges whose boundary nodes were adopted into another document keep following mutations there (probe: [0,0]).
+TEST(Dom, RangesFollowAdoptedParentlessSubtree) {
+  RefPtr<Document> doc = Document::createHTML();
+  RefPtr<Document> other = Document::createHTML();
+  ExceptionState es;
+  RefPtr<Element> container = make(*doc, "div");
+  RefPtr<Element> child = make(*doc, "span");
+  RefPtr<Text> text = doc->createTextNode("abcdef");
+  container->appendChild(child, es);
+  container->appendChild(text, es);
+  RefPtr<Range> r = doc->createRange();
+  r->selectNode(*child, es);
+  RefPtr<Range> t = doc->createRange();
+  t->setStart(*text, 4, es);
+  t->setEnd(*text, 6, es);
+  other->appendChild(container, es);
+  container->removeChild(*child, es);
+  EXPECT_EQ(r->startOffset(), 0u);
+  EXPECT_EQ(r->endOffset(), 0u);
+  text->deleteData(0, 3, es);  // replace data
+  EXPECT_EQ(t->startOffset(), 1u);
+  EXPECT_EQ(t->endOffset(), 3u);
+  RefPtr<Text> tail = text->splitText(2, es);
+  EXPECT_EQ(t->endContainer(), tail.get());
+  EXPECT_EQ(t->endOffset(), 1u);
+}
+
 TEST(Dom, DeepTreesDoNotRecurse) {
   // 200k nested elements: destruction and cloning iterate (ARCHITECTURE.md §2.4).
   RefPtr<Document> doc = Document::createHTML();
