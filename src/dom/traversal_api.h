@@ -1,6 +1,8 @@
 // NodeIterator, TreeWalker, NodeFilter (DOM §6).
 #pragma once
 
+#include <vector>
+
 #include "dom/node.h"
 
 namespace web::dom {
@@ -32,8 +34,9 @@ class NodeIterator final : public RefCounted<NodeIterator>, public ScriptWrappab
   NodeFilter* filter() const { return filter_.get(); }
   Node* nextNode(ExceptionState& es);
   Node* previousNode(ExceptionState& es);
-  void detach() {}
-  // DOM "NodeIterator pre-removing steps".
+  void detach() {}  // DOM §6.1: a no-op
+  // DOM §6.1 "NodeIterator pre-removing steps". Called before `node` is
+  // unlinked (node.cpp, through Document::forEachNodeIterator).
   void nodeWillBeRemoved(Node& node);
   void traceJS(JSTracer& tracer) const override;
 

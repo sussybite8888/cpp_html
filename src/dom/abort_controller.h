@@ -36,7 +36,10 @@ class AbortSignal final : public EventTarget {
   void removeAlgorithm(size_t handle);
   ExecutionContext& executionContext() const { return *context_; }
   bool mayHavePendingActivity() const override { return true; }
-  bool hasPendingActivity() const override { return !aborted_ && (hasEventListeners(AtomicString("abort")) || !algorithms_.empty()); }
+  // DOM §3.2 GC note: a signal with a pending timeout or with dependent
+  // signals stays alive while something can still observe its abort (an
+  // abort listener, an abort algorithm, or a dependent that itself can).
+  bool hasPendingActivity() const override;
   void traceJS(JSTracer& tracer) const override;
 
  private:
@@ -47,9 +50,13 @@ class AbortSignal final : public EventTarget {
   DOMExceptionCode defaultReasonCode_ = DOMExceptionCode::AbortError;
   std::vector<std::pair<size_t, Algorithm>> algorithms_;
   size_t nextHandle_ = 1;
-  std::vector<RefPtr<AbortSignal>> sourceSignals_;
-  std::vector<AbortSignal*> dependentSignals_;
+  // Both sets are weak (DOM §3.2): each side unlinks itself in its destructor.
+  std::vector<AbortSignal*> sourceSignals_;     // non-dependent sources of a dependent signal
+  std::vector<AbortSignal*> dependentSignals_;  // signals that follow this one
   bool dependent_ = false;
+  bool timeoutPending_ = false;                 // AbortSignal.timeout() not yet fired
+  void runAbortSteps();
+  void unlinkSources();
 };
 
 class AbortController final : public RefCounted<AbortController>, public ScriptWrappable {

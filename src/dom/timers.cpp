@@ -3,6 +3,7 @@
 #include "dom/timers.h"
 
 #include <algorithm>
+#include <cstdint>
 
 #include "dom/execution_context.h"
 
@@ -26,8 +27,11 @@ int DOMTimerManager::initializeTimer(RefPtr<TimerHandler> handler, int timeoutMs
   // Steps 2-3: the id (reused by interval repetitions).
   int id = previousId;
   if (id <= 0) {
-    id = nextId_++;
-    if (nextId_ <= 0) nextId_ = 1;  // wrapped; ids stay positive
+    // Ids stay positive and unique among live timers even after 2^31 - 1 timers.
+    do {
+      id = nextId_;
+      nextId_ = nextId_ == INT32_MAX ? 1 : nextId_ + 1;
+    } while (timers_.count(id));
   }
   Timer& timer = timers_[id];
   timer.handler = std::move(handler);

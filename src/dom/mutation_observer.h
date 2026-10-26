@@ -58,17 +58,24 @@ class MutationObserver final : public RefCounted<MutationObserver>, public Scrip
   bool hasPendingActivity() const override { return !records_.empty() || !nodes_.empty(); }
   void traceJS(JSTracer& tracer) const override;
 
+  // DOM §4.3.2 "registered observer"; a transient registered observer has a
+  // non-null `source` (the registration it descends from; only compared,
+  // never dereferenced, because the source may be gone by then).
   struct Registration {
     MutationObserver* observer;
     MutationObserverInit options;
     Node* node;  // registered node
-    std::vector<Node*> transientNodes;
+    const Registration* source = nullptr;
+    bool isTransient() const { return source != nullptr; }
   };
   // Registrations on a node (stored in NodeRareData-equivalent map keyed by node).
   static const std::vector<Registration*>* registrationsFor(const Node& node);
   // Mutation algorithm entry points (DOM "queue a mutation record").
   static void queueAttributeRecord(Element& target, const QualifiedName& name, const AtomicString& oldValue);
   static void queueCharacterDataRecord(CharacterData& target, const String& oldValue);
+  // Also runs the removal-time half of DOM §4.2.3 "remove" step 20 (transient
+  // registered observers on every removed node): node.cpp does not do it
+  // itself, and no script runs between the unlink and this call.
   static void queueChildListRecord(Node& target, std::vector<RefPtr<Node>> added, std::vector<RefPtr<Node>> removed,
                                    Node* previousSibling, Node* nextSibling);
   // Delivery (called from the microtask checkpoint).
@@ -76,10 +83,14 @@ class MutationObserver final : public RefCounted<MutationObserver>, public Scrip
   static void nodeWillBeDestroyed(Node& node);
 
  private:
+  void dropRegistration(const Registration* reg);  // unlinks from the node map and registrations_
+  void removeTransientRegistrations(const Registration* source);  // null = all of them
   RefPtr<MutationCallback> callback_;
   std::vector<RefPtr<MutationRecord>> records_;
-  std::vector<Node*> nodes_;
+  std::vector<Node*> nodes_;  // the DOM "node list": observed nodes (not transients)
   std::vector<std::unique_ptr<Registration>> registrations_;
+  uint64_t id_;               // creation order: delivery order (Chrome sorts by it)
+  bool pending_ = false;      // in the agent's pending mutation observers set
 };
 
 }  // namespace web::dom
