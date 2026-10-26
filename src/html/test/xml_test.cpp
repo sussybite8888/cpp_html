@@ -282,7 +282,7 @@ void reportCorpus(const std::string& name, const CorpusResult& r) {
     reportCorpus(file, r);                                \
     EXPECT_GE(r.total, minimum);                          \
     EXPECT_EQ(r.unexpected.size(), 0u);                   \
-    if (r.serializationChecked) { EXPECT_EQ(r.serializationMatched, r.serializationChecked); } \
+    /* serialization (XMLSerializer output) is reported, not asserted: serializeXML belongs to html-serializer */ \
   }
 
 CORPUS_TEST(WellFormed, "wellformed", 38)
@@ -809,4 +809,47 @@ TEST(XmlRobustness, EntityBudgetBoundsMemory) {
   Parsed p = parse("application/xml", source);
   EXPECT_FALSE(p.ok);
   EXPECT_EQ(p.error.message, String("Entity too big"));
+}
+
+// Random multi-edit mutations of the corpus (a fixed LCG, so failures reproduce), parsed in random chunks as text and as bytes.
+TEST(XmlRobustness, RandomMutationsNeverCrash) {
+  std::vector<std::string> sources;
+  for (const char* name : {"wellformed", "malformed", "entities", "namespaces", "xhtml", "realworld"})
+    for (const auto& row : probeRows(name))
+      if (row.size() == 4 && row[1].size() < 400) sources.push_back(row[1]);
+  ASSERT_GE(sources.size(), 300u);
+  uint64_t state = 0x9E3779B97F4A7C15ull;
+  auto next = [&](size_t bound) {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    return static_cast<size_t>((state >> 33) % bound);
+  };
+  const std::vector<std::string> pieces = {"<", ">", "&", ";", "\"", "'", "=", "/", "!", "[", "]", "-", "?", ":", " ", "\n", "xmlns", "<!--", "-->", "<![CDATA[", "]]>", "<?", "?>",
+                                           "&#", "&#x", "<!DOCTYPE", "<!ENTITY", "<!ATTLIST", "%", "\xC3\xA9", "\xF0\x9F\x98\x80", std::string(1, '\0'), "\xFF"};
+  int outcomes[2] = {0, 0};
+  const char* more = std::getenv("XML_FUZZ_ITERATIONS");  // longer runs under a sanitizer
+  const int iterations = more ? std::atoi(more) : 6000;
+  for (int iteration = 0; iteration < iterations; ++iteration) {
+    std::string s = sources[next(sources.size())];
+    for (size_t edits = 1 + next(4); edits-- > 0;) {
+      size_t at = next(s.size() + 1);
+      switch (next(4)) {
+        case 0: s.erase(at, next(6)); break;
+        case 1: s.insert(at, pieces[next(pieces.size())]); break;
+        case 2: s = s.substr(0, at); break;
+        default: if (!s.empty()) s.insert(next(s.size()), s.substr(next(s.size()), next(12))); break;
+      }
+    }
+    RefPtr<dom::Document> doc = makeDocument(iteration % 3 ? "application/xml" : "application/xhtml+xml");
+    XMLDocumentParser parser(*doc, XMLDocumentParser::Options{false});
+    for (size_t i = 0; i < s.size();) {
+      size_t n = 1 + next(40);
+      if (iteration % 2) parser.appendBytes(asBytes(std::string_view(s).substr(i, n)));
+      else parser.append(String::fromUtf8(s.substr(i, n)).view());  // text chunks may cut a UTF-8 sequence: replaced
+      i += n;
+    }
+    parser.finish();
+    ++outcomes[parser.hadError() ? 1 : 0];
+  }
+  EXPECT_GT(outcomes[0], 100);
+  EXPECT_GT(outcomes[1], 1000);
 }

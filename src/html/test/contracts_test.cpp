@@ -182,12 +182,13 @@ TEST(HtmlContracts, ElementsAndWrapperKeys) {
   EXPECT_STREQ(HTMLUnknownElement::kWrapperTypeKey.cppName, "html::HTMLUnknownElement");
 }
 
-TEST(HtmlContracts, XMLParserStubReportsAnError) {
+TEST(HtmlContracts, XMLParserParsesADocument) {  // was XMLParserStubReportsAnError until xml-parser replaced the stub
   dom::Document::Init init;
   init.type = dom::DocumentType_::XML;
   init.contentType = "application/xml";
   RefPtr<dom::Document> doc = dom::Document::create(init);
   XMLParseError error;
-  EXPECT_FALSE(parseXMLDocument(*doc, u"<root/>", &error));
-  EXPECT_FALSE(error.message.isEmpty());
+  EXPECT_TRUE(parseXMLDocument(*doc, u"<root/>", &error));
+  EXPECT_TRUE(error.message.isEmpty());
+  EXPECT_TRUE(doc->documentElement() != nullptr);
 }
