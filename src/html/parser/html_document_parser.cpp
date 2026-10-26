@@ -19,8 +19,14 @@ namespace {
 // beyond this a late <meta> is ignored (confidence becomes certain).
 constexpr size_t kMaxBufferedBytes = 4u << 20;
 
-// Per-document parser state: the active parser, the script-created parser's
-// owner, "active parser was aborted" (§8.4).
+// Blink's kCMaxWriteRecursionDepth (document.cc): document.write() nested
+// deeper than this does nothing until the outermost call returns.
+constexpr int kMaxWriteRecursionDepth = 21;
+
+// Per-document parser state (a Document supplement): the active parser, the
+// owner of script-created parsers, "active parser was aborted" (§8.4) and the
+// write recursion guard. Parsers point at it without a reference (it owns
+// the script-created ones) and check documentAlive before using it.
 struct DocumentParserState final : RefCountedBase {
   ~DocumentParserState() override {
     *documentAlive = false;
@@ -32,6 +38,12 @@ struct DocumentParserState final : RefCountedBase {
   std::unique_ptr<HTMLDocumentParser> scriptCreated;
   std::vector<std::unique_ptr<HTMLDocumentParser>> retired;
   bool activeParserWasAborted = false;
+  // The pending parsing-blocking script of a parser that document.open()
+  // detached: ScriptRunner keeps one per document, Blink one per parser, so
+  // the parsers that follow ignore it.
+  RefPtr<PendingScript> abandonedScript;
+  int writeRecursionDepth = 0;
+  bool writeRecursionTooDeep = false;
 };
 
 const char kParserStateKey = 0;
@@ -68,7 +80,7 @@ struct HTMLDocumentParser::Impl final : TreeBuilderClient {
   dom::Document& doc;
   Options options;
   TreeBuilderOptions builderOptions;
-  RefPtr<DocumentParserState> state;
+  DocumentParserState* state = nullptr;  // valid while *documentAlive
   std::shared_ptr<bool> documentAlive;
   InputStream input;
   std::unique_ptr<Tokenizer> tokenizer;
@@ -109,8 +121,15 @@ struct HTMLDocumentParser::Impl final : TreeBuilderClient {
   void resumeAfterBlock();
   void scheduleContinuation();
   void theEnd();
-  void abort(bool setAbortedFlag);
+  void abort();
+  void detach();
   void writeInput(StringView text);
+  // The document's pending parsing-blocking script unless a detached parser
+  // left it behind.
+  PendingScript* pendingScript() const {
+    PendingScript* p = ScriptRunner::of(doc).pendingParsingBlockingScript();
+    return p && p == state->abandonedScript.get() ? nullptr : p;
+  }
   void performRestart();
   bool sameInterpretation(encoding::EncodingId from, encoding::EncodingId to) const;
 
@@ -341,7 +360,7 @@ void HTMLDocumentParser::finish() {
 bool HTMLDocumentParser::isFinished() const { return impl_->ended || impl_->aborted; }
 bool HTMLDocumentParser::isPaused() const { return impl_->blocked || impl_->pauseFlag; }
 void HTMLDocumentParser::pump() { impl_->pumpFromInput(); }
-void HTMLDocumentParser::stop() { impl_->abort(true); }
+void HTMLDocumentParser::stop() { impl_->abort(); }
 bool HTMLDocumentParser::hasInsertionPoint() const {
   const Impl& s = *impl_;
   if (s.aborted || s.ended) return false;
@@ -432,7 +451,7 @@ void HTMLDocumentParser::Impl::runScript() {
   input.endInsertionPoint();  // step 9
   if (aborted || svg) return;
   // Step 10.
-  if (ScriptRunner::of(doc).pendingParsingBlockingScript()) {
+  if (pendingScript()) {
     if (scriptNesting != 0) {
       pauseFlag = true;  // abort the nested invocations; the outer one continues
       return;
@@ -444,7 +463,7 @@ void HTMLDocumentParser::Impl::runScript() {
 void HTMLDocumentParser::Impl::runParsingBlockingScripts() {
   ScriptRunner& runner = ScriptRunner::of(doc);
   std::weak_ptr<bool> weak = alive;
-  while (PendingScript* pending = runner.pendingParsingBlockingScript()) {
+  while (PendingScript* pending = pendingScript()) {
     if (!pending->isReady() || doc.scriptBlockingStyleSheetCount() > 0) {
       // "Spin the event loop until the parser's Document has no style sheet
       // that is blocking scripts and the script's ready to be
@@ -497,13 +516,14 @@ void HTMLDocumentParser::Impl::theEnd() {
   builder->popAllOpenElements();                             // step 4
   if (state->active == &self) state->active = nullptr;
   if (doc.parserPointer() == &self) doc.setParserPointer(nullptr);
-  ScriptRunner& runner = ScriptRunner::of(doc);
-  if (runner.hasPendingAsapScripts()) {  // steps 7-8 hold the load event
-    doc.incrementLoadEventDelayCount();
-    pollAsapScripts(&doc);
-  }
   dom::Document* document = &doc;
-  runner.executeScriptsWaitingForParsing([document] {  // step 5
+  ScriptRunner::of(doc).executeScriptsWaitingForParsing([document] {  // step 5
+    // Steps 7-8 (after the deferred scripts, which may add async ones): the
+    // load event waits while the async and in-order-asap lists have scripts.
+    if (ScriptRunner::of(*document).hasPendingAsapScripts()) {
+      document->incrementLoadEventDelayCount();
+      pollAsapScripts(document);
+    }
     // Step 6: DOMContentLoaded from a task (synchronously for documents
     // without a browsing context, whose loop nobody runs).
     if (document->host())
@@ -513,18 +533,33 @@ void HTMLDocumentParser::Impl::theEnd() {
   });
 }
 
-// HTML §13.2.7 "abort a parser".
-void HTMLDocumentParser::Impl::abort(bool setAbortedFlag) {
-  if (aborted) return;
+// HTML §7.x "abort a document" steps 3.1-3.2 with §13.2.7 "abort a parser"
+// (window.stop(), navigating away): the input is discarded, the readiness
+// goes to interactive, the open elements are popped, the readiness goes to
+// complete, and later open()/write() calls do nothing (§8.4.1 step 7).
+void HTMLDocumentParser::Impl::abort() {
+  if (aborted || !*documentAlive) return;
   aborted = true;
-  if (setAbortedFlag && *documentAlive && !ended) state->activeParserWasAborted = true;
-  if (!*documentAlive) return;
-  if (!ended) {
-    doc.setReadyState(dom::DocumentReadyState::Interactive);
-    builder->popAllOpenElements();
-    doc.setReadyState(dom::DocumentReadyState::Complete);
-  }
+  if (ended) return;
+  state->activeParserWasAborted = true;
+  doc.setReadyState(dom::DocumentReadyState::Interactive);
+  builder->popAllOpenElements();
+  doc.setReadyState(dom::DocumentReadyState::Complete);
   doc.setParsing(false);
+  if (state->active == &self) state->active = nullptr;
+  if (doc.parserPointer() == &self) doc.setParserPointer(nullptr);
+}
+
+// document.open() replacing this parser (§8.4.1 step 16; Blink's
+// Document::ImplicitOpen -> DetachParser): parsing stops without the
+// readiness changes of "abort a parser" (the document goes back to
+// "loading" with the new parser), and a pending parsing-blocking script is
+// left behind for the parsers that follow to ignore.
+void HTMLDocumentParser::Impl::detach() {
+  if (aborted || ended) return;
+  aborted = true;
+  blocked = false;
+  if (PendingScript* p = ScriptRunner::of(doc).pendingParsingBlockingScript()) state->abandonedScript = p;
   if (state->active == &self) state->active = nullptr;
   if (doc.parserPointer() == &self) doc.setParserPointer(nullptr);
 }
@@ -536,7 +571,7 @@ void HTMLDocumentParser::Impl::writeInput(StringView text) {
     input.insertAtCurrentPosition(text);  // just before the insertion point
   else
     input.append(text);  // a script-created parser's insertion point is the end
-  if (!blocked && !ScriptRunner::of(doc).pendingParsingBlockingScript()) runTokenizer(true);
+  if (!blocked && !pendingScript()) runTokenizer(true);
   --writeDepth;
 }
 
@@ -566,8 +601,11 @@ dom::Document* documentOpen(dom::Document& document, dom::Document* entryDocumen
   HTMLDocumentParser* parser = state.active;
   if (parser && parser->scriptNestingLevel() > 0) return &document;  // step 5
   if (state.activeParserWasAborted) return &document;                 // step 7
-  // Step 8: stop loading (the network parser of a document still loading).
-  if (parser && !parser->isFinished()) parser->impl_->abort(false);
+  // Steps 8 and 16: a parser still running (the network parser of a document
+  // that is loading, or an earlier script-created one) is replaced. Chrome
+  // detaches it without firing readystatechange for "interactive" and
+  // "complete" (Document::ImplicitOpen); so do we.
+  if (parser && !parser->isFinished()) parser->impl_->detach();
   // Steps 9-10: erase all event listeners of every shadow-including
   // inclusive descendant and of the Window.
   std::vector<dom::Node*> walk{&document};
@@ -614,7 +652,7 @@ void documentClose(dom::Document& document, ExceptionState& es) {
   HTMLDocumentParser::Impl& s = *parser->impl_;
   s.inputFinished = true;
   s.input.markEndOfFile();  // step 4: an explicit EOF at the end of the input stream
-  if (ScriptRunner::of(document).pendingParsingBlockingScript() || s.blocked) return;  // step 5
+  if (s.pendingScript() || s.blocked) return;  // step 5
   s.runTokenizer(s.pumping > 0);  // step 6
 }
 
@@ -631,6 +669,20 @@ void documentWrite(dom::Document& document, const std::vector<String>& text, boo
   }
   DocumentParserState& state = parserState(document);
   if (state.activeParserWasAborted) return;  // step 3
+  // Chrome parity (Document::write): once calls nest more than
+  // kMaxWriteRecursionDepth deep, every nested write is dropped until the
+  // outermost one returns (a script that writes itself recursively ends).
+  struct DepthScope {
+    DocumentParserState& s;
+    std::shared_ptr<bool> alive;
+    explicit DepthScope(DocumentParserState& state) : s(state), alive(state.documentAlive) { ++s.writeRecursionDepth; }
+    ~DepthScope() {
+      if (*alive) --s.writeRecursionDepth;
+    }
+  } depth(state);
+  state.writeRecursionTooDeep =
+      (state.writeRecursionDepth > 1 && state.writeRecursionTooDeep) || state.writeRecursionDepth > kMaxWriteRecursionDepth;
+  if (state.writeRecursionTooDeep) return;
   StringBuilder input;
   for (const String& s : text) input.append(s);
   if (newline) input.append(u'\n');

@@ -404,6 +404,8 @@ struct Tokenizer::Impl {
     tagName.clear();
     selfClosing = false;
     attrs.clear();
+    attrNames.clear();
+    hashedAttrs = 0;
   }
   void startAttribute() { attrs.emplace_back(); }
   // §13.2.5.33: leaving the attribute name state, a repeated name is a
@@ -420,18 +422,17 @@ struct Tokenizer::Impl {
         }
       return;
     }
-    // Many attributes: hash the names once (hostile input stays linear).
-    if (attrNames.size() + 1 < attrs.size()) {
-      attrNames.clear();
-      for (size_t i = 0; i + 1 < attrs.size(); ++i)
-        if (!attrs[i].duplicate) attrNames.insert(attrs[i].name);
-    }
-    if (!attrNames.insert(last.name).second) {
+    // Many attributes: hash the names (each attribute once, so hostile
+    // input stays linear).
+    for (; hashedAttrs + 1 < attrs.size(); ++hashedAttrs)
+      if (!attrs[hashedAttrs].duplicate) attrNames.insert(attrs[hashedAttrs].name);
+    if (attrNames.count(last.name)) {
       last.duplicate = true;
       error("duplicate-attribute");
     }
   }
   std::unordered_set<std::u16string> attrNames;
+  size_t hashedAttrs = 0;
 
   void emitTag() {
     Token tok;
@@ -449,6 +450,7 @@ struct Tokenizer::Impl {
     }
     attrs.clear();
     attrNames.clear();
+    hashedAttrs = 0;
     push(std::move(tok));
   }
   void startComment() {

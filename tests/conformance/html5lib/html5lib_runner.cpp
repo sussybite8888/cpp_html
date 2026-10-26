@@ -18,11 +18,12 @@
 // #document-fragment context (HTML, "svg x" or "math x"). The output is
 // compared with dumpTreeForTests(). The scripted/ subdirectory needs script
 // execution and is not run. --chrome-overrides names the probe capture
-// (tests/probes/html-parser/tree_deviations.chrome.json) with Chrome's tree
-// for the tests whose html5lib expectation predates the current standard or
-// differs from Chrome (customizable <select>, processing instructions,
-// foreign-content breakout in fragments, <menuitem>): those compare against
-// Chrome. Both rates are printed; the threshold applies to the first.
+// (tests/probes/html-parser/parser.chrome.json, keys "tree:...") with
+// Chrome's tree for the tests whose html5lib expectation predates the
+// current standard or differs from Chrome (customizable <select>,
+// processing instructions, foreign-content breakout in fragments,
+// <menuitem>): those compare against Chrome (listed in threshold.txt). Both
+// rates are printed; the threshold applies to the first.
 // --fuzz adds a robustness sweep over the test inputs: every truncation,
 // mutations, and chunked streaming (characters and UTF-8 bytes) that must
 // produce the same tree as a single append.

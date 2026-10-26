@@ -387,12 +387,16 @@ void TreeBuilder::Impl::genericTextElement(Token& t, TokenizerState state) {
   setMode(InsertionMode::Text);
 }
 
+// §13.2.6.4.4 "in head", start tag "meta" steps 1-2: a charset attribute
+// that names an encoding, otherwise an http-equiv=content-type pragma.
 void TreeBuilder::Impl::encodingFromMeta(dom::Element& meta) {
   if (!opts.client) return;
   const AtomicString& charset = meta.getAttribute(dom::QualifiedName::attribute(attr_names::kCharset));
   if (!charset.isNull()) {
-    if (auto enc = encoding::encodingForLabel(charset.view())) opts.client->encodingDeclared(*enc);
-    return;
+    if (auto enc = encoding::encodingForLabel(charset.view())) {
+      opts.client->encodingDeclared(*enc);
+      return;
+    }
   }
   const AtomicString& equiv = meta.getAttribute(dom::QualifiedName::attribute(attr_names::kHttpEquiv));
   const AtomicString& content = meta.getAttribute(dom::QualifiedName::attribute(attr_names::kContent));

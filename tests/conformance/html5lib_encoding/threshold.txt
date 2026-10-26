@@ -1,0 +1,3 @@
+# html5lib-tests encoding sniffing floor in percent passing (framework/threshold.h),
+# raised by html-parser to its achieved floor, rounded down.
+encoding >= 0
