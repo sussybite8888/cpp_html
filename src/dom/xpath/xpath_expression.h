@@ -2,6 +2,8 @@
 // Owner after wave 0: dom-xpath (wave-0 stubs in xpath_stubs.cpp).
 #pragma once
 
+#include <memory>
+
 #include "base/exception_state.h"
 #include "base/ref_counted.h"
 #include "base/script_wrappable.h"
@@ -11,6 +13,9 @@
 namespace web::dom {
 
 class Node;
+namespace xpath {
+struct Expr;
+}
 
 // IDL callback interface XPathNSResolver { DOMString? lookupNamespaceURI(DOMString? prefix); }.
 // The js module implements a JS-backed subclass; a Node passed as resolver
@@ -45,8 +50,9 @@ class XPathExpression final : public RefCounted<XPathExpression>, public ScriptW
   const String& source() const { return source_; }
 
  private:
-  explicit XPathExpression(const String& source) : source_(source) {}
+  XPathExpression(const String& source, std::shared_ptr<const xpath::Expr> program);
   String source_;
+  std::shared_ptr<const xpath::Expr> program_;  // compiled once; prefixes already resolved
 };
 
 }  // namespace web::dom

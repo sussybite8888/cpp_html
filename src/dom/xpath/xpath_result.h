@@ -34,7 +34,8 @@ class XPathResult final : public RefCounted<XPathResult>, public ScriptWrappable
   static RefPtr<XPathResult> createBoolean(bool value);
   // A node-set result of `type` (one of the node types above); `nodes` in
   // document order for ordered types.
-  static RefPtr<XPathResult> createNodeSet(uint16_t type, std::vector<RefPtr<Node>> nodes, uint64_t domTreeVersion);
+  static RefPtr<XPathResult> createNodeSet(uint16_t type, std::vector<RefPtr<Node>> nodes, uint64_t domTreeVersion,
+                                        Document* document = nullptr);
 
   uint16_t resultType() const { return type_; }
   double numberValue(ExceptionState& es) const;
