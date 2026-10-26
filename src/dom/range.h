@@ -6,6 +6,8 @@
 // browser's editing code manipulates it and layout paints it.
 #pragma once
 
+#include <functional>
+#include <set>
 #include <vector>
 
 #include "dom/node.h"
@@ -15,6 +17,8 @@ namespace web::dom {
 class Document;
 class DocumentFragment;
 class Element;
+class Selection;
+class ShadowRoot;
 class Text;
 
 struct BoundaryPoint {
@@ -22,7 +26,9 @@ struct BoundaryPoint {
   unsigned offset = 0;
   bool operator==(const BoundaryPoint& o) const { return node == o.node && offset == o.offset; }
 };
-// DOM §5.1: -1 before, 0 equal, 1 after. Nodes must share a root.
+// DOM §5.1 "position of a boundary point relative to another": -1 before, 0 equal, 1 after. Callers
+// pass points in one tree; for points in different trees (undefined in the spec) the result is a
+// deterministic, antisymmetric, non-crashing order so hostile input is safe.
 int compareBoundaryPoints(const BoundaryPoint& a, const BoundaryPoint& b);
 unsigned nodeLength(const Node& node);  // DOM "length" of a node
 unsigned nodeIndex(const Node& node);   // index in parent
@@ -49,6 +55,7 @@ class StaticRange final : public AbstractRange {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
+  // The StaticRange(init) constructor (DOM §5.4): InvalidNodeTypeError for a DocumentType or Attr container.
   static RefPtr<StaticRange> create(const BoundaryPoint& start, const BoundaryPoint& end, ExceptionState& es);
   bool valid() const;  // StaticRange.valid (DOM §5.4)
 };
@@ -58,6 +65,10 @@ class Range final : public AbstractRange {
 
  public:
   static RefPtr<Range> create(Document& document);  // collapsed at (document, 0)
+  // Every live Range of the process regardless of document. DOM §5.4 updates "each live range", so a range whose
+  // boundary node was adopted into another document is still updated; Document::liveRanges() only covers the
+  // document a range registered with (see the contract change request in the dom-ranges-selection report).
+  static const std::set<Range*>& allLiveRanges();
   ~Range() override;
   bool isLiveRange() const override { return true; }
   Document& ownerDocument() const { return *document_; }
@@ -88,9 +99,11 @@ class Range final : public AbstractRange {
   // createContextualFragment / getClientRects / getBoundingClientRect are
   // implemented by html and layout respectively (manifest-mapped).
 
-  // Internal setters used by mutation fix-ups (no validation).
+  // Internal setters (no validation, no selection notification) for code that already validated.
   void setStartInternal(Node& node, unsigned offset) { start_ = {&node, offset}; }
   void setEndInternal(Node& node, unsigned offset) { end_ = {&node, offset}; }
+  // The Selection this range is the range of, if any (Selection API: a range "associated with" a selection).
+  Selection* selection() const { return selection_; }
   // Live range pre-remove / insert / replace-data / split steps.
   void nodeWillBeRemoved(Node& node);
   void didInsertNode(Node& parent, unsigned index, unsigned count);
@@ -100,8 +113,16 @@ class Range final : public AbstractRange {
 
  private:
   explicit Range(Document& document);
-  void setBoundary(BoundaryPoint& bp, Node& node, unsigned offset, bool isStart, ExceptionState& es);
-  RefPtr<Document> document_;
+  friend class Selection;
+  void setBoundary(Node& node, unsigned offset, bool isStart, ExceptionState& es);
+  bool contentsImpl(bool extract, unsigned depth, ContainerNode& out, ExceptionState& es);
+  // Sets both boundary points, registers with the boundary nodes' document and notifies the selection.
+  void setBoth(const BoundaryPoint& start, const BoundaryPoint& end);
+  void registerWith(Document& document);
+  void changed();  // tells the associated Selection that this range's boundary points changed
+  RefPtr<Document> document_;    // node document of the range (DOM §5.5): where new nodes are created
+  RefPtr<Document> registered_;  // document whose liveRanges() holds this range (follows the boundary nodes)
+  Selection* selection_ = nullptr;
 };
 
 // Selection API. One per Document (document.getSelection()).
@@ -110,6 +131,7 @@ class Selection final : public RefCounted<Selection>, public ScriptWrappable {
 
  public:
   explicit Selection(Document& document);
+  ~Selection();
   Node* anchorNode() const;
   unsigned anchorOffset() const;
   Node* focusNode() const;
@@ -130,7 +152,14 @@ class Selection final : public RefCounted<Selection>, public ScriptWrappable {
   void extend(Node& node, unsigned offset, ExceptionState& es);
   void setBaseAndExtent(Node& anchor, unsigned anchorOffset, Node& focus, unsigned focusOffset, ExceptionState& es);
   void selectAllChildren(Node& node, ExceptionState& es);
-  void modify(const String& alter, const String& direction, const String& granularity);  // browser/editing
+  // Selection.modify (non-standard, Chrome): validates the arguments, then delegates to the hook the
+  // browser's editor installs (layout-based caret movement is outside the dom module).
+  void modify(const String& alter, const String& direction, const String& granularity);
+  using ModifyHook = std::function<void(Selection&, const String& alter, const String& direction, const String& granularity)>;
+  static void setModifyHook(ModifyHook hook);
+  // Selection API getComposedRanges({shadowRoots}): the selection as StaticRanges whose boundary points
+  // are retargeted out of every shadow tree not reachable from `shadowRoots`.
+  std::vector<RefPtr<StaticRange>> getComposedRanges(const std::vector<ShadowRoot*>& shadowRoots) const;
   void deleteFromDocument(ExceptionState& es);
   bool containsNode(const Node& node, bool allowPartialContainment) const;
   String toString() const;
@@ -142,9 +171,15 @@ class Selection final : public RefCounted<Selection>, public ScriptWrappable {
   const ScriptWrappable* wrapperOwner() const override;
 
  private:
+  bool isInDocument(const Node& node) const;  // node's shadow-including root is the associated document
+  void setRange(RefPtr<Range> range, bool backward);
+  BoundaryPoint anchorPoint() const;
+  BoundaryPoint focusPoint() const;
+
   Document* document_;
   RefPtr<Range> range_;
   bool backward_ = false;
+  bool changeScheduled_ = false;  // Selection API "has scheduled selectionchange event"
 };
 
 }  // namespace web::dom
