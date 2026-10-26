@@ -141,3 +141,19 @@ Not merged, now in fix run wf_4487a1b1-af1 (args in `_tools/wave2_fix_args.json`
 - corpus-layout-text (verify-only): the orchestrator removed the misplaced image_pages lines from threshold.txt (4d9d645).
 - css-cssom-conditional, corpus-flex-grid-table, corpus-visual: not started (they wait for css-values and corpus-layout-text).
 Chrome is now 156.0.8078.48.
+
+## 2026-10-26: parts 2d, 2e and 2f complete
+
+Fix run wf_4487a1b1-af1 merged and verified all 6 remaining packages: corpus-layout-text, corpus-visual, css-values,
+corpus-flex-grid-table, dom-core-shadow-custom (with the removedLastRef hook in src/base/ref_counted.h) and
+css-cssom-conditional. main 6658807 is green: JS on 32/32, JS off 30/30, every conformance runner at its threshold;
+274,831 counted lines; projection 812k against the 980k gate. Record: `_tools/wave2_fix_result.json`.
+
+Wave 2: 29 of 34 packages done. Only part 2c (fonts and shaping: fonts-outlines, fonts-containers-color, fonts-database,
+shaping-aat, shaping-ot) remains; run it only when the user asks.
+
+Follow-ups for the next status package (in addition to the earlier ones above):
+- Drop TEST_SKIP_UNTIL("dom-core-shadow-custom") from RangeWpt.AdoptParentlessContainer and RangeWpt.MoveWithinParentAdjustsRanges
+  in src/dom/test/range_test.cpp (both pass now), and update the stale live-range comments in src/dom/range.{h,cpp}.
+- Update CSSProperties.RegistryAndLonghandStub in src/css/test/parser_test.cpp: author-mode `1__qem` must be rejected, as Chrome does.
+  Then make parseLonghandValue reject `__qem` outside UA mode.
