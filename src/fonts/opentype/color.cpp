@@ -619,7 +619,14 @@ bool ColorGlyphs::paint(GlyphId g, gfx::ExtCanvas& canvas, float pixelSize, gfx:
   Painter p{*impl_, canvas, foreground, options, 0, {}};
   bool ok = true;
   if (v1) {
-    if (auto box = clipBox(g)) canvas.clipRect(*box);
+    if (auto box = clipBox(g)) {
+      canvas.clipRect(*box);
+    } else {
+      // Deliberate bound (Skia also limits glyph images to a few em): a glyph without a ClipBox is clipped to
+      // [-2em, 3em]^2 so the isolated groups of PaintComposite never allocate a canvas-sized surface.
+      double em = impl_->src.unitsPerEm;
+      canvas.clipRect(gfx::Rect(static_cast<float>(-2 * em), static_cast<float>(-2 * em), static_cast<float>(5 * em), static_cast<float>(5 * em)));
+    }
     ok = p.paintAt(paintAt);
   } else {
     for (const ColorGlyphLayer& layer : v0) {

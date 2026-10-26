@@ -17,3 +17,22 @@ table maxp 32 9e1b337456de7619
 table name 1058 ecd3f343c1f65a97
 table post 1433 30d10edcbb63a3dd
 glyf 285 bbf594c3a525b4e2
+font geist-mono-latin
+table GDEF 257 c5f2f5a6e8ffa10e
+table GPOS 1314 a07a3d98207e5b88
+table GSUB 9534 6bf987d9615d046f
+table HVAR 47 edd84ea67401ff58
+table MVAR 60 05f769d9f3775407
+table OS/2 96 d5167be5d1619b32
+table STAT 184 d3a25bc1f5c8d820
+table cmap 644 20cd0150e199dc9f
+table fvar 126 8a2ba95eb45b9a99
+table gasp 8 cf2141a6c71dc14a
+table gvar 26924 27be8611c6d680e6
+table head 54 5e22534433a5cab8
+table hhea 36 a281c2e44be494d3
+table hmtx 1306 2946b731c7623682
+table maxp 32 8689b4ce5ff111a1
+table name 1158 766485be095d165b
+table post 2753 6939f38993d375d7
+glyf 331 26b4bd44d9e286f2

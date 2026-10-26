@@ -79,6 +79,8 @@ def woff_variants():
     f.flavor = 'woff'
     f.save(os.path.join(OUT, 'geist-latin.woff'))
     lines = expected_lines(src, 'geist-latin')
+    mono = '/opt/homebrew/lib/node_modules/next/dist/next-devtools/server/font/geist-mono-latin.woff2'
+    lines += expected_lines(mono, 'geist-mono-latin')  # face 1 of geist-collection.woff2
     open(os.path.join(OUT, 'geist-latin.expected.txt'), 'w').write('\n'.join(lines) + '\n')
 
 

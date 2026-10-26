@@ -391,7 +391,7 @@ TEST(Woff, FontToolsWoffMatchesExpectedDigests) {
   Sfnt s = parseSfnt(*sfnt);
   REQUIRE_TRUE(s.ok);
   auto expected = loadExpected("geist-latin.expected.txt");
-  REQUIRE_EQ(expected.size(), 1u);
+  REQUIRE_EQ(expected.size(), 2u);
   checkAgainstExpected(s, expected[0]);
   // decodeWebFont is the entry point FontData uses.
   auto viaDispatch = decodeWebFont(woff);
@@ -1012,7 +1012,7 @@ TEST(Woff2, GeistMatchesFontToolsDecoderAndOtherTablesByteForByte) {
   EXPECT_EQ(fileChecksum(*sfnt), 0xB1B0AFBAu);
   EXPECT_EQ(s.flavor, 0x00010000u);
   auto expected = loadExpected("geist-latin.expected.txt");
-  REQUIRE_EQ(expected.size(), 1u);
+  REQUIRE_EQ(expected.size(), 2u);
   checkAgainstExpected(s, expected[0]);
   EXPECT_EQ(s.tables.size(), expected[0].tables.size() + 2);  // plus glyf and loca
   // FontData parses what we produced (WOFF2 -> sfnt -> FontData is how loadFromMemory will use it).
@@ -1048,8 +1048,9 @@ TEST(Woff2, CollectionFacesDecodeIndependently) {
   Sfnt a = parseSfnt(faces[0]), mono = parseSfnt(faces[1]), alt = parseSfnt(faces[2]);
   // Face 0 is Geist, identical to the single-font decode; face 1 is another font; face 2 shares everything but `name`.
   auto expected = loadExpected("geist-latin.expected.txt");
-  REQUIRE_EQ(expected.size(), 1u);
-  checkAgainstExpected(a, expected[0]);  // fontTools' decode of the single-font file is the oracle for face 0 too
+  REQUIRE_EQ(expected.size(), 2u);
+  checkAgainstExpected(a, expected[0]);  // fontTools' decode of the single-font files is the oracle for faces 0 and 1
+  checkAgainstExpected(mono, expected[1]);
   EXPECT_NE(a.table(T('g', 'l', 'y', 'f')).size(), mono.table(T('g', 'l', 'y', 'f')).size());
   for (auto& [tag, data] : a.tables) {
     ByteSpan other = alt.table(tag);
