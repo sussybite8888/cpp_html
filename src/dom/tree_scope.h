@@ -32,8 +32,10 @@ class TreeScope {
   bool containsMultipleElementsWithId(const AtomicString& id) const;
   void addElementById(const AtomicString& id, Element& element);
   void removeElementById(const AtomicString& id, Element& element);
-  // DOM "retarget" A against B.
+  // DOM "retarget" A against B (DOM §4.2.2.1).
   Node* retarget(Node& a, const Node& b) const;
+  // DocumentOrShadowRoot.activeElement (HTML §6.6.3) for this scope.
+  Element* activeElementForScope() const;
   // Elements with a `name` attribute (document.getElementsByName, form controls).
   void addElementByName(const AtomicString& name, Element& element);
   void removeElementByName(const AtomicString& name, Element& element);
@@ -47,6 +49,8 @@ class TreeScope {
  protected:
   TreeScope(ContainerNode& root, Document& document, TreeScope* parent) : rootNode_(&root), document_(&document), parent_(parent) {}
   void setParentTreeScope(TreeScope* p) { parent_ = p; }
+  void setScopeDocument(Document& d) { document_ = &d; }
+  friend class Node;
 
  private:
   ContainerNode* rootNode_;

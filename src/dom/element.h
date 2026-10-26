@@ -28,7 +28,10 @@ class DOMTokenList;
 class NamedNodeMap;
 class ShadowRoot;
 class CustomElementDefinition;
+class CustomStateSet;
+class ElementInternals;
 class ElementRareData;
+struct CustomElementReactionQueueData;
 
 struct Attribute {
   QualifiedName name;
@@ -207,6 +210,7 @@ class Element : public ContainerNode {
   // Attr node API.
   Attr* getAttributeNode(const AtomicString& qualifiedName);
   Attr* getAttributeNodeNS(const AtomicString& namespaceURI, const AtomicString& localName);
+  Attr* attrNodeFor(const QualifiedName& name);  // the Attr of an existing attribute (created lazily)
   RefPtr<Attr> setAttributeNode(Attr& attr, ExceptionState& es);
   RefPtr<Attr> removeAttributeNode(Attr& attr, ExceptionState& es);
   NamedNodeMap* attributesMap();  // live NamedNodeMap wrapper (lazy)
@@ -220,6 +224,8 @@ class Element : public ContainerNode {
   String urlAttribute(const QualifiedName& name) const;  // resolved against base URL
   // Parser entry: sets attributes without side effects beyond bookkeeping.
   void parserSetAttributes(std::vector<Attribute> attributes);
+  // DOM "set an attribute" (setAttributeNode/setNamedItem without the IDL wrapper).
+  RefPtr<Attr> setAttributeNodeInternal(Attr& attr, ExceptionState& es);
   // Virtual hooks.
   virtual void attributeChanged(const AttributeModification& mod);
   // Presentational hints (HTML §15.3): element classes override to map
@@ -248,13 +254,30 @@ class Element : public ContainerNode {
 
   // --- shadow DOM ----------------------------------------------------------------
   RefPtr<ShadowRoot> attachShadow(const ShadowRootInit& init, ExceptionState& es);
+  // DOM §4.9 "attach a shadow root" (the parser passes declarative = true for
+  // <template shadowrootmode>); returns the root (existing declarative root
+  // reused) or null with es set.
+  ShadowRoot* attachShadowRoot(const ShadowRootInit& init, bool declarative, ExceptionState& es);
+  // The shadow root slottables of this host are assigned in: the author root,
+  // else the UA root.
+  ShadowRoot* shadowRootForSlotting() const;
   ShadowRoot* shadowRoot() const;          // open roots only (IDL); null for closed
   ShadowRoot* authorShadowRoot() const;    // any author root
   ShadowRoot* userAgentShadowRoot() const; // UA root for form controls etc.
   ShadowRoot& ensureUserAgentShadowRoot();
   bool isShadowHost() const { return authorShadowRoot() || userAgentShadowRoot(); }
-  // Slotting: HTMLSlotElement overrides.
-  virtual bool isSlotElement() const { return false; }
+  // A slot (DOM §4.2.2.1) is an HTML `slot` element; HTMLSlotElement may
+  // override. Slot state lives here so dom implements assignment.
+  virtual bool isSlotElement() const;
+  const AtomicString& slotName() const;  // the slot's name ("" when absent)
+  // Slot's assigned nodes (DOM "assigned nodes"), maintained eagerly.
+  const std::vector<Node*>& assignedNodesInternal() const;
+  void setAssignedNodesInternal(std::vector<Node*> nodes);
+  // HTMLSlotElement.assignedNodes/assignedElements({flatten}) and assign().
+  std::vector<Node*> assignedNodes(bool flatten) const;
+  std::vector<Element*> assignedElements(bool flatten) const;
+  void assign(const std::vector<RefPtr<Node>>& nodes);
+  const std::vector<Node*>& manuallyAssignedNodes() const;
   virtual bool isValidShadowHost() const;  // DOM §4.9 attachShadow element list
 
   // --- custom elements ---------------------------------------------------------
@@ -265,6 +288,16 @@ class Element : public ContainerNode {
   const AtomicString& isValue() const;  // the `is` attribute value captured at creation
   void setIsValue(const AtomicString& v);
   bool isDefined() const;  // :defined
+  // Sets the state and reports :defined changes to the rendering host.
+  void setCustomElementStateAndNotify(uint8_t state);
+  // HTML §4.13.5: the element's custom element reaction queue.
+  CustomElementReactionQueueData* customElementReactions() const;
+  CustomElementReactionQueueData& ensureCustomElementReactions();
+  // HTML §4.13.7.1 attachInternals() and the element's attached internals.
+  RefPtr<ElementInternals> attachInternals(ExceptionState& es);
+  ElementInternals* elementInternals() const;
+  // :state(ident) (CustomStateSet of the attached internals).
+  bool hasCustomState(const AtomicString& state) const;
   // Element definition state: Undefined, Failed, Uncustomized, Precustomized, Custom.
   enum CustomElementState : uint8_t { kUncustomized = 0, kUndefined = 1, kFailed = 2, kPrecustomized = 3, kCustom = 4 };
 
@@ -316,6 +349,7 @@ class Element : public ContainerNode {
 
   // --- misc --------------------------------------------------------------------
   RefPtr<Node> cloneNodeSelf(Document& document) const override;
+  void cloningSteps(Node& copy, bool subtree) const override;
   // Called when cloning to copy element-specific state (e.g. input value).
   virtual void cloneNonAttributePropertiesFrom(const Element& source) {}
   // Element is a flat-tree participant: style/layout call these.
@@ -334,10 +368,15 @@ class Element : public ContainerNode {
   void setAttributeInternal(size_t index, const AtomicString& value, AttributeModification::Reason reason);
   void appendAttributeInternal(const QualifiedName& name, const AtomicString& value, AttributeModification::Reason reason);
   void removeAttributeInternal(size_t index, AttributeModification::Reason reason);
+  size_t attributeIndexByQualifiedName(const AtomicString& qualifiedName) const;  // npos when absent
+  size_t attributeIndex(const QualifiedName& name) const;
+  // DOM "attribute change steps" for slot/slottable names (DOM §4.2.2.1).
+  void slotNameAttributeChanged(const AtomicString& oldValue, const AtomicString& newValue, bool isSlotAttribute);
   void didModifyAttribute(const QualifiedName& name, const AtomicString& oldValue, const AtomicString& newValue,
                           AttributeModification::Reason reason);
 
  private:
+  friend class Document;  // "create an element" sets the prefix of a constructed element
   QualifiedName tagName_;
   std::vector<Attribute> attributes_;
   AtomicString id_;

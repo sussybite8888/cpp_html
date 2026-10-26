@@ -56,7 +56,8 @@ void CharacterData::parserAppendData(StringView data) {
 }
 
 void CharacterData::replaceDataInternal(unsigned offset, unsigned count, const String& data) {
-  // DOM §4.10 "replace data".
+  // DOM §4.10 "replace data" (offset already checked by the callers).
+  RefPtr<CharacterData> protect(this);
   unsigned len = length();
   if (offset > len) offset = len;
   if (count > len - offset) count = len - offset;
@@ -90,10 +91,13 @@ RefPtr<Text> Text::splitText(unsigned offset, ExceptionState& es) {
     es.throwDOMException(DOMExceptionCode::IndexSizeError, "The offset " + String::number(offset) + " is larger than the Text node's length.");
     return nullptr;
   }
+  // DOM §4.11 "split a Text node". Chrome keeps the node's interface, so a
+  // CDATASection splits into two CDATASections.
   unsigned count = len - offset;
   String newData = data_.substring(offset, count);
-  RefPtr<Text> newNode = Text::create(document(), newData);
-  if (ContainerNode* parent = parentNode()) {
+  RefPtr<Text> newNode = nodeType() == NodeType::CDATASection ? RefPtr<Text>(CDATASection::create(document(), newData)) : Text::create(document(), newData);
+  RefPtr<Text> protect(this);
+  if (RefPtr<ContainerNode> parent = parentNode()) {
     parent->insertBeforeInternal(newNode, nextSibling(), false);
     for (Range* r : document().liveRanges()) r->didSplitText(*this, *newNode, offset);
   }

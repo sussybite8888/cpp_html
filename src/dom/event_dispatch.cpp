@@ -1,14 +1,13 @@
-// EventTarget, Event and the dispatch algorithm (DOM §2.9).
-//
-// The skeleton implements the full propagation path (capture, target,
-// bubble) with eventParent()-based path construction, once/passive/
-// stopImmediatePropagation semantics, attribute handlers in order, and
-// activation behaviour hooks. Shadow-tree retargeting of target/relatedTarget
-// and composed-path "closed tree" hiding are the dom-events package.
+// EventTarget, Event and the dispatch algorithm (DOM §2.2-§2.10): event
+// paths through shadow trees, retargeting of target and relatedTarget,
+// closed-tree hiding in composedPath(), passive/once/signal listeners,
+// activation behaviour with legacy pre-activation, and the legacy
+// webkit-prefixed type fallback.
 #include <algorithm>
 
 #include "base/time.h"
 #include "dom/abort_controller.h"
+#include "dom/document.h"
 #include "dom/event.h"
 #include "dom/event_target.h"
 #include "dom/node.h"
@@ -24,6 +23,7 @@ Event::Event(const AtomicString& type, const EventInit& init)
 Event::~Event() = default;
 
 void Event::initEvent(const AtomicString& type, bool bubbles, bool cancelable) {
+  // DOM §2.2 initEvent(): no-op while dispatching; otherwise "initialize".
   if (dispatching_) return;
   initialized_ = true;
   stopPropagation_ = stopImmediate_ = canceled_ = false;
@@ -35,12 +35,39 @@ void Event::initEvent(const AtomicString& type, bool bubbles, bool cancelable) {
 }
 
 std::vector<EventTarget*> Event::composedPath() const {
-  std::vector<EventTarget*> out;
-  if (path_.empty()) return out;
-  // Closed-tree hiding (DOM §2.2 composedPath steps 5-12) is the dom-events
-  // package; the skeleton returns every invocation target.
-  for (const PathItem& item : path_) out.push_back(item.invocationTarget.get());
-  return out;
+  // DOM §2.2 composedPath(): the path seen from currentTarget, hiding the
+  // insides of closed shadow trees the current target cannot see.
+  std::vector<EventTarget*> composed;
+  if (path_.empty() || !currentTarget_) return composed;
+  composed.push_back(currentTarget_);
+  int currentTargetIndex = 0, currentTargetHiddenSubtreeLevel = 0;
+  for (int index = static_cast<int>(path_.size()) - 1; index >= 0; --index) {
+    if (path_[index].rootOfClosedTree) ++currentTargetHiddenSubtreeLevel;
+    if (path_[index].invocationTarget.get() == currentTarget_) {
+      currentTargetIndex = index;
+      break;
+    }
+    if (path_[index].slotInClosedTree) --currentTargetHiddenSubtreeLevel;
+  }
+  int currentHiddenLevel = currentTargetHiddenSubtreeLevel, maxHiddenLevel = currentTargetHiddenSubtreeLevel;
+  for (int index = currentTargetIndex - 1; index >= 0; --index) {
+    if (path_[index].rootOfClosedTree) ++currentHiddenLevel;
+    if (currentHiddenLevel <= maxHiddenLevel) composed.insert(composed.begin(), path_[index].invocationTarget.get());
+    if (path_[index].slotInClosedTree) {
+      --currentHiddenLevel;
+      maxHiddenLevel = std::min(maxHiddenLevel, currentHiddenLevel);
+    }
+  }
+  currentHiddenLevel = maxHiddenLevel = currentTargetHiddenSubtreeLevel;
+  for (size_t index = currentTargetIndex + 1; index < path_.size(); ++index) {
+    if (path_[index].slotInClosedTree) ++currentHiddenLevel;
+    if (currentHiddenLevel <= maxHiddenLevel) composed.push_back(path_[index].invocationTarget.get());
+    if (path_[index].rootOfClosedTree) {
+      --currentHiddenLevel;
+      maxHiddenLevel = std::min(maxHiddenLevel, currentHiddenLevel);
+    }
+  }
+  return composed;
 }
 
 void Event::resetAfterDispatch() {
@@ -51,7 +78,8 @@ void Event::resetAfterDispatch() {
   path_.clear();
 }
 
-void Event::traceJS(JSTracer&) const {}
+void Event::traceJS(JSTracer& tracer) const { tracer.trace(target_); }
+
 void CustomEvent::initCustomEvent(const AtomicString& type, bool bubbles, bool cancelable, JSValueSlot detail) {
   // DOM §2.4: no-op while dispatching.
   if (dispatchFlag()) return;
@@ -77,26 +105,43 @@ RegisteredListener& RegisteredListener::operator=(const RegisteredListener&) = d
 RegisteredListener& RegisteredListener::operator=(RegisteredListener&&) noexcept = default;
 RegisteredListener::~RegisteredListener() = default;
 
-EventTarget::~EventTarget() = default;
+EventTarget::~EventTarget() {
+  for (RegisteredListener& l : listeners_)
+    if (l.signal && l.abortHandle) l.signal->removeAlgorithm(l.abortHandle);
+}
+
+bool EventTarget::defaultPassiveValue(const AtomicString& type) const {
+  // DOM §2.7 "default passive value": touchstart/touchmove/wheel/mousewheel
+  // on the window, the document, its document element or its body.
+  if (type != "touchstart" && type != "touchmove" && type != "wheel" && type != "mousewheel") return false;
+  if (isWindow()) return true;
+  if (!isNode()) return false;
+  const Node& node = static_cast<const Node&>(*this);
+  const Document& doc = node.isDocumentNode() ? static_cast<const Document&>(node) : node.document();
+  return &node == &doc || &node == doc.documentElement() || &node == doc.body();
+}
 
 void EventTarget::addEventListener(const AtomicString& type, RefPtr<EventListener> listener, const AddEventListenerOptions& options) {
+  // DOM §2.7 "add an event listener".
   if (!listener) return;
   if (options.signal && options.signal->aborted()) return;
   for (const RegisteredListener& l : listeners_)
-    if (l.type == type && l.capture == options.capture && l.callback->matches(*listener)) return;
+    if (!l.removed && l.type == type && l.capture == options.capture && l.callback->matches(*listener)) return;
   RegisteredListener reg;
   reg.type = type;
   reg.callback = listener;
   reg.capture = options.capture;
-  reg.passive = options.passive;
+  reg.passive = options.passiveSpecified ? options.passive : defaultPassiveValue(type);
   reg.once = options.once;
   reg.signal = options.signal;
-  listeners_.push_back(std::move(reg));
   if (options.signal) {
+    // The abort steps remove exactly this registration; the handle is
+    // dropped when the listener is removed or the target dies.
     EventListener* raw = listener.get();
     bool capture = options.capture;
-    options.signal->addAlgorithm([this, type, raw, capture] { removeEventListener(type, *raw, capture); });
+    reg.abortHandle = options.signal->addAlgorithm([this, type, raw, capture] { removeEventListener(type, *raw, capture); });
   }
+  listeners_.push_back(std::move(reg));
 }
 
 void EventTarget::addEventListener(const AtomicString& type, RefPtr<EventListener> listener, bool capture) {
@@ -105,11 +150,23 @@ void EventTarget::addEventListener(const AtomicString& type, RefPtr<EventListene
   addEventListener(type, std::move(listener), o);
 }
 
+void EventTarget::removeListenerAt(size_t index) {
+  // DOM §2.7 "remove an event listener": set removed, then drop it (later
+  // when a dispatch is iterating this list).
+  RegisteredListener& l = listeners_[index];
+  l.removed = true;
+  if (l.signal && l.abortHandle) {
+    l.signal->removeAlgorithm(l.abortHandle);
+    l.abortHandle = 0;
+  }
+  if (dispatchDepth_ == 0) listeners_.erase(listeners_.begin() + static_cast<long>(index));
+}
+
 void EventTarget::removeEventListener(const AtomicString& type, const EventListener& listener, bool capture) {
-  for (auto it = listeners_.begin(); it != listeners_.end(); ++it) {
-    if (it->type == type && it->capture == capture && it->callback->matches(listener)) {
-      it->removed = true;
-      if (dispatchDepth_ == 0) listeners_.erase(it);
+  for (size_t i = 0; i < listeners_.size(); ++i) {
+    const RegisteredListener& l = listeners_[i];
+    if (!l.removed && l.type == type && l.capture == capture && l.callback->matches(listener)) {
+      removeListenerAt(i);
       return;
     }
   }
@@ -122,10 +179,8 @@ bool EventTarget::hasEventListeners(const AtomicString& type) const {
 }
 
 void EventTarget::removeAllEventListeners() {
-  if (dispatchDepth_ == 0)
-    listeners_.clear();
-  else
-    for (auto& l : listeners_) l.removed = true;
+  for (size_t i = listeners_.size(); i-- > 0;)
+    if (!listeners_[i].removed) removeListenerAt(i);
 }
 
 void EventTarget::traceJS(JSTracer& tracer) const {
@@ -139,6 +194,7 @@ bool EventTarget::dispatchSimpleEvent(const AtomicString& type, bool bubbles, bo
 }
 
 bool EventTarget::dispatchEvent(Event& event, ExceptionState& es) {
+  // DOM §2.7 dispatchEvent().
   if (event.dispatchFlag() || !event.initializedFlag()) {
     es.throwDOMException(DOMExceptionCode::InvalidStateError, "The event is already being dispatched.");
     return false;
@@ -147,107 +203,166 @@ bool EventTarget::dispatchEvent(Event& event, ExceptionState& es) {
   return dispatchEvent(event);
 }
 
-namespace {
+// --- dispatch (DOM §2.9) -------------------------------------------------------------------
 
-// Invokes the listeners of `target` for `event` in the given phase (DOM "inner invoke").
-void innerInvoke(EventTarget& target, Event& event, uint16_t phase, bool& legacyOutputDidListenersThrow) {
-  std::vector<RegisteredListener>& listeners = const_cast<std::vector<RegisteredListener>&>(target.listeners());
-  // Snapshot indices: listeners added during dispatch are not invoked.
-  size_t count = listeners.size();
-  for (size_t i = 0; i < count && i < listeners.size(); ++i) {
-    RegisteredListener& l = listeners[i];
-    if (l.removed || l.type != event.type()) continue;
-    if (phase == Event::kCapturingPhase && !l.capture) continue;
-    if (phase == Event::kBubblingPhase && l.capture) continue;
-    if (l.once) l.removed = true;
-    RefPtr<EventListener> callback = l.callback;
-    bool passive = l.passive;
-    event.setInPassiveListener(passive);
-    callback->handleEvent(target, event);
-    event.setInPassiveListener(false);
-    if (event.stopImmediatePropagationFlag()) break;
+class EventDispatcher {
+ public:
+  // DOM "retarget A against B" for event targets.
+  static EventTarget* retarget(EventTarget* a, EventTarget& b) {
+    if (!a || !a->isNode() || !b.isNode()) return a;
+    Node* n = static_cast<Node*>(a);
+    return n->treeScope().retarget(*n, static_cast<Node&>(b));
   }
-  (void)legacyOutputDidListenersThrow;
-}
 
-void invoke(Event::PathItem& item, Event& event, uint16_t phase) {
-  // Set target to the nearest shadow-adjusted target at or before this item.
-  event.setCurrentTarget(item.invocationTarget.get());
-  if (event.stopPropagationFlag()) return;
-  bool dummy = false;
-  innerInvoke(*item.invocationTarget, event, phase, dummy);
-  // Compact removed listeners once dispatch for this target finished.
-}
-
-}  // namespace
-
-bool EventTarget::dispatchEvent(Event& event) {
-  RefPtr<EventTarget> protect(this);
-  event.setDispatchFlag(true);
-  event.clearPath();
-  // Build the path: target then "get the parent" chain.
-  std::vector<EventTarget*> chain;
-  for (EventTarget* t = this; t; t = t->eventParent(event)) {
-    if (std::find(chain.begin(), chain.end(), t) != chain.end()) break;  // guard against cycles
-    chain.push_back(t);
-  }
-  // Retargeting: the target seen by listeners is the original target unless
-  // it lives in a shadow tree the listener's node cannot see (dom-events package
-  // refines this per path item).
-  event.setTarget(this);
-  for (EventTarget* t : chain) {
+  static void appendToPath(Event& event, EventTarget& invocationTarget, EventTarget* shadowAdjustedTarget, EventTarget* relatedTarget,
+                           bool slotInClosedTree) {
+    // DOM "append to an event path".
     Event::PathItem item;
-    item.invocationTarget = t;
-    item.shadowAdjustedTarget = this;
+    item.invocationTarget = &invocationTarget;
+    if (invocationTarget.isNode()) {
+      auto& n = static_cast<Node&>(invocationTarget);
+      item.invocationTargetInShadowTree = n.getRootNode()->isShadowRoot();
+      item.rootOfClosedTree = n.isShadowRoot() && static_cast<ShadowRoot&>(n).mode() == ShadowRootMode::Closed;
+    }
+    item.shadowAdjustedTarget = shadowAdjustedTarget;
+    item.relatedTarget = relatedTarget;
+    item.slotInClosedTree = slotInClosedTree;
     event.path().push_back(std::move(item));
   }
-  auto& path = event.path();
-  bool activation = hasActivationBehavior() && event.type() == "click" && event.isMouseEvent();
-  if (activation) legacyPreActivationBehavior();
-  for (auto& item : path) ++item.invocationTarget->dispatchDepth_;
-  // Capturing phase: from the last (root) down to the target.
-  for (size_t i = path.size(); i-- > 0;) {
-    if (event.stopPropagationFlag()) break;
-    uint16_t phase = i == 0 ? Event::kAtTarget : Event::kCapturingPhase;
-    event.setPhase(phase);
-    // At target, capture listeners fire first (DOM 2021 change), bubble listeners in the next loop.
-    if (phase == Event::kAtTarget) {
-      event.setCurrentTarget(path[i].invocationTarget.get());
-      bool dummy = false;
-      innerInvoke(*path[i].invocationTarget, event, Event::kCapturingPhase, dummy);
-    } else {
-      invoke(path[i], event, phase);
+
+  // DOM "inner invoke"; returns whether a listener of the event's type exists.
+  static bool innerInvoke(Event& event, EventTarget& target, size_t count, bool capturing) {
+    bool found = false;
+    for (size_t i = 0; i < count && i < target.listeners_.size(); ++i) {
+      if (target.listeners_[i].removed || target.listeners_[i].type != event.type()) continue;
+      found = true;
+      if (capturing != target.listeners_[i].capture) continue;
+      RefPtr<EventListener> callback = target.listeners_[i].callback;
+      bool passive = target.listeners_[i].passive;
+      if (target.listeners_[i].once) target.removeListenerAt(i);
+      if (passive) event.setInPassiveListener(true);
+      callback->handleEvent(target, event);
+      event.setInPassiveListener(false);
+      if (event.stopImmediatePropagationFlag()) break;
+    }
+    return found;
+  }
+
+  // DOM "invoke".
+  static void invoke(Event& event, size_t index, bool capturing) {
+    auto& path = event.path();
+    for (size_t i = index + 1; i-- > 0;)
+      if (path[i].shadowAdjustedTarget) {
+        event.setTarget(path[i].shadowAdjustedTarget.get());
+        break;
+      }
+    event.setRelatedTarget(path[index].relatedTarget.get());
+    if (event.stopPropagationFlag()) return;
+    RefPtr<EventTarget> current = path[index].invocationTarget;
+    event.setCurrentTarget(current.get());
+    // Listeners added during this invoke are not run: clone by count.
+    size_t count = current->listeners_.size();
+    bool found = innerInvoke(event, *current, count, capturing);
+    if (found || !event.isTrusted()) return;
+    // Legacy-prefixed types (DOM §2.10 invoke step 8).
+    static const char* const kLegacy[][2] = {{"animationend", "webkitAnimationEnd"}, {"animationiteration", "webkitAnimationIteration"},
+                                             {"animationstart", "webkitAnimationStart"}, {"transitionend", "webkitTransitionEnd"}};
+    for (const auto& pair : kLegacy) {
+      if (event.type() != pair[0]) continue;
+      AtomicString original = event.type();
+      event.setTypeForDispatch(AtomicString(pair[1]));
+      innerInvoke(event, *current, count, capturing);
+      event.setTypeForDispatch(original);
+      return;
     }
   }
-  // Target (non-capture) and bubbling phase.
-  for (size_t i = 0; i < path.size(); ++i) {
-    if (event.stopPropagationFlag()) break;
-    if (i == 0) {
-      event.setPhase(Event::kAtTarget);
-      event.setCurrentTarget(path[i].invocationTarget.get());
-      bool dummy = false;
-      innerInvoke(*path[i].invocationTarget, event, Event::kBubblingPhase, dummy);
-    } else if (event.bubbles()) {
-      event.setPhase(Event::kBubblingPhase);
-      invoke(path[i], event, Event::kBubblingPhase);
+
+  static bool dispatch(EventTarget& targetIn, Event& event) {
+    RefPtr<EventTarget> target(&targetIn);
+    RefPtr<Event> protectEvent(&event);
+    event.setDispatchFlag(true);
+    event.clearPath();
+    targetIn.willDispatchEvent(event);
+    RefPtr<EventTarget> originalRelatedTarget = event.relatedTarget();
+    RefPtr<EventTarget> activationTarget;
+    RefPtr<EventTarget> relatedTarget = retarget(originalRelatedTarget.get(), *target);
+    bool clearTargets = false;
+    if (target != relatedTarget || target == originalRelatedTarget) {
+      appendToPath(event, *target, target.get(), relatedTarget.get(), false);
+      bool isActivationEvent = event.isMouseEvent() && event.type() == "click";
+      if (isActivationEvent && target->hasActivationBehavior()) activationTarget = target;
+      Node* slottable = target->isNode() && static_cast<Node&>(*target).assignedSlotInternal() ? static_cast<Node*>(target.get()) : nullptr;
+      bool slotInClosedTree = false;
+      RefPtr<EventTarget> parent = target->eventParent(event);
+      size_t guard = 0;
+      while (parent && ++guard < 1000000) {
+        if (slottable) {
+          slottable = nullptr;
+          Node* root = parent->isNode() ? static_cast<Node&>(*parent).getRootNode() : nullptr;
+          if (root && root->isShadowRoot() && static_cast<ShadowRoot*>(root)->mode() == ShadowRootMode::Closed) slotInClosedTree = true;
+        }
+        if (parent->isNode() && static_cast<Node&>(*parent).assignedSlotInternal()) slottable = static_cast<Node*>(parent.get());
+        relatedTarget = retarget(originalRelatedTarget.get(), *parent);
+        Node* targetRoot = target->isNode() ? static_cast<Node&>(*target).getRootNode() : nullptr;
+        if (parent->isWindow() || (parent->isNode() && targetRoot && targetRoot->isShadowIncludingInclusiveAncestorOf(static_cast<Node&>(*parent)))) {
+          if (isActivationEvent && event.bubbles() && !activationTarget && parent->hasActivationBehavior()) activationTarget = parent;
+          appendToPath(event, *parent, nullptr, relatedTarget.get(), slotInClosedTree);
+        } else if (parent == relatedTarget) {
+          parent = nullptr;
+        } else {
+          target = parent;
+          if (isActivationEvent && !activationTarget && target->hasActivationBehavior()) activationTarget = target;
+          appendToPath(event, *parent, target.get(), relatedTarget.get(), slotInClosedTree);
+        }
+        if (parent) parent = parent->eventParent(event);
+        slotInClosedTree = false;
+      }
+      auto& path = event.path();
+      for (size_t i = path.size(); i-- > 0;)
+        if (path[i].shadowAdjustedTarget) {
+          auto inShadowTree = [](EventTarget* t) { return t && t->isNode() && static_cast<Node*>(t)->getRootNode()->isShadowRoot(); };
+          clearTargets = inShadowTree(path[i].shadowAdjustedTarget.get()) || inShadowTree(path[i].relatedTarget.get());
+          break;
+        }
+      if (activationTarget) activationTarget->legacyPreActivationBehavior();
+      for (const auto& item : path) ++item.invocationTarget->dispatchDepth_;
+      for (size_t i = path.size(); i-- > 0;) {
+        event.setPhase(path[i].shadowAdjustedTarget ? Event::kAtTarget : Event::kCapturingPhase);
+        invoke(event, i, true);
+      }
+      for (size_t i = 0; i < path.size(); ++i) {
+        if (path[i].shadowAdjustedTarget) {
+          event.setPhase(Event::kAtTarget);
+        } else {
+          if (!event.bubbles()) continue;
+          event.setPhase(Event::kBubblingPhase);
+        }
+        invoke(event, i, false);
+      }
+      for (const auto& item : path) {
+        EventTarget& t = *item.invocationTarget;
+        if (--t.dispatchDepth_ == 0)
+          t.listeners_.erase(std::remove_if(t.listeners_.begin(), t.listeners_.end(), [](const RegisteredListener& l) { return l.removed; }),
+                             t.listeners_.end());
+      }
     }
-  }
-  for (auto& item : path) {
-    EventTarget* t = item.invocationTarget.get();
-    if (--t->dispatchDepth_ == 0) {
-      auto& ls = t->listeners_;
-      ls.erase(std::remove_if(ls.begin(), ls.end(), [](const RegisteredListener& l) { return l.removed; }), ls.end());
+    std::vector<Event::PathItem> keepPath = std::move(event.path());  // targets stay alive until the end
+    event.resetAfterDispatch();
+    if (clearTargets) {
+      event.setTarget(nullptr);
+      event.setRelatedTarget(nullptr);
     }
+    if (activationTarget) {
+      if (!event.defaultPrevented())
+        activationTarget->activationBehavior(event);
+      else
+        activationTarget->legacyCanceledActivationBehavior();
+    }
+    targetIn.didDispatchEvent(event);
+    return !event.defaultPrevented();
   }
-  if (activation) {
-    if (event.defaultPrevented())
-      legacyCanceledActivationBehavior();
-    else
-      activationBehavior(event);
-  }
-  bool result = !event.defaultPrevented();
-  event.resetAfterDispatch();
-  return result;
-}
+};
+
+bool EventTarget::dispatchEvent(Event& event) { return EventDispatcher::dispatch(*this, event); }
 
 }  // namespace web::dom

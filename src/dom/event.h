@@ -59,7 +59,7 @@ class Event : public RefCounted<Event>, public ScriptWrappable {
     if (cancelable_ && !inPassiveListener_) canceled_ = true;
   }
   void initEvent(const AtomicString& type, bool bubbles, bool cancelable);
-  // composedPath() per DOM §2.2 (computed from the current path).
+  // composedPath() per DOM §2.2 (closed-tree hiding relative to currentTarget).
   std::vector<EventTarget*> composedPath() const;
 
   // Type checks used by dispatch and default handlers (avoid RTTI).
@@ -94,6 +94,10 @@ class Event : public RefCounted<Event>, public ScriptWrappable {
   bool dispatchFlag() const { return dispatching_; }
   void setDispatchFlag(bool v) { dispatching_ = v; }
   bool initializedFlag() const { return initialized_; }
+  // Document.createEvent leaves the initialized flag unset (DOM §4.5).
+  void setInitializedFlag(bool v) { initialized_ = v; }
+  // Legacy webkit-prefixed type fallback in "invoke" (DOM §2.10 step 8).
+  void setTypeForDispatch(const AtomicString& type) { type_ = type; }
   void clearPath() { path_.clear(); }
   void resetAfterDispatch();
   // Related target for mouse/focus events (retargeted during dispatch).
@@ -105,7 +109,8 @@ class Event : public RefCounted<Event>, public ScriptWrappable {
   AtomicString type_;
 
  private:
-  RefPtr<EventTarget> target_;
+  // Event.target keeps its wrapper alive (ARCHITECTURE.md §6.4).
+  WrapperRef<EventTarget> target_;
   EventTarget* currentTarget_ = nullptr;
   std::vector<PathItem> path_;
   uint16_t phase_ = kNone;

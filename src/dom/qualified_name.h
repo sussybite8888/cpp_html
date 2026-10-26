@@ -3,7 +3,10 @@
 // DOM requires; the prefix matters only for serialization.
 #pragma once
 
+#include <optional>
+
 #include "base/atomic_string.h"
+#include "base/exception_state.h"
 #include "generated/dom/element_names.h"
 
 namespace web::dom {
@@ -27,6 +30,8 @@ class QualifiedName {
   bool matches(const AtomicString& localName, const AtomicString& namespaceURI) const {
     return localName_ == localName && namespace_ == namespaceURI;
   }
+  // Compares the qualified name ("prefix:local" or "local") without allocating.
+  bool matchesQualifiedName(StringView qualifiedName) const;
   bool isHTML() const { return namespace_ == ns_names::kHTML; }
   bool isSVG() const { return namespace_ == ns_names::kSVG; }
   bool isMathML() const { return namespace_ == ns_names::kMathML; }
@@ -38,6 +43,17 @@ class QualifiedName {
  private:
   AtomicString prefix_, localName_, namespace_;
 };
+
+// DOM §1.4 name validation, as relaxed in 2025 (Chrome 155 and 156 ship these rules:
+// tests/probes/dom-core-shadow-custom/behaviors.chrome.json).
+bool isValidElementLocalName(StringView name);
+bool isValidAttributeLocalName(StringView name);
+bool isValidNamespacePrefix(StringView name);
+bool isValidDoctypeName(StringView name);
+bool isXMLName(StringView name);  // XML 1.0 Name production (processing instruction targets)
+// DOM "validate and extract" for an element (forElement) or attribute.
+std::optional<QualifiedName> validateAndExtract(const AtomicString& namespaceURI, const AtomicString& qualifiedName, bool forElement,
+                                                ExceptionState& es);
 
 struct QualifiedNameHash {
   size_t operator()(const QualifiedName& q) const { return q.localName().hash() * 31 + q.namespaceURI().hash(); }

@@ -1,5 +1,7 @@
 #include "dom/node_traversal.h"
 
+#include <algorithm>
+
 #include "dom/shadow_root.h"
 
 namespace web::dom {
@@ -136,91 +138,70 @@ Element* lastWithin(const Node& root) {
 
 namespace FlatTreeTraversal {
 
+// CSS Scoping §3.1 flat tree: a host's flat children are its shadow root's
+// children; a slot in a shadow tree with assigned nodes has those as flat
+// children (else its own children, the fallback content); light children of
+// a host are in the flat tree only through their assigned slot. Slot
+// assignment is eager (shadow_root.cpp), so every step reads current state.
 namespace {
-// Returns the slot a node is assigned to when its parent is a shadow host.
-Element* assignedSlot(const Node& node) {
-  ContainerNode* parent = node.parentNode();
-  if (!parent || !parent->isElementNode()) return nullptr;
-  ShadowRoot* root = static_cast<Element*>(parent)->authorShadowRoot();
-  if (!root) root = static_cast<Element*>(parent)->userAgentShadowRoot();
-  if (!root) return nullptr;
-  if (root->slotAssignmentDirty()) root->recalcSlotAssignment();
-  return root->assignedSlotFor(node);
-}
 ShadowRoot* shadowRootOf(const Node& node) {
-  if (!node.isElementNode()) return nullptr;
-  const Element& e = static_cast<const Element&>(node);
-  if (ShadowRoot* r = e.authorShadowRoot()) return r;
-  return e.userAgentShadowRoot();
+  return node.isElementNode() ? static_cast<const Element&>(node).shadowRootForSlotting() : nullptr;
+}
+const Element* slotWithAssignedNodes(const Node& node) {
+  if (!node.isElementNode() || !node.isInShadowTree()) return nullptr;
+  auto& e = static_cast<const Element&>(node);
+  return e.isSlotElement() && !e.assignedNodesInternal().empty() ? &e : nullptr;
 }
 }  // namespace
 
 ContainerNode* parent(const Node& node) {
-  if (node.isShadowRoot()) return &static_cast<const ShadowRoot&>(node).host();
+  if (node.isShadowRoot()) return static_cast<const ShadowRoot&>(node).hostElement();
   ContainerNode* p = node.parentNode();
   if (!p) return nullptr;
-  if (p->isElementNode() && shadowRootOf(*p)) {
-    Element* slot = assignedSlot(node);
-    return slot;  // unassigned light children are not in the flat tree
-  }
-  if (p->isElementNode() && static_cast<Element*>(p)->isSlotElement()) {
-    // Fallback content of a slot shows only when the slot has no assigned nodes.
-    ShadowRoot* root = p->containingShadowRoot();
-    if (root && !root->isUserAgent()) {
-      if (root->slotAssignmentDirty()) root->recalcSlotAssignment();
-    }
-    return p;
-  }
+  if (shadowRootOf(*p)) return node.assignedSlotInternal();  // unassigned light children are not in the flat tree
+  if (p->isShadowRoot()) return static_cast<ShadowRoot*>(p)->hostElement();
+  if (slotWithAssignedNodes(*p)) return nullptr;  // fallback content of a slot with assigned nodes
   return p;
 }
 
 std::vector<Node*> children(const Node& node) {
   std::vector<Node*> out;
-  if (ShadowRoot* root = shadowRootOf(node)) {
-    for (Node* c = root->firstChild(); c; c = c->nextSibling()) out.push_back(c);
-    return out;
-  }
-  if (node.isElementNode() && static_cast<const Element&>(node).isSlotElement()) {
-    ShadowRoot* root = node.containingShadowRoot();
-    if (root) {
-      if (root->slotAssignmentDirty()) root->recalcSlotAssignment();
-      bool any = false;
-      for (Node* c = root->host().firstChild(); c; c = c->nextSibling())
-        if (root->assignedSlotFor(*c) == &node) {
-          out.push_back(c);
-          any = true;
-        }
-      if (any) return out;
-    }
-  }
-  for (Node* c = node.firstChild(); c; c = c->nextSibling()) out.push_back(c);
+  for (Node* c = firstChild(node); c; c = nextSibling(*c)) out.push_back(c);
   return out;
 }
 
 Node* firstChild(const Node& node) {
-  auto c = children(node);
-  return c.empty() ? nullptr : c.front();
+  if (ShadowRoot* root = shadowRootOf(node)) return root->firstChild();
+  if (const Element* slot = slotWithAssignedNodes(node)) return slot->assignedNodesInternal().front();
+  return node.firstChild();
 }
 Node* lastChild(const Node& node) {
-  auto c = children(node);
-  return c.empty() ? nullptr : c.back();
+  if (ShadowRoot* root = shadowRootOf(node)) return root->lastChild();
+  if (const Element* slot = slotWithAssignedNodes(node)) return slot->assignedNodesInternal().back();
+  return node.lastChild();
 }
-Node* nextSibling(const Node& node) {
-  ContainerNode* p = parent(node);
+
+namespace {
+Node* adjacentSibling(const Node& node, bool forward) {
+  if (node.isShadowRoot()) return nullptr;
+  ContainerNode* p = node.parentNode();
   if (!p) return nullptr;
-  auto c = children(*p);
-  for (size_t i = 0; i < c.size(); ++i)
-    if (c[i] == &node) return i + 1 < c.size() ? c[i + 1] : nullptr;
-  return nullptr;
+  if (shadowRootOf(*p)) {
+    Element* slot = node.assignedSlotInternal();
+    if (!slot) return nullptr;
+    const auto& nodes = slot->assignedNodesInternal();
+    auto it = std::find(nodes.begin(), nodes.end(), &node);
+    if (it == nodes.end()) return nullptr;
+    if (forward) return it + 1 == nodes.end() ? nullptr : *(it + 1);
+    return it == nodes.begin() ? nullptr : *(it - 1);
+  }
+  if (slotWithAssignedNodes(*p)) return nullptr;
+  return forward ? node.nextSibling() : node.previousSibling();
 }
-Node* previousSibling(const Node& node) {
-  ContainerNode* p = parent(node);
-  if (!p) return nullptr;
-  auto c = children(*p);
-  for (size_t i = 0; i < c.size(); ++i)
-    if (c[i] == &node) return i > 0 ? c[i - 1] : nullptr;
-  return nullptr;
-}
+}  // namespace
+
+Node* nextSibling(const Node& node) { return adjacentSibling(node, true); }
+Node* previousSibling(const Node& node) { return adjacentSibling(node, false); }
 Node* next(const Node& node, const Node* stayWithin) {
   if (Node* f = firstChild(node)) return f;
   return nextSkippingChildren(node, stayWithin);
@@ -238,7 +219,7 @@ Element* parentElement(const Node& node) {
   return static_cast<Element*>(p);
 }
 Element* firstChildElement(const Node& node) {
-  for (Node* c : children(node))
+  for (Node* c = firstChild(node); c; c = nextSibling(*c))
     if (c->isElementNode()) return static_cast<Element*>(c);
   return nullptr;
 }
@@ -266,19 +247,25 @@ bool isInFlatTree(const Node& node) {
 }  // namespace FlatTreeTraversal
 
 namespace ShadowIncludingTraversal {
+// DOM §4.2.2 shadow-including tree order: a host, its shadow root's tree
+// (author root, then the UA root), then its children.
 Node* parent(const Node& node) {
-  if (node.isShadowRoot()) return &static_cast<const ShadowRoot&>(node).host();
+  if (node.isShadowRoot()) return static_cast<const ShadowRoot&>(node).hostElement();
   return node.parentNode();
 }
 Node* next(const Node& node, const Node* stayWithin) {
   if (node.isElementNode()) {
     const Element& e = static_cast<const Element&>(node);
     if (ShadowRoot* r = e.authorShadowRoot()) return r;
+    if (ShadowRoot* r = e.userAgentShadowRoot()) return r;
   }
   if (node.firstChild()) return node.firstChild();
   for (const Node* n = &node; n && n != stayWithin; n = parent(*n)) {
     if (n->isShadowRoot()) {
-      if (Node* hostChild = static_cast<const ShadowRoot*>(n)->host().firstChild()) return hostChild;
+      Element* host = static_cast<const ShadowRoot*>(n)->hostElement();
+      if (!host) return nullptr;
+      if (n == host->authorShadowRoot() && host->userAgentShadowRoot()) return host->userAgentShadowRoot();
+      if (Node* hostChild = host->firstChild()) return hostChild;
       continue;
     }
     if (n->nextSibling()) return n->nextSibling();

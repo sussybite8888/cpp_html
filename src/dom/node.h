@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include "base/atomic_string.h"
@@ -48,6 +49,7 @@ namespace web::dom {
 
 class Attr;
 class CharacterData;
+class Node;
 class ContainerNode;
 class Document;
 class DocumentFragment;
@@ -57,6 +59,10 @@ class NodeList;
 class ShadowRoot;
 class Text;
 class TreeScope;
+class NodeRareData;
+
+// ParentNode/ChildNode "(Node or DOMString)..." arguments (DOM §4.2.6).
+using NodeOrString = std::variant<RefPtr<Node>, String>;
 
 enum class NodeType : uint16_t {
   Element = 1,
@@ -130,6 +136,8 @@ class Node : public EventTarget {
   ShadowRoot* containingShadowRoot() const;
   // Shadow-including root / host (DOM §4.2.2) used by retargeting and events.
   Node* shadowIncludingRoot() const;
+  // DOM §4.2.2: this is a shadow-including inclusive ancestor of `other`.
+  bool isShadowIncludingInclusiveAncestorOf(const Node& other) const;
   bool isInShadowTree() const { return isInShadowTree_; }
   Element* shadowHost() const;  // for ShadowRoot nodes; else null
   uint16_t compareDocumentPosition(const Node& other) const;
@@ -149,14 +157,25 @@ class Node : public EventTarget {
   void removeChildInternal(Node& child, bool suppressObservers = false);
   void removeAllChildren();
   void remove();  // ChildNode.remove()
+  // ChildNode mixin (DOM §4.2.8); no-ops without a parent.
+  void before(std::vector<NodeOrString> nodes, ExceptionState& es);
+  void after(std::vector<NodeOrString> nodes, ExceptionState& es);
+  void replaceWith(std::vector<NodeOrString> nodes, ExceptionState& es);
+  // DOM §4.2.3 "move" (Node.moveBefore on ParentNode): keeps the node's
+  // state; throws HierarchyRequestError across shadow-including roots.
+  void moveBefore(Node& node, Node* child, ExceptionState& es);
   void normalize();
   RefPtr<Node> cloneNode(bool deep, ExceptionState& es);
   RefPtr<Node> cloneNode(bool deep) {
     IgnoredExceptionState es;
     return cloneNode(deep, es);
   }
-  // DOM "clone a node" step 2: subclass creates a shallow copy in `document`.
+  // DOM "clone a node" given a document and subtree flag (Document.importNode).
+  RefPtr<Node> cloneNodeInto(Document& document, bool subtree, ExceptionState& es) const;
+  // DOM "clone a single node": subclass creates a shallow copy in `document`.
   virtual RefPtr<Node> cloneNodeSelf(Document& document) const = 0;
+  // DOM "cloning steps" (template contents, input state, script flags...).
+  virtual void cloningSteps(Node& copy, bool subtree) const {}
   // Replaces all children with `node` (may be null) per DOM "replace all".
   void replaceAllChildren(RefPtr<Node> node);
 
@@ -182,6 +201,10 @@ class Node : public EventTarget {
   virtual void childrenChanged(const ChildrenChange& change) {}
   // "post-connection steps" (HTML uses them for script, iframe, img...).
   virtual void didFinishInsertingIntoDocument() {}
+  // DOM "adopting steps", after the node document changed.
+  virtual void didMoveToNewDocument(Document& oldDocument) {}
+  // DOM "moving steps" (moveBefore), run instead of removing/insertion steps.
+  virtual void movedFrom(ContainerNode& oldParent) {}
 
   // --- rendering state (owned by style/layout, stored here) ------------------
   const std::shared_ptr<const style::ComputedStyle>& computedStyle() const { return computedStyle_; }
@@ -215,6 +238,16 @@ class Node : public EventTarget {
   bool isCustomElementCandidate() const { return customElementState_ != 0; }
   uint8_t customElementState() const { return customElementState_; }
   void setCustomElementState(uint8_t s) { customElementState_ = s; }
+  // Slottable mixin (DOM §4.2.9): assignedSlot (open shadow roots only),
+  // and the internal assigned slot / manual slot assignment.
+  bool isSlottable() const { return isElementNode() || isTextNode(); }
+  Element* assignedSlot() const;
+  Element* assignedSlotInternal() const;
+  void setAssignedSlotInternal(Element* slot);
+  Element* manualSlotAssignment() const;
+  void setManualSlotAssignment(Element* slot);
+  NodeRareData* nodeRareData() const { return rareData_.get(); }
+  NodeRareData& ensureNodeRareData();
   // Parser-inserted nodes skip some mutation side effects.
   bool createdByParser() const { return createdByParser_; }
   void setCreatedByParser(bool v) { createdByParser_ = v; }
@@ -230,6 +263,7 @@ class Node : public EventTarget {
   void setFirstChild(RefPtr<Node> n) { firstChild_ = std::move(n); }
   friend class ContainerNode;
   friend class Document;
+  friend class CharacterData;
   friend class Element;
   friend class TreeScope;
   friend class ShadowRoot;
@@ -237,9 +271,11 @@ class Node : public EventTarget {
 
  private:
   void setParent(ContainerNode* p) { parent_ = p; }
-  void setTreeScopeRecursively(TreeScope& scope, bool connected, bool inShadow);
-  void notifyInserted(ContainerNode& insertionPoint);
-  void notifyRemoved(ContainerNode& insertionPoint);
+  // Moves this subtree into `scope` (null: detached): tree scope, connected
+  // and in-shadow flags, id/name maps, nested shadow roots' parent scopes.
+  void setTreeScopeRecursively(TreeScope* mapScope, TreeScope& scope, bool connected, bool inShadow);
+  void linkBefore(ContainerNode& parent, RefPtr<Node> node, Node* child);
+  void unlinkChild(Node& child);
 
   Document* document_;
   TreeScope* treeScope_;
@@ -250,6 +286,7 @@ class Node : public EventTarget {
   Node* lastChild_ = nullptr;
   std::shared_ptr<const style::ComputedStyle> computedStyle_;
   layout::LayoutObject* layoutObject_ = nullptr;
+  std::unique_ptr<NodeRareData> rareData_;
   NodeType nodeType_;
   StyleChangeType styleChange_ = StyleChangeType::NoChange;
   bool childNeedsStyleRecalc_ = false;
@@ -268,10 +305,15 @@ class ContainerNode : public Node {
   Element* lastElementChild() const;
   unsigned childElementCount() const;
   HTMLCollection* children();  // live
-  // ParentNode mixin
+  // ParentNode mixin (DOM §4.2.6).
   void prepend(std::vector<RefPtr<Node>> nodes, ExceptionState& es);
   void append(std::vector<RefPtr<Node>> nodes, ExceptionState& es);
   void replaceChildren(std::vector<RefPtr<Node>> nodes, ExceptionState& es);
+  void prepend(std::vector<NodeOrString> nodes, ExceptionState& es);
+  void append(std::vector<NodeOrString> nodes, ExceptionState& es);
+  void replaceChildren(std::vector<NodeOrString> nodes, ExceptionState& es);
+  // DOM "convert nodes into a node" (null when `nodes` is empty).
+  RefPtr<Node> convertNodesIntoNode(std::vector<NodeOrString> nodes, ExceptionState& es);
   // querySelector/querySelectorAll are implemented via Document::selectorEngine().
   Element* querySelector(const String& selectors, ExceptionState& es);
   RefPtr<NodeList> querySelectorAll(const String& selectors, ExceptionState& es);
@@ -282,6 +324,13 @@ class ContainerNode : public Node {
 
   // DOM "ensure pre-insertion validity".
   bool checkPreInsertionValidity(const Node& node, const Node* child, ExceptionState& es) const;
+  // DOM §4.2.3 replace step 1-6 ("ensure pre-replace validity").
+  bool checkPreReplaceValidity(const Node& node, const Node& child, ExceptionState& es) const;
+  // Live collection cache (same object for the same arguments while alive,
+  // as Chrome): entries are weak and removed by the collection's destructor.
+  RefCountedBase* cachedCollection(uint8_t type, const AtomicString& a, const AtomicString& b) const;
+  void registerCachedCollection(uint8_t type, const AtomicString& a, const AtomicString& b, RefCountedBase* c);
+  void unregisterCachedCollection(RefCountedBase* c);
 
  protected:
   ContainerNode(Document& document, NodeType type) : Node(document, type) {}

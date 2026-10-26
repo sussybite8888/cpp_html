@@ -25,6 +25,12 @@ class ElementRareData {
   bool classNamesDirty = true;
   RefPtr<CustomElementDefinition> definition;
   AtomicString isValue;
+  CustomElementReactionQueueData reactions;
+  RefPtr<ElementInternals> internals;
+  // Slot state (DOM §4.2.2.1): assigned nodes and manually assigned nodes.
+  // The nodes point back (Node::assignedSlotInternal/manualSlotAssignment);
+  // whichever side dies first clears the other.
+  std::vector<Node*> assignedNodes, manualNodes;
   // Pseudo-element data keyed by PseudoKey, stored as the canonical chain
   // (outermost pseudo first) so stored keys never borrow caller memory.
   struct PseudoEntry {
@@ -37,7 +43,18 @@ class ElementRareData {
 };
 
 Element::Element(Document& document, const QualifiedName& tagName) : ContainerNode(document, NodeType::Element), tagName_(tagName) {}
-Element::~Element() = default;
+
+Element::~Element() {
+  if (!rareData_) return;
+  // Attr nodes that outlive the element keep their value (DOM §4.9.2).
+  for (auto& attr : rareData_->attrNodes) attr->setOwnerElement(nullptr, attr->value());
+  for (Node* n : std::vector<Node*>(rareData_->assignedNodes))
+    if (n->assignedSlotInternal() == this) n->setAssignedSlotInternal(nullptr);
+  for (Node* n : std::vector<Node*>(rareData_->manualNodes)) n->setManualSlotAssignment(nullptr);
+  for (ShadowRoot* root : {rareData_->shadowRoot.get(), rareData_->uaShadowRoot.get()})
+    if (root) root->hostDestroyed();
+  if (rareData_->internals) rareData_->internals->elementDestroyed();
+}
 
 ElementRareData& Element::ensureRareData() {
   if (!rareData_) rareData_ = std::make_unique<ElementRareData>();
@@ -45,11 +62,12 @@ ElementRareData& Element::ensureRareData() {
 }
 
 String Element::tagName() const {
+  // DOM §4.9 "HTML-uppercased qualified name".
   if (tagName_.isHTML() && document().isHTMLDocument()) return tagName_.toString().toUpperASCII();
   return tagName_.toString();
 }
 
-// --- attributes -------------------------------------------------------------------------
+// --- attributes (DOM §4.9.1-§4.9.2) ---------------------------------------------------------
 
 const Attribute* Element::findAttribute(const QualifiedName& name) const {
   for (const Attribute& a : attributes_)
@@ -61,13 +79,24 @@ Attribute* Element::findAttribute(const QualifiedName& name) {
     if (a.matches(name)) return &a;
   return nullptr;
 }
+size_t Element::attributeIndex(const QualifiedName& name) const {
+  for (size_t i = 0; i < attributes_.size(); ++i)
+    if (attributes_[i].matches(name)) return i;
+  return std::string::npos;
+}
+
+size_t Element::attributeIndexByQualifiedName(const AtomicString& qualifiedName) const {
+  // DOM "get an attribute by name": lowercase for HTML elements in HTML documents.
+  bool lower = tagName_.isHTML() && document().isHTMLDocument();
+  AtomicString name = lower ? qualifiedName.toLowerASCII() : qualifiedName;
+  for (size_t i = 0; i < attributes_.size(); ++i)
+    if (attributes_[i].name.matchesQualifiedName(name.view())) return i;
+  return std::string::npos;
+}
 
 const Attribute* Element::findAttributeByQualifiedName(const AtomicString& qualifiedName) const {
-  // DOM "get an attribute by name": lowercase for HTML elements in HTML docs.
-  AtomicString name = (isHTMLElement() && document().isHTMLDocument()) ? qualifiedName.toLowerASCII() : qualifiedName;
-  for (const Attribute& a : attributes_)
-    if (a.name.toString() == name.string()) return &a;
-  return nullptr;
+  size_t i = attributeIndexByQualifiedName(qualifiedName);
+  return i == std::string::npos ? nullptr : &attributes_[i];
 }
 
 bool Element::hasAttribute(const AtomicString& qualifiedName) const { return findAttributeByQualifiedName(qualifiedName) != nullptr; }
@@ -83,10 +112,7 @@ const AtomicString& Element::getAttribute(const AtomicString& qualifiedName) con
 }
 
 const AtomicString& Element::getAttributeNS(const AtomicString& namespaceURI, const AtomicString& localName) const {
-  AtomicString ns = namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI;
-  for (const Attribute& a : attributes_)
-    if (a.name.localName() == localName && a.name.namespaceURI() == ns) return a.value;
-  return AtomicString::null();
+  return getAttribute(QualifiedName(AtomicString::null(), localName, namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI));
 }
 
 const AtomicString& Element::classAttribute() const { return getAttribute(QualifiedName::attribute(attr_names::kClass)); }
@@ -110,111 +136,71 @@ const std::vector<AtomicString>& Element::classNames() const {
 }
 
 void Element::setAttribute(const QualifiedName& name, const AtomicString& value) {
-  for (size_t i = 0; i < attributes_.size(); ++i)
-    if (attributes_[i].matches(name)) {
-      setAttributeInternal(i, value, AttributeModification::Reason::Directly);
-      return;
-    }
-  appendAttributeInternal(name, value, AttributeModification::Reason::Directly);
+  // DOM "set an attribute value" (no validation; prefix kept when changing).
+  size_t i = attributeIndex(name);
+  if (i != std::string::npos)
+    setAttributeInternal(i, value, AttributeModification::Reason::Directly);
+  else
+    appendAttributeInternal(name, value, AttributeModification::Reason::Directly);
 }
-
-namespace {
-bool isValidAttributeName(const AtomicString& name) {
-  // XML Name production (simplified: first char letter/underscore/colon, rest
-  // name chars). Matches "validate" from DOM §1.5 closely enough for HTML.
-  if (name.isEmpty()) return false;
-  for (size_t i = 0; i < name.length(); ++i) {
-    char16_t c = name[i];
-    bool ok = isASCIIAlpha(c) || c == '_' || c == ':' || c >= 0x80 || (i > 0 && (isASCIIDigit(c) || c == '-' || c == '.'));
-    if (!ok) return false;
-  }
-  return true;
-}
-}  // namespace
 
 void Element::setAttribute(const AtomicString& qualifiedName, const AtomicString& value, ExceptionState& es) {
-  if (!isValidAttributeName(qualifiedName)) {
+  // DOM §4.9 setAttribute().
+  if (!isValidAttributeLocalName(qualifiedName.view())) {
     es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "'" + qualifiedName.string() + "' is not a valid attribute name.");
     return;
   }
-  AtomicString name = (isHTMLElement() && document().isHTMLDocument()) ? qualifiedName.toLowerASCII() : qualifiedName;
-  for (size_t i = 0; i < attributes_.size(); ++i)
-    if (attributes_[i].name.toString() == name.string()) {
-      setAttributeInternal(i, value, AttributeModification::Reason::Directly);
-      return;
-    }
-  appendAttributeInternal(QualifiedName::attribute(name), value, AttributeModification::Reason::Directly);
+  size_t i = attributeIndexByQualifiedName(qualifiedName);
+  if (i != std::string::npos) {
+    setAttributeInternal(i, value, AttributeModification::Reason::Directly);
+    return;
+  }
+  bool lower = tagName_.isHTML() && document().isHTMLDocument();
+  appendAttributeInternal(QualifiedName::attribute(lower ? qualifiedName.toLowerASCII() : qualifiedName), value, AttributeModification::Reason::Directly);
 }
 
 void Element::setAttributeNS(const AtomicString& namespaceURI, const AtomicString& qualifiedName, const AtomicString& value, ExceptionState& es) {
-  // DOM "validate and extract".
-  AtomicString ns = namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI;
-  AtomicString prefix, localName = qualifiedName;
-  size_t colon = qualifiedName.string().find(u':');
-  if (colon != StringView::npos) {
-    prefix = AtomicString(qualifiedName.string().substring(0, colon));
-    localName = AtomicString(qualifiedName.string().substring(colon + 1));
-  }
-  if (!isValidAttributeName(localName) || (!prefix.isNull() && !isValidAttributeName(prefix))) {
-    es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "Invalid qualified name.");
-    return;
-  }
-  if ((!prefix.isNull() && ns.isNull()) || (prefix == "xml" && ns != ns_names::kXML) ||
-      ((qualifiedName == "xmlns" || prefix == "xmlns") != (ns == ns_names::kXMLNS))) {
-    es.throwDOMException(DOMExceptionCode::NamespaceError, "Namespace mismatch.");
-    return;
-  }
-  QualifiedName q(prefix, localName, ns);
-  for (size_t i = 0; i < attributes_.size(); ++i)
-    if (attributes_[i].matches(q)) {
-      attributes_[i].name = q;  // prefix may change
-      setAttributeInternal(i, value, AttributeModification::Reason::Directly);
-      return;
-    }
-  appendAttributeInternal(q, value, AttributeModification::Reason::Directly);
+  // DOM §4.9 setAttributeNS(): validate and extract, then set an attribute value.
+  std::optional<QualifiedName> q = validateAndExtract(namespaceURI, qualifiedName, false, es);
+  if (!q) return;
+  size_t i = attributeIndex(*q);
+  if (i != std::string::npos)
+    setAttributeInternal(i, value, AttributeModification::Reason::Directly);
+  else
+    appendAttributeInternal(*q, value, AttributeModification::Reason::Directly);
 }
 
 void Element::removeAttribute(const QualifiedName& name) {
-  for (size_t i = 0; i < attributes_.size(); ++i)
-    if (attributes_[i].matches(name)) {
-      removeAttributeInternal(i, AttributeModification::Reason::Directly);
-      return;
-    }
+  size_t i = attributeIndex(name);
+  if (i != std::string::npos) removeAttributeInternal(i, AttributeModification::Reason::Directly);
 }
 
 void Element::removeAttribute(const AtomicString& qualifiedName) {
-  AtomicString name = (isHTMLElement() && document().isHTMLDocument()) ? qualifiedName.toLowerASCII() : qualifiedName;
-  for (size_t i = 0; i < attributes_.size(); ++i)
-    if (attributes_[i].name.toString() == name.string()) {
-      removeAttributeInternal(i, AttributeModification::Reason::Directly);
-      return;
-    }
+  // DOM "remove an attribute by name".
+  size_t i = attributeIndexByQualifiedName(qualifiedName);
+  if (i != std::string::npos) removeAttributeInternal(i, AttributeModification::Reason::Directly);
 }
 
 void Element::removeAttributeNS(const AtomicString& namespaceURI, const AtomicString& localName) {
-  AtomicString ns = namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI;
-  for (size_t i = 0; i < attributes_.size(); ++i)
-    if (attributes_[i].name.localName() == localName && attributes_[i].name.namespaceURI() == ns) {
-      removeAttributeInternal(i, AttributeModification::Reason::Directly);
-      return;
-    }
+  removeAttribute(QualifiedName(AtomicString::null(), localName, namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI));
 }
 
 bool Element::toggleAttribute(const AtomicString& qualifiedName, std::optional<bool> force, ExceptionState& es) {
-  if (!isValidAttributeName(qualifiedName)) {
-    es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "Invalid attribute name.");
+  // DOM §4.9 toggleAttribute().
+  if (!isValidAttributeLocalName(qualifiedName.view())) {
+    es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "'" + qualifiedName.string() + "' is not a valid attribute name.");
     return false;
   }
-  bool has = hasAttribute(qualifiedName);
-  if (!has) {
-    if (!force.has_value() || *force) {
-      setAttribute(qualifiedName, AtomicString::empty(), es);
-      return true;
-    }
-    return false;
+  size_t i = attributeIndexByQualifiedName(qualifiedName);
+  if (i == std::string::npos) {
+    if (force.has_value() && !*force) return false;
+    bool lower = tagName_.isHTML() && document().isHTMLDocument();
+    appendAttributeInternal(QualifiedName::attribute(lower ? qualifiedName.toLowerASCII() : qualifiedName), AtomicString::empty(),
+                            AttributeModification::Reason::Directly);
+    return true;
   }
   if (!force.has_value() || !*force) {
-    removeAttribute(qualifiedName);
+    removeAttributeInternal(i, AttributeModification::Reason::Directly);
     return false;
   }
   return true;
@@ -226,8 +212,8 @@ std::vector<String> Element::getAttributeNames() const {
   return out;
 }
 
-Attr* Element::getAttributeNode(const AtomicString& qualifiedName) {
-  const Attribute* a = findAttributeByQualifiedName(qualifiedName);
+Attr* Element::attrNodeFor(const QualifiedName& name) {
+  const Attribute* a = findAttribute(name);
   if (!a) return nullptr;
   ElementRareData& rd = ensureRareData();
   for (auto& attr : rd.attrNodes)
@@ -236,44 +222,56 @@ Attr* Element::getAttributeNode(const AtomicString& qualifiedName) {
   return rd.attrNodes.back().get();
 }
 
-Attr* Element::getAttributeNodeNS(const AtomicString& namespaceURI, const AtomicString& localName) {
-  AtomicString ns = namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI;
-  for (const Attribute& a : attributes_)
-    if (a.name.localName() == localName && a.name.namespaceURI() == ns) return getAttributeNode(AtomicString(a.name.toString()));
-  return nullptr;
+Attr* Element::getAttributeNode(const AtomicString& qualifiedName) {
+  const Attribute* a = findAttributeByQualifiedName(qualifiedName);
+  return a ? attrNodeFor(a->name) : nullptr;
 }
 
-RefPtr<Attr> Element::setAttributeNode(Attr& attr, ExceptionState& es) {
+Attr* Element::getAttributeNodeNS(const AtomicString& namespaceURI, const AtomicString& localName) {
+  return attrNodeFor(QualifiedName(AtomicString::null(), localName, namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI));
+}
+
+RefPtr<Attr> Element::setAttributeNode(Attr& attr, ExceptionState& es) { return setAttributeNodeInternal(attr, es); }
+
+RefPtr<Attr> Element::setAttributeNodeInternal(Attr& attr, ExceptionState& es) {
+  // DOM §4.9 "set an attribute".
   if (attr.ownerElement() && attr.ownerElement() != this) {
     es.throwDOMException(DOMExceptionCode::InUseAttributeError, "The attribute is in use.");
     return nullptr;
   }
-  RefPtr<Attr> old;
-  if (Attr* existing = getAttributeNodeNS(attr.namespaceURI(), attr.localName())) {
-    if (existing == &attr) return &attr;
-    old = existing;
-    AtomicString detachedValue = old->value();
-    old->setOwnerElement(nullptr, detachedValue);
-    ElementRareData& rd = ensureRareData();
-    rd.attrNodes.erase(std::remove(rd.attrNodes.begin(), rd.attrNodes.end(), old), rd.attrNodes.end());
+  RefPtr<Attr> keep(&attr);
+  size_t i = attributeIndex(attr.qualifiedName());
+  if (i == std::string::npos) {
+    AtomicString value = attr.value();
+    attr.setOwnerElement(this, value);
+    ensureRareData().attrNodes.push_back(keep);
+    appendAttributeInternal(attr.qualifiedName(), value, AttributeModification::Reason::Directly);
+    return nullptr;
   }
-  AtomicString value = attr.value();
-  setAttribute(attr.qualifiedName(), value);
-  attr.setOwnerElement(this, value);
-  ensureRareData().attrNodes.push_back(&attr);
+  RefPtr<Attr> old = attrNodeFor(attributes_[i].name);
+  if (old == &attr) return keep;
+  // "replace an attribute": oldAttr leaves, attr takes its place in the list.
+  AtomicString oldValue = attributes_[i].value, newValue = attr.value();
+  MutationObserver::queueAttributeRecord(*this, attributes_[i].name, oldValue);
+  ElementRareData& rd = ensureRareData();
+  rd.attrNodes.erase(std::remove(rd.attrNodes.begin(), rd.attrNodes.end(), old), rd.attrNodes.end());
+  old->setOwnerElement(nullptr, oldValue);
+  attributes_[i] = {attr.qualifiedName(), newValue};
+  attr.setOwnerElement(this, newValue);
+  rd.attrNodes.push_back(keep);
+  didModifyAttribute(attributes_[i].name, oldValue, newValue, AttributeModification::Reason::Directly);
   return old;
 }
 
 RefPtr<Attr> Element::removeAttributeNode(Attr& attr, ExceptionState& es) {
-  if (attr.ownerElement() != this) {
+  // DOM §4.9 removeAttributeNode().
+  size_t i = attributeIndex(attr.qualifiedName());
+  if (attr.ownerElement() != this || i == std::string::npos) {
     es.throwDOMException(DOMExceptionCode::NotFoundError, "The attribute is not owned by this element.");
     return nullptr;
   }
   RefPtr<Attr> keep(&attr);
-  AtomicString value = attr.value();
-  removeAttribute(attr.qualifiedName());
-  attr.setOwnerElement(nullptr, value);
-  if (rareData_) rareData_->attrNodes.erase(std::remove(rareData_->attrNodes.begin(), rareData_->attrNodes.end(), keep), rareData_->attrNodes.end());
+  removeAttributeInternal(i, AttributeModification::Reason::Directly);
   return keep;
 }
 
@@ -313,14 +311,15 @@ String Element::urlAttribute(const QualifiedName& name) const {
 }
 
 void Element::parserSetAttributes(std::vector<Attribute> attributes) {
-  attributes_ = std::move(attributes);
-  for (const Attribute& a : attributes_) {
-    if (a.name.localName() == attr_names::kId && a.name.namespaceURI().isNull()) id_ = a.value;
-    attributeChanged(AttributeModification{a.name, AtomicString::null(), a.value, AttributeModification::Reason::ByParser});
-  }
+  // HTML "create an element for a token" step 10: append each attribute.
+  // The element is not in a tree yet, so only the attribute change steps
+  // and (for a synchronously constructed custom element) reactions run.
+  for (Attribute& a : attributes)
+    if (attributeIndex(a.name) == std::string::npos) appendAttributeInternal(a.name, a.value, AttributeModification::Reason::ByParser);
 }
 
 void Element::setAttributeInternal(size_t index, const AtomicString& value, AttributeModification::Reason reason) {
+  // DOM "change an attribute".
   Attribute& attr = attributes_[index];
   AtomicString oldValue = attr.value;
   QualifiedName name = attr.name;
@@ -330,23 +329,51 @@ void Element::setAttributeInternal(size_t index, const AtomicString& value, Attr
 }
 
 void Element::appendAttributeInternal(const QualifiedName& name, const AtomicString& value, AttributeModification::Reason reason) {
+  // DOM "append an attribute".
   MutationObserver::queueAttributeRecord(*this, name, AtomicString::null());
   attributes_.push_back({name, value});
   didModifyAttribute(name, AtomicString::null(), value, reason);
 }
 
 void Element::removeAttributeInternal(size_t index, AttributeModification::Reason reason) {
+  // DOM "remove an attribute".
   Attribute attr = attributes_[index];
   MutationObserver::queueAttributeRecord(*this, attr.name, attr.value);
   attributes_.erase(attributes_.begin() + static_cast<long>(index));
-  if (rareData_)
-    for (auto& node : rareData_->attrNodes)
-      if (node->qualifiedName() == attr.name) node->setOwnerElement(nullptr, attr.value);
+  if (rareData_) {
+    auto& nodes = rareData_->attrNodes;
+    for (auto it = nodes.begin(); it != nodes.end(); ++it)
+      if ((*it)->qualifiedName() == attr.name) {
+        (*it)->setOwnerElement(nullptr, attr.value);
+        nodes.erase(it);
+        break;
+      }
+  }
   didModifyAttribute(attr.name, attr.value, AtomicString::null(), reason);
+}
+
+void Element::slotNameAttributeChanged(const AtomicString& oldValue, const AtomicString& newValue, bool isSlotAttribute) {
+  // DOM §4.2.2.1 attribute change steps for a slot's name and a slottable's
+  // slot attribute: null and "" are the same name.
+  if (oldValue == newValue || (newValue.isNull() && oldValue.isEmpty()) || (newValue.isEmpty() && oldValue.isNull())) return;
+  if (isSlotAttribute) {
+    if (Element* slot = assignedSlotInternal()) assignSlottables(*slot);
+    assignSlot(*this);
+  } else if (Node* root = getRootNode(); root->isShadowRoot()) {
+    assignSlottablesForTree(*root);
+  }
 }
 
 void Element::didModifyAttribute(const QualifiedName& name, const AtomicString& oldValue, const AtomicString& newValue,
                                  AttributeModification::Reason reason) {
+  // DOM "handle attribute changes": the record was queued by the caller;
+  // custom element reaction, then the attribute change steps.
+  RefPtr<Element> protect(this);
+  document().incrementTreeVersion();  // live collections filter on attributes
+  if (customElementState() == kCustom)
+    CustomElementReactionQueue::enqueueCallbackReaction(
+        *this, "attributeChangedCallback",
+        std::vector<CustomElementCallbackArg>{name.localName().string(), oldValue.string(), newValue.string(), name.namespaceURI().string()});
   if (name.namespaceURI().isNull()) {
     if (name.localName() == attr_names::kId) {
       if (isConnected() || isInShadowTree()) {
@@ -362,21 +389,17 @@ void Element::didModifyAttribute(const QualifiedName& name, const AtomicString& 
       if (rareData_) rareData_->classNamesDirty = true;
       if (document().renderingHost()) document().renderingHost()->classAttributeChanged(*this, oldClasses, classNames());
     } else if (name.localName() == attr_names::kName) {
-      if (isConnected()) {
+      if (isConnected() || isInShadowTree()) {
         if (!oldValue.isEmpty()) treeScope().removeElementByName(oldValue, *this);
         if (!newValue.isEmpty()) treeScope().addElementByName(newValue, *this);
       }
+      if (isSlotElement()) slotNameAttributeChanged(oldValue, newValue, false);
     } else if (name.localName() == attr_names::kSlot) {
-      if (ShadowRoot* root = parentNode() && parentNode()->isElementNode() ? static_cast<Element*>(parentNode())->authorShadowRoot() : nullptr)
-        root->setSlotAssignmentDirty();
+      slotNameAttributeChanged(oldValue, newValue, true);
     }
   }
   if (document().renderingHost()) document().renderingHost()->attributeChanged(*this, name);
   attributeChanged(AttributeModification{name, oldValue, newValue, reason});
-  // Custom element attributeChangedCallback.
-  if (CustomElementDefinition* def = customElementDefinition(); def && customElementState() == kCustom && def->observesAttribute(name.localName()))
-    CustomElementReactionQueue::enqueueCallbackReaction(*this, "attributeChangedCallback",
-                                                        {name.localName().string(), oldValue.string(), newValue.string(), name.namespaceURI().string()});
   if (reason != AttributeModification::Reason::ByParser) setNeedsStyleRecalc(StyleChangeType::LocalChange);
 }
 
@@ -415,6 +438,7 @@ bool Element::matches(const String& selectors, ExceptionState& es) {
 }
 
 Element* Element::closest(const String& selectors, ExceptionState& es) {
+  // DOM §4.9 closest(): inclusive ancestors, scoping root this.
   SelectorEngine* engine = document().selectorEngine();
   if (!engine) {
     es.throwDOMException(DOMExceptionCode::NotSupportedError, "No selector engine.");
@@ -430,46 +454,40 @@ Element* Element::closest(const String& selectors, ExceptionState& es) {
 Element* Element::previousElementSibling() const { return ElementTraversal::previousSibling(*this); }
 Element* Element::nextElementSibling() const { return ElementTraversal::nextSibling(*this); }
 
-Element* Element::insertAdjacentElement(const String& where, Element& element, ExceptionState& es) {
-  String w = where.toLowerASCII();
-  RefPtr<Node> result;
-  if (w == "beforebegin") {
-    if (!parentNode()) return nullptr;
-    result = parentNode()->insertBefore(&element, this, es);
-  } else if (w == "afterbegin") {
-    result = insertBefore(&element, firstChild(), es);
-  } else if (w == "beforeend") {
-    result = appendChild(&element, es);
-  } else if (w == "afterend") {
-    if (!parentNode()) return nullptr;
-    result = parentNode()->insertBefore(&element, nextSibling(), es);
-  } else {
-    es.throwDOMException(DOMExceptionCode::SyntaxError, "The value provided ('" + where + "') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.");
-    return nullptr;
+namespace {
+// DOM §4.9 "insert adjacent".
+RefPtr<Node> insertAdjacent(Element& element, const String& where, RefPtr<Node> node, ExceptionState& es) {
+  if (where.equalsIgnoringASCIICase(u"beforebegin")) {
+    if (!element.parentNode()) return nullptr;
+    return element.parentNode()->insertBefore(std::move(node), &element, es);
   }
-  return result ? static_cast<Element*>(result.get()) : nullptr;
+  if (where.equalsIgnoringASCIICase(u"afterbegin")) return element.insertBefore(std::move(node), element.firstChild(), es);
+  if (where.equalsIgnoringASCIICase(u"beforeend")) return element.insertBefore(std::move(node), nullptr, es);
+  if (where.equalsIgnoringASCIICase(u"afterend")) {
+    if (!element.parentNode()) return nullptr;
+    return element.parentNode()->insertBefore(std::move(node), element.nextSibling(), es);
+  }
+  es.throwDOMException(DOMExceptionCode::SyntaxError,
+                       "The value provided ('" + where + "') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.");
+  return nullptr;
+}
+}  // namespace
+
+Element* Element::insertAdjacentElement(const String& where, Element& element, ExceptionState& es) {
+  RefPtr<Node> result = insertAdjacent(*this, where, &element, es);
+  return result && !es.hadException() ? static_cast<Element*>(result.get()) : nullptr;
 }
 
 void Element::insertAdjacentText(const String& where, const String& data, ExceptionState& es) {
-  RefPtr<Text> text = Text::create(document(), data);
-  String w = where.toLowerASCII();
-  if (w == "beforebegin") {
-    if (parentNode()) parentNode()->insertBefore(text, this, es);
-  } else if (w == "afterbegin") {
-    insertBefore(text, firstChild(), es);
-  } else if (w == "beforeend") {
-    appendChild(text, es);
-  } else if (w == "afterend") {
-    if (parentNode()) parentNode()->insertBefore(text, nextSibling(), es);
-  } else {
-    es.throwDOMException(DOMExceptionCode::SyntaxError, "Invalid position.");
-  }
+  insertAdjacent(*this, where, Text::create(document(), data), es);
 }
 
 // --- shadow DOM --------------------------------------------------------------------------------
 
 bool Element::isValidShadowHost() const {
-  if (!isHTMLElement()) return false;
+  // DOM §4.9 "valid shadow host name". Chrome 155 and 156 check only the local name
+  // (an SVG-namespace <div> may host a shadow root; the spec also requires
+  // the HTML namespace): behaviors.chrome.json "shadowHosts.svg".
   static const char* const kNames[] = {"article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6",
                                        "header", "main", "nav", "p", "section", "span"};
   for (const char* n : kNames)
@@ -477,29 +495,37 @@ bool Element::isValidShadowHost() const {
   return CustomElementRegistry::isValidCustomElementName(localName());
 }
 
-RefPtr<ShadowRoot> Element::attachShadow(const ShadowRootInit& init, ExceptionState& es) {
+RefPtr<ShadowRoot> Element::attachShadow(const ShadowRootInit& init, ExceptionState& es) { return attachShadowRoot(init, false, es); }
+
+ShadowRoot* Element::attachShadowRoot(const ShadowRootInit& init, bool declarative, ExceptionState& es) {
+  // DOM §4.9 "attach a shadow root".
   if (!isValidShadowHost()) {
     es.throwDOMException(DOMExceptionCode::NotSupportedError, "This element does not support attachShadow");
     return nullptr;
   }
-  if (CustomElementDefinition* def = customElementDefinition(); def && def->disableShadow) {
-    es.throwDOMException(DOMExceptionCode::NotSupportedError, "attachShadow() is disabled by disabledFeatures static field.");
-    return nullptr;
+  if (CustomElementRegistry::isValidCustomElementName(localName()) || !isValue().isNull()) {
+    CustomElementDefinition* def = lookupCustomElementDefinition(document(), namespaceURI(), localName(), isValue());
+    if (def && def->disableShadow) {
+      es.throwDOMException(DOMExceptionCode::NotSupportedError, "attachShadow() is disabled by disabledFeatures static field.");
+      return nullptr;
+    }
   }
   if (ShadowRoot* existing = authorShadowRoot()) {
-    if (existing->isDeclarative() && existing->mode() == init.mode) {
-      existing->removeAllChildren();
-      existing->setIsDeclarative(false);
-      return existing;
+    if (!existing->isDeclarative() || existing->mode() != init.mode) {
+      es.throwDOMException(DOMExceptionCode::NotSupportedError, "Shadow root cannot be created on a host which already hosts a shadow tree.");
+      return nullptr;
     }
-    es.throwDOMException(DOMExceptionCode::NotSupportedError, "Shadow root cannot be created on a host which already hosts a shadow tree.");
-    return nullptr;
+    existing->removeAllChildren();
+    existing->setIsDeclarative(false);
+    return existing;
   }
   RefPtr<ShadowRoot> root = ShadowRoot::create(document(), *this, init, false);
+  root->setIsDeclarative(declarative);
+  root->setAvailableToElementInternals(customElementState() == kPrecustomized || customElementState() == kCustom);
   ensureRareData().shadowRoot = root;
-  root->setTreeScopeRecursively(*root, isConnected(), true);
+  web::notifyWrapperOwnerChanged(*root);
   setNeedsStyleRecalc(StyleChangeType::Reattach);
-  return root;
+  return root.get();
 }
 
 ShadowRoot* Element::shadowRoot() const {
@@ -508,23 +534,109 @@ ShadowRoot* Element::shadowRoot() const {
 }
 ShadowRoot* Element::authorShadowRoot() const { return rareData_ ? rareData_->shadowRoot.get() : nullptr; }
 ShadowRoot* Element::userAgentShadowRoot() const { return rareData_ ? rareData_->uaShadowRoot.get() : nullptr; }
+ShadowRoot* Element::shadowRootForSlotting() const {
+  if (!rareData_) return nullptr;
+  return rareData_->shadowRoot ? rareData_->shadowRoot.get() : rareData_->uaShadowRoot.get();
+}
 
 ShadowRoot& Element::ensureUserAgentShadowRoot() {
   ElementRareData& rd = ensureRareData();
   if (!rd.uaShadowRoot) {
     rd.uaShadowRoot = ShadowRoot::create(document(), *this, ShadowRootInit{ShadowRootMode::Closed}, true);
-    rd.uaShadowRoot->setTreeScopeRecursively(*rd.uaShadowRoot, isConnected(), true);
+    web::notifyWrapperOwnerChanged(*rd.uaShadowRoot);
   }
   return *rd.uaShadowRoot;
+}
+
+// --- slots (DOM §4.2.2.1, HTML §4.12.4 HTMLSlotElement) ----------------------------------------
+
+bool Element::isSlotElement() const { return tagName_.isHTML() && localName() == html_names::kSlot; }
+
+const AtomicString& Element::slotName() const {
+  const AtomicString& v = getAttribute(QualifiedName::attribute(attr_names::kName));
+  return v.isNull() ? AtomicString::empty() : v;
+}
+
+const std::vector<Node*>& Element::assignedNodesInternal() const {
+  static const std::vector<Node*> empty;
+  return rareData_ ? rareData_->assignedNodes : empty;
+}
+void Element::setAssignedNodesInternal(std::vector<Node*> nodes) {
+  if (!nodes.empty() || rareData_) ensureRareData().assignedNodes = std::move(nodes);
+}
+const std::vector<Node*>& Element::manuallyAssignedNodes() const {
+  static const std::vector<Node*> empty;
+  return rareData_ ? rareData_->manualNodes : empty;
+}
+
+std::vector<Node*> Element::assignedNodes(bool flatten) const { return flatten ? findFlattenedSlottables(*this) : assignedNodesInternal(); }
+
+std::vector<Element*> Element::assignedElements(bool flatten) const {
+  std::vector<Element*> out;
+  for (Node* n : assignedNodes(flatten))
+    if (n->isElementNode()) out.push_back(static_cast<Element*>(n));
+  return out;
+}
+
+void Element::assign(const std::vector<RefPtr<Node>>& nodes) {
+  // HTML §4.12.4 HTMLSlotElement.assign().
+  RefPtr<Element> protect(this);
+  for (Node* n : std::vector<Node*>(manuallyAssignedNodes())) n->setManualSlotAssignment(nullptr);
+  std::vector<Node*> set;
+  for (const RefPtr<Node>& n : nodes) {
+    if (!n || !n->isSlottable()) continue;
+    n->setManualSlotAssignment(this);
+    if (std::find(set.begin(), set.end(), n.get()) == set.end()) set.push_back(n.get());
+  }
+  ensureRareData().manualNodes = std::move(set);
+  assignSlottablesForTree(*getRootNode());
 }
 
 // --- custom elements -----------------------------------------------------------------------
 
 CustomElementDefinition* Element::customElementDefinition() const { return rareData_ ? rareData_->definition.get() : nullptr; }
-void Element::setCustomElementDefinition(CustomElementDefinition* def) { ensureRareData().definition = def; }
+void Element::setCustomElementDefinition(CustomElementDefinition* def) {
+  if (def || rareData_) ensureRareData().definition = def;
+}
 const AtomicString& Element::isValue() const { return rareData_ ? rareData_->isValue : AtomicString::null(); }
-void Element::setIsValue(const AtomicString& v) { ensureRareData().isValue = v; }
+void Element::setIsValue(const AtomicString& v) {
+  if (!v.isNull() || rareData_) ensureRareData().isValue = v;
+}
 bool Element::isDefined() const { return customElementState() == kUncustomized || customElementState() == kCustom; }
+
+void Element::setCustomElementStateAndNotify(uint8_t state) {
+  bool wasDefined = isDefined();
+  setCustomElementState(state);
+  if (wasDefined != isDefined())
+    if (RenderingHost* rendering = document().renderingHost()) rendering->pseudoStateChanged(*this, PseudoState::Defined);
+}
+
+CustomElementReactionQueueData* Element::customElementReactions() const { return rareData_ ? &rareData_->reactions : nullptr; }
+CustomElementReactionQueueData& Element::ensureCustomElementReactions() { return ensureRareData().reactions; }
+
+RefPtr<ElementInternals> Element::attachInternals(ExceptionState& es) {
+  // HTML §4.13.7.1 attachInternals().
+  auto fail = [&](const char* message) {
+    es.throwDOMException(DOMExceptionCode::NotSupportedError, message);
+    return nullptr;
+  };
+  if (!isValue().isNull()) return fail("Unable to attach ElementInternals to a customized built-in element.");
+  CustomElementDefinition* def = lookupCustomElementDefinition(document(), namespaceURI(), localName(), AtomicString::null());
+  if (!def) return fail("Unable to attach ElementInternals to non-custom elements.");
+  if (def->disableInternals) return fail("ElementInternals is disabled by disabledFeature static field.");
+  if (elementInternals()) return fail("ElementInternals for the specified element was already attached.");
+  if (customElementState() != kPrecustomized && customElementState() != kCustom)
+    return fail("The attachInternals() function cannot be called prior to the execution of the custom element constructor.");
+  ensureRareData().internals = makeRef<ElementInternals>(*this);
+  return rareData_->internals;
+}
+
+ElementInternals* Element::elementInternals() const { return rareData_ ? rareData_->internals.get() : nullptr; }
+
+bool Element::hasCustomState(const AtomicString& state) const {
+  ElementInternals* internals = elementInternals();
+  return internals && internals->states().setlikeHas(state.string());
+}
 
 // --- style data ------------------------------------------------------------------------------
 
@@ -668,11 +780,15 @@ bool Element::isInert() const {
 }
 
 RefPtr<Node> Element::cloneNodeSelf(Document& document) const {
+  // DOM "clone a single node" for an element: "create an element" (not
+  // synchronous) with the is value, then append a copy of each attribute.
   RefPtr<Element> copy = document.createElement(tagName_, false, isValue());
-  std::vector<Attribute> attrs = attributes_;
-  copy->parserSetAttributes(std::move(attrs));
-  copy->cloneNonAttributePropertiesFrom(*this);
+  for (const Attribute& a : attributes_) copy->appendAttributeInternal(a.name, a.value, AttributeModification::Reason::ByCloning);
   return copy;
+}
+
+void Element::cloningSteps(Node& copy, bool) const {
+  if (copy.isElementNode()) static_cast<Element&>(copy).cloneNonAttributePropertiesFrom(*this);
 }
 
 void Element::traceJS(JSTracer& tracer) const { ContainerNode::traceJS(tracer); }

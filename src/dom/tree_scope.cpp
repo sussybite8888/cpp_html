@@ -63,16 +63,23 @@ Node* TreeScope::retarget(Node& a, const Node& b) const {
   Node* current = &a;
   while (true) {
     Node* root = current->getRootNode();
-    if (!root->isShadowRoot()) return current;
-    bool isAncestor = false;
-    for (const Node* n = &b; n; n = n->parentNode() ? n->parentNode() : n->shadowHost())
-      if (n == root) {
-        isAncestor = true;
-        break;
-      }
-    if (isAncestor) return current;
-    current = &static_cast<ShadowRoot*>(root)->host();
+    if (!root->isShadowRoot() || root->isShadowIncludingInclusiveAncestorOf(b)) return current;
+    Element* host = static_cast<ShadowRoot*>(root)->hostElement();
+    if (!host) return current;
+    current = host;
   }
+}
+
+Element* TreeScope::activeElementForScope() const {
+  // HTML §6.6.3 DocumentOrShadowRoot activeElement: the focused element
+  // retargeted against this root; null when it is not in this tree.
+  Document& doc = scopeDocument();
+  Node* candidate = doc.focusedElement() && doc.focusedElement()->isConnected() ? doc.focusedElement() : static_cast<Node*>(&doc);
+  candidate = retarget(*candidate, rootNode());
+  if (candidate->getRootNode() != &rootNode()) return nullptr;
+  if (!candidate->isDocumentNode()) return candidate->isElementNode() ? static_cast<Element*>(candidate) : nullptr;
+  if (Element* body = doc.body()) return body;
+  return doc.documentElement();
 }
 
 std::vector<TreeScope*> TreeScope::ancestorScopes() {

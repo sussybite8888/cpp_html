@@ -46,6 +46,7 @@ namespace web::dom {
 class Attr;
 class CDATASection;
 class Comment;
+class CustomElementDefinition;
 class CustomElementRegistry;
 class DOMImplementation;
 class DocumentFragment;
@@ -54,6 +55,7 @@ class Event;
 class HTMLCollection;
 class MutationObserver;
 class NodeIterator;
+class NodeList;
 class ProcessingInstruction;
 class Range;
 class Selection;
@@ -208,6 +210,10 @@ using ElementFactoryFn = std::function<RefPtr<Element>(Document&, const Qualifie
 // Registers a factory for a namespace (html/svg/mathml modules call this at
 // startup from their own registration file; see WORKPLAN ownership rules).
 void registerElementFactory(const AtomicString& namespaceURI, ElementFactoryFn factory);
+// The HTMLUnknownElement factory used for a failed synchronous custom element
+// construction (DOM "create an element" step 6.1.3); html registers it. Without
+// one the HTML namespace factory is used.
+void registerUnknownElementFactory(ElementFactoryFn factory);
 
 // --- Document ------------------------------------------------------------------------
 
@@ -309,6 +315,9 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   // DOM "create an element" (used by the parser; no name validation).
   RefPtr<Element> createElement(const QualifiedName& name, bool createdByParser, const AtomicString& isValue = AtomicString::null(),
                                 bool synchronousCustomElements = false);
+  // HTML §3.2.3 [HTMLConstructor] step 10 (empty construction stack): a new
+  // element for `definition` with state "custom" (no upgrade is queued).
+  RefPtr<Element> createElementForHTMLConstructor(CustomElementDefinition& definition);
   RefPtr<DocumentFragment> createDocumentFragment();
   RefPtr<Text> createTextNode(const String& data);
   RefPtr<CDATASection> createCDATASection(const String& data, ExceptionState& es);
@@ -322,11 +331,20 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   RefPtr<Range> createRange();
   RefPtr<NodeIterator> createNodeIterator(Node& root, unsigned whatToShow, RefPtr<NodeFilter> filter);
   RefPtr<TreeWalker> createTreeWalker(Node& root, unsigned whatToShow, RefPtr<NodeFilter> filter);
-  // DOM "adopt" (used by insert when documents differ).
+  // DOM §4.5 "adopt": removes node from its parent, then moves its
+  // shadow-including subtree to this document (adoptedCallback reactions,
+  // adopting steps).
   void adoptNodeInternal(Node& node);
+  // NodeIterators created by this document, for the "NodeIterator
+  // pre-removing steps" (pruned once nothing else references them).
+  void forEachNodeIterator(const std::function<void(NodeIterator&)>& fn);
+  // HTML "allow declarative shadow roots" (false for DOMParser documents and
+  // createHTMLDocument; copied by clone).
+  bool allowDeclarativeShadowRoots() const { return allowDeclarativeShadowRoots_; }
+  void setAllowDeclarativeShadowRoots(bool v) { allowDeclarativeShadowRoots_ = v; }
 
   // --- collections (live) --------------------------------------------------------
-  RefPtr<HTMLCollection> getElementsByName(const AtomicString& name);
+  RefPtr<NodeList> getElementsByName(const AtomicString& name);  // live NodeList (HTML §3.1.5)
   RefPtr<HTMLCollection> images();
   RefPtr<HTMLCollection> embeds();
   RefPtr<HTMLCollection> plugins();
@@ -339,7 +357,8 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
 
   // --- hosts -------------------------------------------------------------------------
   DocumentHost* host() const { return host_; }
-  void setHost(DocumentHost* host) { host_ = host; }
+  // Clearing the host (Frame::detach) runs the context destroyed steps.
+  void setHost(DocumentHost* host);
   ScriptHost* scriptHost() const { return scriptHost_; }
   void setScriptHost(ScriptHost* s) { scriptHost_ = s; }
   bool scriptingEnabled() const { return !inertScripting_ && scriptHost_ && scriptHost_->scriptingEnabled() && host_; }
@@ -484,6 +503,7 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   RefPtr<Element> focusedElement_, hoverElement_, activeElement_, cssTarget_, fullscreenElement_;
   std::vector<RefPtr<Element>> topLayer_;
   std::set<Range*> ranges_;
+  std::vector<RefPtr<NodeIterator>> nodeIterators_;
   RefPtr<RefCountedBase> styleSheetList_;
   std::function<void()> fireLoad_;
   void* parser_ = nullptr;
@@ -492,7 +512,7 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   int scriptBlockingStyleSheets_ = 0, renderBlockingResources_ = 0, loadEventDelayCount_ = 0;
   unsigned ignoreDestructiveWritesCounter_ = 0, throwOnDynamicMarkupInsertionCounter_ = 0;
   bool inertScripting_ = false, parsing_ = false, loadEventFinished_ = false, needsLayout_ = true, styleSheetsDirty_ = true;
-  bool visible_ = true, designMode_ = false, isTemplateDocument_ = false;
+  bool visible_ = true, designMode_ = false, isTemplateDocument_ = false, allowDeclarativeShadowRoots_ = false;
 };
 
 }  // namespace web::dom

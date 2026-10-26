@@ -31,6 +31,7 @@ RefPtr<Attr> Attr::createForElement(Element& element, const QualifiedName& name)
 }
 const AtomicString& Attr::value() const { return element_ ? element_->getAttribute(name_) : standaloneValue_; }
 void Attr::setValue(const AtomicString& value) {
+  // DOM §4.9.2 "set an existing attribute value".
   if (element_)
     element_->setAttribute(name_, value);
   else
@@ -45,14 +46,15 @@ const ScriptWrappable* Attr::wrapperOwner() const { return element_; }
 
 Attr* NamedNodeMap::item(unsigned index) {
   if (index >= element_->attributeCount()) return nullptr;
-  return element_->getAttributeNode(AtomicString(element_->attributeAt(index).name.toString()));
+  return element_->attrNodeFor(element_->attributeAt(index).name);
 }
 Attr* NamedNodeMap::getNamedItem(const AtomicString& qualifiedName) { return element_->getAttributeNode(qualifiedName); }
 Attr* NamedNodeMap::getNamedItemNS(const AtomicString& namespaceURI, const AtomicString& localName) {
   return element_->getAttributeNodeNS(namespaceURI, localName);
 }
-RefPtr<Attr> NamedNodeMap::setNamedItem(Attr& attr, ExceptionState& es) { return element_->setAttributeNode(attr, es); }
+RefPtr<Attr> NamedNodeMap::setNamedItem(Attr& attr, ExceptionState& es) { return element_->setAttributeNodeInternal(attr, es); }
 RefPtr<Attr> NamedNodeMap::removeNamedItem(const AtomicString& qualifiedName, ExceptionState& es) {
+  // DOM §4.9.1 removeNamedItem(): remove an attribute by name or NotFoundError.
   Attr* attr = element_->getAttributeNode(qualifiedName);
   if (!attr) {
     es.throwDOMException(DOMExceptionCode::NotFoundError, "No item with name '" + qualifiedName.string() + "' was found.");
@@ -68,7 +70,17 @@ RefPtr<Attr> NamedNodeMap::removeNamedItemNS(const AtomicString& namespaceURI, c
   }
   return element_->removeAttributeNode(*attr, es);
 }
-std::vector<String> NamedNodeMap::supportedPropertyNames() const { return element_->getAttributeNames(); }
+std::vector<String> NamedNodeMap::supportedPropertyNames() const {
+  // DOM §4.9.1: qualified names without duplicates; for an HTML element in an
+  // HTML document, names with ASCII upper alphas are omitted.
+  bool html = element_->namespaceURI() == ns_names::kHTML && element_->document().isHTMLDocument();
+  std::vector<String> out;
+  for (const String& name : element_->getAttributeNames()) {
+    if (html && name.toLowerASCII() != name) continue;
+    if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+  }
+  return out;
+}
 const ScriptWrappable* NamedNodeMap::wrapperOwner() const { return element_; }
 
 }  // namespace web::dom

@@ -77,6 +77,7 @@ struct RegisteredListener {
   bool capture = false, passive = false, once = false;
   bool removed = false;  // set during dispatch when removed mid-iteration
   RefPtr<AbortSignal> signal;
+  size_t abortHandle = 0;  // the signal's abort algorithm removing this listener
 };
 
 class EventTarget : public RefCounted<EventTarget>, public ScriptWrappable {
@@ -99,6 +100,8 @@ class EventTarget : public RefCounted<EventTarget>, public ScriptWrappable {
   const std::vector<RegisteredListener>& listeners() const { return listeners_; }
   // Removes every listener (used when a Window is unloaded).
   void removeAllEventListeners();
+  // DOM §2.7 "default passive value" for `type` on this target.
+  bool defaultPassiveValue(const AtomicString& type) const;
 
   // The DOM "get the parent" step for the event path. Nodes override to
   // return their parent (or shadow host / document / window); Window returns null.
@@ -125,6 +128,7 @@ class EventTarget : public RefCounted<EventTarget>, public ScriptWrappable {
 
  private:
   friend class EventDispatcher;
+  void removeListenerAt(size_t index);
   std::vector<RegisteredListener> listeners_;
   int dispatchDepth_ = 0;
 };

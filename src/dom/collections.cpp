@@ -27,10 +27,43 @@ Node* ChildNodeList::item(unsigned index) const {
 
 const ScriptWrappable* ChildNodeList::wrapperOwner() const { return owner_; }
 
+// --- LiveNodeList ---------------------------------------------------------------------------
+
+LiveNodeList::LiveNodeList(ContainerNode& root, Filter filter, uint8_t cacheType, const AtomicString& key) : root_(&root), filter_(std::move(filter)) {
+  root.registerCachedCollection(cacheType, key, AtomicString::null(), this);
+}
+LiveNodeList::~LiveNodeList() { root_->unregisterCachedCollection(this); }
+void LiveNodeList::update() const {
+  if (cachedVersion_ == root_->domTreeVersion()) return;
+  cache_.clear();
+  for (Element* e = ElementTraversal::firstWithin(*root_); e; e = ElementTraversal::next(*e, root_.get()))
+    if (filter_(*e)) cache_.push_back(e);
+  cachedVersion_ = root_->domTreeVersion();
+}
+unsigned LiveNodeList::length() const {
+  update();
+  return static_cast<unsigned>(cache_.size());
+}
+Node* LiveNodeList::item(unsigned index) const {
+  update();
+  return index < cache_.size() ? cache_[index] : nullptr;
+}
+const ScriptWrappable* LiveNodeList::wrapperOwner() const { return root_.get(); }
+
 // --- HTMLCollection -------------------------------------------------------------------------
 
 HTMLCollection::HTMLCollection(ContainerNode& root, CollectionType type, Filter filter, bool subtree)
-    : root_(&root), type_(type), filter_(std::move(filter)), subtree_(subtree) {}
+    : root_(&root), rootKeepAlive_(&root), type_(type), filter_(std::move(filter)), subtree_(subtree) {}
+
+HTMLCollection::~HTMLCollection() {
+  if (cached_) root_->unregisterCachedCollection(this);
+}
+
+void HTMLCollection::setCacheKey(const AtomicString& a, const AtomicString& b) {
+  if (cached_) return;
+  cached_ = true;
+  root_->registerCachedCollection(static_cast<uint8_t>(type_), a, b, this);
+}
 
 void HTMLCollection::invalidateCacheIfNeeded() const {
   uint64_t version = root_->domTreeVersion();
@@ -62,12 +95,13 @@ const std::vector<Element*>& HTMLCollection::elements() const {
 }
 
 Element* HTMLCollection::namedItem(const AtomicString& name) const {
+  // DOM §4.2.10.2 namedItem(): the first element whose ID is key or, for an
+  // HTML-namespace element, whose name attribute is key.
   if (name.isEmpty()) return nullptr;
   invalidateCacheIfNeeded();
   for (Element* e : cache_)
-    if (e->idAttribute() == name) return e;
-  for (Element* e : cache_)
-    if (e->isHTMLElement() && e->getAttribute(QualifiedName::attribute(attr_names::kName)) == name) return e;
+    if (e->idAttribute() == name || (e->namespaceURI() == ns_names::kHTML && e->getAttribute(QualifiedName::attribute(attr_names::kName)) == name))
+      return e;
   return nullptr;
 }
 
@@ -82,7 +116,7 @@ std::vector<String> HTMLCollection::supportedPropertyNames() const {
   };
   for (Element* e : cache_) {
     add(e->idAttribute());
-    if (e->isHTMLElement()) add(e->getAttribute(QualifiedName::attribute(attr_names::kName)));
+    if (e->namespaceURI() == ns_names::kHTML) add(e->getAttribute(QualifiedName::attribute(attr_names::kName)));
   }
   return out;
 }
@@ -125,6 +159,8 @@ bool DOMTokenList::validateToken(const String& token, ExceptionState& es) const 
 }
 
 void DOMTokenList::updateAttribute(const std::vector<String>& tokens) {
+  // DOM §7.1 update steps: no attribute is created for an empty set.
+  if (tokens.empty() && element_->getAttribute(attribute_).isNull()) return;
   StringBuilder sb;
   for (size_t i = 0; i < tokens.size(); ++i) {
     if (i) sb.append(u' ');
@@ -168,6 +204,11 @@ bool DOMTokenList::toggle(const String& token, std::optional<bool> force, Except
 }
 
 bool DOMTokenList::replace(const String& token, const String& newToken, ExceptionState& es) {
+  // DOM §7.1 replace(): both SyntaxError checks precede the whitespace checks.
+  if (token.isEmpty() || newToken.isEmpty()) {
+    es.throwDOMException(DOMExceptionCode::SyntaxError, "The token provided must not be empty.");
+    return false;
+  }
   if (!validateToken(token, es) || !validateToken(newToken, es)) return false;
   auto t = tokens();
   auto it = std::find(t.begin(), t.end(), token);
@@ -190,7 +231,10 @@ bool DOMTokenList::supports(const String& token, ExceptionState& es) const {
   return supported_(token.toLowerASCII());
 }
 
-String DOMTokenList::value() const { return element_->getAttribute(attribute_).string(); }
+String DOMTokenList::value() const {
+  const AtomicString& v = element_->getAttribute(attribute_);
+  return v.isNull() ? String::emptyString() : v.string();
+}
 void DOMTokenList::setValue(const String& v) { element_->setAttribute(attribute_, AtomicString(v)); }
 const ScriptWrappable* DOMTokenList::wrapperOwner() const { return element_; }
 
@@ -252,16 +296,29 @@ String DOMStringMap::get(const String& name, bool& found) const {
 }
 
 void DOMStringMap::set(const String& name, const String& value, ExceptionState& es) {
+  // HTML §3.2.6.6 "set a value": the name must be a valid attribute local name.
   String attr = toAttributeName(name, es);
   if (es.hadException()) return;
-  element_->setAttribute(AtomicString(attr), AtomicString(value), es);
+  if (!isValidAttributeLocalName(attr.view())) {
+    es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "'" + attr + "' is not a valid attribute name.");
+    return;
+  }
+  element_->setAttribute(QualifiedName::attribute(AtomicString(attr)), AtomicString(value));
 }
 
 bool DOMStringMap::remove(const String& name) {
-  IgnoredExceptionState es;
-  String attr = toAttributeName(name, es);
-  if (attr.isNull()) return false;
-  element_->removeAttribute(QualifiedName::attribute(AtomicString(attr)));
+  // HTML §3.2.6.6 "delete an existing named property" (never throws).
+  StringBuilder sb;
+  sb.append("data-");
+  for (char16_t c : name.view()) {
+    if (isASCIIUpper(c)) {
+      sb.append(u'-');
+      sb.append(static_cast<char16_t>(toASCIILower(c)));
+    } else {
+      sb.append(c);
+    }
+  }
+  element_->removeAttribute(QualifiedName::attribute(AtomicString(sb.releaseString())));
   return true;
 }
 

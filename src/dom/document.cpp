@@ -29,6 +29,10 @@ std::unordered_map<AtomicString, ElementFactoryFn>& factories() {
   static auto* f = new std::unordered_map<AtomicString, ElementFactoryFn>();
   return *f;
 }
+ElementFactoryFn& unknownElementFactory() {
+  static auto* f = new ElementFactoryFn();
+  return *f;
+}
 
 // Generic Element used for namespaces without a registered factory.
 class GenericElement final : public Element {
@@ -66,6 +70,7 @@ void ExecutionContext::notifyContextDestroyed() {
 }
 
 void registerElementFactory(const AtomicString& namespaceURI, ElementFactoryFn factory) { factories()[namespaceURI] = std::move(factory); }
+void registerUnknownElementFactory(ElementFactoryFn factory) { unknownElementFactory() = std::move(factory); }
 
 Document::Document(const Init& init)
     : ContainerNode(*this, NodeType::Document),
@@ -81,7 +86,14 @@ Document::Document(const Init& init)
 
 Document::~Document() {
   notifyContextDestroyed();
+  nodeIterators_.clear();
+  if (customElements_) customElements_->setAssociatedDocument(nullptr);
   removeAllChildren();
+  // After the teardown removals, which may have signalled slots or queued
+  // disconnected reactions for this document's elements: drop both so no
+  // global queue keeps an element of a dead document or a dead loop.
+  discardSignalSlots(*this, fallbackLoop_.get());
+  CustomElementReactionQueue::documentWillBeDestroyed(*this, fallbackLoop_.get());
   supplements_.clear();
   if (scriptHost_) scriptHost_->documentDetached(*this);
   // Timers and the fallback fetcher post to the fallback loop: drop them
@@ -107,9 +119,19 @@ RefPtr<Node> Document::cloneNodeSelf(Document&) const {
   init.type = type_;
   init.contentType = contentType_;
   RefPtr<Document> copy = create(init);
+  // DOM "clone a single node" for a document: encoding, content type, URL,
+  // origin, type, mode and allow declarative shadow roots.
   copy->mode_ = mode_;
   copy->encoding_ = encoding_;
+  copy->setOrigin(origin_);
+  copy->allowDeclarativeShadowRoots_ = allowDeclarativeShadowRoots_;
   return copy;
+}
+
+void Document::setHost(DocumentHost* host) {
+  DocumentHost* old = host_;
+  host_ = host;
+  if (old && !host) notifyContextDestroyed();  // detached from its frame (ARCHITECTURE.md §6.10)
 }
 
 const url::URL& Document::baseURL() const {
@@ -316,13 +338,7 @@ Element* Document::scrollingElement() {
   return documentElement();
 }
 
-Element* Document::activeElement() const {
-  if (focusedElement_ && focusedElement_->isConnected()) {
-    Node* retargeted = retarget(*focusedElement_, *this);
-    if (retargeted && retargeted->isElementNode()) return static_cast<Element*>(retargeted);
-  }
-  return body();
-}
+Element* Document::activeElement() const { return activeElementForScope(); }
 
 void Document::setFocusedElement(RefPtr<Element> element) {
   if (focusedElement_ == element) return;
@@ -369,23 +385,11 @@ void Document::removeFromTopLayer(Element& element) {
 
 // --- creation ---------------------------------------------------------------------------------------
 
-namespace {
-bool isValidElementLocalName(const AtomicString& name) {
-  if (name.isEmpty()) return false;
-  char16_t first = name[0];
-  if (!(isASCIIAlpha(first) || first == '_' || first == ':' || first >= 0x80)) return false;
-  for (size_t i = 1; i < name.length(); ++i) {
-    char16_t c = name[i];
-    if (!(isASCIIAlphanumeric(c) || c == '_' || c == ':' || c == '-' || c == '.' || c >= 0x80)) return false;
-  }
-  return true;
-}
-}  // namespace
-
 RefPtr<Element> Document::createElement(const AtomicString& localName, ExceptionState& es) { return createElement(localName, AtomicString::null(), es); }
 
 RefPtr<Element> Document::createElement(const AtomicString& localName, const AtomicString& isValue, ExceptionState& es) {
-  if (!isValidElementLocalName(localName)) {
+  // DOM §4.5 createElement().
+  if (!isValidElementLocalName(localName.view())) {
     es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "The tag name provided ('" + localName.string() + "') is not a valid name.");
     return nullptr;
   }
@@ -400,56 +404,84 @@ RefPtr<Element> Document::createElementNS(const AtomicString& namespaceURI, cons
 
 RefPtr<Element> Document::createElementNS(const AtomicString& namespaceURI, const AtomicString& qualifiedName, const AtomicString& isValue,
                                           ExceptionState& es) {
-  AtomicString ns = namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI;
-  AtomicString prefix, localName = qualifiedName;
-  size_t colon = qualifiedName.string().find(u':');
-  if (colon != StringView::npos) {
-    prefix = AtomicString(qualifiedName.string().substring(0, colon));
-    localName = AtomicString(qualifiedName.string().substring(colon + 1));
-  }
-  if (!isValidElementLocalName(localName) || (!prefix.isNull() && !isValidElementLocalName(prefix)) || localName.string().contains(u':')) {
-    es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "The qualified name provided ('" + qualifiedName.string() + "') contains the invalid character.");
-    return nullptr;
-  }
-  if ((!prefix.isNull() && ns.isNull()) || (prefix == "xml" && ns != ns_names::kXML) ||
-      ((qualifiedName == "xmlns" || prefix == "xmlns") != (ns == ns_names::kXMLNS))) {
-    es.throwDOMException(DOMExceptionCode::NamespaceError, "The namespace URI provided ('" + namespaceURI.string() + "') is not valid for the qualified name provided ('" + qualifiedName.string() + "').");
-    return nullptr;
-  }
-  return createElement(QualifiedName(prefix, localName, ns), false, isValue, true);
+  // DOM §4.5 "internal createElementNS steps".
+  std::optional<QualifiedName> q = validateAndExtract(namespaceURI, qualifiedName, true, es);
+  if (!q) return nullptr;
+  return createElement(*q, false, isValue, true);
 }
 
-RefPtr<Element> Document::createElement(const QualifiedName& name, bool createdByParser, const AtomicString& isValue, bool synchronousCustomElements) {
+namespace {
+RefPtr<Element> createFromFactory(Document& doc, const QualifiedName& name, bool createdByParser, bool unknown = false) {
+  // DOM "element interface" for (localName, namespace).
   RefPtr<Element> element;
-  // Custom element lookup (HTML "create an element" steps 4-6).
-  if (customElements_ && name.isHTML()) {
-    if (CustomElementDefinition* def = customElements_->lookup(name.namespaceURI(), name.localName(), isValue)) {
-      if (synchronousCustomElements && !createdByParser) {
-        ExceptionState es;
-        element = def->constructor->createElement(*this, es);
-        if (!element || es.hadException() || !element->hasTagName(name)) {
-          element = nullptr;
-        } else {
-          element->setCustomElementState(Element::kCustom);
-          element->setCustomElementDefinition(def);
-          return element;
-        }
-      }
-    }
-  }
+  if (unknown && unknownElementFactory()) element = unknownElementFactory()(doc, name, createdByParser);
   auto it = factories().find(name.namespaceURI());
-  if (it != factories().end()) element = it->second(*this, name, createdByParser);
-  if (!element) element = adoptRef(new GenericElement(*this, name));
+  if (!element && it != factories().end()) element = it->second(doc, name, createdByParser);
+  if (!element) element = adoptRef(new GenericElement(doc, name));
   element->setCreatedByParser(createdByParser);
-  if (!isValue.isNull()) element->setIsValue(isValue);
-  if (customElements_ && name.isHTML()) {
-    if (CustomElementDefinition* def = customElements_->lookup(name.namespaceURI(), name.localName(), isValue)) {
-      element->setCustomElementState(Element::kUndefined);
-      CustomElementReactionQueue::enqueueUpgradeReaction(*element, *def);
-    } else if (CustomElementRegistry::isValidCustomElementName(name.localName()) || !isValue.isNull()) {
-      element->setCustomElementState(Element::kUndefined);
-    }
+  return element;
+}
+}  // namespace
+
+RefPtr<Element> Document::createElement(const QualifiedName& name, bool createdByParser, const AtomicString& isValue, bool synchronousCustomElements) {
+  // DOM §4.9 "create an element".
+  CustomElementDefinition* def = lookupCustomElementDefinition(*this, name.namespaceURI(), name.localName(), isValue);
+  if (def && def->isCustomizedBuiltIn()) {
+    RefPtr<Element> result = createFromFactory(*this, name, createdByParser);
+    result->setCustomElementState(Element::kUndefined);
+    result->setIsValue(isValue);
+    if (synchronousCustomElements)
+      upgradeElement(*result, *def);
+    else
+      CustomElementReactionQueue::enqueueUpgradeReaction(*result, *def);
+    return result;
   }
+  if (def) {
+    if (synchronousCustomElements) {
+      // Step 6.1: construct synchronously; any failure reports and yields a
+      // "failed" HTMLUnknownElement (behaviors.chrome.json "failedCreate").
+      RefPtr<CustomElementDefinition> keep(def);
+      ExceptionState es;
+      RefPtr<Element> result = def->constructor ? def->constructor->createElement(*this, es) : nullptr;
+      const char* error = nullptr;
+      if (!es.hadException()) {
+        if (!result) error = "The custom element constructor did not return an element.";
+        else if (!result->namespaceURI().isNull() && result->namespaceURI() != ns_names::kHTML) error = "The result must be an HTML element.";
+        else if (result->hasAttributes()) error = "The result must not have attributes";
+        else if (result->hasChildNodes()) error = "The result must not have children";
+        else if (result->parentNode()) error = "The result must not have a parent";
+        else if (&result->document() != this) error = "The result must be in the same document";
+        else if (result->localName() != name.localName()) error = "The result must have the same localName";
+        if (error) es.throwDOMException(DOMExceptionCode::NotSupportedError, error);
+      }
+      if (!es.hadException()) {
+        if (!(result->prefix() == name.prefix())) result->tagName_ = QualifiedName(name.prefix(), result->localName(), result->namespaceURI());
+        result->setIsValue(AtomicString::null());
+        return result;
+      }
+      RefPtr<Element> failed = createFromFactory(*this, name, createdByParser, true);
+      if (def->constructor) def->constructor->reportException(*failed, es);
+      failed->setCustomElementState(Element::kFailed);
+      return failed;
+    }
+    RefPtr<Element> result = createFromFactory(*this, name, createdByParser);
+    result->setCustomElementState(Element::kUndefined);
+    CustomElementReactionQueue::enqueueUpgradeReaction(*result, *def);
+    return result;
+  }
+  RefPtr<Element> result = createFromFactory(*this, name, createdByParser);
+  if (!isValue.isNull()) result->setIsValue(isValue);
+  if (name.isHTML() && (CustomElementRegistry::isValidCustomElementName(name.localName()) || !isValue.isNull()))
+    result->setCustomElementState(Element::kUndefined);
+  return result;
+}
+
+RefPtr<Element> Document::createElementForHTMLConstructor(CustomElementDefinition& definition) {
+  // HTML §3.2.3 step 10: a new element, state "custom", definition set.
+  RefPtr<Element> element = createFromFactory(*this, QualifiedName::html(definition.localName), false);
+  element->setCustomElementDefinition(&definition);
+  element->setCustomElementState(Element::kCustom);
+  if (definition.isCustomizedBuiltIn()) element->setIsValue(definition.name);
   return element;
 }
 
@@ -468,7 +500,8 @@ RefPtr<CDATASection> Document::createCDATASection(const String& data, ExceptionS
 }
 RefPtr<Comment> Document::createComment(const String& data) { return Comment::create(*this, data); }
 RefPtr<ProcessingInstruction> Document::createProcessingInstruction(const String& target, const String& data, ExceptionState& es) {
-  if (!isValidElementLocalName(AtomicString(target))) {
+  // DOM §4.5: the target must match the XML Name production.
+  if (!isXMLName(target.view())) {
     es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "Invalid target.");
     return nullptr;
   }
@@ -479,40 +512,33 @@ RefPtr<ProcessingInstruction> Document::createProcessingInstruction(const String
   return ProcessingInstruction::create(*this, target, data);
 }
 RefPtr<Attr> Document::createAttribute(const AtomicString& localName, ExceptionState& es) {
-  if (!isValidElementLocalName(localName)) {
+  // DOM §4.5 createAttribute().
+  if (!isValidAttributeLocalName(localName.view())) {
     es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "The localName provided ('" + localName.string() + "') contains an invalid character.");
     return nullptr;
   }
   AtomicString name = isHTMLDocument() ? localName.toLowerASCII() : localName;
   return Attr::create(*this, QualifiedName::attribute(name), AtomicString::empty());
 }
+
 RefPtr<Attr> Document::createAttributeNS(const AtomicString& namespaceURI, const AtomicString& qualifiedName, ExceptionState& es) {
-  AtomicString ns = namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI;
-  AtomicString prefix, localName = qualifiedName;
-  size_t colon = qualifiedName.string().find(u':');
-  if (colon != StringView::npos) {
-    prefix = AtomicString(qualifiedName.string().substring(0, colon));
-    localName = AtomicString(qualifiedName.string().substring(colon + 1));
-  }
-  if (!isValidElementLocalName(localName)) {
-    es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "Invalid qualified name.");
-    return nullptr;
-  }
-  return Attr::create(*this, QualifiedName(prefix, localName, ns), AtomicString::empty());
+  // DOM §4.5 createAttributeNS().
+  std::optional<QualifiedName> q = validateAndExtract(namespaceURI, qualifiedName, false, es);
+  if (!q) return nullptr;
+  return Attr::create(*this, *q, AtomicString::empty());
 }
 
 RefPtr<Node> Document::importNode(Node& node, bool deep, ExceptionState& es) {
+  // DOM §4.5 importNode(): clone into this document.
   if (node.isDocumentNode() || node.isShadowRoot()) {
-    es.throwDOMException(DOMExceptionCode::NotSupportedError, "The node provided is a document, which may not be imported.");
+    es.throwDOMException(DOMExceptionCode::NotSupportedError, "The node provided is a document or shadow root, which may not be imported.");
     return nullptr;
   }
-  // Clone into this document: clone in its own document then adopt.
-  RefPtr<Node> copy = node.cloneNode(deep, es);
-  if (copy) adoptNodeInternal(*copy);
-  return copy;
+  return node.cloneNodeInto(*this, deep, es);
 }
 
 RefPtr<Node> Document::adoptNode(Node& node, ExceptionState& es) {
+  // DOM §4.5 adoptNode().
   if (node.isDocumentNode()) {
     es.throwDOMException(DOMExceptionCode::NotSupportedError, "The node provided is of type 'DOCUMENT', which may not be adopted.");
     return nullptr;
@@ -521,43 +547,76 @@ RefPtr<Node> Document::adoptNode(Node& node, ExceptionState& es) {
     es.throwDOMException(DOMExceptionCode::HierarchyRequestError, "The node provided is a shadow root, which may not be adopted.");
     return nullptr;
   }
-  if (node.isAttributeNode()) return &node;
+  if (node.isDocumentFragment() && static_cast<DocumentFragment&>(node).fragmentHost()) return &node;
   adoptNodeInternal(node);
   return &node;
 }
 
 void Document::adoptNodeInternal(Node& node) {
-  if (&node.document() == this) return;
+  // DOM §4.5 "adopt".
+  RefPtr<Node> keep(&node);
   Document& old = node.document();
   if (node.parentNode()) node.parentNode()->removeChildInternal(node, false);
-  for (Node* n = &node; n; n = NodeTraversal::next(*n, &node)) {
+  if (&old == this) return;
+  RefPtr<Document> keepOld(&old);
+  std::vector<RefPtr<Node>> moved;
+  for (Node* n = &node; n; n = ShadowIncludingTraversal::next(*n, &node)) {
+    moved.push_back(n);
     old.nodeDestroyed();
     n->document_ = this;
-    n->treeScope_ = this;
     nodeCreated();
-    if (n->isElementNode()) {
-      auto* e = static_cast<Element*>(n);
-      if (ShadowRoot* root = e->authorShadowRoot())
-        for (Node* s = root; s; s = NodeTraversal::next(*s, root)) {
+    if (n->isShadowRoot()) static_cast<ShadowRoot*>(n)->setScopeDocument(*this);
+    else if (!n->isInShadowTree()) n->treeScope_ = this;
+    if (n->isElementNode())
+      for (const Attribute& a : static_cast<Element*>(n)->attributes())
+        if (Attr* attr = static_cast<Element*>(n)->attrNodeFor(a.name); attr && attr->document_ != this) {
           old.nodeDestroyed();
-          s->document_ = this;
+          attr->document_ = this;
           nodeCreated();
         }
-      if (e->customElementState() == Element::kCustom) CustomElementReactionQueue::enqueueCallbackReaction(*e, "adoptedCallback", {});
-    }
   }
+  if (node.isAttributeNode() && node.document_ != this) {
+    old.nodeDestroyed();
+    node.document_ = this;
+    nodeCreated();
+  }
+  for (auto& n : moved)
+    if (n->isElementNode() && n->customElementState() == Element::kCustom)
+      CustomElementReactionQueue::enqueueCallbackReaction(static_cast<Element&>(*n), "adoptedCallback",
+                                                          std::vector<CustomElementCallbackArg>{RefPtr<Node>(&old), RefPtr<Node>(this)});
+  for (auto& n : moved) n->didMoveToNewDocument(old);
+  web::notifyWrapperOwnerChanged(node);
 }
 
 RefPtr<Event> Document::createEvent(const String& interfaceName, ExceptionState& es) {
   // DOM §4.5 createEvent: the interface table lives in events/create_event.cpp.
-  if (RefPtr<Event> event = createEventForInterface(interfaceName.view())) return event;
+  if (RefPtr<Event> event = createEventForInterface(interfaceName.view())) {
+    // DOM §4.5 createEvent(): type "", isTrusted false, initialized flag unset.
+    event->initEvent(AtomicString::empty(), false, false);
+    event->setInitializedFlag(false);
+    return event;
+  }
   es.throwDOMException(DOMExceptionCode::NotSupportedError, "The provided event type ('" + interfaceName + "') is invalid.");
   return nullptr;
 }
 
 RefPtr<Range> Document::createRange() { return Range::create(*this); }
 RefPtr<NodeIterator> Document::createNodeIterator(Node& root, unsigned whatToShow, RefPtr<NodeFilter> filter) {
-  return makeRef<NodeIterator>(root, whatToShow, std::move(filter));
+  // Registered with the root's node document for the pre-removing steps.
+  auto it = makeRef<NodeIterator>(root, whatToShow, std::move(filter));
+  Document& owner = root.isDocumentNode() ? static_cast<Document&>(root) : root.document();
+  owner.forEachNodeIterator([](NodeIterator&) {});  // prunes dead entries
+  owner.nodeIterators_.push_back(it);
+  return it;
+}
+
+void Document::forEachNodeIterator(const std::function<void(NodeIterator&)>& fn) {
+  if (nodeIterators_.empty()) return;
+  // Only this registry references an iterator with one ref: nobody can observe it.
+  nodeIterators_.erase(std::remove_if(nodeIterators_.begin(), nodeIterators_.end(), [](const RefPtr<NodeIterator>& i) { return i->hasOneRef(); }),
+                       nodeIterators_.end());
+  std::vector<RefPtr<NodeIterator>> copy = nodeIterators_;
+  for (auto& i : copy) fn(*i);
 }
 RefPtr<TreeWalker> Document::createTreeWalker(Node& root, unsigned whatToShow, RefPtr<NodeFilter> filter) {
   return makeRef<TreeWalker>(root, whatToShow, std::move(filter));
@@ -565,38 +624,50 @@ RefPtr<TreeWalker> Document::createTreeWalker(Node& root, unsigned whatToShow, R
 
 // --- collections ------------------------------------------------------------------------------
 
-RefPtr<HTMLCollection> Document::getElementsByName(const AtomicString& name) {
-  return makeRef<HTMLCollection>(*this, CollectionType::Name, [name](const Element& e) {
-    return e.isHTMLElement() && e.getAttribute(QualifiedName::attribute(attr_names::kName)) == name;
-  });
+RefPtr<NodeList> Document::getElementsByName(const AtomicString& name) {
+  // HTML §3.1.5 getElementsByName(): a live NodeList of HTML elements whose
+  // name attribute is name (cached per name, as Chrome).
+  constexpr uint8_t kType = static_cast<uint8_t>(CollectionType::Name);
+  if (auto* existing = cachedCollection(kType, name, AtomicString::null())) return static_cast<LiveNodeList*>(existing);
+  return makeRef<LiveNodeList>(*this, [name](const Element& e) {
+    return e.namespaceURI() == ns_names::kHTML && e.getAttribute(QualifiedName::attribute(attr_names::kName)) == name;
+  }, kType, name);
 }
 
 namespace {
-RefPtr<HTMLCollection> tagCollection(Document& doc, CollectionType type, std::initializer_list<const AtomicString*> tags, bool requireAttr = false,
-                                     const AtomicString* attr = nullptr) {
+RefPtr<HTMLCollection> tagCollection(Document& doc, CollectionType type, std::initializer_list<const AtomicString*> tags, const AtomicString* attr = nullptr) {
+  // HTML §3.1.5 document collections ([SameObject] in Chrome: cached).
+  if (auto* existing = doc.cachedCollection(static_cast<uint8_t>(type), AtomicString::null(), AtomicString::null()))
+    return static_cast<HTMLCollection*>(existing);
   std::vector<AtomicString> names;
   for (const AtomicString* t : tags) names.push_back(*t);
   AtomicString attrName = attr ? *attr : AtomicString::null();
-  return makeRef<HTMLCollection>(doc, type, [names, requireAttr, attrName](const Element& e) {
-    if (!e.isHTMLElement()) return false;
+  auto collection = makeRef<HTMLCollection>(doc, type, [names, attrName](const Element& e) {
+    if (e.namespaceURI() != ns_names::kHTML) return false;
     for (const AtomicString& n : names)
-      if (e.localName() == n) return !requireAttr || e.hasAttribute(QualifiedName::attribute(attrName));
+      if (e.localName() == n) return attrName.isNull() || e.hasAttribute(QualifiedName::attribute(attrName));
     return false;
   });
+  collection->setCacheKey(AtomicString::null(), AtomicString::null());
+  return collection;
 }
 }  // namespace
 
 RefPtr<HTMLCollection> Document::images() { return tagCollection(*this, CollectionType::DocumentImages, {&html_names::kImg}); }
 RefPtr<HTMLCollection> Document::embeds() { return tagCollection(*this, CollectionType::DocumentEmbeds, {&html_names::kEmbed}); }
 RefPtr<HTMLCollection> Document::plugins() { return embeds(); }
-RefPtr<HTMLCollection> Document::links() {
-  return tagCollection(*this, CollectionType::DocumentLinks, {&html_names::kA, &html_names::kArea}, true, &attr_names::kHref);
-}
+RefPtr<HTMLCollection> Document::links() { return tagCollection(*this, CollectionType::DocumentLinks, {&html_names::kA, &html_names::kArea}, &attr_names::kHref); }
 RefPtr<HTMLCollection> Document::forms() { return tagCollection(*this, CollectionType::DocumentForms, {&html_names::kForm}); }
 RefPtr<HTMLCollection> Document::scripts() { return tagCollection(*this, CollectionType::DocumentScripts, {&html_names::kScript}); }
-RefPtr<HTMLCollection> Document::anchors() { return tagCollection(*this, CollectionType::DocumentAnchors, {&html_names::kA}, true, &attr_names::kName); }
-RefPtr<HTMLCollection> Document::applets() { return makeRef<HTMLCollection>(*this, CollectionType::DocumentApplets, [](const Element&) { return false; }); }
-RefPtr<HTMLCollection> Document::all() { return makeRef<HTMLCollection>(*this, CollectionType::DocumentAll, [](const Element&) { return true; }); }
+RefPtr<HTMLCollection> Document::anchors() { return tagCollection(*this, CollectionType::DocumentAnchors, {&html_names::kA}, &attr_names::kName); }
+RefPtr<HTMLCollection> Document::applets() { return tagCollection(*this, CollectionType::DocumentApplets, {}); }
+RefPtr<HTMLCollection> Document::all() {
+  if (auto* existing = cachedCollection(static_cast<uint8_t>(CollectionType::DocumentAll), AtomicString::null(), AtomicString::null()))
+    return static_cast<HTMLCollection*>(existing);
+  auto collection = makeRef<HTMLCollection>(*this, CollectionType::DocumentAll, [](const Element&) { return true; });
+  collection->setCacheKey(AtomicString::null(), AtomicString::null());
+  return collection;
+}
 
 // --- hosts --------------------------------------------------------------------------------------
 
@@ -612,7 +683,11 @@ loader::ResourceFetcher& Document::fetcher() {
   return *fallbackFetcher_;
 }
 
-void Document::setCustomElementRegistry(RefPtr<CustomElementRegistry> r) { customElements_ = std::move(r); }
+void Document::setCustomElementRegistry(RefPtr<CustomElementRegistry> r) {
+  if (customElements_) customElements_->setAssociatedDocument(nullptr);
+  customElements_ = std::move(r);
+  if (customElements_) customElements_->setAssociatedDocument(this);
+}
 
 void Document::attachRange(Range& range) { ranges_.insert(&range); }
 void Document::detachRange(Range& range) { ranges_.erase(&range); }

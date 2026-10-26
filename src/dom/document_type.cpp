@@ -26,33 +26,42 @@ RefPtr<DocumentType> DocumentType::create(Document& document, const String& name
 RefPtr<Node> DocumentType::cloneNodeSelf(Document& document) const { return DocumentType::create(document, name_, publicId_, systemId_); }
 
 RefPtr<DocumentType> DOMImplementation::createDocumentType(const String& qualifiedName, const String& publicId, const String& systemId, ExceptionState& es) {
-  if (qualifiedName.isEmpty()) {
-    es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "The qualified name provided is empty.");
+  // DOM §4.5.1 createDocumentType(): a valid doctype name (may be empty).
+  if (!isValidDoctypeName(qualifiedName.view())) {
+    es.throwDOMException(DOMExceptionCode::InvalidCharacterError, "The qualified name provided ('" + qualifiedName + "') contains an invalid character.");
     return nullptr;
   }
   return DocumentType::create(*document_, qualifiedName, publicId, systemId);
 }
 
 RefPtr<Document> DOMImplementation::createDocument(const AtomicString& namespaceURI, const String& qualifiedName, DocumentType* doctype, ExceptionState& es) {
+  // DOM §4.5.1 createDocument(): an XMLDocument whose content type follows
+  // the namespace; the element is created before the doctype is appended.
   Document::Init init;
   init.type = DocumentType_::XML;
   init.contentType = namespaceURI == ns_names::kHTML ? "application/xhtml+xml" : namespaceURI == ns_names::kSVG ? "image/svg+xml" : "application/xml";
-  init.url = document_->url();
+  init.url = url::URL::parse(std::string_view("about:blank"));
   init.inertScripting = true;
   RefPtr<Document> doc = Document::create(init);
-  if (doctype) doc->appendChildInternal(doctype);
+  RefPtr<Element> element;
   if (!qualifiedName.isEmpty()) {
-    RefPtr<Element> root = doc->createElementNS(namespaceURI, AtomicString(qualifiedName), es);
-    if (root) doc->appendChildInternal(root);
+    element = doc->createElementNS(namespaceURI, AtomicString(qualifiedName), es);
+    if (!element) return nullptr;
   }
+  if (doctype) doc->appendChild(doctype, es);
+  if (element) doc->appendChild(element, es);
+  if (es.hadException()) return nullptr;
+  doc->setOrigin(document_->origin());
   return doc;
 }
 
 RefPtr<Document> DOMImplementation::createHTMLDocument(const String& title) {
+  // DOM §4.5.1 createHTMLDocument().
   Document::Init init;
-  init.url = document_->url();
+  init.url = url::URL::parse(std::string_view("about:blank"));
   init.inertScripting = true;
   RefPtr<Document> doc = Document::create(init);
+  doc->setOrigin(document_->origin());
   doc->appendChildInternal(DocumentType::create(*doc, "html", String::emptyString(), String::emptyString()));
   RefPtr<Element> html = doc->createElement(QualifiedName::html(html_names::kHtml), false);
   RefPtr<Element> head = doc->createElement(QualifiedName::html(html_names::kHead), false);
