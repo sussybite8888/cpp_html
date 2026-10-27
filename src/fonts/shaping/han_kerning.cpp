@@ -49,9 +49,9 @@ CharType typeFromBounds(const FontData& d, uint32_t cp, bool vertical) {
 
 const HanFontData& fontData(const Face& face, bool vertical) {
   static std::mutex mutex;
-  static std::map<std::pair<const Face*, bool>, HanFontData> cache;
+  static std::map<std::pair<uint64_t, bool>, HanFontData> cache;  // keyed by the face's stable identity
   std::lock_guard<std::mutex> lock(mutex);
-  auto key = std::make_pair(&face, vertical);
+  auto key = std::make_pair(face.data().uniqueId(), vertical);
   auto it = cache.find(key);
   if (it != cache.end()) return it->second;
   if (cache.size() > 64) cache.clear();

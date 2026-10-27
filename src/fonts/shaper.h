@@ -149,10 +149,11 @@ struct ShapeResult {
   // Every distinct font of the result, `font` first. Fallback fonts
   // contribute their metrics to `line-height: normal` (ARCHITECTURE.md §11).
   std::vector<RefPtr<Font>> usedFonts() const;
-  // Position (px from run start) of the caret before code unit `offset`.
+  // Position (px from run start) of the caret before code unit `offset`, measured from the left edge of
+  // the run in visual order (an RTL run's logical start is at `width`); ligatures split per grapheme.
   float positionForOffset(size_t offset) const;
-  // Code unit offset for an inline position (for hit testing); snaps to
-  // cluster boundaries.
+  // Code unit offset for an inline position (for hit testing); snaps to the
+  // nearer grapheme boundary (cluster boundaries, ligatures split evenly).
   size_t offsetForPosition(float x) const;
   // Code unit offsets where the run may be broken without reshaping.
   std::vector<size_t> safeBreakOffsets() const;
@@ -191,5 +192,14 @@ struct Run {
 // every grapheme cluster takes FontList::fontForCluster with the segment's
 // script, presentation and locale.
 std::vector<Run> itemize(StringView text, const std::vector<uint8_t>& levels, FontList& fonts, const ItemizeOptions& options);
+
+// Blink's CachingWordShapeIterator word segmentation. Canvas text (measureText, fillText) is shaped one word at
+// a time whenever the font description asks for no typesetting features (the default: font-kerning auto,
+// ligatures not explicitly enabled, text-rendering auto, font-variant-caps normal), so kerning and ligatures
+// never cross a space there: every space and tab is a word of its own and, in text with characters beyond
+// Latin-1, each CJK ideograph or symbol (emoji included, with its joiners, modifiers and selectors) too.
+// Returns [start, end) code-unit ranges covering `text`. (With explicit features Blink shapes the whole run
+// when the primary font's lookups mention the space glyph; callers then shape the run whole.)
+std::vector<std::pair<size_t, size_t>> wordShapingRanges(StringView text);
 
 }  // namespace web::fonts

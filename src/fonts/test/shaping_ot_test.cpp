@@ -94,73 +94,9 @@ float widthOf(const std::vector<ShapeResult>& runs) {
 
 float floor64(float x) { return std::floor(x * 64.f + 1e-3f) / 64.f; }
 
-// Blink's Character::IsCJKIdeographOrSymbol (character.cc), the ranges the probe strings reach.
-bool isCjkIdeographOrSymbol(uint32_t c) {
-  if (c < 0x2C7) return false;
-  static const uint32_t kRanges[][2] = {
-      {0x2E80, 0x2FDF}, {0x2FF0, 0x302F}, {0x3031, 0x312F}, {0x3190, 0x31BF}, {0x31C0, 0x31EF}, {0x3200, 0x33FF},
-      {0x3400, 0x4DBF}, {0x4E00, 0x9FFF}, {0xF900, 0xFAFF}, {0xFE30, 0xFE6F}, {0xFF00, 0xFF0C}, {0xFF0E, 0xFF1A},
-      {0xFF1F, 0xFFEF}, {0x1F110, 0x1F129}, {0x1F130, 0x1F149}, {0x1F150, 0x1F169}, {0x1F170, 0x1F189},
-      {0x1F200, 0x1F6FF}, {0x20000, 0x3134F}};
-  for (const auto& r : kRanges)
-    if (c >= r[0] && c <= r[1]) return true;
-  return c == 0x2763 || c == 0x2020 || c == 0x2021 || c == 0x203B || c == 0x25CB || c == 0xFF1D;
-}
-
-// Canvas measureText shapes word by word (Blink CachingWordShapeIterator, used whenever the font description has
-// no explicit typesetting features): every space is its own word, and in 16-bit text CJK ideographs and symbols
-// (emoji included, with their joiners, modifiers and selectors) split words too.
-std::vector<std::pair<size_t, size_t>> canvasWords(StringView t) {
-  std::vector<std::pair<size_t, size_t>> words;
-  bool is8Bit = std::all_of(t.begin(), t.end(), [](char16_t c) { return c < 0x100; });
-  for (size_t start = 0; start < t.size();) {
-    size_t end;
-    if (start + 1 == t.size() || t[start] == ' ' || t[start] == '\t') {
-      end = start + 1;
-    } else if (is8Bit) {
-      end = start + 1;
-      while (end < t.size() && t[end] != ' ' && t[end] != '\t') ++end;
-    } else {
-      size_t i = start;
-      uint32_t ch = decodeUtf16(t, i);
-      end = i;
-      if (isCjkIdeographOrSymbol(ch)) {
-        bool anyScript = !(unicode::script(ch) == unicode::Script::Common || unicode::script(ch) == unicode::Script::Inherited);
-        for (; i < t.size(); end = i) {
-          ch = decodeUtf16(t, i);
-          if (unicode::isMark(ch) || unicode::generalCategory(ch) == unicode::GeneralCategory::Lm ||
-              unicode::generalCategory(ch) == unicode::GeneralCategory::Sk || ch == 0x200D || unicode::isEmojiModifier(ch) ||
-              unicode::isVariationSelector(ch))
-            continue;
-          if (isCjkIdeographOrSymbol(ch)) {
-            bool common = unicode::script(ch) == unicode::Script::Common || unicode::script(ch) == unicode::Script::Inherited;
-            if (common) continue;
-            if (!anyScript) {
-              anyScript = true;
-              continue;
-            }
-          }
-          break;
-        }
-        if (i >= t.size() && end != i) end = t.size();
-      } else {
-        for (; end < t.size();) {
-          if (t[end] == ' ' || t[end] == '\t') break;
-          size_t j = end;
-          if (isCjkIdeographOrSymbol(decodeUtf16(t, j))) break;
-          end = j;
-        }
-      }
-    }
-    words.push_back({start, end});
-    start = end;
-  }
-  return words;
-}
-
 float canvasWidth(const FontDescription& desc, const String& text) {
   float w = 0;
-  for (const auto& [s, e] : canvasWords(text.view())) w += widthOf(shapeText(desc, text.substring(s, e - s)));
+  for (const auto& [s, e] : wordShapingRanges(text.view())) w += widthOf(shapeText(desc, text.substring(s, e - s)));
   return w;
 }
 
@@ -1013,7 +949,9 @@ TEST(Itemize, LevelsOrientationSmallCapsAndFonts) {
     size_t i = 0;
     uint32_t cp = decodeUtf16(piece.view(), i);
     EXPECT_TRUE(r.font && r.font->data().hasGlyphFor(cp));  // every run's font covers its text
-    if (cp == 0x1F44D) EXPECT_TRUE(r.font->data().styleInfo().isColor);
+    if (cp == 0x1F44D) {
+      EXPECT_TRUE(r.font->data().styleInfo().isColor);
+    }
   }
   EXPECT_EQ(runs.back().start + 1, text.length());
   // Space characters the font lacks stay with it (HarfBuzz's space fallback), as Blink keeps them.
@@ -1041,6 +979,22 @@ TEST(Itemize, LevelsOrientationSmallCapsAndFonts) {
   EXPECT_EQ(cr[0].end, 1u);
   EXPECT_EQ(cr[1].end, hello.length());  // the combining mark stays with its lowercase base
   EXPECT_TRUE(itemize(StringView(), {}, *list, {}).empty());
+}
+
+TEST(Itemize, CanvasWordShapingRanges) {
+  auto words = [](const char* utf8) {
+    String text = String::fromUtf8(utf8);
+    std::string s;
+    for (const auto& [a, b] : wordShapingRanges(text.view())) s += "[" + text.substring(a, b - a).toUtf8() + "]";
+    return s;
+  };
+  EXPECT_EQ(words("To Wa  x"), "[To][ ][Wa][ ][ ][x]");
+  EXPECT_EQ(words("ab\t\xc3\xa9"), "[ab][\t][\xc3\xa9]");
+  // 16-bit text: ideographs split, Common punctuation and kana marks stay with the preceding ideograph.
+  EXPECT_EQ(words("\xe7\xb8\xa6\xe6\x9b\xb8\xe3\x81\x8d\xe3\x80\x81\xe3\x80\x8c\xe3\x81\x8b"),
+            "[\xe7\xb8\xa6][\xe6\x9b\xb8][\xe3\x81\x8d\xe3\x80\x81\xe3\x80\x8c][\xe3\x81\x8b]");
+  EXPECT_EQ(words("a\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd" "b"), "[a][\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd][b]");
+  EXPECT_TRUE(wordShapingRanges(StringView()).empty());
 }
 
 TEST(Emoji, PresentationSegments) {

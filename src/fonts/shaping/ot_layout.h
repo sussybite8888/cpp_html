@@ -498,7 +498,6 @@ class ShaperHooks {
   // Unicode decomposition / composition used by normalization; return false for "none".
   virtual bool decompose(uint32_t ab, uint32_t& a, uint32_t& b) const;
   virtual bool compose(uint32_t a, uint32_t b, uint32_t& ab) const;
-  virtual bool hasCustomCompose() const { return false; }
   virtual void setupMasks(const Plan&, Buffer&, const FontScale&) const {}
   virtual void reorderMarks(const Plan&, Buffer&, unsigned, unsigned) const {}
   virtual uint32_t gposTag() const { return 0; }

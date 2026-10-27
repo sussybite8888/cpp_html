@@ -150,6 +150,23 @@ ShapeOptions capsFeatures(const ShapeOptions& o, CapsDecision d, bool sameCaseRu
   return out;
 }
 
+// Blink takes glyph advances from Skia, which asks CoreText on macOS; for every font but Apple Color Emoji they
+// equal hmtx. CoreText draws that font larger at small sizes and reports whole-pixel advances. Measured in Chrome
+// (tests/probes/shaping-ot/widths.chrome.json and a size sweep): one em advances 1.25 x size up to 16 px,
+// (size + 24) / 2 up to 24 px, and the size beyond, rounded to an integer.
+void applyCoreTextAdvances(const Font& font, ShapeResult& r) {
+  const String& ps = font.data().styleInfo().postScriptName;
+  if (ps != String("AppleColorEmoji") && ps != String(".AppleColorEmojiUI")) return;
+  float size = font.size();
+  if (size <= 0) return;
+  float em = size <= 16 ? size * 1.25f : size < 24 ? (size + 24) / 2 : size;
+  r.width = 0;
+  for (ShapedGlyph& g : r.glyphs) {
+    if (g.advance != 0) g.advance = std::floor(g.advance * em / size + 0.5f);
+    r.width += g.advance;
+  }
+}
+
 bool changesWhenUppercased(uint32_t cp) {
   if (unicode::toUpperSimple(cp) != cp) return true;
   if (cp < 0xDF) return false;
@@ -241,6 +258,7 @@ void shapeSmallCaps(const Font& font, StringView text, size_t start, size_t end,
     ShapeOptions opts = capsFeatures(o, d, !upperNeeded);
     ShapeResult piece;
     shapeMapped(f, text, runStart, i, caseMap, opts, o.language, piece);
+    applyCoreTextAdvances(f, piece);
     if (&f != &font && small) {
       if (std::find(result.extraFonts.begin(), result.extraFonts.end(), small) == result.extraFonts.end())
         result.extraFonts.push_back(small);
@@ -283,23 +301,6 @@ void shapeRun(const Font& font, StringView text, size_t start, size_t end, const
   if (o.textSpacingTrim)
     in.rangeFeatures = ot::hanKerningFeatures(font, text, start, end, o.orientation == GlyphOrientation::VerticalUpright);
   ot::shapeOpenType(font, in, o, r);
-}
-
-// Blink takes glyph advances from Skia, which asks CoreText on macOS; for every font but Apple Color Emoji they
-// equal hmtx. CoreText draws that font larger at small sizes and reports whole-pixel advances. Measured in Chrome
-// (tests/probes/shaping-ot/widths.chrome.json and a size sweep): one em advances 1.25 x size up to 16 px,
-// (size + 24) / 2 up to 24 px, and the size beyond, rounded to an integer.
-void applyCoreTextAdvances(const Font& font, ShapeResult& r) {
-  const String& ps = font.data().styleInfo().postScriptName;
-  if (ps != String("AppleColorEmoji") && ps != String(".AppleColorEmojiUI")) return;
-  float size = font.size();
-  if (size <= 0) return;
-  float em = size <= 16 ? size * 1.25f : size < 24 ? (size + 24) / 2 : size;
-  r.width = 0;
-  for (ShapedGlyph& g : r.glyphs) {
-    if (g.advance != 0) g.advance = std::floor(g.advance * em / size + 0.5f);
-    r.width += g.advance;
-  }
 }
 
 }  // namespace

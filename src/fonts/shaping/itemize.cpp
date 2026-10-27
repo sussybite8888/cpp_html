@@ -351,4 +351,87 @@ std::vector<Run> itemize(StringView text, const std::vector<uint8_t>& levels, Fo
   return runs;
 }
 
+namespace {
+
+// Blink's Character::IsCJKIdeographOrSymbol (character.cc): CJK ideographs, kana, bopomofo, CJK symbols and
+// punctuation, fullwidth forms, enclosed and compatibility forms, emoji and a few isolated symbols.
+bool isCjkIdeographOrSymbol(uint32_t c) {
+  if (c < 0x2C7) return false;
+  static constexpr uint32_t kIsolated[] = {
+      0x2C7,  0x2CA,  0x2CB,  0x2D9,  0x2020, 0x2021, 0x2030, 0x203B, 0x203C, 0x2042, 0x2047, 0x2048, 0x2049, 0x2051,
+      0x20DD, 0x20DE, 0x2100, 0x2103, 0x2105, 0x2109, 0x210A, 0x2113, 0x2116, 0x2121, 0x212B, 0x213B, 0x2150, 0x2151,
+      0x2152, 0x217F, 0x2189, 0x2307, 0x2312, 0x23CE, 0x2423, 0x25A0, 0x25A1, 0x25A2, 0x25AA, 0x25AB, 0x25B1, 0x25B2,
+      0x25B3, 0x25B6, 0x25B7, 0x25BC, 0x25BD, 0x25C0, 0x25C1, 0x25C6, 0x25C7, 0x25C9, 0x25CB, 0x25CC, 0x25EF, 0x2605,
+      0x2606, 0x260E, 0x2616, 0x2617, 0x2640, 0x2642, 0x26A0, 0x26BD, 0x26BE, 0x2713, 0x271A, 0x273F, 0x2740, 0x2756,
+      0x2763, 0x2B1A, 0xFE10, 0xFE11, 0xFE12, 0xFE19, 0xFF1D};
+  if (std::binary_search(std::begin(kIsolated), std::end(kIsolated), c)) return true;
+  static constexpr uint32_t kRanges[][2] = {
+      // Ideographs: radicals, Kangxi, strokes, extension A, unified, compatibility and the supplementary planes.
+      {0x2E80, 0x2FDF}, {0x31C0, 0x31EF}, {0x3400, 0x4DBF}, {0x4E00, 0x9FFF}, {0xF900, 0xFAFF}, {0x20000, 0x3134F},
+      // Symbols: number forms, technical, enclosed alphanumerics, shapes, miscellaneous symbols, dingbats.
+      {0x2156, 0x215A}, {0x2160, 0x216B}, {0x2170, 0x217B}, {0x23BE, 0x23CC}, {0x2460, 0x2492}, {0x249C, 0x24FF},
+      {0x25CE, 0x25D3}, {0x25E2, 0x25E6}, {0x2600, 0x2603}, {0x2660, 0x266F}, {0x2672, 0x267D}, {0x2776, 0x277F},
+      // Ideographic description characters, CJK symbols and punctuation (but U+3030), kana, bopomofo.
+      {0x2FF0, 0x302F}, {0x3031, 0x312F}, {0x3190, 0x31BF}, {0x31F0, 0x31FF}, {0x3200, 0x33FF},
+      // CJK compatibility forms, small form variants, halfwidth and fullwidth forms.
+      {0xFE30, 0xFE6F}, {0xFF00, 0xFF0C}, {0xFF0E, 0xFF1A}, {0xFF1F, 0xFFEF},
+      // Emoji (enclosed alphanumeric supplement, pictographs) and the skin-tone modifiers.
+      {0x1F110, 0x1F129}, {0x1F130, 0x1F149}, {0x1F150, 0x1F169}, {0x1F170, 0x1F189}, {0x1F200, 0x1F6FF}};
+  for (const auto& r : kRanges)
+    if (c >= r[0] && c <= r[1]) return true;
+  return false;
+}
+
+}  // namespace
+
+std::vector<std::pair<size_t, size_t>> wordShapingRanges(StringView t) {
+  std::vector<std::pair<size_t, size_t>> words;
+  bool is8Bit = std::all_of(t.begin(), t.end(), [](char16_t c) { return c < 0x100; });
+  for (size_t start = 0; start < t.size();) {
+    size_t end;
+    if (start + 1 == t.size() || t[start] == ' ' || t[start] == '\t') {
+      end = start + 1;
+    } else if (is8Bit) {
+      end = start + 1;
+      while (end < t.size() && t[end] != ' ' && t[end] != '\t') ++end;
+    } else {
+      size_t i = start;
+      uint32_t ch = decodeUtf16(t, i);
+      end = i;
+      if (isCjkIdeographOrSymbol(ch)) {
+        bool anyScript = !(unicode::script(ch) == unicode::Script::Common || unicode::script(ch) == unicode::Script::Inherited);
+        bool delimited = false;
+        for (; i < t.size(); end = i) {
+          ch = decodeUtf16(t, i);
+          if (unicode::isMark(ch) || unicode::generalCategory(ch) == unicode::GeneralCategory::Lm ||
+              unicode::generalCategory(ch) == unicode::GeneralCategory::Sk || ch == 0x200D || unicode::isEmojiModifier(ch) ||
+              unicode::isVariationSelector(ch))
+            continue;
+          if (isCjkIdeographOrSymbol(ch)) {
+            bool common = unicode::script(ch) == unicode::Script::Common || unicode::script(ch) == unicode::Script::Inherited;
+            if (common) continue;
+            if (!anyScript) {
+              anyScript = true;
+              continue;
+            }
+          }
+          delimited = true;
+          break;
+        }
+        if (!delimited) end = t.size();
+      } else {
+        for (; end < t.size();) {
+          if (t[end] == ' ' || t[end] == '\t') break;
+          size_t j = end;
+          if (isCjkIdeographOrSymbol(decodeUtf16(t, j))) break;
+          end = j;
+        }
+      }
+    }
+    words.push_back({start, end});
+    start = end;
+  }
+  return words;
+}
+
 }  // namespace web::fonts
