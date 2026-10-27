@@ -8,6 +8,7 @@
 #include "base/log.h"
 #include "base/utf.h"
 #include "fonts/font_database.h"
+#include "unicode/normalize.h"
 #include "unicode/properties.h"
 
 namespace web::fonts {
@@ -342,18 +343,49 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
 
   FontDatabase& db = FontDatabase::instance();
   const EmojiPresentation presentation = resolvePresentation(cps, emoji, description_.variantEmoji);
+  // HarfBuzz normalizes to what the font has (hb-ot-shape-normalize): it composes a base and its marks into the
+  // precomposed character when the font has that glyph (Avenir has e-acute but no U+0301) and decomposes a
+  // precomposed one the font lacks into base and marks (Menlo lacks U+1EBF but has U+0065 U+0302 U+0301). A font
+  // therefore covers the cluster if it covers any of the three forms.
+  std::vector<std::vector<uint32_t>> forms;
+  for (unicode::NormalizationForm nf : {unicode::NormalizationForm::NFC, unicode::NormalizationForm::NFD}) {
+    bool ascii = true;
+    for (uint32_t cp : needed) ascii = ascii && cp < 0x80;
+    if (ascii) break;
+    String norm = unicode::normalize(String(cluster), nf);
+    std::vector<uint32_t> form;
+    for (size_t i = 0; i < norm.length();) {
+      uint32_t cp = decodeUtf16(norm.view(), i);
+      if (needsGlyph(cp)) form.push_back(cp);
+    }
+    if (form != needed) forms.push_back(std::move(form));
+  }
+  auto faceCoversCluster = [&](const FaceRecord& f) {
+    auto all = [&](const std::vector<uint32_t>& cps) {
+      for (uint32_t cp : cps)
+        if (!db.covers(f, cp)) return false;
+      return true;
+    };
+    if (all(needed)) return true;
+    for (const auto& form : forms)
+      if (all(form)) return true;
+    return false;
+  };
   bool hasRealEntry = false;
   FontDatabase::FallbackBase base = FontDatabase::FallbackBase::Sans;  // CoreText's cascade depends on the primary font
   for (const Entry& e : entries_)
-    if (!e.substitute && (e.face || e.font)) {
-      if (!hasRealEntry && e.face) base = FontDatabase::fallbackBaseOf(*e.face);
-      hasRealEntry = true;
+    if (!e.substitute && (e.face || e.font)) hasRealEntry = true;
+  // The base is the primary font, the substituted standard font (Times) included when no family resolved.
+  for (const Entry& e : entries_)
+    if (e.face) {
+      base = FontDatabase::fallbackBaseOf(*e.face);
+      break;
     }
   auto entryCovers = [&](const Entry& e) {
-    for (uint32_t cp : needed) {
-      bool ok = e.face ? db.covers(*e.face, cp) : (e.font && e.font->data().hasGlyphFor(cp));
-      if (!ok) return false;
-    }
+    if (e.face) return faceCoversCluster(*e.face);
+    if (!e.font) return false;
+    for (uint32_t cp : needed)
+      if (!e.font->data().hasGlyphFor(cp)) return false;
     return true;
   };
   auto entryIsColor = [&](const Entry& e) { return e.face ? e.face->isColor : (e.font && e.font->data().styleInfo().isColor); };
@@ -379,17 +411,26 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
       return choice;
     }
 
+  // Private-use code points never go to system fallback (Chrome draws the primary font's .notdef for U+E000 and the
+  // Apple logo U+F8FF alike: measured in scripts.ref.json), although a family that has them is used above.
+  if (unicode::generalCategory(needed[0]) == unicode::GeneralCategory::Co) return choice;
+
   // 1b. The locale's standard font (Times, or Hiragino/PingFang/... for CJK locales) with the requested weight and
   // style comes before system fallback: measured with Latin text in fonts that lack Latin (every Arabic, Hebrew or
   // Indic family in match-weights-*.ref.json reports "<family> + Times-<style>" for the letters). Colour emoji skip it.
   FontDescription desc = description_;
   if (!locale.isEmpty()) desc.locale = locale;
-  if (presentation != EmojiPresentation::Emoji) {
+  // (For Latin-script text always; for other scripts only where the standard font is a CJK one, which carries its own
+  // Latin and CJK repertoire. Times New Roman, Devanagari's standard, is not consulted for Arabic or Thai.)
+  bool latinOnly = true;
+  for (uint32_t cp : needed) {
+    unicode::Script sc = unicode::script(cp);
+    latinOnly = latinOnly && (sc == unicode::Script::Latin || sc == unicode::Script::Common || sc == unicode::Script::Inherited);
+  }
+  if (presentation != EmojiPresentation::Emoji && (latinOnly || FontDatabase::standardFamilyName(desc.locale) != String("Times New Roman"))) {
     const FaceRecord* standard = db.matchStyle(db.facesForFamily(FontDatabase::standardFamilyName(desc.locale), desc), desc);
     if (standard && (!renderableOnly || db.isLoadable(*standard))) {
-      bool all = true;
-      for (uint32_t cp : needed) all = all && db.covers(*standard, cp);
-      if (all && !(presentation == EmojiPresentation::Text && standard->isColor)) {
+      if (faceCoversCluster(*standard) && !(presentation == EmojiPresentation::Text && standard->isColor)) {
         choice.fallback = standard;
         return choice;
       }
@@ -399,8 +440,7 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
   // 1c. Sticky fallback (see beginRun): the system fonts already picked for this run come before a fresh lookup.
   for (const FaceRecord* recent : runFallbacks_) {
     bool all = !(presentation == EmojiPresentation::Emoji && !recent->isColor) && !(presentation == EmojiPresentation::Text && recent->isColor);
-    for (uint32_t cp : needed) all = all && db.covers(*recent, cp);
-    if (all && (!renderableOnly || db.isLoadable(*recent))) {
+    if (all && faceCoversCluster(*recent) && (!renderableOnly || db.isLoadable(*recent))) {
       choice.fallback = recent;
       return choice;
     }

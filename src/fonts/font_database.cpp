@@ -377,22 +377,31 @@ std::string localeClass(const String& locale) {
     case LocaleScript::Hang: return "ko";
     case LocaleScript::Hans: return "zh-Hans";
     case LocaleScript::Hant: return "zh-Hant";
-    default: return "";
+    case LocaleScript::Deva: return "hi";
+    default: break;
   }
+  // Languages whose own script CoreText cascades differently from the default (measured for the scripts in l_<lang>_a).
+  std::string l = locale.toLowerASCII().toUtf8();
+  std::string lang = l.substr(0, l.find_first_of("-_"));
+  for (const char* known : {"bn", "ta", "te", "kn", "ml", "gu", "pa", "ar", "he", "th"})
+    if (lang == known) return lang;
+  return "";
 }
 
 const FallbackRun* findRun(const std::vector<FallbackRun>& runs, uint32_t cp, int weight, int style) {
   // Runs of one locale may overlap only through weight/style exceptions: scan the candidates around the position.
   auto it = std::upper_bound(runs.begin(), runs.end(), cp, [](uint32_t c, const FallbackRun& r) { return c < r.lo; });
   const FallbackRun* general = nullptr;
+  const FallbackRun* upright = nullptr;  // same weight, upright: fallback fonts rarely have italics
   size_t back = 0;
   for (auto p = it; p != runs.begin() && back < 64; --p, ++back) {
     const FallbackRun& r = *(p - 1);
     if (cp < r.lo || cp > r.hi) continue;
     if (r.weight == weight && r.style == style) return &r;
+    if (style == 1 && r.weight == weight && r.style == 0 && !upright) upright = &r;
     if (r.weight == 0 && r.style == -1 && !general) general = &r;
   }
-  return general;
+  return upright ? upright : general;
 }
 
 }  // namespace
@@ -424,8 +433,7 @@ const FaceRecord* FontDatabase::fallbackFor(uint32_t cp, unicode::Script script,
   const_cast<FontDatabase*>(this)->ensureScanned();
   std::string lc = localeClass(desc.locale);
   int styleKey = desc.style == FontStyle::Normal ? 0 : 1;
-  int weightBucket = desc.weight < 250 ? 200 : desc.weight < 550 ? 400 : desc.weight < 800 ? 700 : 900;
-  std::string cacheKey = std::to_string(cp) + "|" + lc + "|" + std::to_string(weightBucket) + "|" + std::to_string(styleKey) + (renderableOnly ? "|r" : "|a") + (avoidColor ? "|t" : "") + "|b" + std::to_string(static_cast<int>(base));
+  std::string cacheKey = std::to_string(cp) + "|" + lc + "|" + std::to_string(desc.weight) + "|" + std::to_string(styleKey) + (renderableOnly ? "|r" : "|a") + (avoidColor ? "|t" : "") + "|b" + std::to_string(static_cast<int>(base));
   auto cached = fallbackCache_.find(cacheKey);
   if (cached != fallbackCache_.end()) return cached->second;
 
@@ -435,43 +443,73 @@ const FaceRecord* FontDatabase::fallbackFor(uint32_t cp, unicode::Script script,
     if (it == byPostScript_.end()) return nullptr;
     const FaceRecord* face = &faces_[it->second];
     // Hidden faces and runs measured for one weight/style name their face; so does the baseline run (400, normal).
-    if (run->weight != 0 || face->isHidden || (desc.weight == 400 && desc.style == FontStyle::Normal)) return covers(*face, cp) ? face : nullptr;
+    if (run->weight != 0 || (desc.weight == 400 && desc.style == FontStyle::Normal)) return covers(*face, cp) ? face : nullptr;
     // The run names the face Chrome picked for the measured style; other weights/styles take the same family's
     // member that the matcher selects (CoreText keeps the cascade entry's family and re-matches the traits).
     std::vector<const FaceRecord*> members;
     for (const FaceRecord& f : faces_)
-      if (f.appKitFamily == face->appKitFamily && f.isHidden == face->isHidden) members.push_back(&f);
+      if (f.appKitFamily == face->appKitFamily && f.isHidden == face->isHidden && (!face->isHidden || f.path == face->path)) members.push_back(&f);
     const FaceRecord* chosen = members.size() > 1 ? matchStyle(members, desc) : face;
     return chosen && covers(*chosen, cp) ? chosen : (covers(*face, cp) ? face : nullptr);
   };
   auto acceptable = [&](const FaceRecord* f) { return f && !(avoidColor && f->isColor) && (!renderableOnly || isLoadable(*f)); };
 
   const FaceRecord* result = nullptr;
+  bool measured = false;  // a table entry named a face for this code point
   const FallbackTable& table = fallbackTable();
   const char* baseKey = base == FallbackBase::Serif ? "serif" : base == FallbackBase::Mono ? "mono" : base == FallbackBase::SystemUi ? "ui" : "";
-  // Most specific first: locale + base class, locale, base class, the default table.
-  const std::string keys[4] = {lc + "|" + baseKey, lc + "|", "|" + std::string(baseKey), "|"};
-  for (int i = 0; i < 4 && !result; ++i) {
-    if ((i < 2 && lc.empty()) || (i == 2 && baseKey[0] == 0) || (i == 1 && lc.empty())) continue;
+  // Most specific first. CJK locales choose the font family of the whole cascade (Hiragino vs PingFang), so their entries
+  // come before the base class's (so does Hindi: Devanagari MT for lang=hi whatever the base); for the other scripts the base class (serif, monospace, system-ui) decides and the
+  // locale only adds what the default has not (Devanagari's Devanagari MT for lang=hi).
+  const bool cjkLocale = lc == "ja" || lc == "ko" || lc == "zh-Hans" || lc == "zh-Hant" || lc == "hi";
+  std::vector<std::string> keys;
+  auto addKey = [&](const std::string& k) {
+    if (std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
+  };
+  if (!lc.empty() && baseKey[0]) addKey(lc + "|" + baseKey);
+  if (cjkLocale && !lc.empty()) addKey(lc + "|");
+  if (baseKey[0]) addKey("|" + std::string(baseKey));
+  if (!cjkLocale && !lc.empty()) addKey(lc + "|");
+  addKey("|");
+  for (size_t i = 0; i < keys.size() && !result; ++i) {
     auto it = table.byKey.find(keys[i]);
     if (it == table.byKey.end()) continue;
     const FaceRecord* picked = pickFromRun(findRun(it->second, cp, desc.weight, styleKey));
+    if (picked) measured = true;
     if (acceptable(picked)) result = picked;
   }
   if (!acceptable(result)) result = nullptr;  // PingFang (hvgl), fonts the outline parser cannot load, colour fonts for text
-  if (!result) {
-    // Coverage scan: the first visible face (NSFontManager order, system fonts first) whose cmap has the code point.
-    // Hidden faces and LastResort are not candidates (Chrome would draw the LastResort box; the caller draws the
-    // primary font's .notdef instead).
+  if (!result && measured && renderableOnly) {
+    // Chrome's font for this character cannot be drawn by the engine (PingFang's hvgl outlines, or a file FontData does
+    // not read yet): stand in with the first installed face that covers it and can be drawn.
     for (const FaceRecord& f : faces_) {
-      if (f.isHidden || (avoidColor && f.isColor) || (renderableOnly && !f.renderable) || !covers(f, cp) || (renderableOnly && !isLoadable(f))) continue;
-      {
-        std::vector<const FaceRecord*> members;
-        for (const FaceRecord& g : faces_)
-          if (g.appKitFamily == f.appKitFamily && !g.isHidden && (!renderableOnly || isLoadable(g)) && !(avoidColor && g.isColor) && covers(g, cp)) members.push_back(&g);
-        result = members.size() > 1 ? matchStyle(members, desc) : &f;
-        break;
-      }
+      if (f.isHidden || (avoidColor && f.isColor) || !covers(f, cp) || !isLoadable(f)) continue;
+      std::vector<const FaceRecord*> members;
+      for (const FaceRecord& g : faces_)
+        if (g.appKitFamily == f.appKitFamily && !g.isHidden && !(avoidColor && g.isColor) && covers(g, cp) && isLoadable(g)) members.push_back(&g);
+      result = members.size() > 1 ? matchStyle(members, desc) : &f;
+      break;
+    }
+  }
+  if (!result) {
+    // No measured entry: Chrome found nothing better than the base font, so either Helvetica (the sweep's base)
+    // covers the code point, or nothing installed does. Helvetica first, then fonts the reference machine did not
+    // have (user-installed ones join CoreText's cascade), then nothing: the caller draws the base font's .notdef.
+    auto tryFace = [&](const FaceRecord& f) {
+      return !f.isHidden && !(avoidColor && f.isColor) && (!renderableOnly || isLoadable(f)) && covers(f, cp);
+    };
+    std::vector<const FaceRecord*> helvetica;
+    FontDescription hd = desc;
+    for (const FaceRecord* f : facesForFamily(String("Helvetica"), hd)) helvetica.push_back(f);
+    if (const FaceRecord* h = matchStyle(helvetica, desc))
+      if (tryFace(*h)) result = h;
+    for (const FaceRecord& f : faces_) {
+      if (result) break;
+      if (f.inAppKitTable || !tryFace(f)) continue;
+      std::vector<const FaceRecord*> members;
+      for (const FaceRecord& g : faces_)
+        if (g.appKitFamily == f.appKitFamily && !g.inAppKitTable && tryFace(g)) members.push_back(&g);
+      result = members.size() > 1 ? matchStyle(members, desc) : &f;
     }
   }
   const_cast<FontDatabase*>(this)->fallbackCache_[cacheKey] = result;
@@ -490,17 +528,21 @@ const FaceRecord* FontDatabase::fallbackForCluster(const std::vector<uint32_t>& 
   if (single && coversAll(*single)) return single;
   std::string key = "cluster";
   for (uint32_t cp : cps) key += "," + std::to_string(cp);
-  key += "|" + desc.locale.toUtf8() + "|" + std::to_string(desc.weight / 100) + (desc.style == FontStyle::Normal ? "n" : "i") + (renderableOnly ? "r" : "a") + (avoidColor ? "t" : "") + std::to_string(static_cast<int>(base));
+  key += "|" + desc.locale.toUtf8() + "|" + std::to_string(desc.weight) + (desc.style == FontStyle::Normal ? "n" : "i") + (renderableOnly ? "r" : "a") + (avoidColor ? "t" : "") + std::to_string(static_cast<int>(base));
   auto cached = fallbackCache_.find(key);
   if (cached != fallbackCache_.end()) return cached->second;
   const FaceRecord* result = nullptr;
-  std::vector<const FaceRecord*> members;
+  // A cluster no single measured entry covers: Helvetica, then user-installed fonts (see fallbackFor).
+  auto tryFace = [&](const FaceRecord& f) {
+    return !f.isHidden && !(avoidColor && f.isColor) && (!renderableOnly || isLoadable(f)) && coversAll(f);
+  };
+  std::vector<const FaceRecord*> helvetica = facesForFamily(String("Helvetica"), desc);
+  if (const FaceRecord* h = matchStyle(helvetica, desc))
+    if (tryFace(*h)) result = h;
   for (const FaceRecord& f : faces_) {
-    if (f.isHidden || (avoidColor && f.isColor) || (renderableOnly && !f.renderable) || !coversAll(f) || (renderableOnly && !isLoadable(f))) continue;
-    for (const FaceRecord& g : faces_)
-      if (g.appKitFamily == f.appKitFamily && !g.isHidden && (!renderableOnly || isLoadable(g)) && !(avoidColor && g.isColor) && coversAll(g)) members.push_back(&g);
-    result = members.size() > 1 ? matchStyle(members, desc) : &f;
-    break;
+    if (result) break;
+    if (f.inAppKitTable || !tryFace(f)) continue;
+    result = &f;
   }
   const_cast<FontDatabase*>(this)->fallbackCache_[key] = result;
   return result;

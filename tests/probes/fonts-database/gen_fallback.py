@@ -140,13 +140,19 @@ def predict(fam_of, members, ps, weight, italic):
 
 
 def runs_from(cps_map, stride):
+    """Merges samples into [lo, hi, ps] runs. A sweep with stride N samples every Nth code point, so each sample stands
+    for its neighbourhood of N code points (c - (N-1)//2 .. c + N//2); neighbouring samples with the same answer merge."""
     runs = []
+    before, after = (stride - 1) // 2, stride // 2
     for c in sorted(cps_map):
         ps = cps_map[c]
-        if runs and runs[-1][2] == ps and c - runs[-1][1] <= stride:
-            runs[-1][1] = c
+        lo, hi = max(0, c - before), c + after
+        if runs and runs[-1][2] == ps and lo <= runs[-1][1] + 1:
+            runs[-1][1] = max(runs[-1][1], hi)
         else:
-            runs.append([c, c, ps])
+            if runs and lo <= runs[-1][1]:
+                lo = runs[-1][1] + 1
+            runs.append([lo, hi, ps])
     return runs
 
 
@@ -226,7 +232,7 @@ def build(a):
         base_ps = letters.most_common(1)[0][0]
         diffs = {}
         for c, v in cps_all.items():
-            if v is None or v == base_ps:
+            if v is None or (v == base_ps and c < 0x80):
                 continue
             if info.get(c) != v:
                 diffs[c] = v

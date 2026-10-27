@@ -186,6 +186,7 @@ struct FaceRecord {
   int familyClass = 0;                // OS/2 sFamilyClass high byte
   bool isSerif = false;               // serif per sFamilyClass, panose, or the Apple families without OS/2 classification
   bool renderable = true;             // false for 'hvgl' fonts (PingFang): names and cmap are known, outlines are not readable
+  bool inAppKitTable = false;         // listed in src/fonts/mac/appkit_members.tsv (a system font measured on the reference machine)
   bool isHidden = false;              // ".SF NS" style names: reachable only through system-ui and fallback
   bool isNamedInstance = false;       // an fvar named instance of a variable font
   std::vector<std::pair<uint32_t, float>> instanceCoordinates;  // the instance's axis values

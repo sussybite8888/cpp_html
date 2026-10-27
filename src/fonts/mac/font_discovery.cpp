@@ -291,7 +291,12 @@ void FontDatabase::addFileImpl(const std::string& path) {
       for (const char* k : kSerifFamilies)
         if (fam == k) base.isSerif = true;
     }
-    base.isFixedPitch = sf.isFixedPitch;
+    base.isFixedPitch = sf.isFixedPitch || (sf.panoseFamilyType == 2 && sf.panoseProportion == 9);  // post flag or panose "monospaced"
+    {
+      // Fonts without OS/2 or a post flag (Apple's Courier) are monospaced by name.
+      std::string fam = lowerAscii(base.family.toUtf8());
+      if (fam.find("mono") != std::string::npos || fam.rfind("courier", 0) == 0 || fam == "menlo" || fam == "monaco") base.isFixedPitch = true;
+    }
     base.isColor = sf.hasColorTables;
     base.renderable = sf.hasOutlines;
     base.isVariable = sf.hasFvar;
@@ -406,6 +411,7 @@ void FontDatabase::finishScan() {
     FaceRecord& rec = faces_[i];
     auto it = table.find(rec.postScriptName.toUtf8());
     if (it != table.end()) {
+      rec.inAppKitTable = true;
       rec.appKitFamily = it->second.family;
       rec.appKitWeight = it->second.weight;
       rec.appKitTraits = it->second.traits;
