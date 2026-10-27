@@ -1175,3 +1175,50 @@ TEST(ShapingOT, CorruptedSystemFontTablesNeverCrash) {
   }
   std::printf("  corruption sweep: %d shaping runs\n", shaped);
 }
+
+TEST(ShapingOT, CssFeatureMappingMatchesChromeLayout) {
+  auto rows = probeRows("css.chrome.json");
+  ASSERT_OR_RETURN(!rows.empty());
+  int compared = 0, failures = 0;
+  for (const auto& row : rows) {
+    if (row.size() != 5) continue;
+    FontDescription d = describe(row[0], 400, std::stof(row[1]));
+    const std::string& css = row[2];
+    auto tag = [](const char* t) { return makeTag(t[0], t[1], t[2], t[3]); };
+    bool trim = true;
+    if (css == "font-variant-ligatures: no-common-ligatures") d.variantLigatures.common = FontVariantLigatures::State::Disabled;
+    if (css == "font-feature-settings: \"liga\" 0") d.featureSettings = {{tag("liga"), 0}};
+    if (css == "text-rendering: optimizeSpeed") d.textRendering = TextRendering::OptimizeSpeed;
+    if (css == "font-kerning: none") d.kerning = FontKerning::None;
+    if (css == "font-kerning: normal") d.kerning = FontKerning::Normal;
+    if (css == "font-variant-numeric: oldstyle-nums tabular-nums") {
+      d.variantNumeric.figure = FontVariantNumeric::Figure::Oldstyle;
+      d.variantNumeric.spacing = FontVariantNumeric::Spacing::Tabular;
+    }
+    if (css == "font-variant-numeric: diagonal-fractions") d.variantNumeric.fraction = FontVariantNumeric::Fraction::Diagonal;
+    if (css == "font-variant-numeric: lining-nums") d.variantNumeric.figure = FontVariantNumeric::Figure::Lining;
+    if (css == "font-variant-caps: small-caps") d.variantCaps = FontVariantCaps::SmallCaps;
+    if (css == "font-variant-caps: all-small-caps") d.variantCaps = FontVariantCaps::AllSmallCaps;
+    if (css == "font-feature-settings: \"ss01\", \"cv01\"") d.featureSettings = {{tag("ss01"), 1}, {tag("cv01"), 1}};
+    if (css == "font-variant-position: super") d.variantPosition = FontVariantPosition::Super;
+    if (css == "font-feature-settings: \"palt\"") d.featureSettings = {{tag("palt"), 1}};
+    if (css == "text-spacing-trim: space-all") trim = false;
+    // Layout shapes each itemized run whole (no word cache).
+    String text = String::fromUtf8(row[3]);
+    RefPtr<FontList> list = FontCache::instance().fontList(d, nullptr);
+    std::vector<uint8_t> levels(text.length(), 0);
+    float ours = 0;
+    for (const Run& run : itemize(text.view(), levels, *list, {})) {
+      ShapeOptions o = shapeOptionsFor(d, run.script, run.direction, run.orientation);
+      o.textSpacingTrim = trim;
+      ours += shape(run.font ? *run.font : list->primaryFont(), text.view(), run.start, run.end, o).width;
+    }
+    double chrome = std::stod(row[4]);
+    ++compared;
+    if (std::fabs(floor64(ours) - chrome) > 1.0 / 64 + 1e-4 && ++failures <= 20)
+      std::printf("  %s {%s} '%s': ours %.5f, Chrome %.5f\n", row[0].c_str(), css.c_str(), row[3].c_str(), ours, chrome);
+  }
+  std::printf("  CSS features: %d of %d span widths equal Chrome within one LayoutUnit\n", compared - failures, compared);
+  EXPECT_EQ(compared, 19);
+  EXPECT_EQ(failures, 0);
+}

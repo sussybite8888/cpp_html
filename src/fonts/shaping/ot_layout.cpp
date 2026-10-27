@@ -754,7 +754,6 @@ Face::Face(RefPtr<FontData> d) : data_(std::move(d)) {
   normalized = f.normalizedCoordinates();
   for (float c : normalized) coords.push_back(static_cast<int>(std::lround(c * 16384.f)));
   auto version = [](ByteSpan t) { return Table(t).u16(0); };
-  hasMorx = version(f.morx()) >= 2;
   hasKerx = version(f.kerx()) >= 2;
   hasKern = Table(f.kern()).u32(0) != 0;
   hasTrak = Table(f.table(tagOf("trak"))).u32(0) != 0 && Table(f.table(tagOf("STAT"))).u32(0) != 0;

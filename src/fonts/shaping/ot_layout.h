@@ -62,7 +62,6 @@ struct Table {
     uint32_t o = u32(field);
     return o ? sub(o) : Table();
   }
-  bool operator==(const Table& o) const { return data == o.data && size == o.size; }
 };
 
 // Coverage table formats 1 and 2 (Common Table Formats §Coverage): the coverage index of `glyph` or kNotCovered.
@@ -237,7 +236,7 @@ class Buffer {
   bool nextGlyph();
   bool nextGlyphs(unsigned n);
   void skipGlyph() { ++idx; }
-  bool copyGlyph();
+  bool copyGlyph();  // copyGlyph / outputInfo: output without consuming (complex shapers' insertions)
   bool replaceGlyph(uint32_t glyph);
   bool replaceGlyphs(unsigned numIn, unsigned numOut, const uint32_t* glyphs);
   GlyphInfo* outputGlyph(uint32_t glyph);
@@ -447,7 +446,7 @@ class Face {
   opentype::NormalizedCoords normalized;
   unsigned numGlyphs = 0;
   int upem = 1000;
-  bool hasMorx = false, hasKerx = false, hasKern = false, hasTrak = false;
+  bool hasKerx = false, hasKern = false, hasTrak = false;  // kerx, legacy kern, trak + STAT (shaping/aat applies them)
 };
 
 // hb_font_t for one shaping call: scale, metrics callbacks and variation coordinates.

@@ -298,7 +298,13 @@ void shapeRun(const Font& font, StringView text, size_t start, size_t end, const
   }
   for (size_t i = start; i > 0 && in.preContext.size() < 5;) in.preContext.push_back(decodeUtf16Backward(text, i));
   for (size_t i = end; i < text.size() && in.postContext.size() < 5;) in.postContext.push_back(decodeUtf16(text, i));
-  if (o.textSpacingTrim)
+  // Explicit proportional or half-width alternates already set the punctuation (Chrome measures `palt` text
+  // without the trim).
+  bool spacingFeature = std::any_of(o.features.begin(), o.features.end(), [](const Feature& f) {
+    return f.value && (f.tag == tagOf("palt") || f.tag == tagOf("vpal") || f.tag == tagOf("halt") ||
+                       f.tag == tagOf("vhal") || f.tag == tagOf("chws") || f.tag == tagOf("vchw"));
+  });
+  if (o.textSpacingTrim && !spacingFeature)
     in.rangeFeatures = ot::hanKerningFeatures(font, text, start, end, o.orientation == GlyphOrientation::VerticalUpright);
   ot::shapeOpenType(font, in, o, r);
 }
