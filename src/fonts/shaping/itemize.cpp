@@ -332,7 +332,8 @@ std::vector<Run> itemize(StringView text, const std::vector<uint8_t>& levels, Fo
       // Blink's fallback, which only replaces .notdef glyphs, keeps the first font with a space.
       size_t at = 0;
       uint32_t first = decodeUtf16(cluster, at);
-      if (at == cluster.size() && (first == 0x2011 || (unicode::generalCategory(first) == unicode::GeneralCategory::Zs && first != 0x1680))) {
+      if (at == cluster.size() && first != 0x20 &&
+          (first == 0x2011 || (unicode::generalCategory(first) == unicode::GeneralCategory::Zs && first != 0x1680))) {
         RefPtr<Font> spaceFont = fonts.fontForCluster(StringView(u" "), script, presentation, options.locale);
         if (spaceFont && spaceFont->data().hasGlyphFor(first == 0x2011 ? 0x2010 : 0x20)) font = spaceFont;
       }

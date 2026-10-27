@@ -351,16 +351,11 @@ bool Buffer::replaceGlyph(uint32_t glyph) {
 
 bool Buffer::replaceGlyphs(unsigned numIn, unsigned numOut, const uint32_t* glyphs) {
   if (!makeRoom() || idx + numIn > info.size()) return false;
+  mergeClusters(idx, idx + numIn);
   GlyphInfo orig = idx < info.size() ? info[idx] : (out.empty() ? GlyphInfo() : out.back());
-  unsigned cluster = orig.cluster;
-  if (numIn > 1) {
-    for (unsigned i = 1; i < numIn; ++i) cluster = std::min<unsigned>(cluster, info[idx + i].cluster);
-  }
   for (unsigned i = 0; i < numOut; ++i) {
-    GlyphInfo g = orig;
-    g.codepoint = glyphs[i];
-    if (numIn > 1) setCluster(g, cluster);
-    out.push_back(g);
+    out.push_back(orig);
+    out.back().codepoint = glyphs[i];
   }
   idx += numIn;
   return true;
