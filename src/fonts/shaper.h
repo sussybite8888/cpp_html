@@ -7,41 +7,54 @@
 //
 // Reference behaviour: HarfBuzz at the version vendored in Chrome 155 (Chrome
 // shapes with HarfBuzz on macOS, not CoreText; ARCHITECTURE.md §11 "Shaping").
+// Oracles: Chrome's canvas measureText and DOM Range geometry
+// (tests/probes/shaping-ot/), and `hb-shape` glyph output when it exists.
 //
 // Implementation (fonts/shaping/):
-//   * OpenType: GSUB (lookup types 1-8 incl. chained contexts and extension),
-//     GPOS (1-9: single/pair adjustment, cursive, mark-to-base/ligature/mark,
-//     contexts), GDEF classes and mark attachment, feature selection per
-//     script/language with CSS font-feature-settings and font-variant-*
-//     mapped to feature tags (liga, clig, dlig, hlig, calt, kern, smcp, c2sc,
-//     pnum, tnum, onum, lnum, frac, afrc, ordn, zero, jp78, ..., vert for
-//     vertical, locl). shapeOptionsFor() below is that mapping.
-//   * Script shapers: Arabic joining (init/medi/fina/isol + rlig/calt), Hebrew,
-//     Indic syllable reordering (Devanagari and friends per the USE/Indic
-//     shaping models), Thai/Lao, Khmer, Myanmar, Hangul jamo composition
-//     (shaping/complex/, reached through complexShaperFor(script)).
-//   * AAT: morx (rearrangement, contextual, ligature, noncontextual,
-//     insertion subtables) and kerx/kern, because Apple system fonts (SF,
-//     Helvetica, Times, Apple Color Emoji) ship AAT tables (shaping/aat/,
-//     reached through shapeWithAAT()).
-//   * Emoji: ZWJ sequences, variation selectors (FE0E/FE0F), skin tone
-//     modifiers, keycaps and flags map to color glyphs via cmap 14 + ligatures.
+//   * OpenType (ot_layout.h, ot_gsub.cpp, ot_gpos.cpp, ot_shape.cpp): GDEF
+//     glyph classes, mark attachment classes and mark glyph sets; GSUB 1-8
+//     (single, multiple, alternate, ligature, context, chained context,
+//     extension, reverse chaining); GPOS 1-9 (single, pair with glyph and
+//     class pairs, cursive, mark-to-base/ligature/mark, contexts, extension;
+//     device tables ignored, VariationIndex deltas from the GDEF
+//     ItemVariationStore); FeatureVariations; script/language system
+//     selection; HarfBuzz's feature map (stages, mask bits, global and
+//     per-range features) and its default shaper pipeline (normalization,
+//     fallback spaces and mark positioning, mark zeroing, default ignorables).
+//   * CSS -> features: shapeOptionsFor() below (ot_features.cpp).
+//   * Script shapers: complexShaperFor(script) (shaping/complex/, owned by
+//     shaping-complex). A ComplexShaper that also derives from
+//     ot::ShaperHooks (ot_layout.h) drives the pipeline's per-shaper steps
+//     (features, pauses, normalization, masks, mark zeroing); otherwise the
+//     default shaper runs.
+//   * AAT: morx/kerx/kern/trak (shaping/aat/, reached through shapeWithAAT()
+//     and, for kerx/kern/trak on the OpenType path, its positioning helpers).
+//   * Emoji: the emoji presentation scanner (shaping/emoji.h) segments ZWJ
+//     sequences, modifiers, flags, keycaps, tags and VS15/VS16 for font
+//     selection; cmap 14 variation sequences and the font's ligatures form
+//     the glyphs.
 //   * Letter-spacing/word-spacing are applied by layout after shaping
-//     (CSS Text 3 says spacing is added between typographic character units).
+//     (CSS Text 3 says spacing is added between typographic character units);
+//     ShapeOptions::letterSpacing only turns the optional ligatures off.
 //
-// Plan selection (HarfBuzz hb-ot-shape planner, copied here as the rule the
-// implementers follow; do not use CoreText's own preferences):
-//   substitution:  `morx` is applied (shapeWithAAT) unless the font's GSUB
-//                  table has the shaped script (or its DFLT); when GSUB has the
-//                  script, GSUB is applied and `morx` is ignored. A font with
-//                  neither falls back to cmap + advances.
-//   positioning:   GPOS is applied when present. `kerx` is applied only when
-//                  GPOS is not applied (a font with both GSUB and GPOS uses
-//                  GPOS). When neither GPOS kerning nor `kerx` applies, the
-//                  legacy `kern` table is used; otherwise cmap + hmtx only.
-//   tracking:      `trak` is applied only when requested through the `trak`
-//                  feature; Chrome never requests it, so SF text is not
-//                  tracked.
+// Plan selection (HarfBuzz hb_ot_shape_planner_t, which Chrome runs; do not use
+// CoreText's own preferences):
+//   substitution:  `morx` is applied (shapeWithAAT) whenever the font has a
+//                  usable morx, in horizontal text, and in vertical text only
+//                  when the font has no GSUB (_hb_apply_morx). GSUB is then
+//                  ignored even when it lists the script: Chrome measures
+//                  Arial Hebrew, Apple SD Gothic Neo and Lucida Grande with
+//                  morx (tests/probes/shaping-aat/). Otherwise GSUB applies;
+//                  a font with neither maps code points through cmap only.
+//   positioning:   `kerx` is applied when present unless GSUB and GPOS are
+//                  both applied; otherwise GPOS. When GPOS was not applied or
+//                  has no `kern` feature for the script, `kerx` (if present)
+//                  or else the legacy `kern` table (shapers with fallback
+//                  positioning only) is applied as well.
+//   tracking:      `trak` is applied for track 0 at the font size in CSS px
+//                  when the font has both `trak` and `STAT` (HarfBuzz 11+),
+//                  as Chrome does for SF and New York; it can be turned off
+//                  with the `trak` feature.
 //   kerning:       on by default (`font-kerning: auto` kerns on macOS);
 //                  `none` disables kern/kerx/GPOS kern, `normal` forces it.
 //
@@ -51,11 +64,13 @@
 //   * Glyphs are in visual order. Clusters are monotonic per direction:
 //     non-decreasing left to right for LTR runs and non-increasing for RTL
 //     runs (an RTL run's glyph vector is reversed logical order).
-//   * Advances are unrounded floats in px (subpixel positioning).
+//   * Advances are unrounded floats in px (subpixel positioning): HarfBuzz
+//     16.16 positions divided by 65536, as Blink's HarfBuzzPositionToFloat.
 //   * `positionForOffset` / `offsetForPosition` split the advance of a
 //     ligature (one glyph covering several grapheme clusters) evenly over the
 //     grapheme clusters it covers, as Blink does, so carets and hit tests
 //     inside "fi" and similar ligatures resolve to per-cluster positions.
+//     Positions are measured from the left edge of the run in visual order.
 //   * `safeToBreakBefore` is HarfBuzz's inverse of HB_GLYPH_FLAG_UNSAFE_TO_BREAK
 //     (a line break before this glyph needs no reshaping); `unsafeToConcat`
 //     is HB_GLYPH_FLAG_UNSAFE_TO_CONCAT (two separately shaped runs joined at
@@ -88,6 +103,16 @@ struct ShapeOptions {
   bool kerning = true;            // font-kerning != none
   bool ligatures = true;          // font-variant-ligatures common != disabled
   bool smallCaps = false;         // synthesized when the font lacks smcp
+  // font-variant-caps: which synthesis applies when the font lacks the feature (Blink OpenTypeCapsSupport):
+  // small-caps / petite-caps synthesize lowercase, all-* both cases, unicase uppercase.
+  FontVariantCaps caps = FontVariantCaps::Normal;
+  // Non-zero letter-spacing: Blink disables liga, clig, calt, dlig and hlig (before the author's settings).
+  bool letterSpacing = false;
+  // How many trailing `features` entries come from font-feature-settings (they stay last).
+  uint32_t authorFeatureCount = 0;
+  // `text-spacing-trim: normal` (Chrome's default; Blink HanKerning): fullwidth punctuation next to other
+  // punctuation is set half-width with `halt`/`vhal`. False for `space-all` (and for plain HarfBuzz output).
+  bool textSpacingTrim = true;
 };
 
 // The one mapping from a FontDescription to shaping options, used by layout
@@ -106,6 +131,9 @@ struct ShapedGlyph {
   float verticalAdvance = 0;       // px along the block axis (vmtx, else ascent + descent)
   gfx::Point verticalOrigin;       // px from the horizontal origin to the vertical origin (VORG/vmtx)
   bool unsafeToConcat = false;     // reshaping is required when joining runs at this glyph
+  // Grapheme boundaries inside a multi-code-unit cluster: bit k (1 <= k < 32) is set when offset `cluster + k`
+  // starts another grapheme cluster (ligature caret split). Set on every glyph of the cluster.
+  uint32_t graphemeStarts = 0;
 };
 
 struct ShapeResult {
@@ -153,6 +181,15 @@ struct Run {
 // given bidi levels (unicode::resolveLevels) and the font list. Script runs
 // follow UAX #24 with Common/Inherited resolved to the surrounding script;
 // grapheme clusters are kept in one font.
+//
+// Segmentation follows Blink's RunSegmenter: ScriptRunIterator (Script_Extensions,
+// paired brackets keep their opening bracket's script, Common/Inherited join the
+// surrounding run; an all-Common run stays Common), OrientationIterator (UAX #50
+// Vertical_Orientation for text-orientation: mixed), SymbolsIterator (emoji vs.
+// text presentation, emoji.h) and SmallCapsIterator; bidi level changes split
+// runs too. Each segment starts a font fallback run (FontList::beginRun) and
+// every grapheme cluster takes FontList::fontForCluster with the segment's
+// script, presentation and locale.
 std::vector<Run> itemize(StringView text, const std::vector<uint8_t>& levels, FontList& fonts, const ItemizeOptions& options);
 
 }  // namespace web::fonts

@@ -1,12 +1,13 @@
 // Owner: shaping-ot. CSS font properties -> OpenType features (shapeOptionsFor).
 //
-// Written by w0-lower-modules as the wave-0 contract implementation; shaping-ot
-// extends it (feature selection per script/language lives beside it).
-//
 // Sources: CSS Fonts 4 §6.5 (font-kerning), §6.6 (font-variant-ligatures through
-// font-variant-emoji, tables of feature tags), §6.12 (font-feature-settings).
+// font-variant-emoji, tables of feature tags), §6.12 (font-feature-settings),
+// and Blink's FontFeatures::Initialize for the details: text-rendering:
+// optimizeSpeed turns the default-on ligatures (liga, clig, calt) off, and
+// letter-spacing does too (ShapeOptions::letterSpacing, set by the caller).
 // Order matters: variant features first, then font-feature-settings, so the
 // author's explicit settings win (a later feature for the same tag overrides).
+// Feature selection per script/language is in ot_layout.cpp / ot_shape.cpp.
 #include "fonts/shaper.h"
 
 namespace web::fonts {
@@ -52,6 +53,14 @@ ShapeOptions shapeOptionsFor(const FontDescription& d, unicode::Script script, g
   addLigature(f, d.variantLigatures.discretionary, "dlig");
   addLigature(f, d.variantLigatures.historical, "hlig");
   addLigature(f, d.variantLigatures.contextual, "calt");
+  // text-rendering: optimizeSpeed makes the default-on ligatures default to off (Blink: default_is_off).
+  if (d.textRendering == TextRendering::OptimizeSpeed) {
+    if (d.variantLigatures.common == FontVariantLigatures::State::Normal) {
+      add(f, "liga", 0);
+      add(f, "clig", 0);
+    }
+    if (d.variantLigatures.contextual == FontVariantLigatures::State::Normal) add(f, "calt", 0);
+  }
 
   // font-variant-caps. all-small-caps and all-petite-caps also map capitals (c2sc, c2pc).
   switch (d.variantCaps) {
@@ -63,8 +72,10 @@ ShapeOptions shapeOptionsFor(const FontDescription& d, unicode::Script script, g
     case FontVariantCaps::Unicase: add(f, "unic", 1); break;
     case FontVariantCaps::TitlingCaps: add(f, "titl", 1); break;
   }
-  // Synthesized small caps (the font lacks smcp) are applied by the shaper.
-  options.smallCaps = d.synthesisSmallCaps && (d.variantCaps == FontVariantCaps::SmallCaps || d.variantCaps == FontVariantCaps::AllSmallCaps);
+  // Synthesized small caps (the font lacks smcp, pcap or unic) are applied by the shaper, which strips the
+  // variant caps features again when the font cannot use them (Blink OpenTypeCapsSupport).
+  options.caps = d.variantCaps;
+  options.smallCaps = d.synthesisSmallCaps && d.variantCaps != FontVariantCaps::Normal && d.variantCaps != FontVariantCaps::TitlingCaps;
 
   // font-variant-numeric.
   const FontVariantNumeric& n = d.variantNumeric;
@@ -111,6 +122,7 @@ ShapeOptions shapeOptionsFor(const FontDescription& d, unicode::Script script, g
 
   // font-feature-settings last: explicit author values win.
   f.insert(f.end(), d.featureSettings.begin(), d.featureSettings.end());
+  options.authorFeatureCount = static_cast<uint32_t>(d.featureSettings.size());
   return options;
 }
 
