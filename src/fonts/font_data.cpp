@@ -123,7 +123,20 @@ bool FontData::sniff(ByteSpan b) {
          tag == makeTag('w', 'O', 'F', 'F') || tag == makeTag('w', 'O', 'F', '2');
 }
 
-int FontData::faceCount(ByteSpan b) { return SfntDirectory::faceCount(b); }
+int FontData::faceCount(ByteSpan b) {
+  if (b.size() >= 4) {  // WOFF/WOFF2 containers (including WOFF2 collections): count the faces of the decoded sfnt/ttc
+    uint32_t tag = ByteReader(b).u32be();
+    if (tag == makeTag('w', 'O', 'F', 'F') || tag == makeTag('w', 'O', 'F', '2')) {
+      ContainerDecoder decode = tag == makeTag('w', 'O', 'F', 'F') ? gWoff1Decoder : gWoff2Decoder;
+      Bytes sfnt;
+      if (!decode || !decode(b, sfnt) || sfnt.size() < 12) return 0;
+      uint32_t inner = ByteReader(ByteSpan(sfnt)).u32be();
+      if (inner == makeTag('w', 'O', 'F', 'F') || inner == makeTag('w', 'O', 'F', '2')) return 0;
+      return SfntDirectory::faceCount(ByteSpan(sfnt));
+    }
+  }
+  return SfntDirectory::faceCount(b);
+}
 
 // --- loading ---------------------------------------------------------------------------------------------
 

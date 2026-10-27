@@ -41,6 +41,7 @@ class ItemVariationStore {
  public:
   bool init(ByteSpan store);  // `store` starts at the ItemVariationStore header (format 1)
   bool valid() const { return dataCount_ != 0; }
+  uint32_t dataCount() const { return dataCount_; }  // number of ItemVariationData subtables
   // Sum over the regions of delta set (outer, inner) of scalar(region) * delta. 0 for out-of-range indices.
   float delta(uint16_t outer, uint16_t inner, const NormalizedCoords& coords) const;
   // Number of regions referenced by the ItemVariationData subtable `outer` (CFF2 blend: k), 0 if out of range.

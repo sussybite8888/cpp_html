@@ -40,6 +40,10 @@ struct DictEntry {
 };
 bool parseDict(ByteSpan dict, std::vector<DictEntry>& out);
 const DictEntry* findDict(const std::vector<DictEntry>& d, int op);
+// Converts a DICT operand to a table offset or size: only finite values 0 <= v < limit pass (casting any other double is UB).
+bool dictNumber(double v, size_t limit, size_t& out);
+// The first operand of `e` through dictNumber; false when `e` is null or has no operands.
+bool dictOffset(const DictEntry* e, size_t limit, size_t& out);
 
 // FDSelect (#5176 §19; format 4 in CFF2).
 class FdSelect {

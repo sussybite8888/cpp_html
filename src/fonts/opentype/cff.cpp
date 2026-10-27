@@ -15,22 +15,22 @@ bool CffIndex::parse(ByteSpan table, size_t at, bool cff2, CffIndex& out) {
   out = CffIndex();
   out.table = table;
   size_t header = cff2 ? 4 : 2;
-  if (at + header > table.size()) return false;
+  if (at > table.size() || table.size() - at < header) return false;
   out.count = cff2 ? r.u32beAt(at) : r.u16beAt(at);
   if (out.count == 0) {
     out.endAt = at + header;
     return true;
   }
-  if (at + header + 1 > table.size()) return false;
+  if (table.size() - at < header + 1) return false;
   out.offSize = r.u8At(at + header);
   if (out.offSize < 1 || out.offSize > 4) return false;
   out.offsetsAt = at + header + 1;
   size_t offsetsBytes = (static_cast<size_t>(out.count) + 1) * out.offSize;
-  if (out.offsetsAt + offsetsBytes > table.size()) return false;
+  if (offsetsBytes > table.size() - out.offsetsAt) return false;
   out.dataBase = out.offsetsAt + offsetsBytes - 1;
   uint32_t last = 0;
   for (uint8_t i = 0; i < out.offSize; ++i) last = (last << 8) | r.u8At(out.offsetsAt + static_cast<size_t>(out.count) * out.offSize + i);
-  if (last == 0 || out.dataBase + last > table.size()) return false;
+  if (last == 0 || last > table.size() - out.dataBase) return false;
   out.endAt = out.dataBase + last;
   return true;
 }
@@ -99,6 +99,14 @@ const DictEntry* findDict(const std::vector<DictEntry>& d, int op) {
   return nullptr;
 }
 
+bool dictNumber(double v, size_t limit, size_t& out) {
+  if (!(v >= 0) || !(v < static_cast<double>(limit))) return false;  // also rejects NaN and infinities
+  out = static_cast<size_t>(v);
+  return true;
+}
+
+bool dictOffset(const DictEntry* e, size_t limit, size_t& out) { return e && !e->operands.empty() && dictNumber(e->operands[0], limit, out); }
+
 bool FdSelect::init(ByteSpan table, size_t at, uint32_t numGlyphs) {
   // #5176 §19 (format 0: one byte per glyph; 3: ranges with u16 first glyph; 4 (CFF2): u32 first, u16 fd).
   table_ = table;
@@ -107,17 +115,18 @@ bool FdSelect::init(ByteSpan table, size_t at, uint32_t numGlyphs) {
   ByteReader r(table);
   if (at >= table.size()) return false;
   format_ = r.u8At(at);
-  if (format_ == 0) return at + 1 + numGlyphs <= table.size();
-  if (format_ == 3) {
+  bool ok = false;
+  if (format_ == 0) {
+    ok = at + 1 + numGlyphs <= table.size();
+  } else if (format_ == 3) {
     nRanges_ = r.u16beAt(at + 1);
-    return at + 3 + static_cast<size_t>(nRanges_) * 3 + 2 <= table.size();
-  }
-  if (format_ == 4) {
+    ok = at + 3 + static_cast<size_t>(nRanges_) * 3 + 2 <= table.size();
+  } else if (format_ == 4) {
     nRanges_ = r.u32beAt(at + 1);
-    return nRanges_ < (1u << 24) && at + 5 + static_cast<size_t>(nRanges_) * 6 + 4 <= table.size();
+    ok = nRanges_ < (1u << 24) && at + 5 + static_cast<size_t>(nRanges_) * 6 + 4 <= table.size();
   }
-  format_ = -1;
-  return false;
+  if (!ok) format_ = -1;  // fdFor() answers 0 for a malformed FDSelect
+  return ok;
 }
 
 int FdSelect::fdFor(GlyphId g) const {
@@ -170,6 +179,12 @@ namespace {
 
 constexpr int kMaxStackCff1 = 48, kMaxStackCff2 = 513, kMaxCallDepth = 10;
 constexpr long kMaxOps = 300000;
+
+// Stack values are floats that hostile arithmetic can push to +-1e36, inf or NaN; clamp before any int conversion.
+int stackInt(float v) {
+  if (!(v == v)) return -(1 << 20) - 1;  // NaN: an index no operator accepts
+  return static_cast<int>(std::max(-1048576.0f, std::min(1048576.0f, v)));
+}
 
 int subrBias(uint32_t count) { return count < 1240 ? 107 : count < 33900 ? 1131 : 32768; }
 
@@ -252,7 +267,7 @@ class Type2Runner {
 
   bool callSubr(const CffIndex* idx, int depth) {
     if (sp_ < 1 || !idx) return false;
-    int n = static_cast<int>(st_[--sp_]) + subrBias(idx->count);
+    int n = stackInt(st_[--sp_]) + subrBias(idx->count);
     if (n < 0 || static_cast<uint32_t>(n) >= idx->count) return false;
     return run(idx->item(static_cast<uint32_t>(n)), depth + 1);
   }
@@ -388,7 +403,7 @@ class Type2Runner {
           if (sp_ >= 4 && env_.seac) {
             closeSubpath();
             float adx = st_[sp_ - 4], ady = st_[sp_ - 3];
-            int bchar = static_cast<int>(st_[sp_ - 2]), achar = static_cast<int>(st_[sp_ - 1]);
+            int bchar = stackInt(st_[sp_ - 2]), achar = stackInt(st_[sp_ - 1]);
             sp_ = 0;
             env_.seac(bchar, achar, adx, ady, path_);
           }
@@ -398,14 +413,15 @@ class Type2Runner {
         }
         case 15:  // vsindex (CFF2)
           if (!env_.cff2 || !need(1)) return false;
-          vsindex_ = static_cast<int>(st_[--sp_]);
+          vsindex_ = stackInt(st_[--sp_]);
+          if (env_.vstore && env_.vstore->valid() && (vsindex_ < 0 || static_cast<uint32_t>(vsindex_) >= env_.vstore->dataCount())) return false;
           scalarsValid_ = false;
           sp_ = 0;
           break;
         case 16: {  // blend (CFF2): n defaults followed by n*k deltas, k = regions of the current vsindex
           if (!env_.cff2 || !need(1)) return false;
           loadScalars();
-          int n = static_cast<int>(st_[--sp_]);
+          int n = stackInt(st_[--sp_]);
           int k = static_cast<int>(scalars_.size());
           if (n < 0 || static_cast<long>(n) * (k + 1) > sp_) return false;
           int base = sp_ - n * (k + 1);
@@ -444,14 +460,14 @@ class Type2Runner {
       case 18: if (!need(1)) return false; --sp_; break;                                                          // drop
       case 20: {  // put
         if (!need(2)) return false;
-        int idx = static_cast<int>(st_[sp_ - 1]);
+        int idx = stackInt(st_[sp_ - 1]);
         if (idx >= 0 && idx < 32) transient_[idx] = st_[sp_ - 2];
         sp_ -= 2;
         break;
       }
       case 21: {  // get
         if (!need(1)) return false;
-        int idx = static_cast<int>(st_[sp_ - 1]);
+        int idx = stackInt(st_[sp_ - 1]);
         st_[sp_ - 1] = idx >= 0 && idx < 32 ? transient_[idx] : 0;
         break;
       }
@@ -469,14 +485,14 @@ class Type2Runner {
       case 28: if (!need(2)) return false; std::swap(st_[sp_ - 1], st_[sp_ - 2]); break;                          // exch
       case 29: {  // index
         if (!need(1)) return false;
-        int idx = std::max(0, static_cast<int>(st_[sp_ - 1]));
+        int idx = std::max(0, stackInt(st_[sp_ - 1]));
         if (idx >= sp_ - 1) return false;
         st_[sp_ - 1] = st_[sp_ - 2 - idx];
         break;
       }
       case 30: {  // roll: N J
         if (!need(2)) return false;
-        int j = static_cast<int>(st_[sp_ - 1]), n = static_cast<int>(st_[sp_ - 2]);
+        int j = stackInt(st_[sp_ - 1]), n = stackInt(st_[sp_ - 2]);
         sp_ -= 2;
         if (n <= 0 || n > sp_) return n == 0;
         j = ((j % n) + n) % n;
@@ -549,28 +565,27 @@ std::unique_ptr<CffFont> CffFont::parse(ByteSpan table) {
     return nullptr;
   std::vector<DictEntry> top;
   if (!parseDict(tops.item(0), top)) return nullptr;
-  const DictEntry* cs = findDict(top, 17);
-  if (!cs || cs->operands.empty() || cs->operands[0] < 0 || !CffIndex::parse(table, static_cast<size_t>(cs->operands[0]), false, font->charStrings_) ||
-      font->charStrings_.count == 0)
+  size_t csAt = 0;
+  if (!dictOffset(findDict(top, 17), table.size(), csAt) || !CffIndex::parse(table, csAt, false, font->charStrings_) || font->charStrings_.count == 0)
     return nullptr;
   font->cid_ = findDict(top, 0x0C1E) != nullptr;  // ROS
 
   auto readPrivate = [&](const DictEntry* priv, FontDict& fd) {
     if (!priv || priv->operands.size() < 2) return;
-    double size = priv->operands[0], off = priv->operands[1];
-    if (size < 0 || off < 0 || off + size > table.size()) return;
+    size_t size = 0, off = 0, rel = 0;
+    if (!dictNumber(priv->operands[0], table.size() + 1, size) || !dictNumber(priv->operands[1], table.size() + 1, off) || size > table.size() - off) return;
     std::vector<DictEntry> pd;
-    if (!parseDict(table.subspan(static_cast<size_t>(off), static_cast<size_t>(size)), pd)) return;
-    if (const DictEntry* subrs = findDict(pd, 19); subrs && !subrs->operands.empty() && subrs->operands[0] > 0)
-      fd.haveLsubrs = CffIndex::parse(table, static_cast<size_t>(off + subrs->operands[0]), false, fd.lsubrs);
+    if (!parseDict(table.subspan(off, size), pd)) return;
+    if (dictOffset(findDict(pd, 19), table.size(), rel) && rel > 0 && rel < table.size() - off)
+      fd.haveLsubrs = CffIndex::parse(table, off + rel, false, fd.lsubrs);
   };
   const DictEntry* topMatrix = findDict(top, 0x0C07);
   if (font->cid_) {
     const DictEntry* fdArray = findDict(top, 0x0C24);
     const DictEntry* fdSel = findDict(top, 0x0C25);
     CffIndex fdIndex;
-    if (!fdArray || fdArray->operands.empty() || fdArray->operands[0] < 0 || !CffIndex::parse(table, static_cast<size_t>(fdArray->operands[0]), false, fdIndex))
-      return nullptr;
+    size_t fdAt = 0;
+    if (!dictOffset(fdArray, table.size(), fdAt) || !CffIndex::parse(table, fdAt, false, fdIndex)) return nullptr;
     for (uint32_t i = 0; i < fdIndex.count; ++i) {
       std::vector<DictEntry> fdDict;
       FontDict fd;
@@ -581,7 +596,7 @@ std::unique_ptr<CffFont> CffFont::parse(ByteSpan table) {
       font->fds_.push_back(std::move(fd));
     }
     if (font->fds_.empty()) return nullptr;
-    if (fdSel && !fdSel->operands.empty() && fdSel->operands[0] >= 0) font->fdSelect_.init(table, static_cast<size_t>(fdSel->operands[0]), font->charStrings_.count);
+    if (size_t selAt = 0; dictOffset(fdSel, table.size(), selAt)) font->fdSelect_.init(table, selAt, font->charStrings_.count);
   } else {
     FontDict fd;
     readPrivate(findDict(top, 18), fd);

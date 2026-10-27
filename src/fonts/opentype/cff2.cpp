@@ -13,17 +13,14 @@ std::unique_ptr<Cff2Font> Cff2Font::parse(ByteSpan table) {
   std::vector<DictEntry> top;
   if (!parseDict(table.subspan(headerSize, topLength), top)) return nullptr;
   if (!CffIndex::parse(table, headerSize + topLength, true, font->gsubrs_)) return nullptr;
-  const DictEntry* cs = findDict(top, 17);
-  if (!cs || cs->operands.empty() || cs->operands[0] < 0 || !CffIndex::parse(table, static_cast<size_t>(cs->operands[0]), true, font->charStrings_)) return nullptr;
-  if (const DictEntry* vs = findDict(top, 24); vs && !vs->operands.empty() && vs->operands[0] >= 0) {
-    size_t at = static_cast<size_t>(vs->operands[0]);  // u16 length, then the ItemVariationStore
-    if (at + 2 < table.size()) font->vstore_.init(table.subspan(at + 2));  // the u16 length is not trusted: the store carries its own offsets
-  }
+  size_t csAt = 0;
+  if (!dictOffset(findDict(top, 17), table.size(), csAt) || !CffIndex::parse(table, csAt, true, font->charStrings_)) return nullptr;
+  if (size_t at = 0; dictOffset(findDict(top, 24), table.size(), at) && at + 2 < table.size())  // u16 length, then the ItemVariationStore
+    font->vstore_.init(table.subspan(at + 2));  // the u16 length is not trusted: the store carries its own offsets
   const DictEntry* fdArray = findDict(top, 0x0C24);
   CffIndex fdIndex;
-  if (!fdArray || fdArray->operands.empty() || fdArray->operands[0] < 0 || !CffIndex::parse(table, static_cast<size_t>(fdArray->operands[0]), true, fdIndex) ||
-      fdIndex.count == 0)
-    return nullptr;
+  size_t fdAt = 0;
+  if (!dictOffset(fdArray, table.size(), fdAt) || !CffIndex::parse(table, fdAt, true, fdIndex) || fdIndex.count == 0) return nullptr;
   const DictEntry* topMatrix = findDict(top, 0x0C07);
   for (uint32_t i = 0; i < fdIndex.count; ++i) {
     FontDict fd;
@@ -31,20 +28,21 @@ std::unique_ptr<Cff2Font> Cff2Font::parse(ByteSpan table) {
     if (parseDict(fdIndex.item(i), fdDict)) {
       fd.matrix = normalizedFontMatrix(topMatrix, findDict(fdDict, 0x0C07));
       if (const DictEntry* priv = findDict(fdDict, 18); priv && priv->operands.size() >= 2) {
-        double size = priv->operands[0], off = priv->operands[1];
+        size_t size = 0, off = 0, rel = 0, vi = 0;
         std::vector<DictEntry> pd;
-        if (size >= 0 && off >= 0 && off + size <= table.size() && parseDict(table.subspan(static_cast<size_t>(off), static_cast<size_t>(size)), pd)) {
-          if (const DictEntry* vi = findDict(pd, 22); vi && !vi->operands.empty()) fd.vsindex = static_cast<int>(vi->operands[0]);
-          if (const DictEntry* subrs = findDict(pd, 19); subrs && !subrs->operands.empty() && subrs->operands[0] > 0)
-            fd.haveLsubrs = CffIndex::parse(table, static_cast<size_t>(off + subrs->operands[0]), true, fd.lsubrs);
+        if (dictNumber(priv->operands[0], table.size() + 1, size) && dictNumber(priv->operands[1], table.size() + 1, off) && size <= table.size() - off &&
+            parseDict(table.subspan(off, size), pd)) {
+          // An out-of-range vsindex is malformed: fall back to ItemVariationData 0 rather than selecting another one.
+          if (dictOffset(findDict(pd, 22), font->vstore_.dataCount(), vi)) fd.vsindex = static_cast<int>(vi);
+          if (dictOffset(findDict(pd, 19), table.size(), rel) && rel > 0 && rel < table.size() - off)
+            fd.haveLsubrs = CffIndex::parse(table, off + rel, true, fd.lsubrs);
         }
       }
     }
     if (!fd.matrix.isIdentity()) font->hasTransform_ = true;
     font->fds_.push_back(std::move(fd));
   }
-  if (const DictEntry* fs = findDict(top, 0x0C25); fs && !fs->operands.empty() && fs->operands[0] >= 0)
-    font->haveFdSelect_ = font->fdSelect_.init(table, static_cast<size_t>(fs->operands[0]), font->charStrings_.count);
+  if (size_t selAt = 0; dictOffset(findDict(top, 0x0C25), table.size(), selAt)) font->haveFdSelect_ = font->fdSelect_.init(table, selAt, font->charStrings_.count);
   return font;
 }
 

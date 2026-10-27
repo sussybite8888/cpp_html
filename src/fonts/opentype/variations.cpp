@@ -418,6 +418,8 @@ bool Gvar::deltas(GlyphId g, const NormalizedCoords& coords, const std::vector<g
       if (!intermediate) {
         if (c == 0 || c < std::min(0.0f, pk) || c > std::max(0.0f, pk)) scalar = 0;
         else scalar *= c / pk;
+      } else if (start[a] > pk || pk > end[a] || (start[a] < 0 && end[a] > 0)) {
+        continue;  // invalid intermediate region on this axis (OpenType gvar, HarfBuzz): the axis does not participate
       } else if (c <= start[a] || c >= end[a]) {
         scalar = 0;
       } else {

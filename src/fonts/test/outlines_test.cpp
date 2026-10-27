@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <array>
 #include <map>
@@ -645,7 +646,7 @@ Bytes cff2Font() {
 }
 
 // Variable TrueType: glyph 0 blank, 1 'A' square, 2 'B' 8-point rectangle (IUP), 3 'C' composite of A at (10, 0).
-Bytes variableFont(bool hvar, bool avar, bool mvar = true) {
+Bytes variableFont(bool hvar, bool avar, bool mvar = true, int badRegion = 0) {
   GlyphSet gs;
   gs.glyphs.push_back({});
   gs.glyphs.push_back(simpleGlyph({kSquare}));
@@ -657,6 +658,9 @@ Bytes variableFont(bool hvar, bool avar, bool mvar = true) {
   std::vector<Bytes> per(4);
   const std::vector<int> zero8(8, 0);
   per[1] = glyphVariationData({{0, {}, {}, {}, {}, {0, 50, 50, 0, 0, 60, 0, 0}, zero8}, {-1, {-1.0}, {}, {}, {}, {0, -10, -10, 0, 0, 0, 0, 0}, zero8}}, true, 1);
+  // badRegion 1: intermediate region with start > peak; 2: start < 0 < end. Both are invalid and the axis must be ignored.
+  if (badRegion == 1) per[1] = glyphVariationData({{-1, {0.5}, {0.8}, {1.0}, {}, {0, 50, 50, 0, 0, 60, 0, 0}, zero8}}, true, 1);
+  if (badRegion == 2) per[1] = glyphVariationData({{-1, {1.0}, {-0.5}, {1.0}, {}, {0, 50, 50, 0, 0, 60, 0, 0}, zero8}}, true, 1);
   per[2] = glyphVariationData({{0, {}, {}, {}, {0, 3}, {0, 60}, {0, 0}}}, false, 1);
   per[3] = glyphVariationData({{0, {}, {}, {}, {0, 2}, {20, 30}, {0, 0}}}, false, 1);
   t.push_back({"gvar", gvarTable(1, {{1.0}}, per)});
@@ -1477,6 +1481,112 @@ void sweep(const Bytes& original, uint64_t seed, int iterations, int flips) {
   }
 }
 }  // namespace
+
+// --- hostile CFF / CFF2 / gvar input (sanitizer regressions) ----------------------------------------------------------------
+
+// Replaces the first 5-byte DICT integer (0x1D + 4 bytes) that is followed by `op`, within the first 96 bytes of table `tag`,
+// with `replacement` (5 bytes).
+Bytes patchDictOperand(Bytes font, const char* tag, const std::vector<uint8_t>& op, const std::vector<uint8_t>& replacement) {
+  ByteReader r{ByteSpan(font)};
+  int n = r.u16beAt(4);
+  for (int i = 0; i < n; ++i) {
+    size_t rec = 12 + static_cast<size_t>(i) * 16;
+    if (std::memcmp(&font[rec], tag, 4) != 0) continue;
+    size_t off = r.u32beAt(rec + 8);
+    for (size_t k = off; k < off + 96 && k + 5 + op.size() <= font.size(); ++k) {
+      if (font[k] != 0x1D || !std::equal(op.begin(), op.end(), font.begin() + k + 5)) continue;
+      std::copy(replacement.begin(), replacement.end(), font.begin() + k);
+      return font;
+    }
+  }
+  ADD_FAILURE() << "operand not found";
+  return font;
+}
+
+const std::vector<uint8_t> kReal1e300 = {0x1E, 0x1B, 0x30, 0x0F, 0x8B};  // real 1E300, then integer 0: five bytes
+const std::vector<uint8_t> kRealInf = {0x1E, 0x1B, 0x99, 0x9F, 0x8B};    // real 1E999 = +inf, then integer 0
+const std::vector<uint8_t> kRealNeg = {0x1E, 0xE1, 0xB3, 0x00, 0xFF};    // real -1E300
+const std::vector<uint8_t> kIntMax = {0x1D, 0xFF, 0xFF, 0xFF, 0xFF};      // -1 as an offset
+
+TEST(Outlines, HostileDictOperands) {
+  // CFF1: CharStrings (17), Private (18, size then offset: patch the offset operand's neighbour via the whole entry) and Top DICT offsets.
+  Bytes cff = cffFont();
+  EXPECT_TRUE(load(cff));
+  for (const auto& rep : {kReal1e300, kRealInf, kRealNeg, kIntMax}) {
+    EXPECT_FALSE(load(patchDictOperand(cff, "CFF ", {17}, rep)));  // CharStrings offset is unusable: the font is rejected
+    exercise(load(patchDictOperand(cff, "CFF ", {18}, rep)));       // Private offset: no Subrs, still loads
+    exercise(load(patchDictOperand(cff, "CFF ", {15}, rep)));       // charset offset
+  }
+  // CFF2: CharStrings (17), vstore (24), FDArray (12 36), FDSelect (12 37 is absent in this font) and the Private DICT.
+  Bytes cff2 = cff2Font();
+  EXPECT_TRUE(load(cff2));
+  for (const auto& rep : {kReal1e300, kRealInf, kRealNeg, kIntMax}) {
+    EXPECT_FALSE(load(patchDictOperand(cff2, "CFF2", {17}, rep)));
+    EXPECT_FALSE(load(patchDictOperand(cff2, "CFF2", {12, 36}, rep)));
+    auto noStore = load(patchDictOperand(cff2, "CFF2", {24}, rep));  // the variation store is optional: static outlines survive
+    exercise(noStore);
+  }
+}
+
+// Charstring arithmetic can push 1e18, +-inf and NaN; every operator that turns a stack value into an index must clamp first.
+void hugeOperand(Cs& c, int muls) {
+  c.n(32767);
+  for (int i = 0; i < muls; ++i) c.n(32767).esc(24);
+}
+
+TEST(Outlines, HostileCharstringArithmetic) {
+  std::vector<Bytes> cs;
+  cs.push_back(Cs().op(ENDCHAR).b);
+  for (int muls : {4, 9}) {
+    { Cs c; hugeOperand(c, muls); c.op(CALLSUBR).op(ENDCHAR); cs.push_back(c.b); }
+    { Cs c; hugeOperand(c, muls); c.op(CALLGSUBR).op(ENDCHAR); cs.push_back(c.b); }
+    { Cs c; c.n(1).n(2).n(3); hugeOperand(c, muls); hugeOperand(c, muls); c.esc(30).op(ENDCHAR); cs.push_back(c.b); }  // roll
+    { Cs c; hugeOperand(c, muls); c.esc(21).op(ENDCHAR); cs.push_back(c.b); }                                         // get
+    { Cs c; c.n(7); hugeOperand(c, muls); c.esc(20).op(ENDCHAR); cs.push_back(c.b); }                                 // put
+    { Cs c; hugeOperand(c, muls); c.esc(29).op(ENDCHAR); cs.push_back(c.b); }                                         // index
+    { Cs c; for (int i = 0; i < 4; ++i) hugeOperand(c, muls); c.op(ENDCHAR); cs.push_back(c.b); }                       // seac
+    { Cs c; hugeOperand(c, muls); hugeOperand(c, muls); c.esc(11).op(CALLSUBR).op(ENDCHAR); cs.push_back(c.b); }       // inf - inf = NaN
+    { Cs c; hugeOperand(c, muls); hugeOperand(c, muls); c.esc(11).esc(30).op(ENDCHAR); cs.push_back(c.b); }
+  }
+  std::vector<int> sids(cs.size(), 0);
+  Bytes cff = buildCff(cs, sids, {Cs().n(10).op(VLINETO).op(RETURN).b}, {Cs().n(10).op(HLINETO).op(RETURN).b});
+  Bytes font = buildSfnt(kSfntOtto, {{"CFF ", cff}, {"head", headTable(1000, 0)}, {"hhea", hheaTable(800, -200, 0, 1)},
+                                     {"maxp", W().u32(0x00005000).u16(static_cast<int>(cs.size())).b}, {"hmtx", hmtxTable({{600, 0}})},
+                                     {"cmap", cmapTable({{3, 10, cmapFormat12(12, {{0x41, 0x41, 1}})}})}});
+  auto f = load(font);
+  ASSERT_OR_RETURN(f);
+  exercise(f);
+
+  std::vector<Bytes> cs2;
+  for (int muls : {4, 9}) {
+    { Cs c; hugeOperand(c, muls); c.op(VSINDEX).n(0).n(0).op(RMOVETO); cs2.push_back(c.b); }
+    { Cs c; hugeOperand(c, muls); c.op(BLEND).n(0).n(0).op(RMOVETO); cs2.push_back(c.b); }
+    { Cs c; hugeOperand(c, muls); hugeOperand(c, muls); c.esc(11).op(BLEND); cs2.push_back(c.b); }
+    { Cs c; hugeOperand(c, muls); c.op(CALLSUBR); cs2.push_back(c.b); }
+  }
+  cs2.push_back(Cs().n(5).op(VSINDEX).n(0).n(0).op(RMOVETO).n(10).op(HLINETO).b);   // vsindex past the store: the glyph fails
+  cs2.push_back(Cs().n(-1).op(VSINDEX).n(0).n(0).op(RMOVETO).n(10).op(HLINETO).b);
+  Bytes ivs = buildIvs(1, {{{0, 1, 1}}, {{-1, -1, 0}}}, {{{0}, {}}, {{0, 1}, {}}});
+  Bytes font2 = buildSfnt(kSfntOtto, {{"CFF2", buildCff2(cs2, ivs)}, {"head", headTable(1000, 0)}, {"hhea", hheaTable(800, -200, 0, 1)},
+                                      {"maxp", W().u32(0x00005000).u16(static_cast<int>(cs2.size())).b}, {"hmtx", hmtxTable({{600, 0}})},
+                                      {"fvar", fvarTable({{"wght", 400, 400, 900, 256}}, {})}, {"name", nameTable({win(256, u"Weight")})}});
+  auto f2 = load(font2);
+  ASSERT_OR_RETURN(f2);
+  exercise(f2);
+  EXPECT_TRUE(f2->outline(static_cast<GlyphId>(cs2.size() - 2)).elements().empty());  // vsindex 5 of 2: rejected, nothing drawn
+}
+
+TEST(Outlines, GvarInvalidIntermediateRegions) {
+  // An intermediate region whose start > peak, or that spans zero, is invalid: the axis is skipped (scalar 1), as in HarfBuzz.
+  auto valid = load(variableFont(false, false));
+  ASSERT_OR_RETURN(valid);
+  auto bad1 = load(variableFont(false, false, true, 1));
+  auto bad2 = load(variableFont(false, false, true, 2));
+  ASSERT_OR_RETURN(bad1 && bad2);
+  EXPECT_BOUNDS(bad1->instance({{kWght, 850}}), 1, 0, 0, 150, 100);  // normalized 0.9, region (0.8, 0.5, 1.0): ignored axis, full delta
+  EXPECT_BOUNDS(bad2->instance({{kWght, 525}}), 1, 0, 0, 150, 100);  // normalized 0.25, region (-0.5, 1.0, 1.0): ignored axis, full delta
+  EXPECT_BOUNDS(bad1->instance({{kWght, 400}}), 1, 0, 0, 100, 100);  // the default master is never varied
+}
 
 TEST(Outlines, CorruptionSweepSyntheticFonts) {
   sweep(trueTypeFont(0), 1, 300, 6);
