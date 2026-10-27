@@ -47,9 +47,17 @@ Font::Font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::opti
   // value rounded to an integer, except that ascent and descent stay unrounded for tiny fonts (-ascent < 3 or
   // ascent + descent < 2, Blink's subpixel_ascent_descent). Times, Helvetica and Courier get
   // round(0.15 * (ascent + descent)) added to the rounded ascent.
-  const float rawAscent = static_cast<float>(m.ascent) * scale_;
-  const float rawDescent = static_cast<float>(m.descent) * scale_;
-  const float rawGap = static_cast<float>(m.lineGap) * scale_;
+  // CoreText quantizes the per-em metrics of TrueType-outline fonts to 16.16 fixed point (Optima's 0.025 em gap is
+  // really 1638/65536 and scales to 2.4994 px at 100px); CFF fonts are not quantized.
+  const bool quantize = !data_->isCff();
+  auto scaled = [&](float v) {
+    float em = v / static_cast<float>(m.unitsPerEm);
+    if (quantize) em = std::round(em * 65536.0f) / 65536.0f;
+    return em * size_ * sizeAdjust;
+  };
+  const float rawAscent = scaled(static_cast<float>(m.ascent));
+  const float rawDescent = scaled(static_cast<float>(m.descent));
+  const float rawGap = scaled(static_cast<float>(m.lineGap));
   if (rawAscent < 3 || rawAscent + rawDescent < 2) {
     metrics_.ascent = rawAscent;
     metrics_.descent = rawDescent;
@@ -58,8 +66,9 @@ Font::Font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::opti
     metrics_.descent = std::round(rawDescent);
     if (ascentAdjustedFamily(family)) metrics_.ascent += std::round(0.15f * (metrics_.ascent + metrics_.descent));
   }
-  // Round half to even: Optima at 100px has a 2.5 px gap and Chrome's line box is 121 (92 + 27 + 2), not 122.
-  metrics_.lineGap = std::nearbyint(rawGap);
+  // lroundf semantics (halves up). Optima at 100px has a nominal 2.5 px gap, but the 16.16 quantization above makes it
+  // 2.4994 px, so it rounds down and Chrome's line box is 121 (92 + 27 + 2).
+  metrics_.lineGap = std::round(rawGap);
   if (override_) {  // @font-face ascent-override / descent-override / line-gap-override (fractions of the size)
     if (override_->ascent) metrics_.ascent = std::round(*override_->ascent * size_);
     if (override_->descent) metrics_.descent = std::round(*override_->descent * size_);

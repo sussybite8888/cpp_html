@@ -404,6 +404,13 @@ const FallbackRun* findRun(const std::vector<FallbackRun>& runs, uint32_t cp, in
   return upright ? upright : general;
 }
 
+// Chrome's cascade names variable faces by CoreText's variation PostScript name, e.g. ".ZitherIndia-Regular_opsz100000_wght2BC0000"
+// (hex 16.16 axis values); the installed face is the font's default instance, ".ZitherIndia-Regular".
+std::string installedPsName(const std::string& ps) {
+  size_t at = ps.find("_opsz");
+  return at == std::string::npos ? ps : ps.substr(0, at);
+}
+
 }  // namespace
 
 FontDatabase::FallbackBase FontDatabase::fallbackBaseOf(const FaceRecord& base) {
@@ -420,7 +427,7 @@ std::vector<std::string> FontDatabase::unresolvedFallbackNames(size_t* total) co
     for (const FallbackRun& r : runs) names.insert(r.ps);
   std::vector<std::string> missing;
   for (const std::string& ps : names)
-    if (!byPostScript_.count(foldName(String::fromUtf8(ps)))) missing.push_back(ps);
+    if (!byPostScript_.count(foldName(String::fromUtf8(installedPsName(ps))))) missing.push_back(ps);
   if (total) *total = names.size();
   return missing;
 }
@@ -439,7 +446,7 @@ const FaceRecord* FontDatabase::fallbackFor(uint32_t cp, unicode::Script script,
 
   auto pickFromRun = [&](const FallbackRun* run) -> const FaceRecord* {
     if (!run) return nullptr;
-    auto it = byPostScript_.find(foldName(String::fromUtf8(run->ps)));
+    auto it = byPostScript_.find(foldName(String::fromUtf8(installedPsName(run->ps))));
     if (it == byPostScript_.end()) return nullptr;
     const FaceRecord* face = &faces_[it->second];
     // Hidden faces and runs measured for one weight/style name their face; so does the baseline run (400, normal).

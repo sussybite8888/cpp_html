@@ -213,7 +213,14 @@ void readCoverage(ByteSpan cmap, uint32_t cmapFileOffset, ScannedFace* face) {
     } else if (format == 12 || format == 13) {
       t.skip(10);  // reserved, length, language
       uint32_t groups = t.u32be();
-      for (uint32_t g = 0; g < groups && g < (1u << 20); ++g) {
+      // Bounded work on hostile tables: each group marks at most 1026 pages, so cap the groups (real fonts have a few
+      // thousand) and stop once every page is set.
+      for (uint32_t g = 0; g < groups && g < (1u << 16); ++g) {
+        if ((g & 255) == 255) {
+          bool full = true;
+          for (int w = 0; w < kCoverageWords - 1 && full; ++w) full = (*cov)[w] == ~uint64_t{0};
+          if (full && ((*cov)[kCoverageWords - 1] & 3) == 3) break;
+        }
         uint32_t st = t.u32be(), e = t.u32be();
         t.u32be();
         if (t.failed()) break;
