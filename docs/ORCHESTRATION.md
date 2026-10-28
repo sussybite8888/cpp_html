@@ -163,3 +163,16 @@ Follow-ups for the next status package (in addition to the earlier ones above):
 
 The user asked to start 2c and not to add WASM (decision 6). The five 2c worktrees were fast-forwarded to main b6a09f1.
 Run with `_tools/wave2_part.js`, part "2c" (args in `_tools/wave2_2c_args.json`).
+
+## 2026-10-27: 2c four of five merged; shaping-ot re-verification; corpus floors
+
+- Run wf_0eafc7b9-c79 merged and verified fonts-containers-color, shaping-aat, fonts-outlines and fonts-database. shaping-ot
+  was implemented (d23537e: 1606/1606 Chrome measureText rows, 742/742 hb-shape runs identical), but its verifier and the
+  whole-tree check died on an OAuth expiry. They are re-running as wf_4c0367a0-382 (verify-only, args in
+  `_tools/wave2_2c_verify_args.json`, implementer report in `_tools/shaping_ot_impl.json`).
+- reference_pages went red on main after fonts-database (bf5235b). The cause is not fonts: the CSS `font` shorthand has no
+  parser yet (props-fonts-text, wave 3), and the floors set at corpus merge relied on stub font metrics that happened to
+  give Chrome's line box. The orchestrator re-baselined flex, grid and table (c01ff4e). All 687 pages in 14 areas pass, and
+  `_tools/notes/props-fonts-text.txt` tells that package to raise the floors again.
+- The merge gate in `_tools/wave2_part.js` now also runs reference_pages. A batch that finds it already red may merge only
+  if no run_pages metric drops.
