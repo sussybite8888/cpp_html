@@ -176,3 +176,17 @@ Run with `_tools/wave2_part.js`, part "2c" (args in `_tools/wave2_2c_args.json`)
   `_tools/notes/props-fonts-text.txt` tells that package to raise the floors again.
 - The merge gate in `_tools/wave2_part.js` now also runs reference_pages. A batch that finds it already red may merge only
   if no run_pages metric drops.
+
+## 2026-10-27: wave 2 complete (34/34)
+
+shaping-ot passed re-verification and merged (main 0ec62c7). The whole-tree check is clean: JS on 32/32 and JS off 30/30,
+reference_pages included; every conformance runner meets its threshold; 298,293 counted lines; projection 836k against the
+980k gate. Records: `_tools/wave2_def_result.json`, `_tools/wave2_fix_result.json`, `_tools/wave2_2c_verify_result.json`
+(the 2c contract change requests are in the w9t7qfq8t result, summarised in the next status package's input).
+
+Next is wave 3: 22 packages, starting with status-w3 (WORKPLAN section 6). It runs only when the user asks. Before it:
+- fix the brief parser so owned paths honour "except" clauses (the wave-2 corrections were js-runtime-gc, css-values and
+  bindings-generator);
+- give status-w3 the follow-up lists above (Chrome 156 regeneration of tests/pages/basic, the stale TEST_SKIP_UNTIL lines,
+  the range_test skips, `__qem`, codec-webp and ARCHITECTURE corrections, and the 2c shaping contract requests: AAT+GPOS,
+  synthetic-bold spacing, cmap 14 kMissingGlyph, font-palette, container decoder installation).
