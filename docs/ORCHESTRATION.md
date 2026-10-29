@@ -256,3 +256,16 @@ severity and allows 20000.
 Part 3b-fix (wf_ab91ed72-73e, args `_tools/wave3_bfix_args.json`) runs both as fixFirst from `_tools/fix_findings.json`, with
 owned paths widened for this round: html-elements-core gets src/style/style_sheet_collection (link stylesheets never applied),
 html-forms-dom gets tools/gen/webidl and the generator tests. Change requests of 3b-rest: `_tools/wave3_brest_ccrs.json`.
+
+## 2026-10-29: parts 3s, 3a and 3b complete (14/14)
+
+3b-fix (wf_ab91ed72-73e) merged html-forms-dom (main 57d0636, whole-tree check: JS on 37/37, JS off 30/30, 355,462 counted
+lines, projection 892,862). html-elements-core's re-verification left one major, a regression from its own fix round
+(`<table bordercolor>` with no border gained a 3px solid frame; Chrome draws none). The verifier gave the exact, Chrome-captured
+fix, so the orchestrator applied it on pkg/html-elements-core (3c6decd, plus e390313: frame-excluded sides are `hidden`, as in
+Blink) with the Chrome cases as unit tests, and ran the gate itself in build-gate: full build, full ctest (reference_pages
+passed), html/style/bindings suites green. main = e390313. Its edit to src/style/presentational_hints.cpp (no early return for
+attribute-less elements, which table cells need) is accepted as orchestrator-sanctioned.
+Known gaps carried to status-w4: Document on* IDL attributes (the generator's mixin claims cannot target one includer), a
+tests/pages page with `<link rel=stylesheet>`. All 81 change requests of 3s/3a/3b are routed (`_tools/wave3_ab_ccr_routing.json`;
+48 to status-w4). Next: parts 3c and 3d, only when the user asks.
