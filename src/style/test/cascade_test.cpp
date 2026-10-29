@@ -1430,3 +1430,22 @@ TEST(PseudoElements, FirstLineAndFirstLetterInheritance) {
     EXPECT_EQ(p.value(id, property, pseudo), value) << id << pseudo << " " << property;
   }
 }
+
+TEST(Robustness, NestedDecorationsStayBounded) {
+  // 20000 nested decorating boxes: without a bound the propagated lists would hold 2 * 10^8 entries.
+  Page p(u"<!DOCTYPE html><div id=top></div>");
+  ExceptionState es;
+  RefPtr<dom::Element> cur(p.el("top"));
+  for (int i = 0; i < 20000; ++i) {
+    RefPtr<dom::Element> next = p.doc->createElement(AtomicString("span"), es);
+    next->setAttribute(dom::QualifiedName::attribute("style"),
+                       AtomicString(i == 100 ? "text-decoration: overline" : "text-decoration: underline"));
+    cur->appendChild(*next, es);
+    cur = next;
+  }
+  p.update();
+  ASSERT_TRUE(cur->computedStyle());
+  EXPECT_TRUE(cur->computedStyle()->appliedTextDecorations().list().size() <= 64u);
+  EXPECT_EQ(cur->computedStyle()->appliedTextDecorations().linesInEffect(),
+            AppliedTextDecoration::kUnderline | AppliedTextDecoration::kOverline);
+}

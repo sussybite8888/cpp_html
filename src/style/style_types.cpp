@@ -215,7 +215,17 @@ uint8_t AppliedTextDecorations::linesInEffect() const {
 
 void AppliedTextDecorations::add(const AppliedTextDecoration& d) {
   auto next = std::make_shared<std::vector<AppliedTextDecoration>>(list());
-  next->push_back(d);
+  // Each decorating ancestor adds an entry, so script-built trees of nested decorated boxes would grow the lists
+  // quadratically: past the cap the innermost entry absorbs further decorations (their lines stay in effect).
+  constexpr size_t kMaxEntries = 64;
+  if (next->size() >= kMaxEntries) {
+    AppliedTextDecoration& last = next->back();
+    const uint8_t lines = static_cast<uint8_t>(last.lines | d.lines);
+    last = d;
+    last.lines = lines;
+  } else {
+    next->push_back(d);
+  }
   list_ = std::move(next);
 }
 
