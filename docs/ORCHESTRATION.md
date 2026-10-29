@@ -190,3 +190,25 @@ Next is wave 3: 22 packages, starting with status-w3 (WORKPLAN section 6). It ru
 - give status-w3 the follow-up lists above (Chrome 156 regeneration of tests/pages/basic, the stale TEST_SKIP_UNTIL lines,
   the range_test skips, `__qem`, codec-webp and ARCHITECTURE corrections, and the 2c shaping contract requests: AAT+GPOS,
   synthetic-bold spacing, cmap 14 kMissingGlyph, font-palette, container decoder installation).
+
+## 2026-10-28: wave 3 split into parts
+
+The user asked for wave 3 to run in parts. `_tools/wave3_parts.json` holds them, and `_tools/wave3_packages.json` holds the
+parsed briefs. The parser now records "except" clauses as `not_owned` (only bindings-cssom has one: src/css/manifests/typed_om.json).
+Owned paths are disjoint, and every merge_after chain stays inside one part.
+
+| Part | Area | Packages | est lines |
+|---|---|---|---|
+| 3s | status snapshot and wave-2 follow-ups (run first) | status-w3, w2-followups | 1,800 |
+| 3a | cascade and CSS properties | style-cascade, props-box-display, props-backgrounds-borders, props-fonts-text, props-layout, props-effects-animation | 35,100 |
+| 3b | HTML elements, DOM bindings, scripting | bindings-dom, js-script-execution, html-elements-core, html-forms-dom, html-interactive-scripting, html-elements-embedded | 36,700 |
+| 3c | Web APIs, Intl, CSSOM bindings | js-intl, bindings-cssom, webapi-url-encoding-file, webapi-streams, webapi-fetch-xhr | 22,100 |
+| 3d | selector invalidation, font loading, complex shaping, layout tree | style-selectors-invalidation, style-fontfaceset, shaping-complex, layout-tree | 23,500 |
+
+- w2-followups is orchestrator-defined. Its brief is `_tools/briefs/w2-followups.md`. It applies the open wave-2 contract change
+  requests that no wave-3 package owns (all 62 are in `_tools/wave2_all_ccrs.json`).
+- Requests that name a package are appended to `_tools/notes/<id>.txt`, for wave 3 and later.
+- Run a part with `_tools/wave_part.js` (the wave-generic copy of wave2_part.js) and
+  `args = {wave: 3, section: 6, part, skipPrep: true, resume: [], packages: wave3_parts.json[part].packages}`.
+  First create the part's worktrees from main: `git worktree add /Users/darren/cpp_html-wt/<id> -b pkg/<id> main`.
+- In 3a the five props-* packages start only after style-cascade merges (opus, max effort), so 3a pairs well with 3d to use the idle slots.
