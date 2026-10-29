@@ -101,8 +101,10 @@ class ListedElement {
 
   // Called when the element's ancestors or `form` attribute changed.
   virtual void formOwnerChanged() {}
-  // Points a scratch listed element at another host (form-associated custom elements without internals).
-  void rebindHost(dom::Element& host) { host_ = &host; }
+  // Points a shared scratch listed element at another host (<object>, form-associated custom elements without
+  // internals). A scratch keeps no per-element state: switching hosts drops it, and mutators are no-ops on it.
+  void rebindHost(dom::Element& host);
+  bool isScratch() const { return scratch_; }
   // Pseudo-class refresh helper: reports :valid/:invalid/:user-* changes.
   void validityChanged();
 
@@ -112,6 +114,7 @@ class ListedElement {
   String customMessage_;
   RefPtr<ValidityState> validity_;
   bool userInteracted_ = false;
+  bool scratch_ = false;
 };
 
 // The ListedElement of `e`: a built-in form control, or a form-associated custom element with attached internals.

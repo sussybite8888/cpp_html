@@ -288,6 +288,23 @@ TEST(FormsPattern, HostilePatternsStayBounded) {
   patternMatches(deep, "x", valid);
 }
 
+TEST(FormsPattern, SingleCharacterRepeatsStayExactOnLongValues) {
+  bool valid = false;
+  for (size_t n : {3000u, 20000u, 100000u}) {
+    String a(std::u16string(n, u'a'));
+    EXPECT_TRUE(patternMatches("[a-z]*", a, valid)) << n;
+    EXPECT_TRUE(patternMatches("\\w+", a, valid)) << n;
+    EXPECT_TRUE(patternMatches("a{3,}", a, valid)) << n;
+    EXPECT_FALSE(patternMatches("\\d+", a, valid)) << "a mismatch is reported, not failed open: " << n;
+    EXPECT_FALSE(patternMatches("[a-z]{1,99}", a, valid)) << n;
+    EXPECT_FALSE(patternMatches("(?:[a-z])*b", a, valid)) << n;
+    EXPECT_TRUE(patternMatches(".*?a", a, valid)) << n;
+    String b(std::u16string(n, u'a') + u"1");
+    EXPECT_FALSE(patternMatches("[a-z]*", b, valid)) << n;
+    EXPECT_TRUE(patternMatches("[a-z]*\\d", b, valid)) << n;
+  }
+}
+
 // --- entry list and submission -------------------------------------------------------------------------------------------
 
 TEST(FormsSubmission, EntryListFollowsSubmittableRules) {
@@ -608,6 +625,40 @@ TEST(FormsSubmission, FormDataEventLetsListenersEditEntries) {
   EXPECT_EQ(f.entries(*f.form("f")), "a=1&added=yes");
   EXPECT_EQ(events, 1);
   setFormDataBridge(FormDataBridge{});
+}
+
+TEST(FormsSubmission, DisconnectingFormInFormDataListenerCancelsNavigation) {
+  Fixture f;
+  f.parse(uR"(<form id=f action="/go"><input name=a value=1></form>)");
+  HTMLFormElement* form = f.form("f");
+  RefPtr<HTMLFormElement> keep(form);
+  static std::vector<FormDataEntry> g_entries;
+  FormDataBridge bridge;
+  bridge.create = [](const std::vector<FormDataEntry>& e) -> WrappableRef {
+    g_entries = e;
+    static RefPtr<dom::Event> holder;
+    holder = dom::Event::create(AtomicString("holder"));
+    return WrappableRef::of(holder.get());
+  };
+  bridge.read = [](ScriptWrappable&) { return g_entries; };
+  setFormDataBridge(bridge);
+  form->addEventListener(AtomicString("formdata"), makeRef<dom::NativeEventListener>([&](dom::Event&) { form->remove(); }));
+  form->submit(f.es);
+  EXPECT_TRUE(f.catcher.submissions.empty()) << "a form that cannot navigate after the formdata event does not submit";
+  setFormDataBridge(FormDataBridge{});
+}
+
+TEST(FormsOwner, ObjectElementAnswersFormAndValidityQueries) {
+  Fixture f;
+  f.parse(uR"(<form id=f><object id=o></object></form><object id=lone></object>)");
+  dom::Element* o = f.doc->getElementById(AtomicString("o"));
+  dom::Element* lone = f.doc->getElementById(AtomicString("lone"));
+  EXPECT_EQ(formOwnerOfElement(*o), f.form("f"));
+  EXPECT_EQ(formOwnerOfElement(*lone), nullptr);
+  RefPtr<ValidityState> v = validityOfElement(*o);
+  ASSERT_TRUE(v);
+  EXPECT_TRUE(v->valid()) << "an object is barred from constraint validation";
+  EXPECT_EQ(f.form("f")->length(), 1u);
 }
 
 // --- form owner through the parser ---------------------------------------------------------------------------------------

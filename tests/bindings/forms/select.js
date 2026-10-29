@@ -12,8 +12,7 @@ function select(values, attrs, selected) {
   values.forEach(function(v, i) { var o = el('option', {value: v}); o.textContent = 'opt' + v; if (selected && selected.indexOf(i) >= 0) o.setAttribute('selected', ''); s.appendChild(o); });
   return s;
 }
-// The inherited indexed getter of HTMLOptionsCollection is not generated yet (gen_bindings does not inherit special operations).
-function opts(s) { var r = []; for (var i = 0; i < s.options.length; i++) r.push(s.options.item(i)); return r; }
+function opts(s) { var r = []; for (var i = 0; i < s.options.length; i++) r.push(s.options[i]); return r; }
 function sel(s) { return opts(s).map(function(o, i) { return o.selected ? i : null; }).filter(function(x) { return x !== null; }).join(); }
 
 test(function() {
@@ -147,3 +146,20 @@ test(function() {
   var lb = el('select', {required: '', size: '3'}); lb.append(el('option', {value: 'x'})); assert_true(lb.validity.valueMissing, 'a listbox with nothing selected is missing');
   lb.options.item(0).selected = true; assert_false(lb.validity.valueMissing);
 }, 'select validity');
+
+test(function() {
+  // The indexed getter is inherited from HTMLCollection; the indexed setter is HTMLOptionsCollection's own.
+  var s = select(['a', 'b', 'c']);
+  var o = s.options;
+  assert_equals(o[0], o.item(0)); assert_equals(o[2].value, 'c'); assert_equals(o[3], undefined);
+  assert_true(1 in o); assert_false(3 in o);
+  assert_equals(Object.keys(o).join(), '0,1,2');
+  var n = new Option('N', 'n');
+  o[3] = n; assert_equals(s.length, 4); assert_equals(o[3], n); assert_equals(n.parentNode, s, 'appended at length');
+  var m = new Option('M', 'm');
+  o[0] = m; assert_equals(s.length, 4); assert_equals(o[0], m, 'replaces the option at the index'); assert_equals(m.parentNode, s);
+  o[0] = null; assert_equals(s.length, 3, 'null removes the option'); assert_equals(o[0].value, 'b');
+  o[6] = new Option('P', 'p'); assert_equals(s.length, 7, 'a setter beyond the length pads with blank options'); assert_equals(o[6].value, 'p'); assert_equals(o[5].value, '');
+  o[9] = null; assert_equals(s.length, 7, 'null beyond the length removes nothing');
+  var d = Object.getOwnPropertyDescriptor(o, 0); assert_true(d.writable); assert_true(d.enumerable);
+}, 'options indexed access, indexed setter and null removal');

@@ -157,7 +157,19 @@ bool ListedElement::reportValidity() {
   return false;
 }
 
+void ListedElement::rebindHost(dom::Element& host) {
+  scratch_ = true;
+  if (host_ == &host) return;
+  host_ = &host;
+  parserOwner_.reset();
+  customMessage_ = String();
+  userInteracted_ = false;
+  if (validity_) validity_->detach();
+  validity_.reset();
+}
+
 void ListedElement::setCustomValidity(const String& message) {
+  if (scratch_) return;  // no per-element state to keep (see rebindHost)
   customMessage_ = message;
   validityChanged();
 }
@@ -168,7 +180,7 @@ RefPtr<ValidityState> ListedElement::validityState() {
 }
 
 void ListedElement::setUserInteracted() {
-  if (userInteracted_) return;
+  if (scratch_ || userInteracted_) return;
   userInteracted_ = true;
   validityChanged();
 }

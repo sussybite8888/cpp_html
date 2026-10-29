@@ -174,9 +174,14 @@ HTMLFormElement* nearestFormAncestor(const dom::Element& e);
 // The form owner of any listed element (built-in controls, object, form-associated custom elements); null for other elements.
 // html_embedded.json can bind HTMLObjectElement.form to this.
 HTMLFormElement* formOwnerOfElement(dom::Element& e);
+// The ValidityState of any listed element; for <object> (always barred from validation) every flag is false.
+// html_embedded.json can bind HTMLObjectElement.validity to this.
+RefPtr<ValidityState> validityOfElement(dom::Element& e);
 
 // --- hooks installed by the packages above html ----------------------------------------------------------------
-// §4.10.21.3 "plan to navigate": the browser's frame loader receives the finished submission.
+// §4.10.21.3 "plan to navigate": the browser's frame loader receives the finished submission. The form's planned
+// navigation is the host's to keep: it must replace a still-pending submission from the same form (same document, same
+// task) with the newer one, as the spec's "planned navigation" slot does.
 class FormSubmitHost {
  public:
   virtual ~FormSubmitHost() = default;

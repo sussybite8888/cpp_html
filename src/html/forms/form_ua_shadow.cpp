@@ -5,6 +5,8 @@
 
 namespace web::html::forms {
 
+// The user-agent shadow trees of the controls (HTML §15.5 "Form controls" rendering: the date/time fields of §15.5.x,
+// <progress> and <meter> bars, the <select> button/popover parts). The structure and pseudo names follow Blink.
 RefPtr<dom::Element> makeShadowElement(dom::Document& document, const char* tag, const char* pseudo, const char* id) {
   RefPtr<dom::Element> e = document.createElement(dom::QualifiedName::html(AtomicString(tag)), false);
   if (pseudo) e->setAttribute(qa(attr_names::kPseudo), AtomicString(pseudo));

@@ -17,6 +17,9 @@ const T* as(const dom::Element& e, const AtomicString& tag) {
 }
 }  // namespace
 
+// HTML §4.16.3 "Pseudo-classes": :checked, :indeterminate, :default, :disabled/:enabled, :valid/:invalid,
+// :user-valid/:user-invalid, :in-range/:out-of-range, :required/:optional, :read-only/:read-write and
+// :placeholder-shown, each matched against the element's form-control state (the list follows the spec's order).
 bool matchesFormPseudo(const dom::Element& e, dom::PseudoState state) {
   using PS = dom::PseudoState;
   if (!e.isHTMLElement()) return false;

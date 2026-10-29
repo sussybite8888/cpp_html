@@ -26,6 +26,7 @@
     "TestChild": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestChild"},
     "TestHidden": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestHidden"},
     "TestList": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestList"},
+    "TestSubList": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestSubList"},
     "TestNamedMap": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestNamedMap"},
     "TestIndexedSetter": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestIndexedSetter"},
     "TestAllLike": {"idl": ["test.idl"], "header": "test_classes.h", "class": "gentest::TestAllLike",

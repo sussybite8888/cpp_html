@@ -2,8 +2,11 @@
 // ^(?:pattern)$ as a JavaScript RegExp). It covers the syntax authors use in patterns: alternation, groups (capturing,
 // non-capturing, lookahead), character classes, \d \w \s \b, quantifiers (greedy and lazy, {n,m}) and back references.
 // A pattern outside that syntax reports `valid = false` (the attribute is then ignored, as for an uncompilable
-// pattern). browser may install libregexp through setPatternMatcher for exact semantics. Matching is bounded by a step
-// budget: hostile patterns give up (and count as a match) instead of running away.
+// pattern). The js layer should install QuickJS libregexp (lre_compile/lre_exec with the v flag) through
+// setPatternMatcher for exact semantics. Matching is bounded by a recursion-depth and a step budget; repeats of a
+// single character ([a-z]*, \d+, .*) are iterated and stay exact at any length, but a hostile pattern or a very long
+// value for a nested repeat such as (a|b)* exhausts the budget and then counts as a match (fails open) rather than
+// running away or overflowing the stack.
 #include <memory>
 
 #include "base/string_utils.h"
@@ -252,9 +255,61 @@ class Matcher {
     if (idx == n.kids.size()) return k(p);
     return m(*n.kids[idx], p, [&, idx](size_t q) { return seq(n, idx + 1, q, k); });
   }
+  // The single-character node a repeat body reduces to (through non-capturing groups and one-alternative sequences).
+  static const Node* leaf(const Node& n) {
+    switch (n.kind) {
+      case Node::Char: case Node::Any: case Node::Class: return &n;
+      case Node::Alt: case Node::Seq: return n.kids.size() == 1 ? leaf(*n.kids[0]) : nullptr;
+      case Node::Group: return n.capture < 0 ? leaf(*n.kids[0]) : nullptr;
+      default: return nullptr;
+    }
+  }
+  // Width of the character `one` matches at p, 0 for no match.
+  size_t step(const Node& one, size_t p) const {
+    if (p >= t_.size()) return 0;
+    if (one.kind == Node::Char) return t_[p] == one.ch ? 1 : 0;
+    if (one.kind == Node::Class) return inClass(one, t_[p]) ? 1 : 0;
+    if (t_[p] == '\n' || t_[p] == '\r') return 0;
+    return (t_[p] >= 0xD800 && t_[p] < 0xDC00 && p + 1 < t_.size()) ? 2 : 1;
+  }
+  // A repeat of a single-character body: iterate instead of recursing per character, so a simple pattern such as
+  // [a-z]* stays exact however long the value is (only the continuation is tried per candidate end).
+  bool repLeaf(const Node& n, const Node& one, size_t p, const Cont& k) {
+    std::vector<size_t> ends{p};  // ends[i] = position after i repetitions
+    size_t q = p;
+    while (n.max < 0 || static_cast<int>(ends.size()) - 1 < n.max) {
+      if (n.lazy && static_cast<int>(ends.size()) - 1 >= n.min) break;  // lazy: extended on demand below
+      size_t w = step(one, q);
+      if (w == 0) break;
+      q += w;
+      ends.push_back(q);
+    }
+    if (!n.lazy) {
+      for (size_t i = ends.size(); i-- > static_cast<size_t>(n.min);) {
+        if (++steps_ > kMaxSteps) return true;
+        if (k(ends[i])) return true;
+      }
+      return false;
+    }
+    // Lazy: grow one repetition at a time from the minimum.
+    if (static_cast<int>(ends.size()) - 1 < n.min) return false;
+    size_t pos = ends.back();
+    int count = static_cast<int>(ends.size()) - 1;
+    for (;;) {
+      if (++steps_ > kMaxSteps) return true;
+      if (k(pos)) return true;
+      if (n.max >= 0 && count >= n.max) return false;
+      size_t w = step(one, pos);
+      if (w == 0) return false;
+      pos += w;
+      ++count;
+    }
+  }
   bool rep(const Node& n, int count, size_t p, const Cont& k) {
     if (++steps_ > kMaxSteps) return true;
     const Node& body = *n.kids[0];
+    if (count == 0)
+      if (const Node* one = leaf(body)) return repLeaf(n, *one, p, k);
     auto more = [&] { return (n.max < 0 || count < n.max) && m(body, p, [&](size_t q) { return q != p && rep(n, count + 1, q, k); }); };
     if (count < n.min) return more();
     if (n.lazy) return k(p) || more();

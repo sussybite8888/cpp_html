@@ -69,6 +69,10 @@ HTMLFormElement* formOwnerOfElement(dom::Element& e) {
   ListedElement* l = listedElementOf(e);
   return l ? l->formOwner() : nullptr;
 }
+RefPtr<ValidityState> validityOfElement(dom::Element& e) {
+  ListedElement* l = listedElementOf(e);
+  return l ? l->validityState() : nullptr;
+}
 
 // --- labels -----------------------------------------------------------------------------------------------------------
 
@@ -462,7 +466,7 @@ void HTMLFormElement::submitForm(dom::Element* submitter, bool fromSubmitMethod)
   String charset = encoding::encodingName(forms::submissionEncoding(*this));
   ExceptionState es;
   std::optional<std::vector<FormDataEntry>> entries = constructEntryList(*this, submitter, es, charset);
-  if (!entries) return;
+  if (!entries || !canNavigate()) return;  // §4.10.21.3: a formdata listener may have disconnected the form
   std::optional<FormSubmission> submission = planSubmission(submitter, *entries);
   if (!submission) return;
   if (submission->method == FormSubmission::Method::Dialog) {

@@ -108,3 +108,20 @@ test(() => {
   assert_throws_js(TypeError, () => new all('only'), 'not a constructor');
   assert_class_string(all, 'TestAllLike');
 }, 'a callable [[IsHTMLDDA]] object (legacyCaller, htmlDDA)');
+
+test(() => {
+  // WebIDL section 3.9: an interface that inherits an indexed/named getter is itself a legacy platform object.
+  const sub = new TestSubList();
+  const t = new TestThing('only');
+  sub.append(t);
+  assert_equals(sub.length, 1);
+  assert_equals(sub[0], t, 'inherited indexed getter');
+  assert_equals(sub.only, t, 'inherited named getter');
+  assert_true(0 in sub);
+  assert_equals(sub[5], undefined);
+  assert_equals(Object.keys(sub).join(), '0', 'inherited [LegacyUnenumerableNamedProperties]');
+  const u = new TestThing('second');
+  sub[1] = u;
+  assert_equals(sub.length, 2, 'own indexed setter');
+  assert_equals(sub[1], u);
+}, 'special operations are inherited along the interface chain');

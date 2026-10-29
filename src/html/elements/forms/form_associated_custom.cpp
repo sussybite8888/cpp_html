@@ -28,6 +28,7 @@ FormAssociatedData* dataFor(dom::Element& e) {
 
 ListedElement* formAssociatedListed(dom::Element& e) { return isFormAssociatedCustomElement(e) ? dataFor(e) : nullptr; }
 
+// HTML §4.13.7.4 ElementInternals.setValidity(flags, message, anchor).
 void FormAssociatedData::setValidity(const ValidityStateFlags& flags, const std::optional<String>& message, dom::Element* anchor, ExceptionState& es) {
   uint16_t bits = flags.bits();
   if (bits && (!message || message->isEmpty())) {
@@ -49,6 +50,7 @@ String FormAssociatedData::validationMessage() const {
   return flags_ ? message_ : String::emptyString();
 }
 
+// §4.13.7.3 setFormValue() supplies the entries this element contributes when the entry list is constructed (§4.10.21.4).
 void FormAssociatedData::appendEntries(std::vector<FormDataEntry>& out) const {
   String name = attrString(listedHost(), attr_names::kName);
   if (!entries_.empty()) {
@@ -76,6 +78,7 @@ FormAssociatedData* checked(dom::ElementInternals& internals, ExceptionState& es
 }
 }  // namespace
 
+// §4.13.7.2 ElementInternals getters: form, willValidate, validity, validationMessage, checkValidity(), reportValidity(), labels.
 HTMLFormElement* internalsForm(dom::ElementInternals& i, ExceptionState& es) {
   FormAssociatedData* d = checked(i, es);
   return d ? d->formOwner() : nullptr;
@@ -104,6 +107,7 @@ RefPtr<dom::NodeList> internalsLabels(dom::ElementInternals& i, ExceptionState& 
   FormAssociatedData* d = checked(i, es);
   return d ? makeLabelsList(d->listedHost()) : nullptr;
 }
+// §4.13.7.3 setFormValue(); §4.13.7.4 setValidity().
 void internalsSetFormValue(dom::ElementInternals& i, const std::optional<String>& value, ExceptionState& es) {
   if (FormAssociatedData* d = checked(i, es)) d->setSubmissionValue(value);
 }

@@ -4,6 +4,7 @@
 
 namespace web::html {
 
+// HTML §4.10.18.8 "APIs for the text control selections": selectionDirection, setSelectionRange() and setRangeText().
 const char* selectionDirectionName(SelectionDirection d) {
   return d == SelectionDirection::Forward ? "forward" : d == SelectionDirection::Backward ? "backward" : "none";
 }
@@ -13,12 +14,15 @@ SelectionDirection parseSelectionDirection(const String& s) {
   return SelectionDirection::None;
 }
 
+// §4.10.18.8 setSelectionRange(): clamp end to the value length, start to end, then set the direction.
 void applySelectionRange(TextSelection& sel, unsigned length, unsigned start, unsigned end, SelectionDirection direction) {
   end = std::min(end, length);
   start = std::min(start, end);
   sel = {start, end, direction};
 }
 
+// §4.10.18.8 setRangeText(): replace [start, end) and update the selection per the SelectionMode
+// (select, start, end, preserve).
 String applySetRangeText(TextSelection& sel, const String& value, const String& replacement, unsigned start, unsigned end,
                          SelectionMode mode, ExceptionState& es) {
   if (end < start) {

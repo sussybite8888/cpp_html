@@ -137,3 +137,19 @@ test(function() {
   f.addEventListener('reset', function(e) { e.preventDefault(); });
   f.reset(); assert_equals(t.value, 'again', 'a canceled reset event resets nothing');
 }, 'form.reset()');
+
+test(function() {
+  // Indexed properties of the inherited getters (WebIDL §3.9): HTMLFormControlsCollection and RadioNodeList.
+  var f = el('form');
+  var a = el('input', {name: 'a'}), r1 = el('input', {type: 'radio', name: 'r', value: 'x'}), r2 = el('input', {type: 'radio', name: 'r', value: 'y'});
+  f.append(a, r1, r2);
+  var els = f.elements;
+  assert_equals(els[0], a); assert_equals(els[2], r2); assert_equals(els[3], undefined);
+  assert_true(0 in els); assert_true(2 in els); assert_false(3 in els);
+  assert_equals(els.length, 3);
+  assert_equals(Object.keys(els).join(), '0,1,2', 'named properties are not enumerable; indices are');
+  assert_equals(Object.getOwnPropertyNames(els).filter(function(n) { return isNaN(n); }).sort().join(), 'a,r');
+  assert_equals(els.r[0], r1); assert_equals(els.r[1], r2); assert_equals(els.r[2], undefined); assert_equals(Object.keys(els.r).join(), '0,1');
+  var rn = f.r; assert_true(1 in rn); assert_equals(rn[1], r2);
+  var d = Object.getOwnPropertyDescriptor(els, 0); assert_equals(d.value, a); assert_false(d.writable);
+}, 'form.elements and RadioNodeList indexed access');

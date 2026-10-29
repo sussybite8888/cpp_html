@@ -306,7 +306,7 @@ class TestChild final : public TestThing {
   int32_t lenientPresent() const { return 12; }  // lenientMissing deliberately has no C++
 };
 
-class TestList final : public RefCounted<TestList>, public ScriptWrappable {
+class TestList : public RefCounted<TestList>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
@@ -322,6 +322,18 @@ class TestList final : public RefCounted<TestList>, public ScriptWrappable {
 
  private:
   std::vector<RefPtr<TestThing>> items_;
+};
+
+// A derived legacy platform object: inherits the indexed and named getters and adds an indexed setter.
+class TestSubList final : public TestList {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  static RefPtr<TestSubList> create(web::dom::ExecutionContext&) { return web::makeRef<TestSubList>(); }
+  void setItem(uint32_t index, TestThing* thing) {
+    if (!thing) return;
+    if (index == length()) append(*thing);
+  }
 };
 
 class TestNamedMap final : public RefCounted<TestNamedMap>, public ScriptWrappable {

@@ -207,6 +207,12 @@ interface TestList {
   iterable<TestThing>;
 };
 
+[Exposed=Window]
+interface TestSubList : TestList {
+  constructor();
+  setter undefined (unsigned long index, TestThing? thing);
+};
+
 [Exposed=Window, LegacyOverrideBuiltIns]
 interface TestNamedMap {
   constructor();

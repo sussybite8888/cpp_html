@@ -319,6 +319,8 @@ class InterfaceEmitter:
             m = b.m
             if m.kind == "attribute" and m.name == "length" and not m.static:
                 self.has_length_attr = True
+        if kind == "interface":
+            self.inherit_specials()
         for b in bounds:
             try:
                 self.emit_bound(b)
@@ -327,6 +329,20 @@ class InterfaceEmitter:
         if kind == "namespace":
             return self.finish_namespace()
         return self.finish_interface(groups)
+
+    def inherit_specials(self):
+        """WebIDL section 3.9: an interface supports indexed or named properties when it or any inherited interface
+        declares the getter. Special operations (and a `length` attribute) of the ancestors that a manifest claims
+        are inherited unless this interface declares its own of the same kind (a derived getter shadows)."""
+        for anc in self.it.ancestors()[1:]:
+            for m in anc.all_members:
+                claim = self.gen.a.claim_of.get((anc.name, id(m)))
+                if claim is None:
+                    continue
+                if m.kind == "attribute" and m.name == "length" and not m.static:
+                    self.has_length_attr = True
+                if m.kind == "operation" and m.special:
+                    self.special.setdefault(special_key(m), Bound([m], claim, member_key(m)))
 
     def check_special(self, m):
         """WebIDL section 2.5.6: getters and deleters take one argument, setters two; the first is
@@ -1316,7 +1332,7 @@ class InterfaceEmitter:
         order = ["indexedGet", "indexedLength", "indexedSet", "namedGet", "supportedNames", "namedSet", "namedDelete"]
         init = ", ".join(fields.get(f, "nullptr") for f in order)
         override = "true" if self.it.ext_attrs.has("LegacyOverrideBuiltIns") else "false"
-        unenum = "true" if self.it.ext_attrs.has("LegacyUnenumerableNamedProperties") else "false"
+        unenum = "true" if any(a.ext_attrs.has("LegacyUnenumerableNamedProperties") for a in self.it.ancestors()) else "false"
         parts.append("const js::LegacyPlatformObjectOps kLegacyOps{%s, %s, %s};\n" % (init, override, unenum))
         self.fns.append("".join(parts))
         # Deliberate deviation (WebIDL section 3.9.6, Chrome 156): [[OwnPropertyKeys]] should list indices, then
