@@ -64,6 +64,11 @@ DialogCloser dialogCloser() { return g_dialogCloser; }
 void setFormDataBridge(const FormDataBridge& bridge) { g_bridge = bridge; }
 const FormDataBridge& formDataBridge() { return g_bridge; }
 
+HTMLFormElement* formOwnerOfElement(dom::Element& e) {
+  ListedElement* l = listedElementOf(e);
+  return l ? l->formOwner() : nullptr;
+}
+
 // --- labels -----------------------------------------------------------------------------------------------------------
 
 dom::Element* labeledControlOf(dom::Element& label) {

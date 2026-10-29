@@ -4,6 +4,17 @@ var ROOT = doc.documentElement;
 
 // HTMLElement is not exposed to scripts until html-elements-core merges, so autonomous custom elements cannot be defined yet;
 // html_unit (forms_test.cpp) covers the same ground through the C++ API.
+test(function() {
+  assert_equals(typeof ElementInternals, 'function');
+  var names = Object.getOwnPropertyNames(ElementInternals.prototype);
+  ['form', 'willValidate', 'validity', 'validationMessage', 'checkValidity', 'reportValidity', 'labels', 'shadowRoot', 'states'].forEach(function(n) { assert_true(names.indexOf(n) >= 0, n); });
+  assert_equals(typeof ValidityState, 'function');
+  ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooLong', 'tooShort', 'rangeUnderflow', 'rangeOverflow', 'stepMismatch', 'badInput', 'customError', 'valid'].forEach(function(n) {
+    assert_true(Object.getOwnPropertyNames(ValidityState.prototype).indexOf(n) >= 0, n);
+  });
+  assert_throws_js(TypeError, function() { new ValidityState(); });
+}, 'ElementInternals and ValidityState interfaces');
+
 test_skip_until('html-elements-core', 'form-associated custom element', function() {
   class FaceElement extends HTMLElement {
     static formAssociated = true;

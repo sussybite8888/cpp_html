@@ -171,6 +171,9 @@ RefPtr<dom::NodeList> makeLabelsList(dom::Element& control);
 
 // The form owner of a form-associated element that is not a listed control (img): the nearest form ancestor.
 HTMLFormElement* nearestFormAncestor(const dom::Element& e);
+// The form owner of any listed element (built-in controls, object, form-associated custom elements); null for other elements.
+// html_embedded.json can bind HTMLObjectElement.form to this.
+HTMLFormElement* formOwnerOfElement(dom::Element& e);
 
 // --- hooks installed by the packages above html ----------------------------------------------------------------
 // §4.10.21.3 "plan to navigate": the browser's frame loader receives the finished submission.
