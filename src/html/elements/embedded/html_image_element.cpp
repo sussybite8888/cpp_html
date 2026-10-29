@@ -139,7 +139,7 @@ void HTMLImageElement::setCrossOrigin(const String& value) {
 }
 String HTMLImageElement::decoding() const { return enumeratedValue(getAttribute(decodingAttr()), {"sync", "async", "auto"}, "auto", "auto"); }
 void HTMLImageElement::setDecoding(const String& value) { setAttribute(decodingAttr(), AtomicString(value)); }
-String HTMLImageElement::loading() const { return enumeratedValue(getAttribute(loadingAttr()), {"eager", "lazy"}, "eager", "eager"); }
+String HTMLImageElement::loading() const { return enumeratedValue(getAttribute(loadingAttr()), {"eager", "lazy", "auto"}, "auto", "auto"); }
 void HTMLImageElement::setLoading(const String& value) { setAttribute(loadingAttr(), AtomicString(value)); }
 String HTMLImageElement::fetchPriority() const { return enumeratedValue(getAttribute(fetchpriorityAttr()), {"high", "low", "auto"}, "auto", "auto"); }
 void HTMLImageElement::setFetchPriority(const String& value) { setAttribute(fetchpriorityAttr(), AtomicString(value)); }
@@ -176,16 +176,16 @@ uint32_t HTMLImageElement::height() const {
 }
 
 // HTML §4.8.4.3.? naturalWidth: "the density-corrected natural width of the image, in CSS pixels, if the image has
-// associated data and ... 0 otherwise". The resource's intrinsic size is already divided by the pixel density.
+// associated data and ... 0 otherwise"; Chrome truncates the fractional part (probed: 30px at 2.34x is 12).
 uint32_t HTMLImageElement::naturalWidth() const {
   if (current_.state != RequestState::PartiallyAvailable && current_.state != RequestState::CompletelyAvailable) return 0;
   gfx::IntrinsicSize size = intrinsicSize();
-  return size.width ? static_cast<uint32_t>(std::max(0.0f, std::floor(*size.width + 0.5f))) : 0;
+  return size.width ? static_cast<uint32_t>(std::max(0.0f, std::floor(*size.width + 0.001f))) : 0;
 }
 uint32_t HTMLImageElement::naturalHeight() const {
   if (current_.state != RequestState::PartiallyAvailable && current_.state != RequestState::CompletelyAvailable) return 0;
   gfx::IntrinsicSize size = intrinsicSize();
-  return size.height ? static_cast<uint32_t>(std::max(0.0f, std::floor(*size.height + 0.5f))) : 0;
+  return size.height ? static_cast<uint32_t>(std::max(0.0f, std::floor(*size.height + 0.001f))) : 0;
 }
 
 // HTML §4.8.4.3.? "complete".
@@ -207,9 +207,17 @@ RefPtr<gfx::Image> HTMLImageElement::image() const {
   RefPtr<loader::ImageResource> r = imageResource();
   return r ? r->image() : nullptr;
 }
+// The intrinsic size in CSS pixels: the image's pixel size divided by the current request's pixel density. The resource
+// may be shared (the list of available images) and was decoded with the density of the request that fetched it, so its
+// own density is divided out first.
 gfx::IntrinsicSize HTMLImageElement::intrinsicSize() const {
   RefPtr<loader::ImageResource> r = imageResource();
-  return r ? r->intrinsicSize() : gfx::IntrinsicSize();
+  if (!r) return gfx::IntrinsicSize();
+  gfx::IntrinsicSize size = r->intrinsicSize();
+  const float scale = r->density() / static_cast<float>(current_.density > 0 ? current_.density : 1.0);
+  if (size.width) size.width = *size.width * scale;
+  if (size.height) size.height = *size.height * scale;
+  return size;
 }
 float HTMLImageElement::currentPixelDensity() const { return static_cast<float>(current_.density); }
 bool HTMLImageElement::isBroken() const { return current_.state == RequestState::Broken; }
@@ -421,30 +429,13 @@ void HTMLImageElement::updateTheImageData() {
   lastSelectedSource_ = selected ? selected->url : String();
   selectedDensity_ = selected ? selected->density : 1.0;
   if (selected) {
-    // Steps 6.1-6.3 (and Blink's ShouldLoadImmediately: data: URLs and memory-cached images resolve synchronously).
+    // Steps 6.1-6.3: an entry in the list of available images resolves synchronously. (Fresh data: URLs do not: Chrome
+    // completes them in the microtask, probed in images.chrome.json.)
     url::URL url = parseAttributeURL(doc, selected->url);
     if (url.isValid()) {
       const CORSMode cors = corsModeOf(getAttribute(crossoriginAttr()));
       const std::string key = availableKey(doc, url, cors);
       RefPtr<loader::ImageResource> available = availableImage(doc, key);
-      if (!available && url.isDataURL()) {
-        if (auto data = url::processDataURL(url)) {
-          RefPtr<loader::ImageResource> decoded = loader::ImageResource::createFromData(
-              ByteSpan(data->body.data(), data->body.size()), data->mimeType, url, static_cast<float>(selected->density));
-          if (decoded->isLoaded()) {
-            availableImagesOf(doc).add(key, decoded);
-            available = decoded;
-          } else {
-            // Undecodable data: URL image: broken, error event queued.
-            abortRequest(current_);
-            abortRequest(pending_);
-            hasPending_ = false;
-            settleDecodePromises();
-            markBroken(current_, String(url.toString()), true);
-            return;
-          }
-        }
-      }
       if (available) {
         useAvailableImage(available, url.toString(), url, selected->density);
         return;
@@ -557,6 +548,17 @@ void HTMLImageElement::beginFetchNow(Request& request) {
   const String priority = fetchPriority();
   rr.priority = priority == "high" ? loader::Priority::High : priority == "low" ? loader::Priority::Low : loader::Priority::Medium;
   request.delay = makeRef<LoadDelay>(doc);
+  if (request.parsedURL.isDataURL()) {
+    // Blink resolves a data: URL inside the update microtask (no transfer), so the load event is queued in element
+    // order together with the other microtask results.
+    std::optional<url::DataURLResult> data = url::processDataURL(request.parsedURL);
+    request.resource = data ? loader::ImageResource::createFromData(ByteSpan(data->body.data(), data->body.size()), data->mimeType,
+                                                                   request.parsedURL, static_cast<float>(request.density))
+                            : loader::ImageResource::createFromData(ByteSpan(), "", request.parsedURL, static_cast<float>(request.density));
+    if (request.resource->isLoaded()) imageNotifyFinished(*request.resource);
+    else imageLoadFailed(*request.resource);
+    return;
+  }
   request.resource = loader::ImageResource::fetch(doc.fetcher(), rr, static_cast<float>(request.density));
   request.resource->addObserver(this);
   // The transfer is asynchronous, but be robust to a resource that is already settled.

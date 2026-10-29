@@ -1,0 +1,3929 @@
+{
+  "img": {
+    "alt": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "src": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "srcset": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "sizes": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "crossOrigin": {
+      "default": null,
+      "sets": [
+        [
+          "anonymous",
+          "anonymous",
+          "anonymous"
+        ],
+        [
+          "use-credentials",
+          "use-credentials",
+          "use-credentials"
+        ],
+        [
+          "USE-CREDENTIALS",
+          "use-credentials",
+          "USE-CREDENTIALS"
+        ],
+        [
+          "",
+          "anonymous",
+          ""
+        ],
+        [
+          "x",
+          "anonymous",
+          "x"
+        ],
+        [
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    "useMap": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "isMap": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "width": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "height": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "referrerPolicy": {
+      "default": "",
+      "sets": [
+        [
+          "no-referrer",
+          "no-referrer",
+          "no-referrer"
+        ],
+        [
+          "origin",
+          "origin",
+          "origin"
+        ],
+        [
+          "ORIGIN",
+          "origin",
+          "ORIGIN"
+        ],
+        [
+          "unsafe-url",
+          "unsafe-url",
+          "unsafe-url"
+        ],
+        [
+          "bogus",
+          "",
+          "bogus"
+        ],
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "strict-origin-when-cross-origin",
+          "strict-origin-when-cross-origin",
+          "strict-origin-when-cross-origin"
+        ]
+      ]
+    },
+    "decoding": {
+      "default": "auto",
+      "sets": [
+        [
+          "sync",
+          "sync",
+          "sync"
+        ],
+        [
+          "async",
+          "async",
+          "async"
+        ],
+        [
+          "auto",
+          "auto",
+          "auto"
+        ],
+        [
+          "ASYNC",
+          "async",
+          "ASYNC"
+        ],
+        [
+          "",
+          "auto",
+          ""
+        ],
+        [
+          "x",
+          "auto",
+          "x"
+        ]
+      ]
+    },
+    "loading": {
+      "default": "auto",
+      "sets": [
+        [
+          "lazy",
+          "lazy",
+          "lazy"
+        ],
+        [
+          "LAZY",
+          "lazy",
+          "LAZY"
+        ],
+        [
+          "eager",
+          "eager",
+          "eager"
+        ],
+        [
+          "auto",
+          "auto",
+          "auto"
+        ],
+        [
+          "",
+          "auto",
+          ""
+        ],
+        [
+          "bogus",
+          "auto",
+          "bogus"
+        ],
+        [
+          null,
+          "auto",
+          "null"
+        ]
+      ]
+    },
+    "fetchPriority": {
+      "default": "auto",
+      "sets": [
+        [
+          "high",
+          "high",
+          "high"
+        ],
+        [
+          "low",
+          "low",
+          "low"
+        ],
+        [
+          "auto",
+          "auto",
+          "auto"
+        ],
+        [
+          "HIGH",
+          "high",
+          "HIGH"
+        ],
+        [
+          "x",
+          "auto",
+          "x"
+        ]
+      ]
+    },
+    "name": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "lowsrc": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "align": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "hspace": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "vspace": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "longDesc": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "border": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "",
+          ""
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    }
+  },
+  "source": {
+    "src": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "type": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "srcset": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "sizes": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "media": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "width": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "height": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    }
+  },
+  "iframe": {
+    "src": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "name": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "allow": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "allowFullscreen": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "width": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "height": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "referrerPolicy": {
+      "default": "",
+      "sets": [
+        [
+          "no-referrer",
+          "no-referrer",
+          "no-referrer"
+        ],
+        [
+          "origin",
+          "origin",
+          "origin"
+        ],
+        [
+          "ORIGIN",
+          "origin",
+          "ORIGIN"
+        ],
+        [
+          "unsafe-url",
+          "unsafe-url",
+          "unsafe-url"
+        ],
+        [
+          "bogus",
+          "",
+          "bogus"
+        ],
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "strict-origin-when-cross-origin",
+          "strict-origin-when-cross-origin",
+          "strict-origin-when-cross-origin"
+        ]
+      ]
+    },
+    "loading": {
+      "default": "auto",
+      "sets": [
+        [
+          "lazy",
+          "lazy",
+          "lazy"
+        ],
+        [
+          "LAZY",
+          "lazy",
+          "LAZY"
+        ],
+        [
+          "eager",
+          "eager",
+          "eager"
+        ],
+        [
+          "auto",
+          "auto",
+          "auto"
+        ],
+        [
+          "",
+          "auto",
+          ""
+        ],
+        [
+          "bogus",
+          "auto",
+          "bogus"
+        ],
+        [
+          null,
+          "auto",
+          "null"
+        ]
+      ]
+    },
+    "align": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "scrolling": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "frameBorder": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "longDesc": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "marginHeight": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "",
+          ""
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "marginWidth": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "",
+          ""
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    }
+  },
+  "embed": {
+    "src": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "type": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "width": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "height": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "align": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "name": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    }
+  },
+  "object": {
+    "data": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "type": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "name": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "width": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "height": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "align": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "archive": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "code": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "declare": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "hspace": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "standby": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "vspace": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "codeBase": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "codeType": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "useMap": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "border": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "",
+          ""
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    }
+  },
+  "video": {
+    "src": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "crossOrigin": {
+      "default": null,
+      "sets": [
+        [
+          "anonymous",
+          "anonymous",
+          "anonymous"
+        ],
+        [
+          "use-credentials",
+          "use-credentials",
+          "use-credentials"
+        ],
+        [
+          "USE-CREDENTIALS",
+          "use-credentials",
+          "USE-CREDENTIALS"
+        ],
+        [
+          "",
+          "anonymous",
+          ""
+        ],
+        [
+          "x",
+          "anonymous",
+          "x"
+        ],
+        [
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    "preload": {
+      "default": "metadata",
+      "sets": [
+        [
+          "none",
+          "none",
+          "none"
+        ],
+        [
+          "metadata",
+          "metadata",
+          "metadata"
+        ],
+        [
+          "auto",
+          "auto",
+          "auto"
+        ],
+        [
+          "",
+          "auto",
+          ""
+        ],
+        [
+          "x",
+          "metadata",
+          "x"
+        ],
+        [
+          "AUTO",
+          "auto",
+          "AUTO"
+        ]
+      ]
+    },
+    "autoplay": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "loop": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "controls": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "defaultMuted": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "width": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "height": {
+      "default": 0,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          0,
+          "0"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          0,
+          "0"
+        ],
+        [
+          4294967295,
+          0,
+          "0"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "poster": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "playsInline": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "loading": {
+      "default": "eager",
+      "sets": [
+        [
+          "lazy",
+          "lazy",
+          "lazy"
+        ],
+        [
+          "LAZY",
+          "lazy",
+          "LAZY"
+        ],
+        [
+          "eager",
+          "eager",
+          "eager"
+        ],
+        [
+          "auto",
+          "eager",
+          "auto"
+        ],
+        [
+          "",
+          "eager",
+          ""
+        ],
+        [
+          "bogus",
+          "eager",
+          "bogus"
+        ],
+        [
+          null,
+          "eager",
+          "null"
+        ]
+      ]
+    }
+  },
+  "audio": {
+    "src": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "crossOrigin": {
+      "default": null,
+      "sets": [
+        [
+          "anonymous",
+          "anonymous",
+          "anonymous"
+        ],
+        [
+          "use-credentials",
+          "use-credentials",
+          "use-credentials"
+        ],
+        [
+          "USE-CREDENTIALS",
+          "use-credentials",
+          "USE-CREDENTIALS"
+        ],
+        [
+          "",
+          "anonymous",
+          ""
+        ],
+        [
+          "x",
+          "anonymous",
+          "x"
+        ],
+        [
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    "preload": {
+      "default": "metadata",
+      "sets": [
+        [
+          "none",
+          "none",
+          "none"
+        ],
+        [
+          "metadata",
+          "metadata",
+          "metadata"
+        ],
+        [
+          "auto",
+          "auto",
+          "auto"
+        ],
+        [
+          "",
+          "auto",
+          ""
+        ],
+        [
+          "x",
+          "metadata",
+          "x"
+        ],
+        [
+          "AUTO",
+          "auto",
+          "AUTO"
+        ]
+      ]
+    },
+    "autoplay": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "loop": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "controls": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "defaultMuted": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    }
+  },
+  "track": {
+    "kind": {
+      "default": "subtitles",
+      "sets": [
+        [
+          "subtitles",
+          "subtitles",
+          "subtitles"
+        ],
+        [
+          "captions",
+          "captions",
+          "captions"
+        ],
+        [
+          "descriptions",
+          "descriptions",
+          "descriptions"
+        ],
+        [
+          "chapters",
+          "chapters",
+          "chapters"
+        ],
+        [
+          "metadata",
+          "metadata",
+          "metadata"
+        ],
+        [
+          "CAPTIONS",
+          "captions",
+          "CAPTIONS"
+        ],
+        [
+          "x",
+          "metadata",
+          "x"
+        ],
+        [
+          "",
+          "metadata",
+          ""
+        ]
+      ]
+    },
+    "src": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "srclang": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "label": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "default": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    }
+  },
+  "canvas": {
+    "width": {
+      "default": 300,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          300,
+          "300"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          300,
+          "300"
+        ],
+        [
+          4294967295,
+          300,
+          "300"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    },
+    "height": {
+      "default": 150,
+      "sets": [
+        [
+          0,
+          0,
+          "0"
+        ],
+        [
+          1,
+          1,
+          "1"
+        ],
+        [
+          7,
+          7,
+          "7"
+        ],
+        [
+          3.7,
+          3,
+          "3"
+        ],
+        [
+          -1,
+          150,
+          "150"
+        ],
+        [
+          2147483647,
+          2147483647,
+          "2147483647"
+        ],
+        [
+          2147483648,
+          150,
+          "150"
+        ],
+        [
+          4294967295,
+          150,
+          "150"
+        ],
+        [
+          "12",
+          12,
+          "12"
+        ],
+        [
+          "x",
+          0,
+          "0"
+        ],
+        [
+          "NaN",
+          0,
+          "0"
+        ]
+      ]
+    }
+  },
+  "map": {
+    "name": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    }
+  },
+  "area": {
+    "alt": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "coords": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "shape": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "download": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "ping": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "rel": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "referrerPolicy": {
+      "default": "",
+      "sets": [
+        [
+          "no-referrer",
+          "no-referrer",
+          "no-referrer"
+        ],
+        [
+          "origin",
+          "origin",
+          "origin"
+        ],
+        [
+          "ORIGIN",
+          "origin",
+          "ORIGIN"
+        ],
+        [
+          "unsafe-url",
+          "unsafe-url",
+          "unsafe-url"
+        ],
+        [
+          "bogus",
+          "",
+          "bogus"
+        ],
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "strict-origin-when-cross-origin",
+          "strict-origin-when-cross-origin",
+          "strict-origin-when-cross-origin"
+        ]
+      ]
+    },
+    "noHref": {
+      "default": false,
+      "sets": [
+        [
+          true,
+          true,
+          ""
+        ],
+        [
+          false,
+          false,
+          null
+        ],
+        [
+          0,
+          false,
+          null
+        ],
+        [
+          1,
+          true,
+          ""
+        ],
+        [
+          "",
+          false,
+          null
+        ],
+        [
+          "x",
+          true,
+          ""
+        ]
+      ]
+    },
+    "href": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/images.html",
+          ""
+        ],
+        [
+          "a.png",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/a.png",
+          "a.png"
+        ],
+        [
+          " b.png ",
+          "file:///Users/darren/cpp_html-wt/html-elements-embedded/tests/probes/html-elements-embedded/b.png",
+          " b.png "
+        ],
+        [
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f",
+          "http://h.test/p?q#f"
+        ],
+        [
+          "http://[bad",
+          "http://[bad",
+          "http://[bad"
+        ],
+        [
+          "javascript:1",
+          "javascript:1",
+          "javascript:1"
+        ]
+      ]
+    },
+    "target": {
+      "default": "",
+      "sets": [
+        [
+          "",
+          "",
+          ""
+        ],
+        [
+          "x",
+          "x",
+          "x"
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          "Hello World"
+        ],
+        [
+          null,
+          "null",
+          "null"
+        ],
+        [
+          "undefined",
+          "undefined",
+          "undefined"
+        ],
+        [
+          5,
+          "5",
+          "5"
+        ]
+      ]
+    },
+    "hreflang": {
+      "default": "undefined",
+      "sets": [
+        [
+          "",
+          "",
+          null
+        ],
+        [
+          "x",
+          "x",
+          null
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          null
+        ],
+        [
+          null,
+          null,
+          null
+        ],
+        [
+          "undefined",
+          "undefined",
+          null
+        ],
+        [
+          5,
+          5,
+          null
+        ]
+      ]
+    },
+    "type": {
+      "default": "undefined",
+      "sets": [
+        [
+          "",
+          "",
+          null
+        ],
+        [
+          "x",
+          "x",
+          null
+        ],
+        [
+          "Hello World",
+          "Hello World",
+          null
+        ],
+        [
+          null,
+          null,
+          null
+        ],
+        [
+          "undefined",
+          "undefined",
+          null
+        ],
+        [
+          5,
+          5,
+          null
+        ]
+      ]
+    }
+  }
+}

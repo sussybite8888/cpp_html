@@ -1,0 +1,542 @@
+{
+  "env": {
+    "dpr": 1,
+    "w": 1280,
+    "h": 720
+  },
+  "cases": {
+    "c01_png": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "p1"
+      }
+    },
+    "c02_png_2x3": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 2,
+        "nh": 3,
+        "cs": "p2x3"
+      }
+    },
+    "c03_src_srcset_1x_2x": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 2,
+        "nh": 2,
+        "cs": "p4"
+      }
+    },
+    "c04_w_sizes_px": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 8,
+        "nh": 6,
+        "cs": "p8x6"
+      }
+    },
+    "c05_w_sizes_media": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 15,
+        "nh": 10,
+        "cs": "p30x20"
+      }
+    },
+    "c06_w_no_sizes": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 12,
+        "nh": 8,
+        "cs": "p30x20"
+      }
+    },
+    "c07_density_3x": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 20,
+        "nh": 13,
+        "cs": "p60x40"
+      }
+    },
+    "c35_density_3x_floor": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 2,
+        "nh": 2,
+        "cs": "p8x6"
+      }
+    },
+    "c08_srcset_2x_with_src": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "p2x3"
+      }
+    },
+    "c09_srcset_invalid_src": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 4,
+        "nh": 4,
+        "cs": "p4"
+      }
+    },
+    "c10_picture_media": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 8,
+        "nh": 6,
+        "cs": "p8x6"
+      }
+    },
+    "c11_picture_unsupported_type": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "p1"
+      }
+    },
+    "c36_picture_avif": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 8,
+        "nh": 6,
+        "cs": "p8x6"
+      }
+    },
+    "c12_picture_png": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 8,
+        "nh": 6,
+        "cs": "p8x6"
+      }
+    },
+    "c13_picture_media_miss_then_hit": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 30,
+        "nh": 20,
+        "cs": "p30x20"
+      }
+    },
+    "c14_source_after_img": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "p1"
+      }
+    },
+    "c15_broken": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": "broken"
+      }
+    },
+    "c16_missing_file": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": "<tests>/data/images/webp/does-not-exist.png"
+      }
+    },
+    "c17_empty_src": {
+      "sync": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      }
+    },
+    "c18_whitespace_src": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 2,
+        "nh": 3,
+        "cs": "p2x3"
+      }
+    },
+    "c19_invalid_url": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": "http://[bad"
+      }
+    },
+    "c20_no_src": {
+      "sync": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      }
+    },
+    "c21_empty_srcset_with_src": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 4,
+        "nh": 4,
+        "cs": "p4"
+      }
+    },
+    "c22_webp_file": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "<tests>/data/images/webp/ll_1x1.webp"
+      }
+    },
+    "c23_same_src_twice": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "p1"
+      }
+    },
+    "c24_src_replaced": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 4,
+        "nh": 4,
+        "cs": "p4"
+      }
+    },
+    "c25_lazy_data": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 2,
+        "nh": 3,
+        "cs": "p2x3"
+      }
+    },
+    "c26_lazy_file": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "<tests>/data/images/webp/ll_1x1.webp"
+      }
+    },
+    "c27_crossorigin_data": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 4,
+        "nh": 4,
+        "cs": "p4"
+      }
+    },
+    "c29_svg": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 40,
+        "nh": 30,
+        "cs": "svg"
+      }
+    },
+    "c30_remove_src": {
+      "sync": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      }
+    },
+    "c31_image_ctor": {
+      "sync": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": "",
+        "w": 12,
+        "h": 7
+      },
+      "final": {
+        "complete": true,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      }
+    },
+    "c32_detached": {
+      "sync": {
+        "complete": false,
+        "nw": 0,
+        "nh": 0,
+        "cs": ""
+      },
+      "final": {
+        "complete": true,
+        "nw": 8,
+        "nh": 6,
+        "cs": "p8x6"
+      }
+    },
+    "c33_cached_data": {
+      "sync": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "p1"
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "p1"
+      }
+    },
+    "c34_cached_file": {
+      "sync": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "<tests>/data/images/webp/ll_1x1.webp"
+      },
+      "final": {
+        "complete": true,
+        "nw": 1,
+        "nh": 1,
+        "cs": "<tests>/data/images/webp/ll_1x1.webp"
+      }
+    }
+  },
+  "order": [
+    "c01_png:load",
+    "c02_png_2x3:load",
+    "c03_src_srcset_1x_2x:load",
+    "c04_w_sizes_px:load",
+    "c05_w_sizes_media:load",
+    "c06_w_no_sizes:load",
+    "c07_density_3x:load",
+    "c35_density_3x_floor:load",
+    "c08_srcset_2x_with_src:load",
+    "c09_srcset_invalid_src:load",
+    "c10_picture_media:load",
+    "c11_picture_unsupported_type:load",
+    "c36_picture_avif:load",
+    "c12_picture_png:load",
+    "c13_picture_media_miss_then_hit:load",
+    "c14_source_after_img:load",
+    "c15_broken:error",
+    "c17_empty_src:error",
+    "c18_whitespace_src:load",
+    "c19_invalid_url:error",
+    "c21_empty_srcset_with_src:load",
+    "c23_same_src_twice:load",
+    "c24_src_replaced:load",
+    "c27_crossorigin_data:load",
+    "c29_svg:load",
+    "c32_detached:load",
+    "c25_lazy_data:load",
+    "c33_cached_data:load",
+    "c34_cached_file:load"
+  ],
+  "orderFiles": [
+    "c16_missing_file:error",
+    "c22_webp_file:load",
+    "c26_lazy_file:load"
+  ],
+  "decode": {
+    "ok": "resolved",
+    "broken": "EncodingError",
+    "noSrc": "EncodingError"
+  }
+}

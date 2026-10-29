@@ -95,4 +95,7 @@ class HTMLAreaElement final : public HTMLElement {
   RefPtr<dom::DOMTokenList> relList_;
 };
 
+// The map an img or object element's usemap attribute refers to (HTML §4.8.14.? "image map"), or null.
+HTMLMapElement* imageMapFor(const dom::Element& imageOrObject);
+
 }  // namespace web::html

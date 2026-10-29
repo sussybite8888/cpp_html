@@ -19,6 +19,9 @@ bool isTag(const dom::Node* n, const char* local) {
 void HTMLPictureElement::childrenChanged(const ChildrenChange& change) {
   HTMLElement::childrenChanged(change);
   if (change.type == ChildrenChange::Type::TextChanged) return;
+  // A source appended after every other child cannot precede an img, so it changes nothing (this keeps a parser that
+  // appends thousands of sources linear).
+  if (change.type == ChildrenChange::Type::Inserted && !change.nextSibling && isTag(change.node, "source")) return;
   notifyImagesOfSourceChange();
 }
 

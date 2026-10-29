@@ -53,6 +53,12 @@ void MediaEventTarget::traceJS(JSTracer& tracer) const {
   for (const auto& [type, listener] : handlers_) listener->traceJS(tracer);
 }
 
+TextTrackCueList* TextTrack::cues() {
+  if (mode_ == TextTrackMode::Disabled) return nullptr;
+  if (!cues_) cues_ = makeRef<TextTrackCueList>();
+  return cues_.get();
+}
+
 TextTrackList::TextTrackList(HTMLMediaElement& owner) : owner_(&owner) {}
 
 const ScriptWrappable* TextTrackList::wrapperOwner() const { return owner_; }
@@ -61,7 +67,7 @@ const ScriptWrappable* VideoTrackList::wrapperOwner() const { return owner_; }
 
 TextTrack* TextTrackList::getTrackById(const String& id) const {
   for (const auto& t : tracks_)
-    if (t->id() == id) return t.get();
+    if (t->id().view() == id.view()) return t.get();
   return nullptr;
 }
 
@@ -83,7 +89,6 @@ void TextTrackList::add(const RefPtr<TextTrack>& track) {
   for (const auto& t : tracks_)
     if (t == track) return;
   tracks_.push_back(track);
-  track->setOwner(owner_);
   queueTrackEvent(*owner_, *this, "addtrack", *track);
 }
 

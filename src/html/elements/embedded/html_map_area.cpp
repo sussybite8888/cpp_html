@@ -104,6 +104,12 @@ HTMLAreaElement* HTMLMapElement::areaAtPoint(double x, double y, double width, d
   return match;
 }
 
+HTMLMapElement* imageMapFor(const dom::Element& element) {
+  const AtomicString& useMap = element.getAttribute(usemapAttr());
+  if (useMap.isNull()) return nullptr;
+  return HTMLMapElement::findByUseMap(element.document(), useMap.string());
+}
+
 // --- area ----------------------------------------------------------------------------------------------------------------
 
 HTMLAreaElement::~HTMLAreaElement() = default;

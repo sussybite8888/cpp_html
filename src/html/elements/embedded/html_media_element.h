@@ -97,7 +97,7 @@ class HTMLMediaElement : public HTMLElement {
   void loadAlgorithm();
   void resourceSelection(uint64_t instance);
   void failedWithElement(uint64_t instance, HTMLSourceElement& candidate);
-  void failedWithAttribute(uint64_t instance);
+  void failedWithAttribute(uint64_t instance, bool safetyCheck);
   void queueMediaTask(uint64_t instance, std::function<void()> task);
   void queueMediaEvent(uint64_t instance, const char* type);
   void rejectPendingPlayPromises(const String& message);

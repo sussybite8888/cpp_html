@@ -437,6 +437,15 @@ std::optional<SelectedImageSource> selectImageSource(std::vector<ImageCandidate>
     if (!duplicate) entries.push_back({c.url, density});
   }
   if (entries.empty()) return std::nullopt;
+  // Chrome (Blink html_srcset_parser.cc, probed in tests/probes/html-elements-embedded/images.chrome.json): data: URLs cost
+  // no fetch, so when any candidate is a data: URL only the data: candidates are considered and the one with the HIGHEST
+  // density wins, whatever the device pixel ratio is.
+  auto isData = [](const String& url) { return url.startsWithIgnoringASCIICase(u"data:"); };
+  if (std::any_of(entries.begin(), entries.end(), [&](const Entry& e) { return isData(e.url); })) {
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) { return !isData(e.url); }), entries.end());
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.density < b.density; });
+    return SelectedImageSource{entries.back().url, entries.back().density};
+  }
   std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.density < b.density; });
   size_t winner = entries.size() - 1;
   for (size_t i = 0; i < entries.size(); ++i)

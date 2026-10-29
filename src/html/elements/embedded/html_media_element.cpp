@@ -177,75 +177,67 @@ void HTMLMediaElement::loadAlgorithm() {
   currentSrc_ = String::emptyString();
   waitingForSource_ = false;
   // Step 10: invoke the resource selection algorithm.
-  networkState_ = kNoSource;
+  networkState_ = kLoading;
   RefPtr<HTMLMediaElement> self(this);
   queueMediaTask(instance, [self, instance]() { self->resourceSelection(instance); });
 }
 
-// HTML §4.8.12.? "resource selection algorithm", with every fetch failing as an unsupported resource.
+// HTML §4.8.12.? "resource selection algorithm", with every fetch failing as an unsupported resource. The algorithm
+// settles networkState and error synchronously and queues the events behind it (Blink schedules them), so a handler
+// always observes the final state.
 void HTMLMediaElement::resourceSelection(uint64_t instance) {
   const AtomicString& srcAttrValue = getAttribute(srcAttr());
   if (!srcAttrValue.isNull()) {
     // "attribute" mode.
-    networkState_ = kLoading;
-    fireSimpleEvent(*this, "loadstart");
-    if (instance != instance_) return;
-    if (srcAttrValue.isEmpty()) {
-      failedWithAttribute(instance);
-      return;
+    queueMediaEvent(instance, "loadstart");
+    bool safetyCheck = false;
+    if (!srcAttrValue.isEmpty()) {
+      url::URL url = parseAttributeURL(document(), srcAttrValue.string());
+      // Chrome rejects an unparsable URL and a file: media URL requested by a file: page before currentSrc is set
+      // ("URL safety check").
+      safetyCheck = !url.isValid() || (url.isFileURL() && document().url().isFileURL());
+      if (!safetyCheck) currentSrc_ = url.toString();
     }
-    url::URL url = parseAttributeURL(document(), srcAttrValue.string());
-    if (!url.isValid()) {
-      failedWithAttribute(instance);
-      return;
-    }
-    currentSrc_ = url.toString();
-    failedWithAttribute(instance);
+    failedWithAttribute(instance, safetyCheck);
     return;
   }
   // "children" mode: the first source child that is not rejected before fetching.
-  HTMLSourceElement* first = nullptr;
-  for (dom::Node* c = firstChild(); c; c = c->nextSibling())
-    if (isTag(c, "source")) {
-      first = static_cast<HTMLSourceElement*>(c);
-      break;
-    }
-  if (!first) {
-    networkState_ = kEmpty;
-    return;
-  }
-  networkState_ = kLoading;
-  fireSimpleEvent(*this, "loadstart");
-  if (instance != instance_) return;
   std::vector<RefPtr<HTMLSourceElement>> candidates;
   for (dom::Node* c = firstChild(); c; c = c->nextSibling())
     if (isTag(c, "source")) candidates.push_back(static_cast<HTMLSourceElement*>(c));
+  if (candidates.empty()) {
+    networkState_ = kEmpty;
+    return;
+  }
+  queueMediaEvent(instance, "loadstart");
   for (const RefPtr<HTMLSourceElement>& candidate : candidates) {
-    if (instance != instance_) return;
     // The URL (when valid) becomes currentSrc before the fetch; unsupported types fail without one.
     const AtomicString& candidateSrc = candidate->getAttribute(srcAttr());
     if (!candidateSrc.isNull() && !candidateSrc.isEmpty()) {
       url::URL url = parseAttributeURL(document(), candidateSrc.string());
-      if (url.isValid() && candidate->getAttribute(typeAttr()).isEmpty()) currentSrc_ = url.toString();
+      if (url.isValid() && candidate->getAttribute(typeAttr()).isEmpty() && !(url.isFileURL() && document().url().isFileURL()))
+        currentSrc_ = url.toString();
     }
     failedWithElement(instance, *candidate);
   }
-  if (instance != instance_) return;
   // "Waiting": no candidate is left; a later <source> insertion resumes the algorithm.
   networkState_ = kNoSource;
   waitingForSource_ = true;
   rejectPendingPlayPromises("Failed to load because no supported source was found.");
 }
 
-void HTMLMediaElement::failedWithElement(uint64_t, HTMLSourceElement& candidate) { fireSimpleEvent(candidate, "error"); }
+void HTMLMediaElement::failedWithElement(uint64_t instance, HTMLSourceElement& candidate) {
+  RefPtr<HTMLSourceElement> source(&candidate);
+  queueMediaTask(instance, [source]() { fireSimpleEvent(*source, "error"); });
+}
 
 // HTML "dedicated media source failure steps" for MEDIA_ERR_SRC_NOT_SUPPORTED (Chrome: the element's own error).
-void HTMLMediaElement::failedWithAttribute(uint64_t instance) {
-  error_ = makeRef<MediaError>(MediaError::kSrcNotSupported, "MEDIA_ELEMENT_ERROR: Format error");
+void HTMLMediaElement::failedWithAttribute(uint64_t instance, bool safetyCheck) {
+  error_ = makeRef<MediaError>(MediaError::kSrcNotSupported, safetyCheck ? "MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check"
+                                                                          : "MEDIA_ELEMENT_ERROR: Format error");
   networkState_ = kNoSource;
   rejectPendingPlayPromises("The element has no supported sources.");
-  fireSimpleEvent(*this, "error");
-  (void)instance;
+  queueMediaEvent(instance, "error");
 }
 
 void HTMLMediaElement::attributeChanged(const dom::AttributeModification& mod) {

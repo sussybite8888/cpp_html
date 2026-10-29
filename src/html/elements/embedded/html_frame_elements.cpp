@@ -51,7 +51,7 @@ String HTMLIFrameElement::referrerPolicy() const {
                          "", "");
 }
 void HTMLIFrameElement::setReferrerPolicy(const String& value) { setAttribute(referrerpolicyAttr(), AtomicString(value)); }
-String HTMLIFrameElement::loading() const { return enumeratedValue(getAttribute(loadingAttr()), {"eager", "lazy"}, "eager", "eager"); }
+String HTMLIFrameElement::loading() const { return enumeratedValue(getAttribute(loadingAttr()), {"eager", "lazy", "auto"}, "auto", "auto"); }
 void HTMLIFrameElement::setLoading(const String& value) { setAttribute(loadingAttr(), AtomicString(value)); }
 
 // HTML §4.8.5 getSVGDocument(): the content document when it is an SVG document, else null.

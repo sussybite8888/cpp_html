@@ -226,6 +226,13 @@ TEST(EmbeddedSrcset, SelectsCandidatesLikeBlink) {
   EXPECT_EQ(pick(u"a 400w, b 800w", "fallback", 400, 2), "b");
   EXPECT_EQ(pick(u"a, b", nullptr, 800, 1), "a");                  // duplicates of density 1: the first
   EXPECT_EQ(pick(u"", "only", 800, 1), "only");
+  // Chrome prefers data: URLs and then takes the highest density, whatever the device pixel ratio.
+  EXPECT_EQ(pick(u"data:,a 1x, data:,b 2x", nullptr, 800, 1), "data:,b");
+  EXPECT_EQ(pick(u"data:,a 3x, data:,b 1x, data:,c 2x", nullptr, 800, 1), "data:,a");
+  EXPECT_EQ(pick(u"f.png 3x, data:,b 1x, data:,c 2x", nullptr, 800, 1), "data:,c");
+  EXPECT_EQ(pick(u"f.png 2x", "data:,s", 800, 1), "data:,s");
+  EXPECT_EQ(pick(u"data:,a 1x, data:,b 3x", "f.png", 800, 1), "data:,b");
+  EXPECT_EQ(pick(u"x:a 1x, x:b 2x", nullptr, 800, 1), "x:a");
   EXPECT_EQ(pick(u"", nullptr, 800, 1), "<none>");
   EXPECT_TRUE(supportedImageType("image/png; charset=x"));
   EXPECT_FALSE(supportedImageType("image/avif"));
@@ -253,7 +260,7 @@ TEST(EmbeddedSrcset, ParsersSurviveCorruption) {
 
 // --- <img> ------------------------------------------------------------------------------------------------------
 
-TEST(EmbeddedImage, DataUrlLoadsSynchronouslyAndFiresLoadAsATask) {
+TEST(EmbeddedImage, DataUrlLoadsInTheMicrotaskAndFiresLoadAsATask) {
   Fixture f;
   auto img = f.make<HTMLImageElement>("img");
   EXPECT_TRUE(img->complete());  // no src: complete
@@ -261,16 +268,25 @@ TEST(EmbeddedImage, DataUrlLoadsSynchronouslyAndFiresLoadAsATask) {
   f.record(*img, "error", "error");
   img->setAttribute(qn("src"), attr(pngDataURL(4, 2)));
   f.body->appendChild(img, f.es);
-  // Blink loads data: URLs immediately: the image is complete and sized before any task has run.
+  // Chrome completes a fresh data: URL in the update microtask, not in the setter (tests/probes/html-elements-embedded).
+  EXPECT_FALSE(img->complete());
+  EXPECT_EQ(img->naturalWidth(), 0u);
+  EXPECT_EQ(img->currentSrc(), String(""));
+  f.host.loop_.performMicrotaskCheckpoint();
   EXPECT_TRUE(img->complete());
   EXPECT_EQ(img->naturalWidth(), 4u);
   EXPECT_EQ(img->naturalHeight(), 2u);
   EXPECT_TRUE(img->currentSrc().startsWith(u"data:image/png"));
-  EXPECT_TRUE(f.events.empty());
+  EXPECT_TRUE(f.events.empty());  // `load` is a queued task
   f.host.runAll();
   EXPECT_EQ(f.events, (std::vector<std::string>{"load"}));
   EXPECT_TRUE(img->image() != nullptr);
   EXPECT_EQ(img->intrinsicSize().width.value_or(0), 4.0f);
+  // The decoded image is now in the list of available images: the same source resolves in the setter.
+  auto again = f.make<HTMLImageElement>("img");
+  again->setAttribute(qn("src"), attr(pngDataURL(4, 2)));
+  EXPECT_TRUE(again->complete());
+  EXPECT_EQ(again->naturalWidth(), 4u);
 }
 
 TEST(EmbeddedImage, NetworklessFileLoadsAndBrokenImagesFireError) {
@@ -329,10 +345,10 @@ TEST(EmbeddedImage, LastSrcWinsWithinATurn) {
   std::string a = pngDataURL(2, 2), b = pngDataURL(5, 3, 0, 255, 0);
   img->setAttribute(qn("src"), attr(a));
   img->setAttribute(qn("src"), attr(b));
-  EXPECT_EQ(img->naturalWidth(), 5u);
   f.host.runAll();
-  // Both data: loads are immediate (Blink), each queues its own load event.
-  EXPECT_EQ(f.events.size(), 2u);
+  // The first update is superseded before its microtask runs: one load, for the last source (probe c23/c24).
+  EXPECT_EQ(img->naturalWidth(), 5u);
+  EXPECT_EQ(f.events.size(), 1u);
 }
 
 TEST(EmbeddedImage, SrcsetPicksByDeviceScaleFactor) {
@@ -468,12 +484,13 @@ TEST(EmbeddedImage, LazyAttributeReflectionWithoutScripting) {
   // Lazy loading needs scripting; the fixture has no script host, so it loads eagerly like Chrome without JS.
   img->setAttribute(qn("src"), attr(pngDataURL(2, 2)));
   f.body->appendChild(img, f.es);
+  f.host.runAll();
   EXPECT_EQ(img->naturalWidth(), 2u);
   EXPECT_EQ(img->decoding(), String("auto"));
   img->setAttribute(qn("decoding"), attr("ASYNC"));
   EXPECT_EQ(img->decoding(), String("async"));
   img->setAttribute(qn("loading"), attr("bogus"));
-  EXPECT_EQ(img->loading(), String("eager"));
+  EXPECT_EQ(img->loading(), String("auto"));
   EXPECT_EQ(img->fetchPriority(), String("auto"));
   EXPECT_EQ(img->crossOrigin(), String());
   img->setAttribute(qn("crossorigin"), attr("whatever"));
@@ -611,6 +628,7 @@ TEST(EmbeddedFrames, SandboxAndReflection) {
   EXPECT_EQ(iframe->sandboxingFlags(), 0u);
   iframe->setAttribute(qn("sandbox"), attr(""));
   EXPECT_EQ(iframe->sandboxingFlags(), static_cast<uint32_t>(kSandboxAll));
+  EXPECT_EQ(iframe->loading(), String("auto"));  // Chrome's missing/invalid value default
   iframe->setAttribute(qn("loading"), attr("lazy"));
   EXPECT_EQ(iframe->loading(), String("lazy"));
   iframe->setSrc("a.html");
@@ -700,7 +718,7 @@ TEST(EmbeddedMedia, DefaultsAndUnsupportedSource) {
   f.record(*video, "error", "error");
   video->setAttribute(qn("src"), attr("movie.mp4"));
   f.body->appendChild(video, f.es);
-  EXPECT_EQ(video->networkState(), 3);  // NETWORK_NO_SOURCE while the selection algorithm runs
+  EXPECT_EQ(video->networkState(), 2);  // NETWORK_LOADING while the selection algorithm is queued
   f.host.runAll();
   EXPECT_EQ(f.events, (std::vector<std::string>{"loadstart", "error"}));
   ASSERT_TRUE(video->error() != nullptr);
@@ -780,6 +798,9 @@ TEST(EmbeddedMedia, TextTracks) {
   RefPtr<TextTrack> added = video->addTextTrack(TextTrackKind::Chapters, "Ch", "en");
   EXPECT_EQ(list->length(), 2u);
   EXPECT_EQ(added->mode(), TextTrackMode::Hidden);
+  EXPECT_TRUE(added->cues() != nullptr);  // a non-disabled track has an (always empty) cue list
+  EXPECT_EQ(added->cues()->length(), 0u);
+  EXPECT_TRUE(track->track()->cues() == nullptr);  // disabled: null
   track->remove();
   EXPECT_EQ(list->length(), 1u);
   EXPECT_EQ(video->audioTracks()->length(), 0u);
@@ -963,4 +984,31 @@ TEST(EmbeddedMap, AreaHyperlinkAttributes) {
   area->activationBehavior(click);
   ASSERT_EQ(f.host.navigations.size(), 1u);
   EXPECT_EQ(f.host.navigations[0], "http://example.test/relative|_blank");
+}
+
+// --- hostile input -----------------------------------------------------------------------------------------------------------
+
+TEST(EmbeddedRobustness, HostileMarkupDoesNotCrashOrHang) {
+  Fixture f;
+  std::u16string markup = u"<picture>";
+  for (int i = 0; i < 3000; ++i) markup += u"<source srcset='x.png 1x' media='(min-width:1px)'>";
+  markup += u"<img src='data:,a'></picture><map name=m>";
+  for (int i = 0; i < 2000; ++i) markup += u"<area shape=poly coords='1,2,3,4,5,6,7,8,9,10,11,12,13,14'>";
+  markup += u"</map><video src='a.mp4'><source src='b'><track kind=captions></video><audio><source></audio>"
+            u"<canvas width=99999999999 height=-4></canvas><object data='x'><embed src='y'></object>"
+            u"<iframe src='javascript:1' srcdoc='<b>' sandbox='x y z'></iframe><frame src=''><img srcset='((((((' sizes='calc(('>";
+  f.parseInto(markup.c_str());
+  f.host.runAll();
+  auto* map = HTMLMapElement::findByUseMap(*f.doc, "#m");
+  ASSERT_TRUE(map != nullptr);
+  EXPECT_EQ(map->areas()->length(), 2000u);
+  EXPECT_TRUE(map->areaAtPoint(5, 5, 100, 100) == nullptr);
+  // Corruption sweep: every prefix of a small document with the embedded elements parses and settles.
+  const std::u16string small = u"<picture><source srcset='a 1x'><img src='data:image/png;base64,AAAA' srcset='b 2x' sizes='5px'></picture>"
+                               u"<video poster='p'><track src='t'><source src='s' type='video/x'></video><object type='image/png' data='d'></object>";
+  for (size_t n = 0; n <= small.size(); n += 3) {
+    f.parseInto(small.substr(0, n).c_str());
+    f.host.runAll();
+  }
+  EXPECT_TRUE(imageMapFor(*f.doc->createElement(AtomicString("img"), f.es)) == nullptr);
 }

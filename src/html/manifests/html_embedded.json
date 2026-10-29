@@ -1,245 +1,33 @@
 {
   "interfaces": {
-    "HTMLPictureElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_picture_source.h",
-      "class": "web::html::HTMLPictureElement"
-    },
-    "HTMLSourceElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_picture_source.h",
-      "class": "web::html::HTMLSourceElement"
-    },
-    "HTMLImageElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_image_element.h",
-      "class": "web::html::HTMLImageElement",
-      "active": true
-    },
-    "HTMLIFrameElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_frame_elements.h",
-      "class": "web::html::HTMLIFrameElement",
-      "members": {
-        "srcdoc": {
-          "unimplemented": true
-        },
-        "sandbox": {
-          "unimplemented": true
-        }
-      }
-    },
-    "HTMLFrameElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_frame_elements.h",
-      "class": "web::html::HTMLFrameElement"
-    },
-    "HTMLEmbedElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_embedded_object.h",
-      "class": "web::html::HTMLEmbedElement"
-    },
-    "HTMLObjectElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_embedded_object.h",
-      "class": "web::html::HTMLObjectElement",
-      "members": {
-        "validity": {
-          "unimplemented": true
-        },
-        "form": {
-          "unimplemented": true
-        }
-      }
-    },
-    "HTMLMediaElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_media_element.h",
-      "class": "web::html::HTMLMediaElement",
-      "active": true,
-      "members": {
-        "srcObject": {
-          "unimplemented": true
-        },
-        "getStartDate": {
-          "unimplemented": true
-        }
-      }
-    },
-    "HTMLVideoElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_media_element.h",
-      "class": "web::html::HTMLVideoElement"
-    },
-    "HTMLAudioElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_media_element.h",
-      "class": "web::html::HTMLAudioElement"
-    },
-    "HTMLTrackElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_media_element.h",
-      "class": "web::html::HTMLTrackElement"
-    },
-    "MediaError": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/media_tracks.h",
-      "class": "web::html::MediaError"
-    },
-    "TimeRanges": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/media_tracks.h",
-      "class": "web::html::TimeRanges"
-    },
-    "AudioTrack": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/media_tracks.h",
-      "class": "web::html::AudioTrack"
-    },
-    "VideoTrack": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/media_tracks.h",
-      "class": "web::html::VideoTrack"
-    },
-    "AudioTrackList": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/media_tracks.h",
-      "class": "web::html::AudioTrackList"
-    },
-    "VideoTrackList": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/media_tracks.h",
-      "class": "web::html::VideoTrackList"
-    },
-    "TextTrackList": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/media_tracks.h",
-      "class": "web::html::TextTrackList"
-    },
-    "TextTrack": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/media_tracks.h",
-      "class": "web::html::TextTrack",
-      "members": {
-        "cues": {
-          "unimplemented": true
-        },
-        "activeCues": {
-          "unimplemented": true
-        },
-        "addCue": {
-          "unimplemented": true
-        },
-        "removeCue": {
-          "unimplemented": true
-        }
-      }
-    },
-    "HTMLCanvasElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/canvas/html_canvas_element.h",
-      "class": "web::html::HTMLCanvasElement",
-      "members": {
-        "getContext": {
-          "unimplemented": true
-        },
-        "transferControlToOffscreen": {
-          "unimplemented": true
-        },
-        "toBlob": {
-          "unimplemented": true
-        }
-      }
-    },
-    "HTMLMapElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_map_area.h",
-      "class": "web::html::HTMLMapElement"
-    },
-    "HTMLAreaElement": {
-      "idl": [
-        "html.idl"
-      ],
-      "header": "html/elements/embedded/html_map_area.h",
-      "class": "web::html::HTMLAreaElement",
-      "members": {
-        "relList": {
-          "unimplemented": true
-        }
-      }
-    }
+    "HTMLPictureElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_picture_source.h", "class": "web::html::HTMLPictureElement"},
+    "HTMLSourceElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_picture_source.h", "class": "web::html::HTMLSourceElement"},
+    "HTMLImageElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_image_element.h", "class": "web::html::HTMLImageElement", "active": true},
+    "HTMLIFrameElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_frame_elements.h", "class": "web::html::HTMLIFrameElement", "members": {"srcdoc": {"unimplemented": true}, "sandbox": {"unimplemented": true}}},
+    "HTMLFrameElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_frame_elements.h", "class": "web::html::HTMLFrameElement"},
+    "HTMLEmbedElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_embedded_object.h", "class": "web::html::HTMLEmbedElement"},
+    "HTMLObjectElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_embedded_object.h", "class": "web::html::HTMLObjectElement", "members": {"validity": {"unimplemented": true}, "form": {"unimplemented": true}}},
+    "HTMLMediaElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLMediaElement", "active": true, "members": {"srcObject": {"unimplemented": true}, "getStartDate": {"unimplemented": true}}},
+    "HTMLVideoElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLVideoElement"},
+    "HTMLAudioElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLAudioElement"},
+    "HTMLTrackElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLTrackElement"},
+    "MediaError": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::MediaError"},
+    "TimeRanges": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::TimeRanges"},
+    "AudioTrack": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::AudioTrack"},
+    "VideoTrack": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::VideoTrack"},
+    "AudioTrackList": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::AudioTrackList"},
+    "VideoTrackList": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::VideoTrackList"},
+    "TextTrackList": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::TextTrackList"},
+    "TextTrack": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::TextTrack"},
+    "HTMLCanvasElement": {"idl": ["html.idl"], "header": "html/canvas/html_canvas_element.h", "class": "web::html::HTMLCanvasElement", "members": {"getContext": {"unimplemented": true}, "transferControlToOffscreen": {"unimplemented": true}, "toBlob": {"unimplemented": true}}},
+    "HTMLMapElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_map_area.h", "class": "web::html::HTMLMapElement"},
+    "HTMLAreaElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_map_area.h", "class": "web::html::HTMLAreaElement", "members": {"relList": {"unimplemented": true}}},
+    "TextTrackCue": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::TextTrackCue"},
+    "TextTrackCueList": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::TextTrackCueList"}
   },
   "enums": {
-    "CanPlayTypeResult": {
-      "header": "html/elements/embedded/html_media_element.h",
-      "enum": "web::html::CanPlayTypeResult",
-      "values": {
-        "": "Empty",
-        "maybe": "Maybe",
-        "probably": "Probably"
-      }
-    },
-    "TextTrackKind": {
-      "header": "html/elements/embedded/media_tracks.h",
-      "enum": "web::html::TextTrackKind",
-      "values": {
-        "subtitles": "Subtitles",
-        "captions": "Captions",
-        "descriptions": "Descriptions",
-        "chapters": "Chapters",
-        "metadata": "Metadata"
-      }
-    },
-    "TextTrackMode": {
-      "header": "html/elements/embedded/media_tracks.h",
-      "enum": "web::html::TextTrackMode",
-      "values": {
-        "disabled": "Disabled",
-        "hidden": "Hidden",
-        "showing": "Showing"
-      }
-    }
+    "CanPlayTypeResult": {"header": "html/elements/embedded/html_media_element.h", "enum": "web::html::CanPlayTypeResult", "values": {"": "Empty", "maybe": "Maybe", "probably": "Probably"}},
+    "TextTrackKind": {"header": "html/elements/embedded/media_tracks.h", "enum": "web::html::TextTrackKind", "values": {"subtitles": "Subtitles", "captions": "Captions", "descriptions": "Descriptions", "chapters": "Chapters", "metadata": "Metadata"}},
+    "TextTrackMode": {"header": "html/elements/embedded/media_tracks.h", "enum": "web::html::TextTrackMode", "values": {"disabled": "Disabled", "hidden": "Hidden", "showing": "Showing"}}
   }
 }
