@@ -1,0 +1,55 @@
+{
+  "interfaces": {
+    "HTMLElement": {"idl": ["html.idl", "pointerevents.idl", "css-animations.idl", "css-transitions.idl", "touch-events.idl", "selection-api.idl"], "header": "html/elements/html_element.h", "class": "web::html::HTMLElement", "unimplemented": ["attachInternals", "dataset"]},
+    "HTMLUnknownElement": {"idl": ["html.idl"], "header": "html/elements/html_element.h", "class": "web::html::HTMLUnknownElement"},
+    "HTMLHtmlElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_metadata_elements.h", "class": "web::html::HTMLHtmlElement"},
+    "HTMLHeadElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_metadata_elements.h", "class": "web::html::HTMLHeadElement"},
+    "HTMLTitleElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_metadata_elements.h", "class": "web::html::HTMLTitleElement"},
+    "HTMLBaseElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_metadata_elements.h", "class": "web::html::HTMLBaseElement"},
+    "HTMLLinkElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_link_element.h", "class": "web::html::HTMLLinkElement", "unimplemented": ["relList", "sizes", "blocking"]},
+    "HTMLMetaElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_metadata_elements.h", "class": "web::html::HTMLMetaElement"},
+    "HTMLStyleElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_style_element.h", "class": "web::html::HTMLStyleElement", "unimplemented": ["blocking"]},
+    "HTMLBodyElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLBodyElement"},
+    "HTMLHeadingElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLHeadingElement"},
+    "HTMLParagraphElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLParagraphElement"},
+    "HTMLHRElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLHRElement"},
+    "HTMLPreElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLPreElement"},
+    "HTMLQuoteElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLQuoteElement"},
+    "HTMLOListElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLOListElement"},
+    "HTMLUListElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLUListElement"},
+    "HTMLMenuElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLMenuElement"},
+    "HTMLLIElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLLIElement"},
+    "HTMLDListElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLDListElement"},
+    "HTMLDivElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLDivElement"},
+    "HTMLAnchorElement": {"idl": ["html.idl"], "header": "html/elements/text/html_text_elements.h", "class": "web::html::HTMLAnchorElement", "unimplemented": ["relList"]},
+    "HTMLDataElement": {"idl": ["html.idl"], "header": "html/elements/text/html_text_elements.h", "class": "web::html::HTMLDataElement"},
+    "HTMLTimeElement": {"idl": ["html.idl"], "header": "html/elements/text/html_text_elements.h", "class": "web::html::HTMLTimeElement"},
+    "HTMLSpanElement": {"idl": ["html.idl"], "header": "html/elements/text/html_text_elements.h", "class": "web::html::HTMLSpanElement"},
+    "HTMLBRElement": {"idl": ["html.idl"], "header": "html/elements/text/html_text_elements.h", "class": "web::html::HTMLBRElement"},
+    "HTMLModElement": {"idl": ["html.idl"], "header": "html/elements/text/html_text_elements.h", "class": "web::html::HTMLModElement"},
+    "HTMLTableElement": {"idl": ["html.idl"], "header": "html/elements/tables/html_table_elements.h", "class": "web::html::HTMLTableElement"},
+    "HTMLTableCaptionElement": {"idl": ["html.idl"], "header": "html/elements/tables/html_table_elements.h", "class": "web::html::HTMLTableCaptionElement"},
+    "HTMLTableColElement": {"idl": ["html.idl"], "header": "html/elements/tables/html_table_elements.h", "class": "web::html::HTMLTableColElement"},
+    "HTMLTableSectionElement": {"idl": ["html.idl"], "header": "html/elements/tables/html_table_elements.h", "class": "web::html::HTMLTableSectionElement"},
+    "HTMLTableRowElement": {"idl": ["html.idl"], "header": "html/elements/tables/html_table_elements.h", "class": "web::html::HTMLTableRowElement"},
+    "HTMLTableCellElement": {"idl": ["html.idl"], "header": "html/elements/tables/html_table_elements.h", "class": "web::html::HTMLTableCellElement"},
+    "HTMLMarqueeElement": {"idl": ["html.idl"], "header": "html/elements/obsolete/html_obsolete_elements.h", "class": "web::html::HTMLMarqueeElement"},
+    "HTMLFrameSetElement": {"idl": ["html.idl"], "header": "html/elements/obsolete/html_obsolete_elements.h", "class": "web::html::HTMLFrameSetElement"},
+    "HTMLDirectoryElement": {"idl": ["html.idl"], "header": "html/elements/obsolete/html_obsolete_elements.h", "class": "web::html::HTMLDirectoryElement"},
+    "HTMLFontElement": {"idl": ["html.idl"], "header": "html/elements/obsolete/html_obsolete_elements.h", "class": "web::html::HTMLFontElement"},
+    "HTMLParamElement": {"idl": ["html.idl"], "header": "html/elements/obsolete/html_obsolete_elements.h", "class": "web::html::HTMLParamElement"}
+  },
+  "partials": {
+    "ARIAMixin": {"idl": ["wai-aria.idl"], "header": "dom/element.h", "class": "web::dom::Element", "unimplemented": ["ariaActiveDescendantElement", "ariaControlsElements", "ariaDescribedByElements", "ariaDetailsElements", "ariaErrorMessageElements", "ariaFlowToElements", "ariaLabelledByElements", "ariaOwnsElements"]},
+    "Document": {"idl": ["html.idl"], "header": "dom/document.h", "class": "web::dom::Document", "members": {"domain": {"get": "web::html::domain", "set": "web::html::setDomain"}, "referrer": {}, "cookie": {}, "lastModified": {}, "readyState": {}, "title": {}, "dir": {}, "body": {"set": "web::html::setBody"}, "head": {}, "images": {}, "embeds": {}, "plugins": {}, "links": {}, "forms": {}, "scripts": {}, "getElementsByName": {}, "hasFocus": {}, "hidden": {}, "visibilityState": {"impl": "web::html::visibilityState"}, "onreadystatechange": {"get": "web::html::onreadystatechange", "set": "web::html::setOnreadystatechange"}, "onvisibilitychange": {"get": "web::html::onvisibilitychange", "set": "web::html::setOnvisibilitychange"}, "fgColor": {"get": "web::html::fgColor", "set": "web::html::setFgColor"}, "linkColor": {"get": "web::html::linkColor", "set": "web::html::setLinkColor"}, "vlinkColor": {"get": "web::html::vlinkColor", "set": "web::html::setVlinkColor"}, "alinkColor": {"get": "web::html::alinkColor", "set": "web::html::setAlinkColor"}, "bgColor": {"get": "web::html::bgColor", "set": "web::html::setBgColor"}, "anchors": {}, "applets": {}, "clear": {"impl": "web::html::clear"}, "captureEvents": {"impl": "web::html::captureEvents"}, "releaseEvents": {"impl": "web::html::releaseEvents"}}}
+  },
+  "enums": {
+    "DocumentReadyState": {"header": "dom/document.h", "enum": "web::dom::DocumentReadyState", "values": {"loading": "Loading", "interactive": "Interactive", "complete": "Complete"}},
+    "DocumentVisibilityState": {"header": "html/elements/metadata/document_glue.h", "enum": "web::html::DocumentVisibilityState", "values": {"visible": "Visible", "hidden": "Hidden"}}
+  },
+  "dictionaries": {
+    "FocusOptions": {"header": "html/elements/html_element.h", "struct": "web::html::FocusOptions"},
+    "ShowPopoverOptions": {"header": "html/elements/html_element.h", "struct": "web::html::ShowPopoverOptions"},
+    "TogglePopoverOptions": {"header": "html/elements/html_element.h", "struct": "web::html::TogglePopoverOptions"}
+  }
+}
