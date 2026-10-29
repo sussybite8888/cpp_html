@@ -159,6 +159,7 @@ void ModuleMap::clear() {
   entries_.clear();
   importMap_ = ImportMap();
   resolved_.clear();
+  resolvedIndex_.clear();
 }
 
 // HTML §8.1.5.6.4 "merge existing and new import maps".
@@ -228,10 +229,7 @@ std::optional<std::string> ModuleMap::resolve(const std::string& specifier, cons
   ResolvedRecord r;
   std::optional<std::string> result = resolveImpl(specifier, baseURL, error, record ? &r : nullptr);
   // Step 11 "add module to resolved module set" (once per distinct record).
-  if (result && record &&
-      std::none_of(resolved_.begin(), resolved_.end(), [&](const ResolvedRecord& x) {
-        return x.serializedBaseURL == r.serializedBaseURL && x.specifier == r.specifier;
-      }))
+  if (result && record && resolvedIndex_.emplace(r.serializedBaseURL + "\n" + r.specifier, resolved_.size()).second)
     resolved_.push_back(std::move(r));
   return result;
 }

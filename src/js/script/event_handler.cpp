@@ -1,7 +1,7 @@
 // Event handler content attributes (HTML §8.1.8.1, docs/design/js.md §7):
 // the uncompiled handler, compiled lazily on first use ("getting the current
 // value of the event handler") in sloppy mode as
-//   (function(){with(this[0])with(this[1])with(this[2])return function onclick(event){
+//   (function(){with(this[0])with(this[1])with(this[2])return function onclick(event) {
 //   BODY
 //   }})
 // where this = [document, form owner, element] (Blink's scope chain: element,
@@ -85,8 +85,9 @@ class LazyEventHandler final : public dom::EventListener {
     dom::Document& doc = element_ ? element_->document() : *document_;
     Realm* realm = Realm::forDocument(doc);
     if (!realm || !realm->isAlive() || !doc.scriptingEnabled()) return nullptr;  // step 3.3
+    // Compiling is not running script: no Realm::Scope (whose exit would run a
+    // microtask checkpoint between compilation and the handler's invocation).
     JSContext* ctx = context(*realm);
-    Realm::Scope scope(*realm);
     bool onerror = window_ && type_ == "error";
     // Steps 3.7-3.9: the scope objects, outermost first.
     JSValue scopes[3] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
@@ -99,7 +100,8 @@ class LazyEventHandler final : public dom::EventListener {
     std::string source = "(function(){";
     for (int i = 0; i < 3; ++i)
       if (JS_IsObject(scopes[i])) source += "with(this[" + std::to_string(i) + "])";
-    source += "return function " + name + (onerror ? "(event,source,lineno,colno,error){\n" : "(event){\n");
+    // Chrome's function text: "function onclick(event) {\nBODY\n}".
+    source += "return function " + name + (onerror ? "(event, source, lineno, colno, error) {\n" : "(event) {\n");
     std::string body = body_.toUtf8();
     source += body + "\n}})";
     std::string filename = url_.isValid() ? url_.serialize() : doc.url().serialize();

@@ -438,9 +438,10 @@ int checkImportAttributes(JSContext* ctx, void*, JSValueConst attributes) {
 // script graph" and "fetch the descendants of and link a module script".
 class GraphFetch final : public RefCounted<GraphFetch> {
  public:
-  GraphFetch(ExecutionState& st, Realm& realm, dom::Document& doc, const dom::ModuleFetchOptions& options,
+  GraphFetch(ExecutionState&, Realm& realm, dom::Document& doc, const dom::ModuleFetchOptions& options,
              std::function<void(RefPtr<dom::ModuleScript>)> ready)
-      : st_(st), realm_(&realm), serial_(realm.serial()), doc_(&doc), options_(options), ready_(std::move(ready)) {}
+      : runtime_(&realm.runtime()), realm_(&realm), serial_(realm.serial()), doc_(&doc), options_(options),
+        ready_(std::move(ready)) {}  // `st` is looked up again when needed: the host may go away first
 
   void startExternal(const std::string& url) {
     rootURL_ = url;
@@ -453,7 +454,7 @@ class GraphFetch final : public RefCounted<GraphFetch> {
     inlineText_ = text;
     inlineBase_ = baseURL.serialize();
     if (Realm* realm = liveRealm(realm_, serial_))
-      st_.inlineBases[realmKey(*realm, doc_->url().serialize())] = inlineBase_;
+      if (ExecutionState* st = state()) st->inlineBases[realmKey(*realm, doc_->url().serialize())] = inlineBase_;
     scan(text, inlineBase_, rootRequests_);
     maybeFinish();
   }
@@ -461,7 +462,8 @@ class GraphFetch final : public RefCounted<GraphFetch> {
  private:
   void fetch(const std::string& url, const std::string& type, const std::string& integrity, const std::string& referrer) {
     Realm* realm = liveRealm(realm_, serial_);
-    if (!realm || visited_.size() >= kMaxGraphModules || !visited_.insert(url + "\n" + type).second) return;
+    ExecutionState* st = state();
+    if (!realm || !st || visited_.size() >= kMaxGraphModules || !visited_.insert(url + "\n" + type).second) return;
     ModuleMap& map = realm->moduleMap();
     bool fresh = !map.find(url, type);
     ModuleMap::Entry& e = map.ensure(url, type);
@@ -475,9 +477,9 @@ class GraphFetch final : public RefCounted<GraphFetch> {
       // A failed entry is fetched again (HTML removes failures from the map).
       e.state = ModuleMap::Entry::State::Fetching;
       std::unique_ptr<ModuleFetchClient, ModuleFetchClientDeleter> client(
-          new ModuleFetchClient(st_, *realm, url, type, integrity));
+          new ModuleFetchClient(*st, *realm, url, type, integrity));
       ModuleFetchClient* raw = client.get();
-      st_.fetches.push_back(std::move(client));
+      st->fetches.push_back(std::move(client));
       raw->start(moduleRequest(*realm, url, integrity, referrer, options_));
     }
   }
@@ -523,7 +525,7 @@ class GraphFetch final : public RefCounted<GraphFetch> {
 
   // Walks the scanner-known static graph: false on a fetch failure; a
   // SyntaxError found in a dependency becomes `error`.
-  bool checkGraph(JSContext* ctx, Realm& realm, const std::vector<std::pair<std::string, std::string>>& requests,
+  bool checkGraph(ExecutionState& st, JSContext* ctx, Realm& realm, const std::vector<std::pair<std::string, std::string>>& requests,
                   std::unordered_set<std::string>& seen, JSValue& error) {
     for (const auto& [url, type] : requests) {
       if (!JS_IsUndefined(error)) return true;
@@ -536,7 +538,7 @@ class GraphFetch final : public RefCounted<GraphFetch> {
         if (JS_IsException(v)) error = takeError(ctx);
         JS_FreeValue(ctx, v);
       } else if (type == "javascript-or-wasm" && !e->record) {
-        if (e->syntax == 0) e->syntax = probeModuleSyntax(st_, e->source.toUtf8(), url) ? 1 : 2;
+        if (e->syntax == 0) e->syntax = probeModuleSyntax(st, e->source.toUtf8(), url) ? 1 : 2;
         if (e->syntax == 2) {
           // The genuine SyntaxError: parsing fails before any resolution, so
           // compiling it alone touches no other module.
@@ -544,7 +546,7 @@ class GraphFetch final : public RefCounted<GraphFetch> {
           continue;
         }
         std::vector<std::pair<std::string, std::string>> next = e->staticRequests;
-        if (!checkGraph(ctx, realm, next, seen, error)) return false;
+        if (!checkGraph(st, ctx, realm, next, seen, error)) return false;
       }
     }
     return true;
@@ -554,7 +556,8 @@ class GraphFetch final : public RefCounted<GraphFetch> {
     std::function<void(RefPtr<dom::ModuleScript>)> ready = std::move(ready_);
     Realm* realm = liveRealm(realm_, serial_);
     if (!ready) return;
-    if (!realm) return ready(nullptr);
+    ExecutionState* st = state();
+    if (!realm || !st) return ready(nullptr);
     JSContext* ctx = context(*realm);
     ModuleMap& map = realm->moduleMap();
     ModuleMap::Entry* root = inline_ ? nullptr : map.find(rootURL_, "javascript-or-wasm");
@@ -566,9 +569,9 @@ class GraphFetch final : public RefCounted<GraphFetch> {
     // script"), then the descendants' fetch failures and parse errors.
     JSValue error = JS_UNDEFINED;
     if (root && root->record) return ready(adoptRef(new ModuleScriptImpl(*realm, static_cast<JSModuleDef*>(root->record))));
-    if (probeModuleSyntax(st_, source.toUtf8(), name)) {
+    if (probeModuleSyntax(*st, source.toUtf8(), name)) {
       std::unordered_set<std::string> seen;
-      if (!checkGraph(ctx, *realm, inline_ ? rootRequests_ : root->staticRequests, seen, error)) {
+      if (!checkGraph(*st, ctx, *realm, inline_ ? rootRequests_ : root->staticRequests, seen, error)) {
         JS_FreeValue(ctx, error);
         return ready(nullptr);
       }
@@ -590,7 +593,9 @@ class GraphFetch final : public RefCounted<GraphFetch> {
     ready(script);
   }
 
-  ExecutionState& st_;
+  ExecutionState* state() const { return Runtime::isLive(runtime_) ? executionStateFor(runtime_) : nullptr; }
+
+  Runtime* runtime_;
   Realm* realm_;
   uint64_t serial_;
   RefPtr<dom::Document> doc_;

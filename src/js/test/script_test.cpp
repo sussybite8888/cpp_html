@@ -100,6 +100,7 @@ struct ScriptEnv {
     JSValueConst g = global(*realm);
     JS_SetPropertyStr(c, g, "record", JS_NewCFunction(c, recordFn, "record", 1));
     JS_SetPropertyStr(c, g, "byId", JS_NewCFunction(c, byIdFn, "byId", 1));
+    JS_SetPropertyStr(c, g, "entryIsPage", JS_NewCFunction(c, entryFn, "entryIsPage", 0));
     for (const char* type : {"error", "unhandledrejection", "rejectionhandled"})
       window->addEventListener(AtomicString(type), adoptRef(new dom::NativeEventListener([this](dom::Event& e) { onEvent(e); })));
   }
@@ -190,6 +191,11 @@ struct ScriptEnv {
   static JSValue recordFn(JSContext* c, JSValueConst, int argc, JSValueConst* argv) {
     current->log.push_back(argc > 0 ? toUtf8ForDisplay(c, argv[0]) : std::string());
     return JS_UNDEFINED;
+  }
+  // The execution-context stack (js.md §7): the entry realm is the page's
+  // while its script runs.
+  static JSValue entryFn(JSContext* c, JSValueConst, int, JSValueConst*) {
+    return JS_NewBool(c, Realm::entry() == current->realm.get() && Realm::executionContextDepth() > 0);
   }
   static JSValue byIdFn(JSContext* c, JSValueConst, int argc, JSValueConst* argv) {
     BindingCallScope scope(c);
@@ -439,11 +445,13 @@ TEST(ScriptModules, GraphWithCycleJsonCssAndMeta) {
                   "import { renamedA, b, data as ns } from './reexport.mjs';\n"
                   "record([a, viaCycle(), url.endsWith('/a.mjs'), data.answer, data.list.length, typeof sheet,\n"
                   "        renamedA, b, ns.default.answer].join(','));\n"
+                  "record(entryIsPage());\n"
                   "record(meta.url.endsWith('/meta.mjs') + ',' + meta.resolved.endsWith('/resources/sub/x.mjs') + ',' + meta.keys);\n"),
               std::string("ok"));
-    ASSERT_EQ(env.log.size(), 2u);
+    ASSERT_EQ(env.log.size(), 3u);
     EXPECT_EQ(env.log[0], std::string("ab,ab,true,42,3,object,ab,b,42"));
-    EXPECT_EQ(env.log[1], std::string("true,true,resolve,url"));
+    EXPECT_EQ(env.log[1], std::string("true"));
+    EXPECT_EQ(env.log[2], std::string("true,true,resolve,url"));
     EXPECT_TRUE(env.errors.empty()) << (env.errors.empty() ? "" : env.errors[0]);
   });
 }
@@ -639,6 +647,27 @@ TEST(ScriptModulesHttp, GraphMimeAndCors) {
     EXPECT_EQ(env.runInlineModule("import('./" + moduleURL("export default 'dyn'") + "').then(m => record(m.default));"),
               std::string("ok"));
     EXPECT_EQ(env.log, (std::vector<std::string>{env.log[0], "cors ok", "dyn"}));
+    // Two graphs fetching the same module at once share one fetch (the module map's "fetching" entry).
+    std::string shared = "export default 'shared';";
+    dom::ModuleSource one, two;
+    one.inlineText = String::fromUtf8("import s from './" + moduleURL(shared) + "'; record('one ' + s);");
+    two.inlineText = String::fromUtf8("import s from './" + moduleURL(shared) + "'; record('two ' + s);");
+    one.baseURL = two.baseURL = env.doc->baseURL();
+    int ready = 0;
+    std::vector<RefPtr<dom::ModuleScript>> scripts;
+    for (const dom::ModuleSource* src : {&one, &two})
+      env.scripts->fetchModuleGraph(*env.doc, *src, dom::ModuleFetchOptions(), [&](RefPtr<dom::ModuleScript> m) {
+        ++ready;
+        scripts.push_back(m);
+      });
+    for (int i = 0; i < 400 && ready < 2; ++i) env.drain(0.05);
+    ASSERT_EQ(ready, 2);
+    for (auto& m : scripts) env.scripts->evaluateModuleScript(*env.doc, *m);
+    env.drain();
+    EXPECT_EQ(env.runInlineModule("import n from './count?src=" + encode(shared) + "'; record('fetched ' + n);"),
+              std::string("ok"));
+    EXPECT_EQ(env.log.back(), std::string("fetched 1"));
+    EXPECT_EQ(env.log[env.log.size() - 3], std::string("one shared"));
     // A redirected module's base URL is its response URL.
     std::string target = "/jse/" + moduleURL("export { leaf } from './" + leaf + "';");
     EXPECT_EQ(env.runInlineModule("import { leaf } from '" + server.origin() + "/redirect?to=" + encode(target) +
@@ -654,7 +683,7 @@ TEST(ScriptModulesHttp, GraphMimeAndCors) {
 TEST(ScriptEventHandlers, FormOwnerScopeAndReturnValue) {
   runOnEngineThread([] {
     ScriptEnv env;
-    env.parse("<!doctype html><form id=f><button id=b onclick=\"submit(); record(this === byId('b')); return false\">x</button>"
+    env.parse("<!doctype html><form id=f><button id=b onclick=\"submit(); record(this === byId('b') && entryIsPage()); return false\">x</button>"
               "<div id=d onclick=\"record(typeof submit + ',' + typeof children + ',' + marker)\"></div></form>");
     ASSERT_TRUE(env.doc->getElementById(AtomicString("b")));
     // `submit` is found on the form owner (an expando here; HTMLFormElement's
@@ -700,6 +729,7 @@ TEST(ScriptEventHandlers, LazyCompilationErrorsAndLines) {
     EXPECT_TRUE(JS_IsFunction(env.ctx(), fn));
     JSValue name = JS_GetPropertyStr(env.ctx(), fn, "name");
     EXPECT_EQ(toUtf8ForDisplay(env.ctx(), name), std::string("oncustom"));
+    EXPECT_EQ(toUtf8ForDisplay(env.ctx(), fn), std::string("function oncustom(event) {\n\n\nnull.x\n}"));
     JS_FreeValue(env.ctx(), name);
     JS_FreeValue(env.ctx(), fn);
   });

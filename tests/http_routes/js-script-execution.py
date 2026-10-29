@@ -2,7 +2,8 @@
 # tools/http_test_server.py.
 #   /jse/m?src=<module source>&ct=<Content-Type>&acao=<Access-Control-Allow-Origin>&status=<code>
 # answers the source as the body; ct defaults to text/javascript, no ACAO header unless asked.
-# /jse/count?name=<x> counts requests to /jse/m with that src (fetch deduplication checks).
+# /jse/count?src=<x> is a module whose default export counts the requests to /jse/m with that src (fetch
+# deduplication checks).
 COUNTS = {}
 
 
@@ -16,7 +17,8 @@ def module(h):
 
 
 def count(h):
-    h.respond(200, [("Content-Type", "text/plain"), ("Access-Control-Allow-Origin", "*")], str(COUNTS.get(h.q("src"), 0)))
+    h.respond(200, [("Content-Type", "text/javascript"), ("Cache-Control", "no-store")],
+              "export default %d;" % COUNTS.get(h.q("src"), 0))
 
 
 ROUTES = {"/jse/m": module, "/jse/count": count}

@@ -131,6 +131,7 @@ class ModuleMap {
   std::unordered_map<std::string, std::unique_ptr<Entry>> entries_;  // key: url + "\n" + type
   ImportMap importMap_;
   std::vector<ResolvedRecord> resolved_;
+  std::unordered_map<std::string, size_t> resolvedIndex_;  // base + "\n" + specifier -> index
 };
 
 }  // namespace web::js

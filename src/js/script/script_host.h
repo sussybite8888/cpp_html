@@ -60,7 +60,7 @@ class ScriptHostImpl final : public dom::ScriptHost {
  private:
   Runtime* runtime_;
   bool enabled_ = true;
-  ExecutionState* state_ = nullptr;  // JS on, with a runtime
+  [[maybe_unused]] ExecutionState* state_ = nullptr;  // JS on, with a runtime
 };
 
 // Realm-level entry points (workers, tests, html_render --probe), shared by
