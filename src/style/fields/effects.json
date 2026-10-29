@@ -1,10 +1,148 @@
-{
-  "group": "effects",
-  "inherited": false,
-  "rare": false,
-  "includes": ["style/style_types.h"],
-  "fields": [
-    {"name": "opacity", "property": "opacity", "type": "float", "initial": "1", "converter": "number", "range": [0, 1], "diff": "composite"},
-    {"name": "transform", "property": "transform", "type": "StyleValueRef", "initial": "StyleValueRef::keyword(css::Keyword::None)", "converter": "value", "diff": "layout"}
-  ]
-}
+{"groups": [
+ {
+   "group": "effects", "inherited": false, "rare": false, "includes": ["style/types/transforms.h", "style/types/filters.h", "style/types/shapes.h", "style/types/ui.h", "style/style_types.h"],
+   "enums": {"ETransformBox": ["view-box", "border-box", "content-box", "fill-box", "stroke-box"], "ETransformStyle": ["flat", "preserve-3d"], "EBackfaceVisibility": ["visible", "hidden"], "EBlendMode": ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter", "plus-darker"], "EIsolation": ["auto", "isolate"]},
+   "fields": [
+     {"name": "opacity", "property": "opacity", "type": "float", "initial": "1", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "transform", "property": "transform", "type": "TransformOperations", "initial": "TransformOperations()", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "translate", "property": "translate", "type": "std::optional<TransformOperation>", "initial": "std::nullopt", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "rotate", "property": "rotate", "type": "std::optional<TransformOperation>", "initial": "std::nullopt", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "scale", "property": "scale", "type": "std::optional<TransformOperation>", "initial": "std::nullopt", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "transformOrigin", "property": "transform-origin", "type": "TransformOrigin", "initial": "TransformOrigin()", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "transformBox", "property": "transform-box", "type": "ETransformBox", "initial": "ETransformBox::ViewBox", "converter": "keyword", "diff": "composite"},
+     {"name": "transformStyle", "property": "transform-style", "type": "ETransformStyle", "initial": "ETransformStyle::Flat", "converter": "keyword", "diff": "composite"},
+     {"name": "perspective", "property": "perspective", "type": "std::optional<float>", "initial": "std::nullopt", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "perspectiveOrigin", "property": "perspective-origin", "type": "LengthPoint", "initial": "LengthPoint{Length::percent(50), Length::percent(50)}", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "backfaceVisibility", "property": "backface-visibility", "type": "EBackfaceVisibility", "initial": "EBackfaceVisibility::Visible", "converter": "keyword", "diff": "composite"},
+     {"name": "mixBlendMode", "property": "mix-blend-mode", "type": "EBlendMode", "initial": "EBlendMode::Normal", "converter": "keyword", "diff": "paint"},
+     {"name": "isolation", "property": "isolation", "type": "EIsolation", "initial": "EIsolation::Auto", "converter": "keyword", "diff": "composite"},
+     {"name": "filter", "property": "filter", "type": "FilterOperations", "initial": "FilterOperations()", "converter": "custom", "diff": "overflow", "computed": "custom"},
+     {"name": "backdropFilter", "property": "backdrop-filter", "type": "FilterOperations", "initial": "FilterOperations()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "clip", "property": "clip", "type": "ClipRect", "initial": "ClipRect()", "converter": "custom", "diff": "overflow", "computed": "custom"},
+     {"name": "clipPath", "property": "clip-path", "type": "ShapeSource", "initial": "ShapeSource()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "willChange", "property": "will-change", "type": "WillChange", "initial": "WillChange()", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "viewTransitionName", "property": "view-transition-name", "type": "ViewTransitionName", "initial": "ViewTransitionName()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "boxReflect", "property": "-webkit-box-reflect", "type": "BoxReflection", "initial": "BoxReflection()", "converter": "custom", "diff": "overflow", "computed": "custom"}
+   ]
+ },
+ {
+   "group": "mask", "inherited": false, "rare": true, "includes": ["style/types/shapes.h"],
+   "fields": [
+     {"name": "maskImage", "property": "mask-image", "type": "ImageList", "initial": "ImageList()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskMode", "property": "mask-mode", "type": "std::vector<MaskMode>", "initial": "std::vector<MaskMode>{MaskMode::MatchSource}", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskRepeat", "property": "mask-repeat", "type": "std::vector<MaskRepeatPair>", "initial": "std::vector<MaskRepeatPair>{MaskRepeatPair{}}", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskPositionX", "property": "-webkit-mask-position-x", "type": "std::vector<Length>", "initial": "std::vector<Length>{Length::percent(0)}", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskPositionY", "property": "-webkit-mask-position-y", "type": "std::vector<Length>", "initial": "std::vector<Length>{Length::percent(0)}", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskPosition", "property": "mask-position", "virtual": true, "customInherit": true, "computed": "custom", "diff": "paint", "converter": "custom"},
+     {"name": "maskSize", "property": "mask-size", "type": "std::vector<MaskSize>", "initial": "std::vector<MaskSize>{MaskSize{}}", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskClip", "property": "mask-clip", "type": "std::vector<MaskClip>", "initial": "std::vector<MaskClip>{MaskClip::BorderBox}", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskOrigin", "property": "mask-origin", "type": "std::vector<MaskOrigin>", "initial": "std::vector<MaskOrigin>{MaskOrigin::BorderBox}", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskComposite", "property": "mask-composite", "type": "std::vector<MaskComposite>", "initial": "std::vector<MaskComposite>{MaskComposite::Add}", "converter": "custom", "diff": "paint", "computed": "custom"}
+   ]
+ },
+ {
+   "group": "motion", "inherited": false, "rare": true, "includes": ["style/types/shapes.h"],
+   "fields": [
+     {"name": "shapeOutside", "property": "shape-outside", "type": "ShapeSource", "initial": "ShapeSource()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "shapeMargin", "property": "shape-margin", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "layout"},
+     {"name": "shapeImageThreshold", "property": "shape-image-threshold", "type": "float", "initial": "0", "converter": "number", "diff": "layout", "range": [0, 1]},
+     {"name": "offsetPath", "property": "offset-path", "type": "ShapeSource", "initial": "ShapeSource()", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "offsetDistance", "property": "offset-distance", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "composite"},
+     {"name": "offsetRotate", "property": "offset-rotate", "type": "OffsetRotate", "initial": "OffsetRotate()", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "offsetPosition", "property": "offset-position", "type": "OffsetPosition", "initial": "OffsetPosition()", "converter": "custom", "diff": "composite", "computed": "custom"},
+     {"name": "offsetAnchor", "property": "offset-anchor", "type": "std::optional<LengthPoint>", "initial": "std::nullopt", "converter": "custom", "diff": "composite", "computed": "custom"}
+   ]
+ },
+ {
+   "group": "transitions", "inherited": false, "rare": true, "includes": ["style/types/animations.h"],
+   "fields": [
+     {"name": "transitionProperty", "property": "transition-property", "type": "std::vector<TransitionProperty>", "initial": "std::vector<TransitionProperty>{TransitionProperty{}}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "transitionDuration", "property": "transition-duration", "type": "std::vector<double>", "initial": "std::vector<double>{0}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "transitionDelay", "property": "transition-delay", "type": "std::vector<double>", "initial": "std::vector<double>{0}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "transitionTimingFunction", "property": "transition-timing-function", "type": "TimingFunctionList", "initial": "TimingFunctionList::initial()", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "transitionBehavior", "property": "transition-behavior", "type": "std::vector<TransitionBehavior>", "initial": "std::vector<TransitionBehavior>{TransitionBehavior::Normal}", "converter": "custom", "diff": "none", "computed": "custom"}
+   ]
+ },
+ {
+   "group": "animations", "inherited": false, "rare": true, "includes": ["style/types/animations.h"],
+   "fields": [
+     {"name": "animationName", "property": "animation-name", "type": "std::vector<AnimationList::Name>", "initial": "std::vector<AnimationList::Name>{AnimationList::Name{}}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationDuration", "property": "animation-duration", "type": "std::vector<std::optional<double>>", "initial": "std::vector<std::optional<double>>{std::nullopt}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationDelay", "property": "animation-delay", "type": "std::vector<double>", "initial": "std::vector<double>{0}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationTimingFunction", "property": "animation-timing-function", "type": "TimingFunctionList", "initial": "TimingFunctionList::initial()", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationIterationCount", "property": "animation-iteration-count", "type": "std::vector<double>", "initial": "std::vector<double>{1}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationDirection", "property": "animation-direction", "type": "std::vector<PlaybackDirection>", "initial": "std::vector<PlaybackDirection>{PlaybackDirection::Normal}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationFillMode", "property": "animation-fill-mode", "type": "std::vector<FillMode>", "initial": "std::vector<FillMode>{FillMode::None}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationPlayState", "property": "animation-play-state", "type": "std::vector<AnimationPlayState>", "initial": "std::vector<AnimationPlayState>{AnimationPlayState::Running}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationComposition", "property": "animation-composition", "type": "std::vector<CompositeOperation>", "initial": "std::vector<CompositeOperation>{CompositeOperation::Replace}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationTimeline", "property": "animation-timeline", "type": "std::vector<TimelineRef>", "initial": "std::vector<TimelineRef>{TimelineRef{}}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationRangeStart", "property": "animation-range-start", "type": "std::vector<RangeOffset>", "initial": "std::vector<RangeOffset>{RangeOffset{}}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "animationRangeEnd", "property": "animation-range-end", "type": "std::vector<RangeOffset>", "initial": "std::vector<RangeOffset>{RangeOffset{}}", "converter": "custom", "diff": "none", "computed": "custom"}
+   ]
+ },
+ {
+   "group": "scroll", "inherited": false, "rare": true, "includes": ["style/types/scroll.h"],
+   "enums": {"EScrollBehavior": ["auto", "smooth", "instant"], "EScrollSnapStop": ["normal", "always"], "EOverscrollBehavior": ["auto", "contain", "none"], "EScrollbarWidth": ["auto", "thin", "none"], "EScrollTargetGroup": ["none", "auto"], "EScrollInitialTarget": ["none", "nearest"], "EScrollAxisLock": ["none", "x", "y", "auto"]},
+   "fields": [
+     {"name": "scrollBehavior", "property": "scroll-behavior", "type": "EScrollBehavior", "initial": "EScrollBehavior::Auto", "converter": "keyword", "diff": "none"},
+     {"name": "scrollSnapType", "property": "scroll-snap-type", "type": "ScrollSnapType", "initial": "ScrollSnapType()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "scrollSnapAlign", "property": "scroll-snap-align", "type": "ScrollSnapAlign", "initial": "ScrollSnapAlign()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "scrollSnapStop", "property": "scroll-snap-stop", "type": "EScrollSnapStop", "initial": "EScrollSnapStop::Normal", "converter": "keyword", "diff": "none"},
+     {"name": "scrollMarginTop", "property": "scroll-margin-top", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "none"},
+     {"name": "scrollMarginRight", "property": "scroll-margin-right", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "none"},
+     {"name": "scrollMarginBottom", "property": "scroll-margin-bottom", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "none"},
+     {"name": "scrollMarginLeft", "property": "scroll-margin-left", "type": "Length", "initial": "Length::fixed(0)", "converter": "length", "diff": "none"},
+     {"name": "scrollPaddingTop", "property": "scroll-padding-top", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthOrAuto", "diff": "layout"},
+     {"name": "scrollPaddingRight", "property": "scroll-padding-right", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthOrAuto", "diff": "layout"},
+     {"name": "scrollPaddingBottom", "property": "scroll-padding-bottom", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthOrAuto", "diff": "layout"},
+     {"name": "scrollPaddingLeft", "property": "scroll-padding-left", "type": "Length", "initial": "Length::autoLength()", "converter": "lengthOrAuto", "diff": "layout"},
+     {"name": "overscrollBehaviorX", "property": "overscroll-behavior-x", "type": "EOverscrollBehavior", "initial": "EOverscrollBehavior::Auto", "converter": "keyword", "diff": "none"},
+     {"name": "overscrollBehaviorY", "property": "overscroll-behavior-y", "type": "EOverscrollBehavior", "initial": "EOverscrollBehavior::Auto", "converter": "keyword", "diff": "none"},
+     {"name": "scrollbarWidth", "property": "scrollbar-width", "type": "EScrollbarWidth", "initial": "EScrollbarWidth::Auto", "converter": "keyword", "diff": "layout"},
+     {"name": "scrollbarGutter", "property": "scrollbar-gutter", "type": "ScrollbarGutter", "initial": "ScrollbarGutter()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "scrollTargetGroup", "property": "scroll-target-group", "type": "EScrollTargetGroup", "initial": "EScrollTargetGroup::None", "converter": "keyword", "diff": "none"},
+     {"name": "scrollInitialTarget", "property": "scroll-initial-target", "type": "EScrollInitialTarget", "initial": "EScrollInitialTarget::None", "converter": "keyword", "diff": "none"},
+     {"name": "scrollAxisLock", "property": "scroll-axis-lock", "type": "EScrollAxisLock", "initial": "EScrollAxisLock::Auto", "converter": "keyword", "diff": "none"},
+     {"name": "scrollMarkerGroup", "property": "scroll-marker-group", "type": "ScrollMarkerGroup", "initial": "ScrollMarkerGroup()", "converter": "custom", "diff": "reattach", "computed": "custom"},
+     {"name": "scrollTimelineName", "property": "scroll-timeline-name", "type": "std::vector<AtomicString>", "initial": "std::vector<AtomicString>{}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "scrollTimelineAxis", "property": "scroll-timeline-axis", "type": "std::vector<Axis>", "initial": "std::vector<Axis>{Axis::Block}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "viewTimelineName", "property": "view-timeline-name", "type": "std::vector<AtomicString>", "initial": "std::vector<AtomicString>{}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "viewTimelineAxis", "property": "view-timeline-axis", "type": "std::vector<Axis>", "initial": "std::vector<Axis>{Axis::Block}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "viewTimelineInset", "property": "view-timeline-inset", "type": "std::vector<TimelineInset>", "initial": "std::vector<TimelineInset>{TimelineInset{}}", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "timelineScope", "property": "timeline-scope", "type": "TimelineScope", "initial": "TimelineScope()", "converter": "custom", "diff": "none", "computed": "custom"}
+   ]
+ },
+ {
+   "group": "ui", "inherited": false, "rare": false, "includes": ["style/types/ui.h"],
+   "enums": {"EAppearance": ["none", "auto", "button", "textfield", "menulist-button", "searchfield", "checkbox", "radio", "base", "base-select", "menulist", "textarea", "push-button", "square-button", "listbox", "meter", "progress-bar", "slider-horizontal"], "EUserSelect": ["auto", "none", "text", "all", "contain"], "EResize": ["none", "both", "horizontal", "vertical", "block", "inline"], "EOverlay": ["none", "auto"], "EUserDrag": ["auto", "none", "element"]},
+   "fields": [
+     {"name": "appearance", "property": "appearance", "type": "EAppearance", "initial": "EAppearance::Auto", "converter": "keyword", "diff": "paint"},
+     {"name": "userSelect", "property": "user-select", "type": "EUserSelect", "initial": "EUserSelect::Auto", "converter": "keyword", "diff": "none"},
+     {"name": "resize", "property": "resize", "type": "EResize", "initial": "EResize::None", "converter": "keyword", "diff": "layout"},
+     {"name": "overlay", "property": "overlay", "type": "EOverlay", "initial": "EOverlay::None", "converter": "keyword", "diff": "none", "computed": "custom"},
+     {"name": "webkitUserDrag", "property": "-webkit-user-drag", "type": "EUserDrag", "initial": "EUserDrag::Auto", "converter": "keyword", "diff": "none"},
+     {"name": "touchAction", "property": "touch-action", "type": "uint8_t", "initial": "kTouchAuto", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "viewTransitionClass", "property": "view-transition-class", "type": "std::vector<AtomicString>", "initial": "std::vector<AtomicString>{}", "converter": "custom", "diff": "none", "computed": "custom"}
+   ]
+ },
+ {
+   "group": "uiInherited", "inherited": true, "rare": false, "includes": ["style/types/ui.h", "style/types/scroll.h"],
+   "enums": {"EPointerEvents": ["auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box"], "EForcedColorAdjust": ["auto", "none", "preserve-parent-color"], "EPrintColorAdjust": ["economy", "exact"], "ECaretAnimation": ["auto", "manual"], "ECaretShape": ["auto", "bar", "block", "underscore"], "EUserModify": ["read-only", "read-write", "read-write-plaintext-only"], "EInteractivity": ["auto", "inert"]},
+   "fields": [
+     {"name": "cursor", "property": "cursor", "type": "CursorList", "initial": "CursorList()", "converter": "custom", "diff": "none", "computed": "custom"},
+     {"name": "caretColor", "property": "caret-color", "type": "AutoColor", "initial": "AutoColor()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "accentColor", "property": "accent-color", "type": "AutoColor", "initial": "AutoColor()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "tapHighlightColor", "property": "-webkit-tap-highlight-color", "type": "StyleColor", "initial": "StyleColor::absolute(gfx::Color::fromRGBA8(0, 0, 0, 46))", "converter": "color", "diff": "none"},
+     {"name": "scrollbarColor", "property": "scrollbar-color", "type": "ScrollbarColor", "initial": "ScrollbarColor()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "pointerEvents", "property": "pointer-events", "type": "EPointerEvents", "initial": "EPointerEvents::Auto", "converter": "keyword", "diff": "none"},
+     {"name": "colorScheme", "property": "color-scheme", "type": "ColorSchemeList", "initial": "ColorSchemeList()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "forcedColorAdjust", "property": "forced-color-adjust", "type": "EForcedColorAdjust", "initial": "EForcedColorAdjust::Auto", "converter": "keyword", "diff": "paint"},
+     {"name": "printColorAdjust", "property": "print-color-adjust", "type": "EPrintColorAdjust", "initial": "EPrintColorAdjust::Economy", "converter": "keyword", "diff": "paint"},
+     {"name": "caretAnimation", "property": "caret-animation", "type": "ECaretAnimation", "initial": "ECaretAnimation::Auto", "converter": "keyword", "diff": "none"},
+     {"name": "caretShape", "property": "caret-shape", "type": "ECaretShape", "initial": "ECaretShape::Auto", "converter": "keyword", "diff": "paint"},
+     {"name": "webkitUserModify", "property": "-webkit-user-modify", "type": "EUserModify", "initial": "EUserModify::ReadOnly", "converter": "keyword", "diff": "none"},
+     {"name": "interactivity", "property": "interactivity", "type": "EInteractivity", "initial": "EInteractivity::Auto", "converter": "keyword", "diff": "reattach"},
+     {"name": "dynamicRangeLimit", "property": "dynamic-range-limit", "type": "DynamicRangeLimit", "initial": "DynamicRangeLimit()", "converter": "custom", "diff": "paint", "computed": "custom"}
+   ]
+ }
+]}
