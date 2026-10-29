@@ -1222,3 +1222,46 @@ TEST(Variables, DeepChainsResolveAsInChrome) {
     EXPECT_EQ(run("margin-left: --f" + std::to_string(n) + "()", css), "1px") << n;
   }
 }
+
+TEST(CascadeProbe, ElementsWithoutAComputedStyleReadEmpty) {
+  // CSSOM §9 getComputedStyle, as Chrome 156 does it: a disconnected element, or one in a document without a
+  // browsing context, has an empty declaration (length 0); an element outside the flat tree (an unslotted child of
+  // a shadow host) lists every property with "" values; a display:none descendant is computed.
+  Page p(u"<!DOCTYPE html><style>#u { color: rgb(5, 6, 7) }</style><div id=host style='color: rgb(1, 1, 1)'>"
+         u"<span id=u></span><b id=s slot=named></b></div><div style='display: none'><i id=n></i></div>"
+         u"<template id=t><span style='color: blue'></span></template>");
+  ExceptionState es;
+  RefPtr<dom::ShadowRoot> root = p.el("host")->attachShadow(dom::ShadowRootInit{}, es);
+  ASSERT_TRUE(root);
+  RefPtr<dom::Element> slot = p.doc->createElement(AtomicString("slot"), es);
+  slot->setAttribute(dom::QualifiedName::attribute("name"), AtomicString("named"));
+  root->appendChild(*slot, es);
+  p.update();
+  RefPtr<css::CSSStyleDeclaration> u = getComputedStyle(*p.el("u"), String());
+  EXPECT_TRUE(u->length() > 0);
+  EXPECT_EQ(u->getPropertyValue(String(u"color")).toUtf8(), "");
+  EXPECT_EQ(u->getPropertyValue(String(u"display")).toUtf8(), "");
+  EXPECT_EQ(p.value("s", "color"), "rgb(1, 1, 1)");
+  EXPECT_EQ(p.value("n", "display"), "inline");
+
+  RefPtr<dom::Element> detached = p.doc->createElement(AtomicString("div"), es);
+  detached->setAttribute(dom::QualifiedName::attribute("style"), AtomicString("color: red"));
+  RefPtr<css::CSSStyleDeclaration> d = getComputedStyle(*detached, String());
+  EXPECT_EQ(d->length(), 0u);
+  EXPECT_EQ(d->getPropertyValue(String(u"color")).toUtf8(), "");
+  EXPECT_EQ(d->item(0).toUtf8(), "");
+  // Live: once connected the same declaration reads the element's style, and after removal it is empty again.
+  p.doc->body()->appendChild(*detached, es);
+  EXPECT_EQ(d->getPropertyValue(String(u"color")).toUtf8(), "rgb(255, 0, 0)");
+  EXPECT_TRUE(d->length() > 0);
+  detached->remove();
+  EXPECT_EQ(d->length(), 0u);
+  EXPECT_EQ(d->getPropertyValue(String(u"color")).toUtf8(), "");
+
+  // DOMParser-like documents and template contents have no browsing context.
+  RefPtr<dom::Document> other =
+      html::parseHTMLString(u"<p id=q style='color: green'>x</p>", url::URL::parse(std::string_view("about:blank")));
+  RefPtr<css::CSSStyleDeclaration> q = getComputedStyle(*other->getElementById(AtomicString("q")), String());
+  EXPECT_EQ(q->length(), 0u);
+  EXPECT_EQ(q->getPropertyValue(String(u"color")).toUtf8(), "");
+}

@@ -2,6 +2,7 @@
 // element's computed style. Created by w0-style; owned by style-cascade.
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "css/om/css_style_declaration.h"
@@ -37,7 +38,13 @@ class ComputedStyleDeclaration final : public css::CSSStyleDeclaration {
   static const std::vector<String>& enumeratedNames();
 
  private:
-  std::shared_ptr<const ComputedStyle> computedStyle() const;  // forces style first
+  // CSSOM §9 getComputedStyle step 4 as Chrome 156 applies it: no declarations unless the element is connected in
+  // a document with a browsing context (a rendering host); an element outside the flat tree (an unassigned child of
+  // a shadow host, fallback content of a slot that has assigned nodes, their descendants) lists the longhands with ""
+  // values and no custom properties.
+  enum class Availability : uint8_t { None, NamesOnly, Values };
+  Availability availability() const;
+  std::shared_ptr<const ComputedStyle> computedStyle() const;  // forces style first; null unless Values
   std::vector<AtomicString> customPropertyNames(const ComputedStyle&) const;
   String valueFor(css::PropertyId, const String& name, const ComputedStyle&) const;
   RefPtr<dom::Element> element_;

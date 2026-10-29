@@ -11,6 +11,7 @@
 #include "css/properties/property_parser.h"
 #include "css/properties/property_registry.h"
 #include "dom/document.h"
+#include "dom/node_traversal.h"
 #include "style/cascade.h"
 #include "style/computed/computed_value.h"
 #include "style/style_engine.h"
@@ -58,11 +59,16 @@ RefPtr<ComputedStyleDeclaration> ComputedStyleDeclaration::createEmpty(dom::Elem
 
 const ScriptWrappable* ComputedStyleDeclaration::wrapperOwner() const { return element_.get(); }
 
+ComputedStyleDeclaration::Availability ComputedStyleDeclaration::availability() const {
+  if (empty_ || !element_->isConnected() || !element_->document().renderingHost()) return Availability::None;
+  return dom::FlatTreeTraversal::isInFlatTree(*element_) ? Availability::Values : Availability::NamesOnly;
+}
+
 std::shared_ptr<const ComputedStyle> ComputedStyleDeclaration::computedStyle() const {
-  if (empty_) return nullptr;
+  if (availability() != Availability::Values) return nullptr;
   dom::Document& doc = element_->document();
   doc.updateStyleAndLayoutIfNeeded();  // CSSOM §9 step: update style (and layout for resolved values)
-  if (!doc.renderingHost()) return element_->computedStyle();
+  if (!element_->isConnected()) return nullptr;  // script run by the update may have removed it
   StyleEngine& engine = StyleEngine::from(doc);
   if (pseudo_ != dom::PseudoId::None && valuesNeedRules(pseudo_)) {
     std::shared_ptr<const ComputedStyle> style = engine.ensureComputedStyle(*element_);
@@ -87,14 +93,16 @@ std::vector<AtomicString> ComputedStyleDeclaration::customPropertyNames(const Co
 }
 
 unsigned ComputedStyleDeclaration::length() const {
-  if (empty_) return 0;
+  const Availability a = availability();
+  if (a == Availability::None) return 0;
   unsigned n = static_cast<unsigned>(kComputedEnumerationCount);
+  if (a == Availability::NamesOnly) return n;
   if (auto style = computedStyle()) n += static_cast<unsigned>(customPropertyNames(*style).size());
   return n;
 }
 
 String ComputedStyleDeclaration::item(unsigned index) const {
-  if (empty_) return String::emptyString();
+  if (availability() == Availability::None) return String::emptyString();
   const auto& list = enumeratedNames();
   if (index < list.size()) return list[index];
   auto style = computedStyle();
