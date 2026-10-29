@@ -1,5 +1,6 @@
 // queueMicrotask and reportError (HTML §8.1.7.2, §8.1.4.6): one FIFO microtask queue shared with promise
 // reactions; a throwing microtask is reported and the queue goes on.
+setup({ allow_uncaught_exception: true });  // the throwing microtask and reportError raise window error events
 async_test(t => {
   const order = [];
   queueMicrotask(() => order.push(1));

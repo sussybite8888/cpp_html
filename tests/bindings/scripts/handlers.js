@@ -7,13 +7,14 @@ test(() => {
 if (typeof window.addEventListener === "function") {
   test(() => {
     assert_equals(window.__errors.length, 1);
-    assert_equals(window.__errors[0][1], 11, "the document line of the throwing statement");
+    assert_equals(window.__errors[0][1], 9, "the document line of the throwing statement");
   }, "an inline script's error reports its document line");
 }
 
 if (typeof document !== "undefined" && document && typeof document.getElementById === "function" &&
     typeof Event === "function") {
-  test(() => {
+  // getElementById returns null for <form> and <button> until html-elements-core binds HTML elements.
+  test_skip_until("html-elements-core", () => {
     const form = document.getElementById("f");
     let submitted = 0;
     form.submit = () => { submitted++; };

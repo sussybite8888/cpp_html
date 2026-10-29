@@ -220,7 +220,13 @@
     Promise.resolve().then(runNextPromiseTest);
   };
 
-  global.setup = function () {};
+  // setup([fn], properties): of testharness.js's properties only allow_uncaught_exception is honoured.
+  var allowUncaught = false;
+  global.setup = function (a, b) {
+    var properties = typeof a === 'function' ? b : a;
+    if (typeof a === 'function') a();
+    if (properties && properties.allow_uncaught_exception) allowUncaught = true;
+  };
   global.done = function () {};
 
   // --- assertions --------------------------------------------------------------------------------------------
@@ -456,6 +462,7 @@
   // Uncaught errors in callbacks (window `error` events) are harness errors, as in testharness.js.
   if (typeof global.addEventListener === 'function') {
     global.addEventListener('error', function (event) {
+      if (allowUncaught) return;
       harnessErrors.push('uncaught ' + (event && event.message ? event.message : 'error'));
     });
   }
@@ -467,7 +474,7 @@
       fileLoaded = true;
     },
     uncaughtException: function (message) {
-      harnessErrors.push(message);
+      if (!allowUncaught) harnessErrors.push(message);
     },
     isComplete: function () {
       if (!fileLoaded || promiseRunning || promiseQueue.length) return false;
