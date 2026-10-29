@@ -1,6 +1,6 @@
 // StyleBuilderConverter functions: specified css::CSSValue -> computed field values (CSS Values 4 §4-§10, docs/design/
-// style.md §5). Created by w0-style; later owned by style-cascade. A converter that meets a value it cannot compute
-// calls StyleResolverState::markComputedValueInvalid() and the generated applier applies `unset`.
+// style.md §5). Created by w0-style; owned by style-cascade. A converter that meets a value it cannot compute calls
+// StyleResolverState::markComputedValueInvalid() and the generated applier applies `unset`.
 #pragma once
 
 #include <algorithm>
@@ -9,6 +9,10 @@
 #include "css/values/css_value.h"
 #include "style/computed_style.h"
 #include "style/style_types.h"
+
+namespace web::css {
+class CSSCalcValue;
+}
 
 namespace web::style {
 
@@ -46,9 +50,17 @@ E convertKeyword(const css::CSSValue& v) {  // generated tables
 
 // A length in px (zoom applied) for a <length> numeric or math value; nullopt for anything else.
 std::optional<double> lengthToPx(StyleResolverState&, const css::CSSValue&);
-// The computed form of a value stored generically (style.md §2.1): relative lengths absolutized to px, math
-// functions without percentages evaluated, colors resolved (currentcolor kept), URLs already absolute.
+// A math function's value in its canonical unit when it needs no percentage base (CSS Values 4 §10.12).
+std::optional<double> evaluateCalc(StyleResolverState&, const css::CSSCalcValue&);
+// The computed form of a value stored generically (style.md §2.1, CSS Values 4 §4-§10): relative lengths
+// absolutized to px, math functions without percentages evaluated (with percentages: lengths absolutized inside),
+// angles/times/frequencies/resolutions in their canonical units, colors computed (currentcolor kept), URLs absolute;
+// lists, pairs and functions component-wise.
 RefPtr<const css::CSSValue> computeGenericValue(StyleResolverState&, const css::CSSValue&);
+// CSS Backgrounds 3 §3.2: in a property whose grammar takes <line-width> (outline-width, column-rule-width, ...), the
+// thin / medium / thick keywords compute to 1px / 3px / 5px (times `zoom`); other values are returned unchanged.
+bool takesLineWidth(css::PropertyId);
+RefPtr<const css::CSSValue> computeLineWidthKeywords(css::PropertyId, RefPtr<const css::CSSValue>, float zoom);
 
 }  // namespace builder
 }  // namespace web::style

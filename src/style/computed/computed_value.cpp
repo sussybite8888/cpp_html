@@ -1,6 +1,7 @@
-// Computed-value dispatch (CSSOM §9, docs/design/style.md §5). Created by w0-style; later owned by style-cascade.
+// Computed-value dispatch (CSSOM §9, docs/design/style.md §5). Created by w0-style; owned by style-cascade.
 #include "style/computed/computed_value.h"
 
+#include <cstring>
 #include <unordered_map>
 
 #include "css/parser/tokenizer.h"
@@ -8,12 +9,26 @@
 #include "css/properties/property_registry.h"
 #include "css/values/calc.h"
 #include "css/values/color_value.h"
+#include "css/values/image_value.h"
+#include "style/builder/converters.h"
 
 namespace web::style {
 
 namespace {
 ResolvedValueProvider* gResolvedValueProvider = nullptr;
+
+#include "generated/style/computed_enumeration.inc"
+
+// The getComputedStyle form of the `color` property itself (the base of currentcolor).
+css::CSSColor colorOf(const ComputedStyle& style) {
+  const StyleColor& c = style.color();
+  if (const css::CSSValue* form = c.computedForm(); form && form->kind() == css::CSSValue::Kind::Color) {
+    return form->to<css::CSSColorValue>().color();
+  }
+  return css::CSSColor::fromSrgb(c.resolve(gfx::Color::black()));
 }
+
+}  // namespace
 
 void setResolvedValueProvider(ResolvedValueProvider* p) { gResolvedValueProvider = p; }
 ResolvedValueProvider* resolvedValueProvider() { return gResolvedValueProvider; }
@@ -31,10 +46,19 @@ RefPtr<const css::CSSValue> computedLength(const Length& l, const ComputedValueC
     case Length::Type::Percent: return css::CSSNumericValue::create(l.value(), css::Unit::Percentage);
     case Length::Type::Calculated: {
       const CalculationValue& c = l.calculation();
-      if (c.hasExpression()) return css::CSSCalcValue::create(RefPtr<const css::CalcNode>(&c.expression()), c.range());
-      auto sum = css::CalcNode::create(css::CalcOp::Sum, {css::CalcNode::leaf(c.pixels(), css::Unit::Px),
-                                                          css::CalcNode::leaf(c.percent(), css::Unit::Percentage)});
-      return css::CSSCalcValue::create(std::move(sum), c.range());
+      RefPtr<const css::CalcNode> root;
+      if (c.hasExpression()) {
+        root = RefPtr<const css::CalcNode>(&c.expression());
+      } else {
+        root = css::CalcNode::create(css::CalcOp::Sum, {css::CalcNode::leaf(c.pixels(), css::Unit::Px),
+                                                        css::CalcNode::leaf(c.percent(), css::Unit::Percentage)});
+      }
+      if (ctx.zoom != 1 && ctx.zoom > 0) {
+        RefPtr<const css::CSSValue> unzoomed = resolvedGenericValue(*css::CSSCalcValue::create(root, c.range()),
+                                                                    *ComputedStyle::initialStyle(), ctx.zoom);
+        if (unzoomed) return unzoomed;
+      }
+      return css::CSSCalcValue::create(std::move(root), c.range());
     }
     case Length::Type::Auto: return computedKeyword(css::Keyword::Auto);
     case Length::Type::MinContent: return computedKeyword(css::Keyword::MinContent);
@@ -62,10 +86,18 @@ RefPtr<const css::CSSValue> computedIntegerOrAuto(std::optional<int> v) {
 RefPtr<const css::CSSValue> computedTime(double s) { return css::CSSNumericValue::create(s, css::Unit::S); }
 RefPtr<const css::CSSValue> computedAngle(double d) { return css::CSSNumericValue::create(d, css::Unit::Deg); }
 
-// CSSOM §9: the resolved value of a color property is its used value (currentcolor and mixes resolved).
 RefPtr<const css::CSSValue> computedColor(const StyleColor& c, const ComputedStyle& style) {
-  gfx::Color current = style.color().resolve(gfx::Color::black());
-  return css::CSSColorValue::create(css::CSSColor::fromSrgb(c.resolve(current)));
+  if (c.isAbsolute()) {
+    if (const css::CSSValue* form = c.computedForm()) return RefPtr<const css::CSSValue>(form);
+    return css::CSSColorValue::create(css::CSSColor::fromSrgb(c.absoluteColor()));
+  }
+  if (c.isCurrentColor()) return css::CSSColorValue::create(colorOf(style));
+  // CSS Color 5 §3: a mix with currentcolor resolves against the element's color, in the mix's space.
+  const UnresolvedColor* mix = c.unresolved();
+  if (!mix || mix->value().kind() != css::CSSValue::Kind::Color) return css::CSSColorValue::create(colorOf(style));
+  css::ColorResolveContext ctx;
+  ctx.currentColor = style.color().resolve(gfx::Color::black());
+  return css::CSSColorValue::create(css::computeColor(mix->value().to<css::CSSColorValue>().color(), ctx));
 }
 
 RefPtr<const css::CSSValue> computedImage(const StyleImage* image) {
@@ -84,15 +116,113 @@ RefPtr<const css::CSSValue> initialGenericValue(css::PropertyId id) {
   static auto* cache = new std::unordered_map<uint16_t, RefPtr<const css::CSSValue>>();
   auto it = cache->find(static_cast<uint16_t>(id));
   if (it != cache->end()) return it->second;
-  RefPtr<const css::CSSValue> value;
-  if (const char* initial = css::propertyMeta(id).initial) {
-    RefPtr<const css::TokenizedText> tokens = css::TokenizedText::tokenize(String::fromUtf8(initial).view());
-    css::ParserContext ctx;
-    ctx.mode = css::ParserMode::UserAgent;
-    value = css::parseLonghandValue(id, tokens->range(), ctx);
+  css::ParserContext ctx;
+  ctx.mode = css::ParserMode::UserAgent;
+  auto parse = [&](const char* text) -> RefPtr<const css::CSSValue> {
+    if (!text || !*text) return nullptr;
+    RefPtr<const css::TokenizedText> tokens = css::TokenizedText::tokenize(String::fromUtf8(text).view());
+    RefPtr<const css::CSSValue> v = css::parseLonghandValue(id, tokens->range(), ctx);
+    if (v && (v->kind() == css::CSSValue::Kind::Unparsed || v->kind() == css::CSSValue::Kind::CSSWide)) return nullptr;
+    return v;
+  };
+  RefPtr<const css::CSSValue> value = parse(css::propertyMeta(id).initial);
+  if (!value) {
+    // The registry's initial text is prose ("depends on user agent"): Chrome's computed initial value.
+    std::string_view name = css::propertyName(id);
+    for (size_t i = 0; i < kComputedEnumerationCount; ++i) {
+      if (name != kComputedEnumeration[i]) continue;
+      value = parse(kChromeInitialValues[i]);
+      if (!value && kChromeInitialValues[i][0]) {
+        RefPtr<const css::TokenizedText> t = css::TokenizedText::tokenize(String::fromUtf8(kChromeInitialValues[i]).view());
+        value = css::CSSUnparsedValue::create(t, t->range(), false, url::URL());
+      }
+      break;
+    }
   }
+  value = builder::computeLineWidthKeywords(id, value, 1);
   (*cache)[static_cast<uint16_t>(id)] = value;
   return value;
+}
+
+namespace {
+
+RefPtr<const css::CalcNode> unzoomCalc(const css::CalcNode& n, float zoom, bool& changed) {
+  if (n.op() == css::CalcOp::Leaf) {
+    if (n.unit() == css::Unit::Px) {
+      changed = true;
+      return css::CalcNode::leaf(n.value() / zoom, css::Unit::Px);
+    }
+    return RefPtr<const css::CalcNode>(&n);
+  }
+  std::vector<RefPtr<const css::CalcNode>> children;
+  for (const auto& c : n.children()) children.push_back(c ? unzoomCalc(*c, zoom, changed) : nullptr);
+  return css::CalcNode::create(n.op(), std::move(children), n.rounding(), n.extra());
+}
+
+bool colorNeedsResolution(const css::CSSColor& c) {
+  return c.form != css::CSSColor::Form::Absolute;
+}
+
+}  // namespace
+
+RefPtr<const css::CSSValue> resolvedGenericValue(const css::CSSValue& v, const ComputedStyle& style, float zoom) {
+  switch (v.kind()) {
+    case css::CSSValue::Kind::Keyword:
+      if (v.isKeyword(css::Keyword::Currentcolor)) return css::CSSColorValue::create(colorOf(style));
+      return RefPtr<const css::CSSValue>(&v);
+    case css::CSSValue::Kind::Color: {
+      const css::CSSColor& c = v.to<css::CSSColorValue>().color();
+      if (!colorNeedsResolution(c)) return RefPtr<const css::CSSValue>(&v);
+      css::ColorResolveContext ctx;
+      ctx.currentColor = style.color().resolve(gfx::Color::black());
+      return css::CSSColorValue::create(css::computeColor(c, ctx));
+    }
+    case css::CSSValue::Kind::Numeric: {
+      const auto& n = v.to<css::CSSNumericValue>();
+      if (zoom != 1 && zoom > 0 && n.unit() == css::Unit::Px) return css::CSSNumericValue::create(n.value() / zoom, css::Unit::Px);
+      return RefPtr<const css::CSSValue>(&v);
+    }
+    case css::CSSValue::Kind::Calc: {
+      if (zoom == 1 || !(zoom > 0)) return RefPtr<const css::CSSValue>(&v);
+      const auto& calc = v.to<css::CSSCalcValue>();
+      bool changed = false;
+      RefPtr<const css::CalcNode> root = unzoomCalc(calc.root(), zoom, changed);
+      return changed ? css::CSSCalcValue::create(root, calc.range()) : RefPtr<const css::CSSValue>(&v);
+    }
+    case css::CSSValue::Kind::List: {
+      const auto& list = v.to<css::CSSValueList>();
+      css::CSSValueVector items;
+      bool changed = false;
+      for (const auto& item : list.items()) {
+        items.push_back(item ? resolvedGenericValue(*item, style, zoom) : nullptr);
+        changed |= items.back().get() != item.get();
+      }
+      return changed ? css::CSSValueList::create(list.separator(), std::move(items)) : RefPtr<const css::CSSValue>(&v);
+    }
+    case css::CSSValue::Kind::Function: {
+      const auto& fn = v.to<css::CSSFunctionValue>();
+      css::CSSValueVector items;
+      bool changed = false;
+      for (const auto& item : fn.items()) {
+        items.push_back(item ? resolvedGenericValue(*item, style, zoom) : nullptr);
+        changed |= items.back().get() != item.get();
+      }
+      if (!changed) return RefPtr<const css::CSSValue>(&v);
+      if (fn.name() == css::FunctionName::Unknown) {
+        return css::CSSFunctionValue::createNamed(fn.customName(), std::move(items), fn.separator());
+      }
+      return css::CSSFunctionValue::create(fn.name(), std::move(items), fn.separator());
+    }
+    case css::CSSValue::Kind::Pair: {
+      const auto& p = v.to<css::CSSPairValue>();
+      auto a = resolvedGenericValue(p.first(), style, zoom);
+      auto b = resolvedGenericValue(p.second(), style, zoom);
+      if (a.get() == &p.first() && b.get() == &p.second()) return RefPtr<const css::CSSValue>(&v);
+      return css::CSSPairValue::create(std::move(a), std::move(b));
+    }
+    default:
+      return RefPtr<const css::CSSValue>(&v);
+  }
 }
 
 #include "generated/style/computed_value_generated.inc"
@@ -100,8 +230,10 @@ RefPtr<const css::CSSValue> initialGenericValue(css::PropertyId id) {
 RefPtr<const css::CSSValue> computedValueForProperty(css::PropertyId id, const ComputedStyle& style,
                                                      const ComputedValueContext& ctx) {
   if (auto v = generatedComputedValue(id, style, ctx)) return v;
-  if (const css::CSSValue* v = style.genericValue(id)) return RefPtr<const css::CSSValue>(v);
-  return initialGenericValue(id);
+  const css::CSSValue* stored = style.genericValue(id);
+  RefPtr<const css::CSSValue> value = stored ? RefPtr<const css::CSSValue>(stored) : initialGenericValue(id);
+  if (!value || !ctx.forResolvedValue) return value;
+  return resolvedGenericValue(*value, style, stored ? ctx.zoom : 1);
 }
 
 }  // namespace web::style

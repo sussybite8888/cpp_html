@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>style-cascade probe</title>
+<!-- style-cascade getComputedStyle probe (WORKPLAN §6): every element with data-p lists the properties probe.js reads
+     (data-pseudo selects a pseudo-element). The elements sit in a display:none subtree, so Chrome reports computed
+     values (CSSOM §9) and the result does not depend on layout. -->
+<style>
+@property --len { syntax: '<length>'; inherits: true; initial-value: 4px }
+@property --col { syntax: '<color>'; inherits: false; initial-value: rgb(1, 2, 3) }
+@property --num { syntax: '<number>'; inherits: false; initial-value: 0 }
+@layer a, b;
+@layer b { #e30 { color: rgb(1, 1, 1) !important; width: 1px } }
+@layer a { #e30 { color: rgb(2, 2, 2) !important; width: 2px } }
+#e30 { color: rgb(3, 3, 3) !important; width: 3px; height: 4px }
+@function --dbl(--v <length>: 2px) returns <length> { result: calc(var(--v) * 2); }
+@media (min-width: 100px) { #e37 { margin-top: 13px } }
+@media print { #e37 { margin-top: 99px } }
+@supports (display: grid) { #e37 { padding-top: 14px } }
+@supports not (display: grid) { #e37 { padding-top: 99px } }
+@scope (.sc) { .sci { margin-left: 15px } }
+.nest { padding-left: 1px; & > .nested { padding-left: 16px; .deep & { padding-left: 99px } } }
+#e1 { display: inline-flex; position: relative; float: left; clear: both; box-sizing: border-box; width: 50%; height: calc(10px + 2em); min-width: 10px; max-width: none; min-height: auto; max-height: 100px }
+#e2 { margin: 1em 2px 3% auto; padding: 1px 2em 3% 0; top: 5px; left: auto; right: 10%; bottom: calc(1em - 2px); z-index: 3; position: absolute }
+#e3 { overflow: hidden scroll; visibility: hidden; writing-mode: vertical-rl; direction: rtl; unicode-bidi: isolate }
+#e4 { direction: rtl; margin-inline-start: 7px; padding-block-end: 3px; inset-inline-end: 4px; border-inline-start: 2px solid; inline-size: 30px; block-size: 40px; max-inline-size: 50px }
+#e5 { aspect-ratio: 16 / 9; width: 10px; border-top: 2px solid red; outline: 3px dashed blue; outline-offset: 2px }
+#e6 { contain: layout paint; content-visibility: auto; contain-intrinsic-size: 10px 20px; container-type: inline-size; container-name: foo bar }
+#e7 { background-color: #ff000080; background-repeat: repeat-x; background-attachment: fixed; background-clip: content-box; background-origin: border-box; background-size: 10px auto; background-position-x: 10%; background-position-y: top; background-blend-mode: multiply }
+#e8 { border: 1px dotted rgb(1, 2, 3); border-left-style: none; border-radius: 5px 10%; border-collapse: collapse; border-spacing: 2px 3px }
+#e9 { box-shadow: none; border-image-slice: 100%; border-image-width: 1; border-image-outset: 0; border-image-repeat: stretch; mask-type: luminance; object-fit: cover; object-position: 10% 20% }
+#e10 { font-family: Arial, "Helvetica Neue", sans-serif; font-size: 1.5em; font-weight: bolder; font-style: italic; font-stretch: condensed; font-variant-caps: small-caps; font-kerning: none; font-optical-sizing: none; font-synthesis-weight: none }
+#e11 { line-height: 25px; letter-spacing: 0.1em; word-spacing: 2px; text-indent: 5%; text-transform: uppercase; text-align: center; text-align-last: justify; text-decoration-line: underline; text-decoration-style: wavy; text-decoration-thickness: 2px; text-underline-offset: 3px; text-underline-position: under }
+#e12 { white-space-collapse: preserve; text-wrap-mode: nowrap; word-break: break-all; overflow-wrap: anywhere; hyphens: manual; tab-size: 4; text-overflow: ellipsis; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; line-break: strict }
+#e13 { color: lab(50% 20 30); accent-color: rgb(0 128 0 / 50%); -webkit-text-stroke-width: 1px; color-scheme: dark; text-emphasis-color: green }
+#e14 { display: flex; flex-direction: column-reverse; flex-wrap: wrap; justify-content: space-between; align-items: center; align-content: stretch; gap: 1em 5px }
+#e15 { flex: 2 1 10px; order: -1; align-self: flex-end; justify-self: center }
+#e16 { display: grid; grid-template-columns: 1fr 2fr; grid-template-rows: auto; grid-auto-flow: column dense; grid-auto-columns: 10px; justify-items: start }
+#e17 { grid-column: 1 / 3; grid-row-start: span 2 }
+#e18 { display: table; table-layout: fixed; caption-side: bottom; empty-cells: hide }
+#e19 { list-style-type: square; list-style-position: inside; counter-reset: foo 2; counter-increment: foo; counter-set: bar 5; quotes: "a" "b" }
+#e20 { column-count: 3; column-width: 100px; column-rule: 2px solid green; column-fill: auto; column-span: all }
+#e22 { opacity: 0.5; translate: 10px 20px; rotate: 45deg; scale: 2; perspective: 100px; transform-style: preserve-3d; backface-visibility: hidden }
+#e23 { filter: blur(2px); mix-blend-mode: screen; isolation: isolate; will-change: transform }
+#e24 { animation-name: spin; animation-duration: 2s; animation-timing-function: ease-in; animation-delay: 100ms; animation-iteration-count: 3; animation-direction: alternate; animation-fill-mode: both; animation-play-state: paused }
+#e25 { transition-property: opacity, color; transition-duration: 1s, 200ms; transition-timing-function: linear; transition-delay: 0s; transition-behavior: allow-discrete }
+#e26 { cursor: pointer; pointer-events: none; user-select: none; resize: both; touch-action: pan-x; scroll-behavior: smooth; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-snap-align: center; scroll-margin-top: 5px; scroll-padding-left: 6px; appearance: none }
+#e27 { fill: red; stroke: blue; stroke-width: 2px; fill-opacity: 0.5; paint-order: stroke; shape-rendering: crispEdges; vector-effect: non-scaling-stroke; stop-color: green; flood-opacity: 0.25 }
+#e28 { --a: 10px; --b: var(--a) var(--a); --c: var(--missing, 3px); width: var(--a); margin-left: var(--missing, 7px); padding-left: calc(var(--a) * 2); border-top-width: var(--undefined); border-top-style: solid }
+#e29p { width: 33px; margin-left: 4px; color: rgb(5, 6, 7); visibility: hidden }
+#e29 { color: inherit; width: inherit; display: revert; margin: unset; font-size: initial; visibility: unset; padding: 1px; padding-left: revert }
+#e31 { width: if(media(width > 100px): 11px; else: 12px); height: attr(data-h type(<length>)); margin-top: --dbl(4px); padding-top: env(safe-area-inset-top, 9px); margin-left: if(supports(display: grid): 5px; else: 6px) }
+#e32 { --len: 2em; letter-spacing: var(--len); --col: blue; --num: 2.50 }
+#e36 { color: rgb(0, 0, 255); border: 1px solid; border-color: color-mix(in srgb, currentcolor 50%, red); outline-color: currentcolor }
+#e38::before { content: "x" counter(foo); color: rgb(9, 9, 9); margin-left: 1em }
+#e38::after { content: none }
+#e39 { display: list-item; color: rgb(1, 1, 9) }
+#e39::marker { color: rgb(8, 8, 8) }
+#e40 { offset-distance: 10%; offset-rotate: auto 45deg; shape-margin: 5px; shape-image-threshold: 0.5; image-rendering: pixelated; break-inside: avoid; orphans: 3; widows: 4; box-decoration-break: clone; overflow-anchor: none }
+#e41 { font-variant-numeric: tabular-nums slashed-zero; font-variant-ligatures: no-common-ligatures; font-feature-settings: "liga" 0; font-variation-settings: "wght" 500; font-palette: dark; font-variant-east-asian: jis78; font-variant-position: sub; font-synthesis-style: none; font-variant-emoji: text }
+#e42 { text-orientation: upright; writing-mode: vertical-lr; text-combine-upright: all; scrollbar-gutter: stable; scrollbar-width: thin; overflow-clip-margin: 5px; dominant-baseline: middle; ruby-position: under }
+#e43 { width: 3vw; height: 2vh; margin-left: 1rem; margin-right: 2ch; padding-left: 1in; padding-right: 1cm; padding-top: 1pt; border-top-width: thick; border-top-style: solid; min-width: calc(50% - 1em); letter-spacing: normal; word-spacing: -1px }
+#e44 { all: initial; color: rgb(4, 5, 6) }
+@layer outer { @layer inner { #c1 { margin-left: 1px; margin-top: 1px !important } } #c1 { margin-left: 2px; margin-top: 2px !important } }
+@layer { #c1 { margin-right: 3px } }
+@layer late { #c1 { margin-right: 4px; padding-top: 6px; padding-left: 9px } }
+#c1 { padding-left: 8px; padding-top: revert-layer }
+@layer late { #c2 { width: 9px !important } }
+#c2 { width: 8px !important }
+#c3:is(#c3, .x) { margin-left: 5px } #c3.y { margin-left: 6px }
+:where(#c3) { margin-top: 7px } div { margin-top: 8px }
+@scope (.s1) { .t { margin-left: 21px } } @scope (.s2) { .t { margin-left: 22px } }
+@scope (.lim) to (.stop) { .t2 { margin-left: 23px } }
+.n2 { margin-left: 1px; @media (min-width: 1px) { margin-left: 24px } & { margin-right: 25px } }
+#c6 { --x: var(--y); --y: var(--x); --z: var(--x, 26px); --w: var(--z) var(--z); margin-left: var(--x, 27px); margin-right: var(--z) }
+#c7 { --i: if(style(--j: a): 28px; else: 29px); --j: a; margin-left: var(--i); margin-right: if(media(prefers-color-scheme: dark): 30px; else: 31px) }
+#c8 { display: revert } #c8s { display: revert } #c8x { display: block; display: revert-rule }
+#c9 { all: unset } #c9p { color: rgb(7, 7, 7); font-size: 11px; margin-left: 3px }
+#c10 { margin: 1px !important } #c10 { margin-left: 2px }
+#g1 { background-color: lab(50% 20 30); border-top: 1px solid oklch(60% 0.1 120); border-right: 1px solid color(display-p3 1 0 0); border-bottom: 1px solid hsl(120 100% 25%); border-left: 1px solid light-dark(rgb(1, 1, 1), rgb(2, 2, 2)); outline: 1px solid Canvas; text-emphasis-color: transparent; accent-color: color-mix(in srgb, red 40%, blue) }
+#g2 { letter-spacing: calc(1em + 2px); text-indent: calc(10% + 1em); tab-size: calc(2 * 2); order: calc(1 + 1); opacity: calc(0.25 * 2); rotate: calc(1turn / 4); transition-duration: calc(1s / 2); z-index: calc(1.5); column-gap: max(5px, 1em); row-gap: clamp(1px, 10%, 2px) }
+#g3 { rotate: 1turn; animation-duration: 500ms; transition-delay: -1s; animation-delay: 2s, 50ms; word-spacing: 1pc; padding-bottom: 1q; text-underline-offset: 2mm; shape-margin: 10%; scroll-margin-left: 1vmin; scroll-padding-top: 1vmax }
+#g4p { letter-spacing: 3px; order: 4; opacity: 0.3; cursor: move; tab-size: 7; word-spacing: 5px }
+#g4 { letter-spacing: inherit; order: inherit; opacity: initial; cursor: unset; tab-size: unset; word-spacing: revert }
+#g5 { --sp: 4px; --ord: 3; --dur: 250ms; letter-spacing: var(--sp); order: var(--ord); transition-duration: var(--dur), var(--dur); text-indent: calc(var(--sp) * -2); content: attr(data-x) }
+#g6 { column-rule-width: 5px; outline-width: 4px; border-left-width: 3px }
+</style></head>
+<body>
+<div id="r" style="display: none; font-size: 20px; color: rgb(10, 20, 30)">
+<div id="e1" data-p="display position float clear box-sizing width height min-width max-width min-height max-height"></div>
+<div id="e2" data-p="margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left top right bottom left z-index position"></div>
+<div id="e3" data-p="overflow-x overflow-y visibility writing-mode direction unicode-bidi"></div>
+<div id="e4" data-p="margin-right margin-left padding-bottom left right border-right-width border-left-width width height max-width margin-inline-start inline-size block-size inset-inline-end"></div>
+<div id="e5" data-p="aspect-ratio width border-top-width border-top-style border-top-color outline-width outline-style outline-color outline-offset"></div>
+<div id="e6" data-p="contain content-visibility contain-intrinsic-width contain-intrinsic-height container-type container-name"></div>
+<div id="e7" data-p="background-color background-image background-repeat background-attachment background-clip background-origin background-size background-position-x background-position-y background-blend-mode"></div>
+<div id="e8" data-p="border-top-width border-left-width border-left-style border-bottom-color border-top-left-radius border-top-right-radius border-collapse border-spacing"></div>
+<div id="e9" data-p="box-shadow border-image-source border-image-slice border-image-width border-image-outset border-image-repeat mask-type object-fit object-position"></div>
+<div id="e10" data-p="font-family font-size font-weight font-style font-stretch font-variant-caps font-kerning font-optical-sizing font-synthesis-weight"></div>
+<div id="e11" data-p="line-height letter-spacing word-spacing text-indent text-transform text-align text-align-last text-decoration-line text-decoration-style text-decoration-color text-decoration-thickness text-underline-offset text-underline-position"></div>
+<div id="e12" data-p="white-space-collapse text-wrap-mode word-break overflow-wrap hyphens tab-size text-overflow text-rendering -webkit-font-smoothing line-break"></div>
+<div id="e13" data-p="color accent-color -webkit-text-fill-color -webkit-text-stroke-width color-scheme text-emphasis-color"></div>
+<div id="e14" data-p="display flex-direction flex-wrap justify-content align-items align-content row-gap column-gap"><div id="e15" data-p="flex-grow flex-shrink flex-basis order align-self justify-self display"></div></div>
+<div id="e16" data-p="display grid-template-columns grid-template-rows grid-auto-flow grid-auto-columns justify-items"><div id="e17" data-p="grid-column-start grid-column-end grid-row-start grid-row-end"></div></div>
+<div id="e18" data-p="display table-layout caption-side empty-cells"></div>
+<div id="e19" data-p="list-style-type list-style-position list-style-image counter-reset counter-increment counter-set quotes"></div>
+<div id="e20" data-p="column-count column-width column-rule-width column-rule-style column-rule-color column-fill column-span"></div>
+<div id="e22" data-p="opacity transform translate rotate scale perspective transform-style backface-visibility"></div>
+<div id="e23" data-p="filter backdrop-filter mix-blend-mode isolation clip-path mask-image will-change"></div>
+<div id="e24" data-p="animation-name animation-duration animation-timing-function animation-delay animation-iteration-count animation-direction animation-fill-mode animation-play-state"></div>
+<div id="e25" data-p="transition-property transition-duration transition-timing-function transition-delay transition-behavior"></div>
+<div id="e26" data-p="cursor pointer-events user-select resize touch-action scroll-behavior overscroll-behavior-x scroll-snap-type scroll-snap-align scroll-margin-top scroll-padding-left appearance"></div>
+<div id="e27" data-p="fill stroke stroke-width fill-opacity paint-order shape-rendering vector-effect stop-color flood-opacity"></div>
+<div id="e28" data-p="--a --b --c width margin-left padding-left border-top-width"></div>
+<div id="e29p"><div id="e29" data-p="color width display margin-left font-size visibility padding-left padding-top"></div></div>
+<div id="e30" style="color: rgb(4, 4, 4); height: 5px" data-p="color width height"></div>
+<div id="e31" data-h="21px" data-p="width height margin-top padding-top margin-left"></div>
+<div id="e32" data-p="--len letter-spacing --col --num"><div id="e32c" data-p="--len --col --num"></div></div>
+<div class="sc"><div class="sci" id="e34" data-p="margin-left"></div></div><div class="sci" id="e34b" data-p="margin-left"></div>
+<div class="nest" id="e35p" data-p="padding-left"><div class="nested" id="e35" data-p="padding-left"></div></div>
+<div id="e36" data-p="border-top-color border-left-color outline-color color"></div>
+<div id="e37" data-p="margin-top padding-top"></div>
+<div id="e38" data-pseudo="::before" data-p="content color margin-left display"></div>
+<div id="e38a" data-pseudo="::after" data-p="content display"></div>
+<div id="e39" data-pseudo="::marker" data-p="color display content"></div>
+<div id="e40" data-p="offset-distance offset-rotate shape-margin shape-image-threshold image-rendering break-inside orphans widows box-decoration-break overflow-anchor"></div>
+<div id="e41" data-p="font-variant-numeric font-variant-ligatures font-feature-settings font-variation-settings font-palette font-variant-east-asian font-variant-position font-synthesis-style font-variant-emoji"></div>
+<div id="e42" data-p="text-orientation writing-mode text-combine-upright scrollbar-gutter scrollbar-width overflow-clip-margin dominant-baseline ruby-position"></div>
+<div id="e43" data-p="width height margin-left margin-right padding-left padding-right padding-top border-top-width min-width letter-spacing word-spacing"></div>
+<div id="e44" data-p="color display font-size font-family margin-left visibility"></div>
+<span id="e45" data-p="display color font-size visibility line-height white-space-collapse cursor quotes"></span>
+<div id="c1" data-p="margin-left margin-top margin-right padding-top padding-left"></div>
+<div id="c2" style="width: 7px" data-p="width"></div>
+<div id="c3" class="y" data-p="margin-left margin-top"></div>
+<div class="s1"><div class="s2"><div class="t" id="c4" data-p="margin-left"></div></div></div>
+<div class="s2"><div class="s1"><div class="t" id="c4b" data-p="margin-left"></div></div></div>
+<div class="lim"><div class="stop"><div class="t2" id="c5" data-p="margin-left"></div></div><div class="t2" id="c5b" data-p="margin-left"></div></div>
+<div class="n2" id="c5n" data-p="margin-left margin-right"></div>
+<div id="c6" data-p="--x --y --z --w margin-left margin-right"></div>
+<div id="c7" data-p="--i margin-left margin-right"></div>
+<div id="c8" data-p="display"></div><span id="c8s" data-p="display"></span><div id="c8x" data-p="display"></div>
+<div id="c9p"><p id="c9" data-p="color font-size display margin-left margin-top"></p></div>
+<div id="c10" style="margin-top: 5px !important; margin-left: 6px" data-p="margin-top margin-left margin-right"></div>
+<div id="g1" data-p="background-color border-top-color border-right-color border-bottom-color border-left-color outline-color text-emphasis-color accent-color"></div>
+<div id="g2" data-p="letter-spacing text-indent tab-size order opacity rotate transition-duration z-index column-gap row-gap"></div>
+<div id="g3" data-p="rotate animation-duration transition-delay animation-delay word-spacing padding-bottom text-underline-offset shape-margin scroll-margin-left scroll-padding-top"></div>
+<div id="g4p"><div id="g4" data-p="letter-spacing order opacity cursor tab-size word-spacing"></div></div>
+<div id="g5" data-x="hello" data-p="letter-spacing order transition-duration text-indent content"></div>
+<div id="g6" data-p="column-rule-width outline-width border-left-width"></div>
+</div>
+</body></html>

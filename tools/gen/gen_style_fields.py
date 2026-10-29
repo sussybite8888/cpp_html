@@ -12,6 +12,9 @@ css/keyword_ids.h under --out-dir) and writes:
     style/computed_style_base.cpp    keyword <-> enum tables, initial instances, diffFields
     style/style_builder_generated.inc   applyInitial/applyInherit/applyValue per longhand
     style/computed_value_generated.inc  default computed values per longhand
+    style/computed_enumeration.inc   getComputedStyle enumeration order (CSSOM §9): the longhands Chrome lists
+                                     (src/css/properties/chrome_properties.json "computed"), unprefixed names
+                                     alphabetically, then -webkit- names alphabetically (Chrome 156)
 
 Field file schema: a group object, or {"groups": [group, ...]} (one file per owning package).
     group:    "group" (camelCase; struct <Pascal>Data, member <group>_), "inherited" (bool),
@@ -30,8 +33,15 @@ Field file schema: a group object, or {"groups": [group, ...]} (one file per own
               number converters).
 Enumerators are the PascalCase keyword names (gfx::WritingMode::VerticalRl for vertical-rl).
 A property without a field is stored generically (GenericValueMap in the built-in generic group).
-Errors: unknown/alias/shorthand property names, a keyword missing from css::Keyword, and a
-property defined by more than one field (any file) when the property is enabled.
+Built-in groups (style-cascade): `generic` (generic values, custom properties) and the engine's own state
+(`engineInherited`: effective zoom; `engine`: explicit inheritance and attr() dependence for the
+matched-properties cache).
+Errors: unknown/alias/shorthand property names, a keyword missing from css::Keyword, a field whose
+group's inheritance differs from the property's (it would inherit wrongly), and a property defined by
+more than one field (any file) when the property is enabled.
+Generated per longhand with a field: applyInitial/applyInherit/applyValue (an invalid value applies
+`unset`: inherit for inherited properties when there is a parent, else initial), the default
+computed value, and the field comparison behind propertyEqual() (transitions, tests).
 """
 
 import glob
@@ -86,6 +96,29 @@ GENERIC_GROUP = {
 }
 
 
+ENGINE_INHERITED_GROUP = {
+    "group": "engineInherited", "inherited": True, "rare": True, "builtin": True,
+    "fields": [
+        # CSS Viewport 1 §3: the product of the zoom values of the element and its ancestors.
+        {"name": "effectiveZoom", "type": "float", "initial": "1", "internal": True, "diff": "layout"},
+    ],
+}
+ENGINE_GROUP = {
+    "group": "engine", "inherited": False, "rare": True, "builtin": True,
+    "fields": [
+        # A non-inherited property took `inherit` (Blink's HasExplicitInheritance): not cacheable by parent identity.
+        {"name": "hasExplicitInheritance", "type": "bool", "initial": "false", "internal": True, "diff": "none"},
+        # attr() was substituted (Values 5 §7.7): the style depends on the element's attributes.
+        {"name": "dependsOnAttributes", "type": "bool", "initial": "false", "internal": True, "diff": "none"},
+        # StyleAdjuster: the root, top-layer elements and flex/grid items with a z-index are stacking contexts
+        # (ARCHITECTURE.md §10) without a property saying so.
+        {"name": "forcesStackingContext", "type": "bool", "initial": "false", "internal": True, "diff": "layout"},
+        # The document element's own style (not one of its pseudo-elements).
+        {"name": "isDocumentElement", "type": "bool", "initial": "false", "internal": True, "diff": "none"},
+    ],
+}
+
+
 def pascal(name):
     return name[:1].upper() + name[1:]
 
@@ -121,6 +154,8 @@ def load_groups(source_dir):
             g["file"] = rel
             groups.append(g)
     groups.append(dict(GENERIC_GROUP, file="(built-in)"))
+    groups.append(dict(ENGINE_INHERITED_GROUP, file="(built-in)"))
+    groups.append(dict(ENGINE_GROUP, file="(built-in)"))
     names = [g["group"] for g in groups]
     for n in names:
         if names.count(n) > 1:
@@ -195,7 +230,11 @@ class Model:
                 if conv == "custom" and f["computed"] == "default":
                     genlib.die("%s: custom converter needs computed: custom" % where)
                 if g.get("inherited", False) != m["inherited"]:
-                    sys.stderr.write("warning: %s: group inheritance differs from '%s'\n" % (where, prop))
+                    # An inherited group is shared from the parent: a non-inherited property in it would inherit
+                    # (and an inherited one in a non-inherited group would not).
+                    genlib.die("%s: group '%s' is %sinherited but '%s' is %sinherited" % (
+                        where, g["group"], "" if g.get("inherited") else "non-", prop,
+                        "" if m["inherited"] else "non-"))
                 if pid in seen:
                     other = seen[pid]
                     msg = "property '%s' is defined by %s and %s" % (prop, other, where)
@@ -297,7 +336,10 @@ class DataRef {
     for g in model.groups:
         out.append("  DataRef<%sData> %s_;\n" % (pascal(g["group"]), g["group"]))
     out.append("};\n\n// Field-by-field difference classified by each field's `diff`.\n")
-    out.append("StyleDifference diffFields(const ComputedStyleBase& a, const ComputedStyleBase& b);\n\n")
+    out.append("StyleDifference diffFields(const ComputedStyleBase& a, const ComputedStyleBase& b);\n")
+    out.append("// The values of one longhand's field in two styles are equal; hasField is false for properties without a\n"
+               "// stored field (generic storage, virtual font fields), which the caller compares by computed value.\n"
+               "bool propertyFieldsEqual(css::PropertyId, const ComputedStyleBase&, const ComputedStyleBase&, bool& hasField);\n\n")
     out.append("class ComputedStyleBuilderBase {\n public:\n")
     for g in model.groups:
         for f in model.storage_fields(g):
@@ -376,26 +418,38 @@ def emit_cpp(model):
             sets = " ".join("d.%s = true;" % k for k in DIFFS[f["diff"]])
             out.append("    if (!(x.%s == y.%s)) { %s }\n" % (f["name"], f["name"], sets))
         out.append("  }\n")
-    out.append("  return d;\n}\n\n}  // namespace web::style\n")
+    out.append("  return d;\n}\n\n")
+    out.append(emit_property_equal(model))
+    out.append("}  // namespace web::style\n")
     return "".join(out)
 
 
 def unset_call(model, pid):
-    return "applyInherit%s(s)" % pid if model.meta[pid]["inherited"] else "applyInitial%s(s)" % pid
+    return "applyUnset%s(s)" % pid
 
 
 def emit_builder(model):
     out = [genlib.header(SCRIPT, "src/style/fields/*.json")]
     out.append("// Included by style/builder/style_builder.cpp inside namespace web::style::builder.\n"
-               "// applyInherit* are only called with a parent style (applyProperty checks).\n\n")
+               "// CSS Cascade 5 §7.3: `inherit` takes the parent's computed value (initial without a parent); `unset` is\n"
+               "// inherit for inherited properties and initial otherwise. An invalid value applies unset (CSS\n"
+               "// Variables 1 §3.1 invalid at computed-value time).\n\n")
     entries = []
     for pid, (g, f) in sorted(model.by_property.items()):
         conv = f["converter"]
         setter = "s.style().set%s" % pascal(f["name"])
+        inherited = model.meta[pid]["inherited"]
         if not (conv == "custom" and f.get("customInherit")):
             out.append("static void applyInitial%s(StyleResolverState& s) { %s(%s); }\n" % (pid, setter, f["initial"]))
-            out.append("static void applyInherit%s(StyleResolverState& s) { %s(s.parentStyle()->%s()); }\n" % (
-                pid, setter, f["name"]))
+            mark = "" if inherited else "s.markExplicitInheritance(); "
+            out.append("static void applyInherit%s(StyleResolverState& s) {\n"
+                       "  if (!s.parentStyle()) return applyInitial%s(s);\n"
+                       "  %s%s(s.parentStyle()->%s());\n}\n" % (pid, pid, mark, setter, f["name"]))
+        if inherited:
+            out.append("[[maybe_unused]] static void applyUnset%s(StyleResolverState& s) {\n"
+                       "  if (s.parentStyle()) applyInherit%s(s); else applyInitial%s(s);\n}\n" % (pid, pid, pid))
+        else:
+            out.append("[[maybe_unused]] static void applyUnset%s(StyleResolverState& s) { applyInitial%s(s); }\n" % (pid, pid))
         if conv == "custom":
             pass
         elif conv == "keyword":
@@ -416,6 +470,53 @@ def emit_builder(model):
     out.append("\nconst GeneratedApplier* generatedApplier(css::PropertyId id) {\n  switch (id) {\n")
     out.extend(entries)
     out.append("    default: return nullptr;\n  }\n}\n")
+    return "".join(out)
+
+
+def emit_property_equal(model):
+    """The field comparison of one property (null-safe for virtual fields, which have no storage)."""
+    out = ["bool propertyFieldsEqual(css::PropertyId id, const ComputedStyleBase& a, const ComputedStyleBase& b,\n"
+           "                         bool& hasField) {\n  hasField = true;\n  switch (id) {\n"]
+    for pid, (g, f) in sorted(model.by_property.items()):
+        if f.get("virtual"):
+            continue
+        out.append("    case css::PropertyId::%s: return a.%s() == b.%s();\n" % (pid, f["name"], f["name"]))
+    out.append("    default: hasField = false; return true;\n  }\n}\n\n")
+    return "".join(out)
+
+
+def emit_enumeration(model, source_dir):
+    """CSSOM §9 / Chrome 156: getComputedStyle lists the longhands Chrome computes (chrome_properties.json
+    `computed`), unprefixed names alphabetically, then -webkit- names alphabetically. Without the probe file the
+    enabled, non-internal longhands of the registry stand in."""
+    path = os.path.join(source_dir, "src", "css", "properties", "chrome_properties.json")
+    names = []
+    initials = {}
+    if os.path.exists(path):
+        data = genlib.read_json(path)
+        for p in data.get("properties", []):
+            if p.get("computed") and not p["name"].startswith("--"):
+                names.append(p["name"])
+                initials[p["name"]] = p.get("initial", "")
+    else:
+        for name, pid in model.ids.items():
+            m = model.meta.get(pid)
+            if m and m["enabled"] and not m["shorthand"] and not name.startswith("-internal-"):
+                names.append(name)
+    unprefixed = sorted(n for n in names if not n.startswith("-"))
+    prefixed = sorted(n for n in names if n.startswith("-"))
+    out = [genlib.header(SCRIPT, "src/css/properties/chrome_properties.json")]
+    out.append("// Included by style/computed/computed_style_declaration.cpp.\n")
+    out.append("static const char* const kComputedEnumeration[] = {\n")
+    for n in unprefixed + prefixed:
+        out.append("    \"%s\",\n" % n)
+    out.append("};\nstatic constexpr size_t kComputedEnumerationCount = %d;\n" % len(unprefixed + prefixed))
+    # Chrome's computed initial values (an element with `all: initial`), the fallback for properties whose registry
+    # initial value is not a parsable value.
+    out.append("static const char* const kChromeInitialValues[] = {\n")
+    for n in unprefixed + prefixed:
+        out.append("    %s,\n" % genlib.c_string(initials.get(n, "")))
+    out.append("};\n")
     return "".join(out)
 
 
@@ -447,6 +548,7 @@ def main():
         "style/computed_style_base.cpp": emit_cpp(model),
         "style/style_builder_generated.inc": emit_builder(model),
         "style/computed_value_generated.inc": emit_computed(model),
+        "style/computed_enumeration.inc": emit_enumeration(model, args.source_dir),
     }
     for rel, content in outs.items():
         genlib.write_if_changed(os.path.join(args.out_dir, rel), content)

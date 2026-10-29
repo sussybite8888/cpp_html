@@ -1,5 +1,5 @@
 // ComputedStyle: the immutable computed values of one element or pseudo-element (CSS Cascade 5 §4.4), built on the
-// generated field groups (docs/design/style.md §2). Created by w0-style; later owned by style-cascade.
+// generated field groups (docs/design/style.md §2). Created by w0-style; owned by style-cascade.
 #pragma once
 
 #include <memory>
@@ -20,12 +20,14 @@ class ComputedStyle final : public ComputedStyleBase {
   StyleDifference diff(const ComputedStyle& other) const;
 
   // Derived helpers used by layout/paint. The generated base provides every field getter (display(), width(),
-  // fontDescription(), customProperties(), hasViewportUnits(), hasRemUnits(), hasContainerUnits(), ...).
+  // fontDescription(), customProperties(), hasViewportUnits(), hasRemUnits(), hasContainerUnits(), effectiveZoom(),
+  // ...).
   bool isDisplayNone() const { return display() == EDisplay::None; }
   bool isDisplayContents() const { return display() == EDisplay::Contents; }
   bool isFloating() const { return floating() != EFloat::None; }
   bool hasOutOfFlowPosition() const { return position() == EPosition::Absolute || position() == EPosition::Fixed; }
   bool isInlineLevel() const;  // CSS Display 3 §2.1
+  // ARCHITECTURE.md §10 stacking-context triggers (CSS 2.1 §9.9.1 and the specs that add triggers).
   bool establishesStackingContext() const;
   WritingDirectionMode writingDirection() const { return {writingMode(), direction()}; }
   bool isHorizontalWritingMode() const { return gfx::isHorizontal(writingMode()); }
@@ -34,6 +36,8 @@ class ComputedStyle final : public ComputedStyleBase {
   float computedFontSize() const { return fontDescription().computedSize; }
   gfx::Color visitedDependentColor(css::PropertyId) const;  // currentcolor resolution for paint
   const css::CSSValue* genericValue(css::PropertyId id) const { return genericValues().get(id); }
+  // A custom property's computed value (CSS Variables 1 §2); null for the guaranteed-invalid value.
+  const css::CSSValue* customProperty(const AtomicString& name) const { return customProperties().get(name); }
 };
 
 class ComputedStyleBuilder final : public ComputedStyleBuilderBase {
@@ -48,5 +52,9 @@ class ComputedStyleBuilder final : public ComputedStyleBuilderBase {
   const ComputedStyle& style() const;
   std::shared_ptr<const ComputedStyle> build();
 };
+
+// The values of one longhand in two styles are equal (typed fields compare their fields, other properties their
+// computed values); used by transitions and tests.
+bool propertyEqual(css::PropertyId, const ComputedStyle&, const ComputedStyle&);
 
 }  // namespace web::style

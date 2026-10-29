@@ -1,102 +1,232 @@
-// StyleResolver, StyleResolverState, ElementRuleCollector (CSS Cascade 5 §6, docs/design/style.md §4). Created by
-// w0-style; later owned by style-cascade (shadow-tree contexts, @scope, layers, user origin, matched-properties
-// cache).
+// StyleResolver, StyleResolverState, ElementRuleCollector (CSS Cascade 5 §6, Cascade 6 §2 @scope, CSS Scoping 1 §3.3
+// cascade contexts, CSS Conditional 5 §6 @container, docs/design/style.md §4). Created by w0-style; owned by
+// style-cascade.
 #include "style/style_resolver.h"
 
 #include <algorithm>
 
 #include "dom/document.h"
+#include "dom/node_traversal.h"
+#include "dom/shadow_root.h"
+#include "style/animation/animation_engine.h"
+#include "style/computed/computed_value.h"
 #include "style/fonts/font_face_set.h"
+#include "style/matched_properties_cache.h"
 #include "style/rule_set.h"
-#include "style/selector/selector_checker.h"
 #include "style/style_engine.h"
 
 namespace web::style {
 
 namespace {
 
+constexpr size_t kMaxScopeAncestors = 1024;  // scoping roots searched per scoped rule
+
 ComputedStyleBuilder startingBuilder(StyleEngine& engine, const ComputedStyle* parent) {
   // CSS Cascade 5 §7.2: inherited properties start from the parent, the others from their initial values.
   return parent ? ComputedStyleBuilder::inheriting(*parent) : ComputedStyleBuilder(engine.initialStyle());
 }
 
-// CSS Values 4 §6.1.1: font-relative units against a font size (ex, ch, cap and ic approximated from the em size
-// until props-fonts-text reads the primary font's metrics).
-void setFontUnits(CSSToLengthConversionData::FontSizes& f, float em) {
-  f.em = f.quirkyEm = em;
-  f.ex = f.ch = em / 2;
-  f.ic = em;
-  f.cap = em * 0.7f;
+// The css pseudo-element a dom::PseudoId styles.
+css::PseudoElement cssPseudoElementFor(dom::PseudoId id) {
+  using P = css::PseudoElement;
+  using D = dom::PseudoId;
+  switch (id) {
+    case D::Before: return P::Before;
+    case D::After: return P::After;
+    case D::Marker: return P::Marker;
+    case D::FirstLine: return P::FirstLine;
+    case D::FirstLetter: return P::FirstLetter;
+    case D::Backdrop: return P::Backdrop;
+    case D::Placeholder: return P::Placeholder;
+    case D::Selection: return P::Selection;
+    case D::FileSelectorButton: return P::FileSelectorButton;
+    case D::Highlight: return P::Highlight;
+    case D::TargetText: return P::TargetText;
+    case D::SpellingError: return P::SpellingError;
+    case D::GrammarError: return P::GrammarError;
+    case D::ViewTransition: return P::ViewTransition;
+    case D::ScrollMarker: return P::ScrollMarker;
+    case D::DetailsContent: return P::DetailsContent;
+    case D::Picker: return P::Picker;
+    case D::PickerIcon: return P::PickerIcon;
+    case D::Checkmark: return P::Checkmark;
+    case D::Column: return P::Column;
+    case D::ScrollMarkerGroup: return P::ScrollMarkerGroup;
+    case D::ScrollButton: return P::ScrollButton;
+    case D::Cue: return P::Cue;
+    case D::Part: return P::Part;
+    case D::ViewTransitionGroup: return P::ViewTransitionGroup;
+    case D::ViewTransitionImagePair: return P::ViewTransitionImagePair;
+    case D::ViewTransitionOld: return P::ViewTransitionOld;
+    case D::ViewTransitionNew: return P::ViewTransitionNew;
+    default: return P::Unknown;
+  }
 }
 
+// CSS Inline 3 §4.3 / CSS Values 4 §6.1.1 lh: the used line height; `normal` uses the primary font's line spacing.
 float resolvedLineHeight(const ComputedStyle& style) {
   const Length& l = style.lineHeight();
   const float em = style.fontDescription().computedSize;
   if (l.isPercent()) return em * l.value() / 100;
   if (l.isFixed()) return l.value();
-  return em * 1.2f;  // normal: props-fonts-text uses the primary font's metrics (ARCHITECTURE.md §15)
+  const fonts::ScaledMetrics& m = style.primaryFontMetrics();
+  return m.lineSpacing > 0 ? m.lineSpacing : em * 1.2f;
 }
 
-// The css pseudo-element a dom::PseudoId styles (wave 0 resolves the tree-abiding and highlight pseudos).
-css::PseudoElement cssPseudoElementFor(dom::PseudoId id) {
-  using P = css::PseudoElement;
-  static constexpr std::pair<dom::PseudoId, P> kMap[] = {
-      {dom::PseudoId::Before, P::Before}, {dom::PseudoId::After, P::After}, {dom::PseudoId::Marker, P::Marker},
-      {dom::PseudoId::FirstLine, P::FirstLine}, {dom::PseudoId::FirstLetter, P::FirstLetter},
-      {dom::PseudoId::Backdrop, P::Backdrop}, {dom::PseudoId::Placeholder, P::Placeholder},
-      {dom::PseudoId::Selection, P::Selection}, {dom::PseudoId::FileSelectorButton, P::FileSelectorButton},
-      {dom::PseudoId::Highlight, P::Highlight}, {dom::PseudoId::TargetText, P::TargetText},
-      {dom::PseudoId::DetailsContent, P::DetailsContent}};
-  for (const auto& [d, c] : kMap) {
-    if (d == id) return c;
+const dom::Element* parentForScope(const dom::Element& e) {
+  if (dom::Element* p = e.parentElement()) return p;
+  if (dom::Node* p = e.parentNode(); p && p->isShadowRoot()) return &static_cast<dom::ShadowRoot*>(p)->host();
+  return nullptr;
+}
+
+// CSS Cascade 6 §2.1.1: a prelude-less @scope's root is the parent element of the sheet's owner node (the shadow
+// host when the owner sits directly in a shadow root), else the document element.
+const dom::Element* implicitScopeRoot(const StyleScope& scope, const dom::Element& subject) {
+  if (scope.ownerNode) {
+    if (scope.ownerNode->isElementNode()) return parentForScope(static_cast<const dom::Element&>(*scope.ownerNode));
+    if (scope.ownerNode->isShadowRoot()) return &static_cast<const dom::ShadowRoot*>(scope.ownerNode)->host();
   }
-  return P::Unknown;
+  return subject.document().documentElement();
+}
+
+// The scoping roots of `scope` that `e` is in scope of, nearest first, with the generational distance (CSS Cascade 6
+// §2.1: an element is in scope when it is an inclusive descendant of the root and not of a scoping limit).
+void scopeRootsFor(const StyleScope& scope, const dom::Element& e, MatchContext base,
+                   std::vector<std::pair<const dom::Element*, uint16_t>>& out, int depth) {
+  if (depth > 8) return;
+  const dom::Element* implicit = scope.start ? nullptr : implicitScopeRoot(scope, e);
+  uint16_t distance = 0;
+  size_t steps = 0;
+  for (const dom::Element* a = &e; a && steps < kMaxScopeAncestors; a = parentForScope(*a), ++distance, ++steps) {
+    bool isRoot = false;
+    if (!scope.start) {
+      isRoot = a == implicit;
+    } else if (scope.parent) {
+      std::vector<std::pair<const dom::Element*, uint16_t>> outer;
+      scopeRootsFor(*scope.parent, *a, base, outer, depth + 1);
+      for (const auto& [root, d] : outer) {
+        MatchContext ctx = base;
+        ctx.scope = root;
+        if (SelectorChecker::matchList(*scope.start, *a, ctx)) {
+          isRoot = true;
+          break;
+        }
+      }
+    } else {
+      MatchContext ctx = base;
+      ctx.scope = nullptr;
+      isRoot = SelectorChecker::matchList(*scope.start, *a, ctx);
+    }
+    if (!isRoot) continue;
+    bool limited = false;
+    if (scope.end) {
+      MatchContext ctx = base;
+      ctx.scope = a;
+      for (const dom::Element* x = &e; x && x != a; x = parentForScope(*x)) {
+        if (SelectorChecker::matchList(*scope.end, *x, ctx)) {
+          limited = true;
+          break;
+        }
+      }
+    }
+    if (!limited) out.push_back({a, distance});
+    if (!scope.start) break;  // one implicit root
+  }
+}
+
+// A pseudo-element with an argument (::highlight(x), ::view-transition-group(x), ::picker(select)) matches only
+// selectors naming the same argument ("*" matches any view-transition name).
+bool pseudoArgumentMatches(const css::ComplexSelectorView& v, const dom::PseudoKey& key) {
+  if (key.argument.isNull()) return true;
+  for (uint32_t k = 0; k < v.length; ++k) {
+    const css::SimpleSelector& s = v.rightmost[k];
+    if (s.match == css::SelectorMatch::PseudoElement) {
+      if (s.value.isNull() || s.value == "*") return true;
+      return s.value == key.argument;
+    }
+    if (s.relation != css::Combinator::SubSelector || s.isLastInComplex) break;
+  }
+  return true;
+}
+
+void applyFlags(ComputedStyleBuilder& b, const ElementStyleFlags& f) {
+  b.setAffectedByHover(f.affectedByHover);
+  b.setAffectedByActive(f.affectedByActive);
+  b.setAffectedByFocus(f.affectedByFocus);
+  b.setAffectedByFocusWithin(f.affectedByFocusWithin);
+  b.setAffectedByFocusVisible(f.affectedByFocusVisible);
+  b.setAffectedByDrag(f.affectedByDrag);
+  b.setChildrenAffectedByFirstChild(f.childrenAffectedByFirstChild);
+  b.setChildrenAffectedByLastChild(f.childrenAffectedByLastChild);
+  b.setChildrenAffectedByNth(f.childrenAffectedByNth);
+  b.setAffectedByEmpty(f.affectedByEmpty);
+  b.setChildrenAffectedByDirectAdjacent(f.childrenAffectedByDirectAdjacent);
+  b.setChildrenAffectedByIndirectAdjacent(f.childrenAffectedByIndirectAdjacent);
 }
 
 }  // namespace
 
 // --- StyleImageLoader -------------------------------------------------------------------------------------------
 
-RefPtr<StyleImage> StyleImageLoader::load(const css::CSSValue&, const ComputedStyle&) {
-  (void)document_;
-  return nullptr;  // wave 0: images are props-backgrounds-borders' (types/image.h)
+namespace {
+StyleImageFactory gStyleImageFactory = nullptr;
+}
+
+void setStyleImageFactory(StyleImageFactory f) { gStyleImageFactory = f; }
+
+// CSS Images 3 §2: images are created by the factory the image group installs (types/image.cpp); without one, no
+// StyleImage exists (the value still computes and serializes through the generic path).
+RefPtr<StyleImage> StyleImageLoader::load(const css::CSSValue& value, const ComputedStyle& forZoom) {
+  return gStyleImageFactory ? gStyleImageFactory(document_, value, forZoom) : nullptr;
 }
 
 // --- StyleResolverState -----------------------------------------------------------------------------------------
 
 StyleResolverState::StyleResolverState(StyleEngine& engine, dom::Element& element, const dom::PseudoKey& pseudo,
-                                       const ComputedStyle* parent, const ComputedStyle* layoutParent)
+                                       const ComputedStyle* parent, const ComputedStyle* layoutParent,
+                                       const StyleRecalcContext* recalcContext)
     : engine_(engine),
       element_(element),
       pseudo_(pseudo),
       parent_(parent),
       layoutParent_(layoutParent ? layoutParent : parent),
+      recalcContext_(recalcContext),
       builder_(startingBuilder(engine, parent)),
       imageLoader_(element.document()) {
   const css::MediaEnvironment& env = engine.mediaEnvironment();
   const ComputedStyle& base = parent ? *parent : engine.initialStyle();
-  CSSToLengthConversionData::FontSizes sizes;
-  setFontUnits(sizes, base.fontDescription().computedSize);
-  sizes.lh = resolvedLineHeight(base);
-  const ComputedStyle& root = rootStyle();
-  sizes.rem = root.fontDescription().computedSize;
-  sizes.rex = sizes.rch = sizes.rem / 2;
-  sizes.ric = sizes.rem;
-  sizes.rcap = sizes.rem * 0.7f;
-  sizes.rlh = resolvedLineHeight(root);
-  conversion_ = CSSToLengthConversionData(sizes, {env.viewportWidth, env.viewportHeight}, nullptr, 1);
-  parserContext_.mode = css::ParserMode::Standards;
+  conversion_ = CSSToLengthConversionData({}, {env.viewportWidth, env.viewportHeight}, nullptr, base.effectiveZoom());
+  conversion_.setHorizontalRoot(rootStyle().isHorizontalWritingMode());
+  setupFontSizes(base, false);
+  // Values 5 sibling-index() / sibling-count(): the element's 1-based index among its element siblings.
+  conversion_.setSiblingProvider([&element]() -> std::pair<double, double> {
+    dom::ContainerNode* p = element.parentNode();
+    if (!p) return {1, 1};
+    double index = 1, count = 0;
+    for (dom::Element* c = dom::ElementTraversal::firstChild(*p); c; c = dom::ElementTraversal::nextSibling(*c)) {
+      ++count;
+      if (c == &element) index = count;
+    }
+    return {index, count > 0 ? count : 1};
+  });
+  parserContext_.mode = element.document().inQuirksMode() ? css::ParserMode::Quirks : css::ParserMode::Standards;
   parserContext_.baseURL = element.document().baseURL();
   // :link state for currentcolor-free link handling (internal flags; :visited never matches).
   insideLink_ = parent && (parent->isLink() || parent->insideLink());
   builder_.setIsLink(pseudo.isNone() && element.isLink());
   builder_.setInsideLink(insideLink_);
   builder_.setWebFontProvider(&engine.fontFaceSet());
+  builder_.setHasExplicitInheritance(false);
+  builder_.setDependsOnAttributes(false);
 }
 
 StyleResolverState::~StyleResolverState() = default;
 
 dom::Document& StyleResolverState::document() const { return element_.document(); }
+
+bool StyleResolverState::isRootElement() const {
+  return pseudo_.isNone() && element_.document().documentElement() == &element_;
+}
 
 const ComputedStyle& StyleResolverState::rootStyle() const {
   dom::Element* root = element_.document().documentElement();
@@ -104,34 +234,67 @@ const ComputedStyle& StyleResolverState::rootStyle() const {
   return engine_.initialStyle();
 }
 
+void StyleResolverState::markExplicitInheritance() { builder_.setHasExplicitInheritance(true); }
+
+// CSS Values 4 §6.1.1: em/ex/ch/ic/cap/lh from `base` (the parent while font-size applies, then the element's own
+// font); rem/rex/... from the root element (the element's own font on the root).
+void StyleResolverState::setupFontSizes(const ComputedStyle& base, bool root) {
+  CSSToLengthConversionData::FontSizes sizes = conversion_.fontSizes();
+  const float em = base.fontDescription().computedSize;
+  sizes.em = sizes.quirkyEm = em;
+  sizes.ex = sizes.ch = em / 2;
+  sizes.ic = em;
+  sizes.cap = em * 0.7f;
+  const ComputedStyle& rs = root ? base : rootStyle();
+  const float rem = rs.fontDescription().computedSize;
+  sizes.rem = rem;
+  sizes.rex = sizes.rch = rem / 2;
+  sizes.ric = rem;
+  sizes.rcap = rem * 0.7f;
+  const ComputedStyle* metricsBase = &base;
+  const ComputedStyle* metricsRoot = &rs;
+  sizes.lh = sizes.rlh = em * 1.2f;
+  conversion_.setFontSizes(sizes);
+  conversion_.setMetricsProvider([metricsBase, metricsRoot](CSSToLengthConversionData::FontSizes& f, bool r) {
+    if (r) {
+      fontUnitsFromMetrics(metricsRoot->primaryFontMetrics(), f.rem, f.rex, f.rch, f.ric, f.rcap);
+      f.rlh = resolvedLineHeight(*metricsRoot);
+    } else {
+      fontUnitsFromMetrics(metricsBase->primaryFontMetrics(), f.em, f.ex, f.ch, f.ic, f.cap);
+      f.lh = resolvedLineHeight(*metricsBase);
+    }
+  });
+}
+
 void StyleResolverState::applyFont() {
   if (fontBuilder_.hasChanges()) builder_.setFontDescription(fontBuilder_.build(parent_, document()));
   fontBuilder_.reset();
-  CSSToLengthConversionData::FontSizes sizes = conversion_.fontSizes();
-  const float em = builder_.fontDescription().computedSize;
-  setFontUnits(sizes, em);
-  if (element_.document().documentElement() == &element_ && pseudo_.isNone()) {  // rem on the root: its own font
-    sizes.rem = em;
-    sizes.rex = sizes.rch = em / 2;
-    sizes.ric = em;
-    sizes.rcap = em * 0.7f;
-  }
-  const css::MediaEnvironment& env = engine_.mediaEnvironment();
-  conversion_ = CSSToLengthConversionData(sizes, {env.viewportWidth, env.viewportHeight}, nullptr, 1);
+  setupFontSizes(builder_.style(), isRootElement());
 }
 
 void StyleResolverState::updateLineHeightUnits() {
-  CSSToLengthConversionData::FontSizes sizes = conversion_.fontSizes();
-  sizes.lh = resolvedLineHeight(builder_.style());
-  if (element_.document().documentElement() == &element_ && pseudo_.isNone()) sizes.rlh = sizes.lh;
-  const css::MediaEnvironment& env = engine_.mediaEnvironment();
-  bool vp = conversion_.usedViewportUnits(), rem = conversion_.usedRemUnits(), cq = conversion_.usedContainerUnits();
-  conversion_ = CSSToLengthConversionData(sizes, {env.viewportWidth, env.viewportHeight}, nullptr, 1);
-  if (vp || rem || cq) {  // keep the flags raised by font-* and line-height
-    builder_.setHasViewportUnits(builder_.hasViewportUnits() || vp);
-    builder_.setHasRemUnits(builder_.hasRemUnits() || rem);
-    builder_.setHasContainerUnits(builder_.hasContainerUnits() || cq);
+  // The lh unit reads the element's computed line-height through the metrics provider set by applyFont(), which
+  // now sees the applied line-height.
+  setupFontSizes(builder_.style(), isRootElement());
+}
+
+// CSS Viewport 1 §3: the effective zoom is the parent's times the element's zoom (`normal` = 1, `reset` = 1 from
+// the root, Chrome); every absolute length after this point is multiplied by it.
+void StyleResolverState::applyZoom() {
+  RefPtr<const css::CSSValue> zoom = computedValueForProperty(css::PropertyId::Zoom, builder_.style(), {});
+  double factor = 1;
+  bool reset = false;
+  if (zoom && zoom->kind() == css::CSSValue::Kind::Numeric) {
+    const auto& n = zoom->to<css::CSSNumericValue>();
+    factor = n.unit() == css::Unit::Percentage ? n.value() / 100 : n.value();
+    if (!(factor > 0)) factor = 1;  // zoom: 0 is treated as 1 (Chrome)
+  } else if (zoom && zoom->isKeyword(css::Keyword::Reset)) {
+    reset = true;
   }
+  const float parentZoom = parent_ ? parent_->effectiveZoom() : 1;
+  const float effective = reset ? 1 : static_cast<float>(std::clamp(parentZoom * factor, 1e-6, 1e6));
+  builder_.setEffectiveZoom(effective);
+  conversion_.setZoom(effective);
 }
 
 void StyleResolverState::recordUnitFlags() {
@@ -142,133 +305,533 @@ void StyleResolverState::recordUnitFlags() {
 
 // --- ElementRuleCollector ---------------------------------------------------------------------------------------
 
-ElementRuleCollector::ElementRuleCollector(const dom::Element& element, const dom::PseudoKey& pseudo)
-    : element_(element), pseudo_(pseudo) {}
+ElementRuleCollector::ElementRuleCollector(const dom::Element& element, const dom::PseudoKey& pseudo,
+                                           StyleEngine* engine)
+    : element_(element), pseudo_(pseudo), engine_(engine) {}
 
-void ElementRuleCollector::collectMatchingRules(const RuleSet& rules, CascadeOrigin origin, uint16_t treeContextOrder) {
+MatchContext ElementRuleCollector::baseContext(const dom::TreeScope* sheetScope) {
   MatchContext ctx;
   ctx.forPseudoElement = !pseudo_.isNone();
   ctx.pseudoElement = cssPseudoElementFor(pseudo_.id);
-  auto consider = [&](const std::vector<RuleData>* list) {
-    if (!list) return;
-    for (const RuleData& r : *list) {
-      if (SelectorChecker::match(r.selector(), element_, ctx)) matched_.push_back({&r, origin, treeContextOrder});
+  ctx.sheetScope = sheetScope;
+  ctx.caches = &caches_;
+  ctx.flags = &flags_;
+  return ctx;
+}
+
+// CSS Conditional 5 §6.1: every @container around the rule must hold for its own nearest eligible container (a
+// flat-tree ancestor, or the originating element of a pseudo-element). Size and scroll-state features need the
+// container's laid-out size (StyleRecalcContext::containerSize, set by layout's container recalc); style()
+// features read the container's computed custom properties.
+bool ElementRuleCollector::containerConditionsHold(const RuleData& r, const RuleSet& set) {
+  const auto* chain = set.containerChain(r.containerIndex);
+  if (!chain) return true;
+  for (const css::ContainerQuery* q : *chain) {
+    const uint32_t axes = q->requiredAxes();
+    bool matched = false;
+    const dom::Element* start = pseudo_.isNone() ? dom::FlatTreeTraversal::parentElement(element_) : &element_;
+    for (const dom::Element* c = start; c; c = dom::FlatTreeTraversal::parentElement(*c)) {
+      const ComputedStyle* style = c->computedStyle().get();
+      if (!style) continue;
+      // Eligibility: size queries need a size container of the right type, scroll-state a scroll-state container;
+      // every element is a style container.
+      RefPtr<const css::CSSValue> type = computedValueForProperty(css::PropertyId::ContainerType, *style, {});
+      bool size = false, inlineSize = false, scrollState = false;
+      auto visit = [&](const css::CSSValue& v) {
+        if (v.isKeyword(css::Keyword::Size)) size = true;
+        if (v.isKeyword(css::Keyword::InlineSize)) inlineSize = true;
+        if (v.isKeyword(css::Keyword::ScrollState)) scrollState = true;
+      };
+      if (type && type->kind() == css::CSSValue::Kind::List) {
+        for (const auto& i : type->to<css::CSSValueList>().items()) {
+          if (i) visit(*i);
+        }
+      } else if (type) {
+        visit(*type);
+      }
+      const bool needsBlock = axes & (css::ContainerQuery::kBlock | (style->isHorizontalWritingMode()
+                                                                         ? css::ContainerQuery::kHeight
+                                                                         : css::ContainerQuery::kWidth));
+      if (axes && !(size || (inlineSize && !needsBlock))) continue;
+      if (q->needsScrollState() && !scrollState) continue;
+      if (!q->names().empty()) {
+        RefPtr<const css::CSSValue> names = computedValueForProperty(css::PropertyId::ContainerName, *style, {});
+        bool named = false;
+        auto check = [&](const css::CSSValue& v) {
+          if (v.kind() != css::CSSValue::Kind::CustomIdent) return;
+          for (const AtomicString& n : q->names()) {
+            if (v.to<css::CSSCustomIdentValue>().value() == n) named = true;
+          }
+        };
+        if (names && names->kind() == css::CSSValue::Kind::List) {
+          for (const auto& i : names->to<css::CSSValueList>().items()) {
+            if (i) check(*i);
+          }
+        } else if (names) {
+          check(*names);
+        }
+        if (!named) continue;
+      }
+      css::ContainerInfo info;
+      info.horizontalWritingMode = style->isHorizontalWritingMode();
+      info.writingMode = style->writingMode();
+      info.direction = style->direction();
+      info.fontSizePx = style->computedFontSize();
+      if (engine_) {
+        if (const ContainerSize* size = engine_->containerSize(*c)) {
+          info.width = size->width;
+          info.height = size->height;
+          info.inlineSize = size->inlineSize;
+          info.blockSize = size->blockSize;
+        }
+      }
+      if (dom::Element* root = c->document().documentElement(); root && root->computedStyle()) {
+        info.rootFontSizePx = root->computedStyle()->computedFontSize();
+      }
+      if (engine_) {
+        info.viewportWidth = engine_->mediaEnvironment().viewportWidth;
+        info.viewportHeight = engine_->mediaEnvironment().viewportHeight;
+      }
+      info.styleQuery = [style](const AtomicString& property, css::TokenRange value) {
+        const css::CSSValue* actual = style->customProperties().get(property);
+        String expected = value.trimmed().serialize();
+        if (!actual) return expected.isEmpty();
+        return actual->cssText().stripWhitespace() == expected.stripWhitespace();
+      };
+      matched = q->evaluate(info);
+      break;
     }
-  };
-  if (ctx.forPseudoElement) {
-    if (ctx.pseudoElement != css::PseudoElement::Unknown) consider(rules.pseudoElementRules(ctx.pseudoElement));
+    if (!matched) return false;
+  }
+  return true;
+}
+
+bool ElementRuleCollector::matchRule(const RuleData& r, const RuleSet& set, MatchContext& ctx, uint16_t& distance) {
+  distance = CascadePriority::kUnscoped;
+  if (r.containerIndex && !containerConditionsHold(r, set)) return false;
+  const css::ComplexSelectorView view = r.selector();
+  if (!pseudo_.isNone() && !pseudoArgumentMatches(view, pseudo_)) return false;
+  if (const StyleScope* scope = set.scope(r.scopeIndex)) {
+    std::vector<std::pair<const dom::Element*, uint16_t>> roots;
+    scopeRootsFor(*scope, element_, ctx, roots, 0);
+    for (const auto& [root, d] : roots) {
+      MatchContext scoped = ctx;
+      scoped.scope = root;
+      if (SelectorChecker::match(view, element_, scoped)) {
+        distance = d;
+        return true;
+      }
+    }
+    return false;
+  }
+  return SelectorChecker::match(view, element_, ctx);
+}
+
+void ElementRuleCollector::considerList(const std::vector<RuleData>* list, const RuleSet& set, CascadeOrigin origin,
+                                        uint16_t treeContextOrder, const dom::TreeScope* sheetScope) {
+  if (!list) return;
+  for (const RuleData& r : *list) {
+    if (r.startingStyle && !includeStartingStyle_) continue;
+    MatchContext ctx = baseContext(sheetScope);
+    uint16_t distance = CascadePriority::kUnscoped;
+    if (matchRule(r, set, ctx, distance)) matched_.push_back({&r, origin, treeContextOrder, distance, sheetScope});
+  }
+}
+
+void ElementRuleCollector::collectMatchingRules(const RuleSet& rules, CascadeOrigin origin, uint16_t treeContextOrder,
+                                                const dom::TreeScope* sheetScope) {
+  if (!pseudo_.isNone()) {
+    css::PseudoElement p = cssPseudoElementFor(pseudo_.id);
+    if (p != css::PseudoElement::Unknown) considerList(rules.pseudoElementRules(p), rules, origin, treeContextOrder, sheetScope);
     return;
   }
-  if (element_.hasID()) consider(rules.idRules(element_.idAttribute()));
+  if (element_.hasID()) considerList(rules.idRules(element_.idAttribute()), rules, origin, treeContextOrder, sheetScope);
   if (element_.hasClass()) {
     const auto& classes = element_.classNames();
     for (size_t i = 0; i < classes.size(); ++i) {
       if (std::find(classes.begin(), classes.begin() + i, classes[i]) == classes.begin() + i) {
-        consider(rules.classRules(classes[i]));
+        considerList(rules.classRules(classes[i]), rules, origin, treeContextOrder, sheetScope);
       }
     }
   }
-  consider(rules.tagRules(element_.localName().toLowerASCII()));
-  consider(&rules.universalRules());
+  if (element_.hasAttributes()) {
+    std::vector<AtomicString> seen;
+    for (const dom::Attribute& a : element_.attributes()) {
+      AtomicString name = a.name.localName().toLowerASCII();
+      if (std::find(seen.begin(), seen.end(), name) != seen.end()) continue;
+      seen.push_back(name);
+      considerList(rules.attributeRules(name), rules, origin, treeContextOrder, sheetScope);
+    }
+  }
+  considerList(rules.tagRules(element_.localName().toLowerASCII()), rules, origin, treeContextOrder, sheetScope);
+  considerList(&rules.universalRules(), rules, origin, treeContextOrder, sheetScope);
 }
 
-// Cascade 5 §6.1: matched rules ordered by specificity, then order of appearance. A rule matched through several
-// selectors of its list counts once, with the most specific one (Selectors 4 §16).
+void ElementRuleCollector::collectHostRules(const RuleSet& rules, const dom::ShadowRoot& root,
+                                            uint16_t treeContextOrder) {
+  considerList(&rules.hostRules(), rules, CascadeOrigin::Author, treeContextOrder, &root);
+}
+
+void ElementRuleCollector::collectSlottedRules(const RuleSet& rules, const dom::TreeScope& slotScope,
+                                               uint16_t treeContextOrder) {
+  considerList(&rules.slottedRules(), rules, CascadeOrigin::Author, treeContextOrder, &slotScope);
+}
+
+void ElementRuleCollector::collectPartRules(const RuleSet& rules, const dom::TreeScope& outerScope,
+                                            uint16_t treeContextOrder) {
+  considerList(&rules.partRules(), rules, CascadeOrigin::Author, treeContextOrder, &outerScope);
+}
+
+void ElementRuleCollector::collectShadowPseudoRules(const RuleSet& rules, const dom::TreeScope& hostScope,
+                                                    uint16_t treeContextOrder, CascadeOrigin origin) {
+  considerList(&rules.shadowPseudoRules(), rules, origin, treeContextOrder, &hostScope);
+}
+
+// Cascade 5 §6.1 / Cascade 6 §2.4 as Chrome 156 orders them: specificity, then scope proximity (nearer wins), then
+// order of appearance (tests/probes/style-cascade: an unscoped rule of higher specificity beats a scoped one). A rule
+// matched through several selectors of its list counts once, with the most specific one (Selectors 4 §16).
+// Deliberate deviation from the style.md §4 table, which puts proximity in CascadePriority::high above specificity:
+// the proximity is folded into `position` instead and every rule is passed as kUnscoped.
 void ElementRuleCollector::sortAndTransferMatchedRules(MatchResult& result) {
   std::sort(matched_.begin(), matched_.end(), [](const Matched& a, const Matched& b) {
-    if (a.rule->rule != b.rule->rule) return a.rule->rule < b.rule->rule;
-    return a.rule->specificity > b.rule->specificity;
+    if (a.rule->properties != b.rule->properties) return a.rule->properties < b.rule->properties;
+    if (a.treeContextOrder != b.treeContextOrder) return a.treeContextOrder < b.treeContextOrder;
+    if (a.rule->specificity != b.rule->specificity) return a.rule->specificity > b.rule->specificity;
+    return a.scopeDistance < b.scopeDistance;
   });
   matched_.erase(std::unique(matched_.begin(), matched_.end(),
-                             [](const Matched& a, const Matched& b) { return a.rule->rule == b.rule->rule; }),
+                             [](const Matched& a, const Matched& b) {
+                               return a.rule->properties == b.rule->properties &&
+                                      a.treeContextOrder == b.treeContextOrder;
+                             }),
                  matched_.end());
-  std::sort(matched_.begin(), matched_.end(), [](const Matched& a, const Matched& b) {
+  std::stable_sort(matched_.begin(), matched_.end(), [](const Matched& a, const Matched& b) {
     if (a.rule->specificity != b.rule->specificity) return a.rule->specificity < b.rule->specificity;
+    if (a.scopeDistance != b.scopeDistance) return a.scopeDistance > b.scopeDistance;  // nearer later
     return a.rule->position < b.rule->position;
   });
   for (const Matched& m : matched_) {
-    result.addMatched(m.rule->rule->properties(), m.origin, m.treeContextOrder, false, m.rule->layerOrder,
-                      CascadePriority::kUnscoped, m.rule->linkMatchType);
+    if (!m.rule->properties) continue;
+    result.addMatched(*m.rule->properties, m.origin, m.treeContextOrder, false, m.rule->layerOrder,
+                      CascadePriority::kUnscoped, m.rule->linkMatchType, false, false, m.scope);
   }
   matched_.clear();
 }
 
 // --- StyleResolver ----------------------------------------------------------------------------------------------
 
-StyleResolver::StyleResolver(StyleEngine& engine) : engine_(engine) {}
+StyleResolver::StyleResolver(StyleEngine& engine) : engine_(engine), cache_(std::make_unique<MatchedPropertiesCache>()) {}
+StyleResolver::~StyleResolver() = default;
 
-// Cascade 5 §6.2 origins in increasing priority: UA, (user: none in this engine), presentational hints, author
-// rules, the style attribute.
+// CSS Cascade 5 §6.2 origins in increasing priority: UA, (user: none in this engine), presentational hints, author
+// rules from the CSS Scoping 1 §3.3 contexts (:host rules of the element's shadow root, ::slotted() rules of the
+// slots it is assigned to, its own tree's rules, ::part() rules of outer trees), the style attribute.
 void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& pseudo, MatchResult& result,
-                                  bool& anyRuleMatched) {
-  ElementRuleCollector ua(element, pseudo);
-  ua.collectMatchingRules(engine_.userAgentRules(), CascadeOrigin::UserAgent);
+                                  bool& anyRuleMatched, ElementStyleFlags* flags, bool includeStartingStyle) {
+  dom::TreeScope& scope = element.treeScope();
+  const uint16_t depth = StyleEngine::shadowDepth(scope);
+  const uint16_t ownContext = CascadePriority::treeContextOrderForDepth(depth);
+
+  ElementRuleCollector ua(element, pseudo, &engine_);
+  ua.setIncludeStartingStyle(includeStartingStyle);
+  ua.collectMatchingRules(engine_.userAgentRules(), CascadeOrigin::UserAgent, ownContext, &scope);
+  if (scope.rootNode().isShadowRoot() && static_cast<dom::ShadowRoot&>(scope.rootNode()).isUserAgent()) {
+    // Elements of UA shadow trees are styled by the UA sheets' shadow pseudo-element rules.
+    ua.collectShadowPseudoRules(engine_.userAgentRules(), scope, ownContext, CascadeOrigin::UserAgent);
+  } else if (!pseudo.isNone()) {
+    ua.collectShadowPseudoRules(engine_.userAgentRules(), scope, ownContext, CascadeOrigin::UserAgent);
+  }
   anyRuleMatched |= ua.hasMatches();
   ua.sortAndTransferMatchedRules(result);
+
   if (pseudo.isNone()) {
-    if (const css::CSSPropertyValueSet* hints = engine_.presentationalHints(element)) {
-      result.addMatched(*hints, CascadeOrigin::PresentationalHint, 0xFFFF, false, 0);
+    if (RefPtr<css::CSSPropertyValueSet> hints = engine_.presentationalHints(element)) {
+      result.addMatched(*hints, CascadeOrigin::PresentationalHint, ownContext, false, 0, CascadePriority::kUnscoped,
+                        0, false, false, &scope);
+      result.keepAlive.push_back(std::move(hints));
+      result.isCacheable = false;  // a fresh block per element
     }
   }
-  ElementRuleCollector author(element, pseudo);
-  author.collectMatchingRules(engine_.authorRules(), CascadeOrigin::Author);
+
+  ElementRuleCollector author(element, pseudo, &engine_);
+  author.setIncludeStartingStyle(includeStartingStyle);
+  if (dom::ShadowRoot* root = element.authorShadowRoot()) {
+    if (const RuleSet* rules = engine_.authorRules(*root)) {
+      author.collectHostRules(*rules, *root, CascadePriority::treeContextOrderForDepth(StyleEngine::shadowDepth(*root)));
+    }
+  }
+  if (pseudo.isNone()) {
+    int guard = 0;
+    for (dom::Element* slot = element.assignedSlotInternal(); slot && guard < 64; slot = slot->assignedSlotInternal(), ++guard) {
+      dom::TreeScope& slotScope = slot->treeScope();
+      if (const RuleSet* rules = engine_.authorRules(slotScope)) {
+        author.collectSlottedRules(*rules, slotScope,
+                                   CascadePriority::treeContextOrderForDepth(StyleEngine::shadowDepth(slotScope)));
+      }
+    }
+  }
+  if (const RuleSet* rules = engine_.authorRules(scope)) {
+    author.collectMatchingRules(*rules, CascadeOrigin::Author, ownContext, &scope);
+    if (!pseudo.isNone()) author.collectShadowPseudoRules(*rules, scope, ownContext, CascadeOrigin::Author);
+  }
+  if (scope.rootNode().isShadowRoot()) {
+    dom::ShadowRoot& shadow = static_cast<dom::ShadowRoot&>(scope.rootNode());
+    dom::TreeScope& hostScope = shadow.host().treeScope();
+    const uint16_t hostContext = CascadePriority::treeContextOrderForDepth(StyleEngine::shadowDepth(hostScope));
+    if (const RuleSet* rules = engine_.authorRules(hostScope)) {
+      // CSS Scoping 1 §3: UA shadow pseudo-elements (::placeholder, ::-webkit-*) are styled from the host's tree,
+      // and ::part() rules of the host's tree reach part elements of author shadow trees.
+      if (shadow.isUserAgent()) author.collectShadowPseudoRules(*rules, hostScope, hostContext, CascadeOrigin::Author);
+      else if (element.hasAttribute(dom::QualifiedName::attribute("part"))) {
+        author.collectPartRules(*rules, hostScope, hostContext);
+      }
+    }
+  }
   anyRuleMatched |= author.hasMatches();
   author.sortAndTransferMatchedRules(result);
+
   if (pseudo.isNone()) {
     if (const css::CSSPropertyValueSet* inlineStyle = engine_.inlineStyle(element)) {
-      result.addMatched(*inlineStyle, CascadeOrigin::Author, 0xFFFF, true);
+      result.addMatched(*inlineStyle, CascadeOrigin::Author, ownContext, true, CascadePriority::kUnlayered,
+                        CascadePriority::kUnscoped, 0, false, false, &scope);
     }
+  }
+  if (flags) {
+    *flags = ua.flags();
+    const ElementStyleFlags& a = author.flags();
+    flags->affectedByHover |= a.affectedByHover;
+    flags->affectedByActive |= a.affectedByActive;
+    flags->affectedByFocus |= a.affectedByFocus;
+    flags->affectedByFocusWithin |= a.affectedByFocusWithin;
+    flags->affectedByFocusVisible |= a.affectedByFocusVisible;
+    flags->affectedByDrag |= a.affectedByDrag;
+    flags->affectedByHas |= a.affectedByHas;
+    flags->childrenAffectedByFirstChild |= a.childrenAffectedByFirstChild;
+    flags->childrenAffectedByLastChild |= a.childrenAffectedByLastChild;
+    flags->childrenAffectedByNth |= a.childrenAffectedByNth;
+    flags->affectedByEmpty |= a.affectedByEmpty;
+    flags->childrenAffectedByDirectAdjacent |= a.childrenAffectedByDirectAdjacent;
+    flags->childrenAffectedByIndirectAdjacent |= a.childrenAffectedByIndirectAdjacent;
   }
 }
 
-std::shared_ptr<const ComputedStyle> StyleResolver::cascadeAndBuild(StyleResolverState& state, const MatchResult& r) {
+std::shared_ptr<const ComputedStyle> StyleResolver::cascadeAndBuild(StyleResolverState& state, const MatchResult& r,
+                                                                    const ElementStyleFlags* flags, bool cacheable) {
+  std::optional<MatchedPropertiesCache::Key> key;
+  if (cacheable && state.parentStyle()) key = MatchedPropertiesCache::keyFor(r);
+  if (key) {
+    if (std::shared_ptr<const ComputedStyle> cached = cache_->find(*key, *state.parentStyle())) {
+      ComputedStyleBuilder copy(*cached);
+      copy.setIsLink(state.pseudoKey().isNone() && state.element().isLink());
+      copy.setInsideLink(state.isInsideLink());
+      state.style() = std::move(copy);
+      if (flags) applyFlags(state.style(), *flags);
+      adjustComputedStyle(state);
+      return state.style().build();
+    }
+  }
   StyleCascade cascade(state);
   cascade.addMatchResult(r);
+  if (AnimationEngine* animations = state.engine().animationsIfCreated(); animations && state.pseudoKey().isNone()) {
+    for (CascadeOrigin o : {CascadeOrigin::Animation, CascadeOrigin::Transition}) {
+      if (const ActiveInterpolations* list = animations->interpolationsFor(state.element(), state.pseudoId(), o)) {
+        cascade.addInterpolations(*list, o);
+        key.reset();
+      }
+    }
+  }
   cascade.apply();
-  adjustComputedStyle(state);
   state.recordUnitFlags();
+  if (key && MatchedPropertiesCache::isCacheable(state.style().style())) {
+    cache_->add(*key, *state.parentStyle(), std::make_shared<const ComputedStyle>(state.style().style()), r);
+  }
+  if (flags) applyFlags(state.style(), *flags);
+  adjustComputedStyle(state);
   return state.style().build();
 }
 
-std::shared_ptr<const ComputedStyle> StyleResolver::resolveStyle(dom::Element& element, const StyleRecalcContext&,
+std::shared_ptr<const ComputedStyle> StyleResolver::resolveStyle(dom::Element& element, const StyleRecalcContext& rc,
                                                                  const ComputedStyle* parent,
                                                                  const ComputedStyle* layoutParent) {
-  StyleResolverState state(engine_, element, dom::PseudoKey(), parent, layoutParent);
+  StyleResolverState state(engine_, element, dom::PseudoKey(), parent, layoutParent, &rc);
   MatchResult result;
+  ElementStyleFlags flags;
   bool any = false;
-  matchAllRules(element, dom::PseudoKey(), result, any);
-  return cascadeAndBuild(state, result);
+  matchAllRules(element, dom::PseudoKey(), result, any, &flags);
+  const bool cacheable = !state.isRootElement() && !rc.tryRule && !rc.containerSize;
+  return cascadeAndBuild(state, result, &flags, cacheable);
 }
 
 std::shared_ptr<const ComputedStyle> StyleResolver::resolvePseudoStyle(dom::Element& element,
                                                                        dom::Element::PseudoId pseudo,
                                                                        const AtomicString& argument,
                                                                        const ComputedStyle& elementStyle,
-                                                                       const StyleRecalcContext&) {
-  dom::PseudoKey key(pseudo, argument);
+                                                                       const StyleRecalcContext& rc) {
+  return resolvePseudoStyle(element, dom::PseudoKey(pseudo, argument), elementStyle, elementStyle, rc, true);
+}
+
+std::shared_ptr<const ComputedStyle> StyleResolver::resolvePseudoStyle(dom::Element& element,
+                                                                       const dom::PseudoKey& key,
+                                                                       const ComputedStyle& parentStyle,
+                                                                       const ComputedStyle& originatingStyle,
+                                                                       const StyleRecalcContext& rc,
+                                                                       bool requireRules) {
   MatchResult result;
   bool any = false;
-  matchAllRules(element, key, result, any);
-  if (!any) return nullptr;
-  StyleResolverState state(engine_, element, key, &elementStyle, &elementStyle);
-  return cascadeAndBuild(state, result);
+  matchAllRules(element, key, result, any, nullptr);
+  if (requireRules && !any) return nullptr;
+  StyleResolverState state(engine_, element, key, &parentStyle, &originatingStyle, &rc);
+  return cascadeAndBuild(state, result, nullptr, false);
 }
 
-// CSS Paged Media 3 §5: wave 0 has no @page rules; the page box gets the initial style.
-std::shared_ptr<const ComputedStyle> StyleResolver::styleForPage(int, const AtomicString&) {
-  return std::make_shared<const ComputedStyle>(engine_.initialStyle());
+// CSS Paged Media 3 §4-§5: the page context cascades the matching @page rules (selector specificity per §4.2: name,
+// then :first / :blank, then :left / :right) over a style inheriting from the root element.
+std::shared_ptr<const ComputedStyle> StyleResolver::styleForPage(int pageIndex, const AtomicString& pageName) {
+  dom::Document& doc = engine_.document();
+  dom::Element* root = doc.documentElement();
+  if (!root) return std::make_shared<const ComputedStyle>(engine_.initialStyle());
+  std::shared_ptr<const ComputedStyle> rootStyle = root->computedStyle() ? root->computedStyle()
+                                                                         : engine_.ensureComputedStyle(*root);
+  StyleResolverState state(engine_, *root, dom::PseudoKey(), rootStyle.get(), rootStyle.get());
+  struct PageMatch {
+    const css::CSSPropertyValueSet* props;
+    CascadeOrigin origin;
+    uint32_t specificity;
+    uint16_t layer;
+    size_t order;
+  };
+  std::vector<PageMatch> matches;
+  size_t order = 0;
+  const bool right = (pageIndex % 2) == 0;  // the first page is a right page in a left-to-right document
+  auto collect = [&](const RuleSet& set, CascadeOrigin origin) {
+    const auto& rules = set.pageRules();
+    for (size_t i = 0; i < rules.size(); ++i) {
+      const css::CSSPageRule* rule = rules[i];
+      uint32_t spec = 0;
+      bool ok = true;
+      if (const css::SelectorList* sel = rule->selectors(); sel && sel->size()) {
+        css::ComplexSelectorView v = sel->at(0);
+        spec = v.specificity;
+        for (uint32_t k = 0; k < v.length && ok; ++k) {
+          const css::SimpleSelector& s = v.rightmost[k];
+          if (s.match == css::SelectorMatch::Tag) ok = s.name == pageName;
+          else if (s.pseudoClass == css::PseudoClass::PageFirst) ok = pageIndex == 0;
+          else if (s.pseudoClass == css::PseudoClass::PageLeft) ok = !right;
+          else if (s.pseudoClass == css::PseudoClass::PageRight) ok = right;
+          else if (s.pseudoClass == css::PseudoClass::PageBlank) ok = false;
+        }
+      }
+      if (ok) matches.push_back({&rule->properties(), origin, spec, set.pageRuleLayerOrder(i), order++});
+    }
+  };
+  collect(engine_.userAgentRules(), CascadeOrigin::UserAgent);
+  collect(engine_.authorRules(), CascadeOrigin::Author);
+  std::stable_sort(matches.begin(), matches.end(), [](const PageMatch& a, const PageMatch& b) {
+    if (a.specificity != b.specificity) return a.specificity < b.specificity;
+    return a.order < b.order;
+  });
+  MatchResult result;
+  for (const PageMatch& m : matches) {
+    result.addMatched(*m.props, m.origin, 0xFFFF, false, m.layer, CascadePriority::kUnscoped, 0, false, false,
+                      &doc);
+  }
+  StyleCascade cascade(state);
+  cascade.addMatchResult(result);
+  cascade.apply();
+  return state.style().build();
 }
 
-// CSS Animations 1 §3: a keyframe's declarations cascade over the element's base style.
+// CSS Animations 1 §3: a keyframe's declarations cascade over the element's base style (as the animation origin).
 std::shared_ptr<const ComputedStyle> StyleResolver::styleForKeyframe(dom::Element& element, const ComputedStyle& base,
                                                                      const css::CSSPropertyValueSet& keyframe) {
-  dom::Element* parent = element.parentElement();
-  StyleResolverState state(engine_, element, dom::PseudoKey(), parent ? parent->computedStyle().get() : nullptr,
-                           nullptr);
+  dom::Element* parent = dom::FlatTreeTraversal::parentElement(element);
+  const ComputedStyle* parentStyle = parent ? parent->computedStyle().get() : nullptr;
+  StyleResolverState state(engine_, element, dom::PseudoKey(), parentStyle, parentStyle);
   state.style() = ComputedStyleBuilder(base);
   MatchResult result;
   result.addMatched(keyframe, CascadeOrigin::Animation);
-  return cascadeAndBuild(state, result);
+  StyleCascade cascade(state);
+  cascade.addMatchResult(result);
+  cascade.apply();
+  state.recordUnitFlags();
+  return state.style().build();
+}
+
+namespace {
+
+// CSS Anchor Positioning 1 §5.1 try tactics: flip-block swaps the block-axis insets and margins, flip-inline the
+// inline-axis ones, flip-start swaps the axes (insets, margins and sizes along the diagonal).
+void applyTryTactics(ComputedStyleBuilder& b, TryTactics t) {
+  const bool horizontal = b.style().isHorizontalWritingMode();
+  auto swapInsets = [&](bool vertical) {
+    if (vertical) {
+      Length top = b.top(), bottom = b.bottom(), mt = b.marginTop(), mb = b.marginBottom();
+      b.setTop(bottom);
+      b.setBottom(top);
+      b.setMarginTop(mb);
+      b.setMarginBottom(mt);
+    } else {
+      Length left = b.left(), right = b.right(), ml = b.marginLeft(), mr = b.marginRight();
+      b.setLeft(right);
+      b.setRight(left);
+      b.setMarginLeft(mr);
+      b.setMarginRight(ml);
+    }
+  };
+  if (t.flipBlock) swapInsets(horizontal);
+  if (t.flipInline) swapInsets(!horizontal);
+  if (t.flipStart) {
+    Length top = b.top(), left = b.left(), bottom = b.bottom(), right = b.right();
+    b.setTop(left);
+    b.setLeft(top);
+    b.setBottom(right);
+    b.setRight(bottom);
+    Length mt = b.marginTop(), ml = b.marginLeft(), mb = b.marginBottom(), mr = b.marginRight();
+    b.setMarginTop(ml);
+    b.setMarginLeft(mt);
+    b.setMarginBottom(mr);
+    b.setMarginRight(mb);
+    Length w = b.width(), h = b.height(), minW = b.minWidth(), minH = b.minHeight(), maxW = b.maxWidth(),
+           maxH = b.maxHeight();
+    b.setWidth(h);
+    b.setHeight(w);
+    b.setMinWidth(minH);
+    b.setMinHeight(minW);
+    b.setMaxWidth(maxH);
+    b.setMaxHeight(maxW);
+  }
+}
+
+}  // namespace
+
+std::shared_ptr<const ComputedStyle> StyleResolver::styleForPositionTry(dom::Element& element,
+                                                                        const css::CSSPositionTryRule* tryRule,
+                                                                        TryTactics tactics,
+                                                                        const ComputedStyle* parent,
+                                                                        const ComputedStyle* layoutParent) {
+  StyleRecalcContext rc;
+  rc.tryRule = tryRule;
+  rc.tactics = tactics;
+  StyleResolverState state(engine_, element, dom::PseudoKey(), parent, layoutParent, &rc);
+  MatchResult result;
+  ElementStyleFlags flags;
+  bool any = false;
+  matchAllRules(element, dom::PseudoKey(), result, any, &flags);
+  if (tryRule) {
+    // §5: the @position-try declarations sit above the author's normal declarations (isTryStyle).
+    dom::TreeScope& scope = element.treeScope();
+    result.addMatched(tryRule->properties(), CascadeOrigin::Author,
+                      CascadePriority::treeContextOrderForDepth(StyleEngine::shadowDepth(scope)), false,
+                      CascadePriority::kUnlayered, CascadePriority::kUnscoped, 0, true, false, &scope);
+  }
+  StyleCascade cascade(state);
+  cascade.addMatchResult(result);
+  cascade.apply();
+  state.recordUnitFlags();
+  applyTryTactics(state.style(), tactics);
+  applyFlags(state.style(), flags);
+  adjustComputedStyle(state);
+  return state.style().build();
 }
 
 }  // namespace web::style

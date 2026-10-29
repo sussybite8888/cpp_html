@@ -1,9 +1,12 @@
-// The cascade (CSS Cascade 5 §6, Cascade 6 §2.4): CascadeOrigin, CascadePriority, StyleCascade and registered custom
-// properties (docs/design/style.md §4, §13). Created by w0-style; later owned by style-cascade.
+// The cascade (CSS Cascade 5 §6-§7, Cascade 6 §2.4): CascadeOrigin, CascadePriority, StyleCascade with the single
+// substitution pass for var()/attr()/if()/env()/custom functions (CSS Variables 1 §3, Values 5 §7-§8, CSS Mixins 1),
+// registered custom properties (CSS Properties and Values API 1) and pending-substitution shorthands
+// (docs/design/style.md §4, §13). Created by w0-style; owned by style-cascade.
 #pragma once
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "base/atomic_string.h"
@@ -17,6 +20,9 @@
 namespace web::css {
 class CSSPropertyValueSet;
 }  // namespace web::css
+namespace web::dom {
+class TreeScope;
+}
 
 namespace web::style {
 
@@ -52,6 +58,8 @@ struct CascadePriority {
   uint16_t layerOrder() const;   // as stored (inverted for important declarations); for revert-layer
   uint16_t treeContextOrder() const;
   bool isInlineStyle() const;
+  // The fields revert-layer compares (Cascade 5 §7.3.4): everything but scope proximity and position.
+  uint64_t layerKey() const;
 };
 
 // One animated property value entering the cascade as the Animation or Transition origin.
@@ -63,7 +71,8 @@ struct ActiveInterpolation {
 };
 using ActiveInterpolations = std::vector<ActiveInterpolation>;
 
-// @property / CSS.registerProperty (CSS Properties and Values API 1 §2-§3).
+// @property / CSS.registerProperty (CSS Properties and Values API 1 §2-§3). `grammar` is null for the universal
+// syntax "*"; `initialValue` is the computed initial value (null: the guaranteed-invalid value, only for "*").
 struct PropertyRegistration {
   AtomicString name;
   String syntax;
@@ -78,23 +87,40 @@ class StyleCascade {
  public:
   explicit StyleCascade(StyleResolverState&);
   ~StyleCascade();
+  StyleCascade(const StyleCascade&) = delete;
+  StyleCascade& operator=(const StyleCascade&) = delete;
+
   void addMatchResult(const MatchResult&);
   void addInterpolations(const ActiveInterpolations&, CascadeOrigin origin);  // Animation / Transition
+  // One declaration block at explicit priorities (position-try declarations, keyframes).
+  void addDeclarations(const css::CSSPropertyValueSet&, const CascadePriority& normal,
+                       const CascadePriority& important, const dom::TreeScope* scope = nullptr);
   void apply();
 
+  // After apply(): the cascade substituted attr() (the style depends on attributes) or applied `inherit` to a
+  // non-inherited property (matched-properties cache keys).
+  bool usedAttr() const;
+
+  class Impl;  // cascade.cpp
+
  private:
-  struct Candidate {
-    css::PropertyId id;
-    AtomicString customName;  // non-null for --* declarations
-    const css::CSSValue* value;
-    CascadePriority priority;
-    uint32_t sequence;  // declaration order: the later of two equal priorities wins
-  };
-  void applyCustomProperties();
-  void applyGroup(std::vector<Candidate>::iterator first, std::vector<Candidate>::iterator last);
-  StyleResolverState& state_;
-  std::vector<Candidate> candidates_;
-  std::vector<RefPtr<const css::CSSValue>> sampled_;  // keeps interpolation samples alive during apply()
+  std::unique_ptr<Impl> impl_;
 };
+
+// CSS Logical 1 §4: the physical longhand a flow-relative longhand maps to for a writing mode and direction (`id`
+// itself when it is not flow-relative).
+struct WritingDirectionMode;
+css::PropertyId logicalToPhysical(css::PropertyId, const WritingDirectionMode&);
+
+// Substitutes the arbitrary substitution functions of an unparsed value in `state`'s element context and parses the
+// result as `property` (used outside the cascade, e.g. by keyframes); null when invalid at computed-value time.
+RefPtr<const css::CSSValue> substituteAndParse(StyleResolverState&, css::PropertyId property,
+                                               const css::CSSUnparsedValue&);
+
+// Compiles a registration syntax (Properties and Values 1 §5): null grammar for "*", or nullopt when invalid.
+bool compileRegistrationSyntax(const String& syntax, RefPtr<const css::ValueGrammar>& grammar);
+// Computes a registered property value parsed with its grammar (Properties and Values 1 §2.4): lengths absolute,
+// colors resolved, numbers evaluated. Uses `state`'s conversion data, or context-free values when null.
+RefPtr<const css::CSSValue> computeRegisteredValue(StyleResolverState*, const css::CSSValue& parsed);
 
 }  // namespace web::style

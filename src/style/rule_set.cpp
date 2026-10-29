@@ -1,18 +1,281 @@
-// RuleSet indexing (docs/design/style.md §4). Created by w0-style; later owned by style-cascade.
+// RuleSet indexing (docs/design/style.md §4): nesting expansion (CSS Nesting 1 §3), cascade layers (CSS Cascade 5
+// §6.4), @scope (CSS Cascade 6 §2), @container (CSS Conditional 5 §6), @starting-style (CSS Transitions 2 §2),
+// conditional rules (CSS Conditional 3 §2, Media Queries 5) and @import conditions (CSS Cascade 5 §2.1).
+// Created by w0-style; owned by style-cascade.
 #include "style/rule_set.h"
 
+#include <algorithm>
 #include <optional>
 
+#include "css/conditional/supports.h"
 #include "style/invalidation/rule_features.h"
 
 namespace web::style {
 
-css::ComplexSelectorView RuleData::selector() const { return rule->selectors().at(selectorIndex); }
+namespace {
+
+using css::Combinator;
+using css::PseudoClass;
+using css::PseudoElement;
+using css::SelectorMatch;
+using css::SimpleSelector;
+
+constexpr int kMaxRuleDepth = 64;      // nesting of group rules, style rules and imports indexed
+constexpr uint32_t kMaxLayers = 0xFFF0;  // layer orders are 16 bits (kUnlayered = 0xFFFE)
+
+bool listHasScopeOrNesting(const css::SelectorList& list);
+
+bool simpleHasScopeOrNesting(const SimpleSelector& s) {
+  if (s.match == SelectorMatch::Nesting) return true;
+  if (s.match == SelectorMatch::PseudoClass && s.pseudoClass == PseudoClass::Scope) return true;
+  if (s.argument && listHasScopeOrNesting(*s.argument)) return true;
+  if (s.nth && s.nth->of && listHasScopeOrNesting(*s.nth->of)) return true;
+  return false;
+}
+
+bool listHasScopeOrNesting(const css::SelectorList& list) {
+  for (const SimpleSelector& s : list.simples()) {
+    if (simpleHasScopeOrNesting(s)) return true;
+  }
+  return false;
+}
+
+// CSS Nesting 1 §3.1: `&` stands for :is(<the parent rule's selector list>) (and contributes its specificity, §5).
+SimpleSelector expandSimple(const SimpleSelector& s, const css::SelectorList* parent) {
+  SimpleSelector out = s;
+  if (s.match == SelectorMatch::Nesting) {
+    if (!parent) return out;  // a top-level & is :scope (§3.1), which the checker matches
+    out.match = SelectorMatch::PseudoClass;
+    out.pseudoClass = PseudoClass::Is;
+    out.argument = RefPtr<const css::SelectorList>(parent);
+    return out;
+  }
+  if (s.argument && s.argument->hasNesting()) out.argument = expandNestingSelectors(*s.argument, parent);
+  if (s.nth && s.nth->of && s.nth->of->hasNesting()) {
+    auto nth = std::make_shared<css::NthData>(*s.nth);
+    nth->of = expandNestingSelectors(*s.nth->of, parent);
+    out.nth = std::move(nth);
+  }
+  return out;
+}
+
+// Rebuilds a list from per-complex simple sequences (right-to-left, as SelectorList stores them).
+RefPtr<const css::SelectorList> buildList(std::vector<std::vector<SimpleSelector>> complexes) {
+  std::vector<SimpleSelector> simples;
+  std::vector<uint32_t> starts;
+  for (auto& c : complexes) {
+    if (c.empty()) continue;
+    starts.push_back(static_cast<uint32_t>(simples.size()));
+    for (size_t i = 0; i < c.size(); ++i) {
+      c[i].isLastInComplex = i + 1 == c.size();
+      simples.push_back(std::move(c[i]));
+    }
+  }
+  return css::SelectorList::create(std::move(simples), std::move(starts));
+}
+
+std::vector<SimpleSelector> copyComplex(const css::ComplexSelectorView& v) {
+  return std::vector<SimpleSelector>(v.rightmost, v.rightmost + v.length);
+}
+
+// CSS Cascade 6 §2.5: a selector in a scoped style rule without `&` or :scope matches only descendants of the
+// scoping root, as if written `:scope <selector>`; the implicit :scope adds no specificity (the caller keeps the
+// original specificity).
+std::vector<SimpleSelector> withImplicitScope(const css::ComplexSelectorView& v) {
+  std::vector<SimpleSelector> c = copyComplex(v);
+  if (c.empty()) return c;
+  c.back().isLastInComplex = false;
+  c.back().relation = Combinator::Descendant;
+  SimpleSelector scope;
+  scope.match = SelectorMatch::PseudoClass;
+  scope.pseudoClass = PseudoClass::Scope;
+  scope.isLastInComplex = true;
+  c.push_back(std::move(scope));
+  return c;
+}
+
+// The pseudo-element styles (dom::PseudoId) that the css parser treats as shadow-crossing: their rules are also
+// matched as one compound on the originating element when the pseudo style itself is resolved.
+std::optional<PseudoElement> elementBackedPseudo(PseudoElement p) {
+  switch (p) {
+    case PseudoElement::Placeholder: case PseudoElement::WebkitInputPlaceholder: return PseudoElement::Placeholder;
+    case PseudoElement::FileSelectorButton: case PseudoElement::WebkitFileUploadButton:
+      return PseudoElement::FileSelectorButton;
+    case PseudoElement::DetailsContent: return PseudoElement::DetailsContent;
+    default: return std::nullopt;
+  }
+}
+
+// Subject-compound analysis (Blink RuleSet::FindBestRuleSetAndAdd): the most selective simple selector decides the
+// bucket. A shadow-crossing pseudo-element splits the compound (Combinator::ShadowPseudo, css.md §4), so it is the
+// whole subject compound.
+struct SubjectInfo {
+  const AtomicString* id = nullptr;
+  const AtomicString* cls = nullptr;
+  const AtomicString* attr = nullptr;
+  const AtomicString* tag = nullptr;
+  std::optional<PseudoElement> pseudo;
+  bool host = false;
+  bool shadowPseudoRelation = false;  // the subject compound is joined to the rest by ShadowPseudo
+  uint32_t compoundLength = 0;
+};
+
+SubjectInfo analyzeSubject(const css::ComplexSelectorView& v) {
+  SubjectInfo info;
+  for (uint32_t k = 0; k < v.length; ++k) {
+    const SimpleSelector& s = v.rightmost[k];
+    switch (s.match) {
+      case SelectorMatch::Id: info.id = &s.value; break;
+      case SelectorMatch::Class: if (!info.cls) info.cls = &s.value; break;
+      case SelectorMatch::Tag:
+        if (!s.lowerName.isNull() && !(s.lowerName == "*")) info.tag = &s.lowerName;
+        break;
+      case SelectorMatch::PseudoElement: info.pseudo = s.pseudoElement; break;
+      case SelectorMatch::PseudoClass:
+        if (s.pseudoClass == PseudoClass::Host || s.pseudoClass == PseudoClass::HostFunction ||
+            s.pseudoClass == PseudoClass::HostContext) {
+          info.host = true;
+        }
+        break;
+      case SelectorMatch::AttributeExists: case SelectorMatch::AttributeEquals: case SelectorMatch::AttributeIncludes:
+      case SelectorMatch::AttributeDashMatch: case SelectorMatch::AttributePrefix: case SelectorMatch::AttributeSuffix:
+      case SelectorMatch::AttributeSubstring:
+        if (!info.attr && !s.lowerName.isNull()) info.attr = &s.lowerName;
+        break;
+      default: break;
+    }
+    info.compoundLength = k + 1;
+    if (s.isLastInComplex) break;
+    if (s.relation != Combinator::SubSelector) {
+      info.shadowPseudoRelation = s.relation == Combinator::ShadowPseudo;
+      break;
+    }
+  }
+  return info;
+}
+
+}  // namespace
+
+css::ComplexSelectorView RuleData::selector() const {
+  return list ? list->at(selectorIndex) : rule->selectors().at(selectorIndex);
+}
+
+RefPtr<const css::SelectorList> expandNestingSelectors(const css::SelectorList& list, const css::SelectorList* parent) {
+  std::vector<std::vector<SimpleSelector>> complexes;
+  for (size_t i = 0; i < list.size(); ++i) {
+    css::ComplexSelectorView v = list.at(i);
+    std::vector<SimpleSelector> c;
+    c.reserve(v.length);
+    for (uint32_t k = 0; k < v.length; ++k) c.push_back(expandSimple(v.rightmost[k], parent));
+    complexes.push_back(std::move(c));
+  }
+  return buildList(std::move(complexes));
+}
+
+bool selectorContainsScopeOrNesting(const css::ComplexSelectorView& v) {
+  for (uint32_t k = 0; k < v.length; ++k) {
+    if (simpleHasScopeOrNesting(v.rightmost[k])) return true;
+  }
+  return false;
+}
+
+// --- CascadeLayerMap (CSS Cascade 5 §6.4) ---------------------------------------------------------------------
+
+uint32_t CascadeLayerMap::declare(uint32_t parent, const AtomicString& segment) {
+  if (parent >= layers_.size()) parent = kRoot;
+  for (uint32_t child : layers_[parent].children) {
+    if (!layers_[child].name.isNull() && layers_[child].name == segment) return child;
+  }
+  if (layers_.size() >= kMaxLayers) return parent;  // out of 16-bit orders: fold into the parent layer
+  const uint32_t id = static_cast<uint32_t>(layers_.size());
+  layers_.push_back(Layer{segment, parent, {}, 0});
+  layers_[parent].children.push_back(id);
+  return id;
+}
+
+// §6.4.2 <layer-name>: dot-separated identifiers, each naming a sublayer of the previous one.
+uint32_t CascadeLayerMap::declarePath(uint32_t parent, const AtomicString& dottedName) {
+  if (dottedName.isNull() || dottedName.isEmpty()) return declareAnonymous(parent);
+  uint32_t layer = parent;
+  StringView name = dottedName.view();
+  size_t start = 0;
+  while (start <= name.size()) {
+    size_t dot = start;
+    // A backslash-escaped '.' is part of the identifier (the builder keeps names in their escaped CSSOM form).
+    while (dot < name.size() && !(name[dot] == '.' && (dot == 0 || name[dot - 1] != '\\'))) ++dot;
+    layer = declare(layer, AtomicString(name.substr(start, dot - start)));
+    if (dot >= name.size()) break;
+    start = dot + 1;
+  }
+  return layer;
+}
+
+// §6.4.2: each @layer block without a name is a new, unique anonymous layer.
+uint32_t CascadeLayerMap::declareAnonymous(uint32_t parent) {
+  if (parent >= layers_.size()) parent = kRoot;
+  if (layers_.size() >= kMaxLayers) return parent;
+  const uint32_t id = static_cast<uint32_t>(layers_.size());
+  layers_.push_back(Layer{AtomicString(), parent, {}, 0});
+  layers_[parent].children.push_back(id);
+  return id;
+}
+
+// §6.4.3 layer ordering: a layer's sublayers precede the layer's own declarations, and layers are ordered by first
+// declaration; unlayered declarations come last. Orders start at 1 (0 is reserved for presentational hints).
+void CascadeLayerMap::finalize() {
+  uint16_t next = 1;
+  // Iterative post-order walk (layer trees can be deep).
+  std::vector<std::pair<uint32_t, size_t>> stack{{kRoot, 0}};
+  while (!stack.empty()) {
+    auto& [layer, child] = stack.back();
+    if (child < layers_[layer].children.size()) {
+      uint32_t c = layers_[layer].children[child++];
+      stack.push_back({c, 0});
+      continue;
+    }
+    layers_[layer].order = layer == kRoot ? 0xFFFE : next++;
+    stack.pop_back();
+  }
+}
+
+uint16_t CascadeLayerMap::orderOf(uint32_t layer) const {
+  if (layer == kRoot || layer >= layers_.size()) return 0xFFFE;
+  return layers_[layer].order;
+}
 
 uint16_t CascadeLayerMap::orderFor(const AtomicString& fullLayerName) {
-  auto [it, inserted] = order_.try_emplace(fullLayerName, static_cast<uint16_t>(order_.size()));
-  return it->second;
+  uint32_t id = declarePath(kRoot, fullLayerName);
+  if (!layers_[id].order) finalize();
+  return orderOf(id);
 }
+
+String CascadeLayerMap::fullName(uint32_t layer) const {
+  std::vector<String> parts;
+  for (uint32_t l = layer; l != kRoot && l < layers_.size(); l = layers_[l].parent) {
+    parts.push_back(layers_[l].name.isNull() ? String("") : layers_[l].name.string());
+  }
+  StringBuilder b;
+  for (size_t i = parts.size(); i-- > 0;) {
+    b.append(parts[i]);
+    if (i) b.append(u'.');
+  }
+  return b.releaseString();
+}
+
+// --- RuleSet ----------------------------------------------------------------------------------------------------
+
+struct RuleSet::Context {
+  const css::MediaEnvironment* env = nullptr;
+  CascadeLayerMap* layers = nullptr;
+  uint32_t layer = CascadeLayerMap::kRoot;
+  uint16_t scope = 0;
+  uint16_t container = 0;
+  bool startingStyle = false;
+  const css::SelectorList* parentSelectors = nullptr;  // expanded selectors of the enclosing style rule
+  const css::CSSStyleRule* parentRule = nullptr;
+  const dom::Node* ownerNode = nullptr;
+  int depth = 0;
+};
 
 RuleSet::RuleSet() : features_(std::make_unique<RuleFeatureSet>()) {}
 RuleSet::~RuleSet() = default;
@@ -21,84 +284,328 @@ const RuleFeatureSet& RuleSet::features() const { return *features_; }
 
 void RuleSet::addSheet(const css::CSSStyleSheet& sheet, const css::MediaEnvironment& env, CascadeLayerMap& layers,
                        uint16_t treeOrder) {
-  (void)treeOrder;  // sheets are added in tree order; positions keep increasing across them
-  addRules(sheet.rules(), env, layers, 0);
+  (void)treeOrder;  // sheets are added in tree order; positions keep increasing across them (Cascade 5 §6.1)
+  Context ctx;
+  ctx.env = &env;
+  ctx.layers = &layers;
+  ctx.ownerNode = sheet.ownerNode();
+  addRules(sheet.rules(), ctx);
 }
 
-// CSS Conditional 3 §2: rules inside @media / @supports apply only while the condition is true; @media results are
-// evaluated at build time and the set is rebuilt when the environment changes (usedViewportDependentMedia).
-void RuleSet::addRules(const std::vector<RefPtr<css::CSSRule>>& rules, const css::MediaEnvironment& env,
-                       CascadeLayerMap& layers, int depth) {
-  if (depth > 32) return;  // css caps block nesting at 256; deeper conditional nesting is not worth indexing
+void RuleSet::addRules(const std::vector<RefPtr<css::CSSRule>>& rules, const Context& ctx) {
+  if (ctx.depth > kMaxRuleDepth) return;  // css caps block nesting at 256; deeper rules are not indexed
   for (const auto& r : rules) {
-    if (!r) continue;
-    switch (r->type()) {
-      case css::CSSRule::Type::Style:
-        addStyleRule(static_cast<const css::CSSStyleRule&>(*r));
-        break;
-      case css::CSSRule::Type::Media: {
-        const auto& media = static_cast<const css::CSSMediaRule&>(*r);
-        mediaDependent_ = true;
-        auto queries = css::MediaQuerySet::parse(media.conditionText().view());
-        if (queries && queries->evaluate(env)) addRules(media.childRules(), env, layers, depth + 1);
-        break;
-      }
-      case css::CSSRule::Type::Supports: {
-        const auto& supports = static_cast<const css::CSSSupportsRule&>(*r);
-        if (supports.matches()) addRules(supports.childRules(), env, layers, depth + 1);
-        break;
-      }
-      case css::CSSRule::Type::LayerBlock:
-        // CSS Cascade 5 §6.4: wave 0 keeps layered rules unlayered; style-cascade assigns RuleData::layerOrder.
-        addRules(static_cast<const css::CSSGroupingRule&>(*r).childRules(), env, layers, depth + 1);
-        break;
-      case css::CSSRule::Type::Import:
-        if (const css::CSSStyleSheet* imported = static_cast<const css::CSSImportRule&>(*r).styleSheet()) {
-          addRules(imported->rules(), env, layers, depth + 1);
-        }
-        break;
-      case css::CSSRule::Type::FontFace:
-        fontFaceRules_.push_back(static_cast<const css::CSSFontFaceRule*>(r.get()));
-        break;
-      default:
-        break;  // @container, @scope, @starting-style, @keyframes, ...: later packages
-    }
+    if (r) addRule(*r, ctx);
   }
 }
 
-// Blink RuleSet::FindBestRuleSetAndAdd: a rule goes into the bucket of the most selective simple selector of its
-// subject compound (id, then class, then tag, else universal); pseudo-element rules get their own lists.
-void RuleSet::addStyleRule(const css::CSSStyleRule& rule) {
-  const css::SelectorList& list = rule.selectors();
+void RuleSet::addRule(const css::CSSRule& r, const Context& ctx) {
+  using T = css::CSSRule::Type;
+  Context inner = ctx;
+  ++inner.depth;
+  switch (r.type()) {
+    case T::Style:
+      addStyleRule(static_cast<const css::CSSStyleRule&>(r), ctx);
+      return;
+    case T::NestedDeclarations:
+      // CSS Nesting 1 §3.3: declarations after nested rules (or inside a nested group rule) apply with the enclosing
+      // style rule's selectors and specificity, in their own position.
+      if (ctx.parentRule && ctx.parentSelectors) {
+        addDeclarations(*ctx.parentRule, *ctx.parentSelectors,
+                        static_cast<const css::CSSNestedDeclarations&>(r).properties(), ctx, 0, false);
+      }
+      return;
+    case T::Media: {
+      // Media Queries 5 §2: evaluated now; the flags say which environment inputs the result read.
+      const auto& media = static_cast<const css::CSSMediaRule&>(r);
+      css::MediaQueryResultFlags flags;
+      bool matches = media.mediaQueries().evaluate(*ctx.env, &flags);
+      mediaFlags_.viewport |= flags.viewport;
+      mediaFlags_.device |= flags.device;
+      mediaFlags_.preferences |= flags.preferences;
+      if (matches) addRules(media.childRules(), inner);
+      return;
+    }
+    case T::Supports:
+      if (static_cast<const css::CSSSupportsRule&>(r).matches()) {
+        addRules(static_cast<const css::CSSGroupingRule&>(r).childRules(), inner);
+      }
+      return;
+    case T::Container: {
+      // CSS Conditional 5 §6: the rules apply while the query holds for the nearest eligible container; nested
+      // @container rules must all hold, so the whole chain is recorded.
+      std::vector<const css::ContainerQuery*> chain;
+      if (const auto* outer = containerChain(ctx.container)) chain = *outer;
+      chain.push_back(&static_cast<const css::CSSContainerRule&>(r).query());
+      containers_.push_back(std::move(chain));
+      inner.container = static_cast<uint16_t>(std::min<size_t>(containers_.size(), 0xFFFF));
+      addRules(static_cast<const css::CSSGroupingRule&>(r).childRules(), inner);
+      return;
+    }
+    case T::LayerBlock: {
+      const auto& layer = static_cast<const css::CSSLayerBlockRule&>(r);
+      inner.layer = layer.name().isEmpty() ? ctx.layers->declareAnonymous(ctx.layer)
+                                           : ctx.layers->declarePath(ctx.layer, layer.name());
+      addRules(layer.childRules(), inner);
+      return;
+    }
+    case T::LayerStatement:
+      // Cascade 5 §6.4.2: `@layer a, b;` establishes the order of those layers without assigning styles.
+      for (const AtomicString& name : static_cast<const css::CSSLayerStatementRule&>(r).nameList()) {
+        ctx.layers->declarePath(ctx.layer, name);
+      }
+      return;
+    case T::Scope: {
+      // CSS Cascade 6 §2.1: the scope's selectors are relative to an enclosing style rule (`&` already absolutized
+      // by the parser), so they are nesting-expanded like the rule's own selectors.
+      const auto& scopeRule = static_cast<const css::CSSScopeRule&>(r);
+      auto scope = std::make_unique<StyleScope>();
+      if (const css::SelectorList* start = scopeRule.start()) {
+        scope->start = ctx.parentSelectors && start->hasNesting()
+                           ? expandNestingSelectors(*start, ctx.parentSelectors)
+                           : RefPtr<const css::SelectorList>(start);
+        // Chrome 156 gives `&` directly in a scope body (= :scope) no specificity: `@scope (.h) { & .k {} }` loses
+        // to a later `.h .k` (tests/probes/style-cascade/semantics).
+        scope->nestingSpecificity = 0;
+      }
+      if (const css::SelectorList* end = scopeRule.end()) {
+        scope->end = ctx.parentSelectors && end->hasNesting() ? expandNestingSelectors(*end, ctx.parentSelectors)
+                                                               : RefPtr<const css::SelectorList>(end);
+      }
+      scope->parent = this->scope(ctx.scope);
+      scope->ownerNode = ctx.ownerNode;
+      scopes_.push_back(std::move(scope));
+      inner.scope = static_cast<uint16_t>(std::min<size_t>(scopes_.size(), 0xFFFF));
+      // A nested style rule inside @scope is relative to the scope, not to the enclosing style rule (§2.5).
+      inner.parentRule = nullptr;
+      inner.parentSelectors = nullptr;
+      addRules(scopeRule.childRules(), inner);
+      return;
+    }
+    case T::StartingStyle:
+      inner.startingStyle = true;
+      addRules(static_cast<const css::CSSGroupingRule&>(r).childRules(), inner);
+      return;
+    case T::Import: {
+      // CSS Cascade 5 §2.1: the imported sheet applies when its media and supports() conditions hold, inside its
+      // layer (anonymous for a bare `layer`).
+      const auto& import = static_cast<const css::CSSImportRule&>(r);
+      const css::CSSStyleSheet* imported = import.styleSheet();
+      if (!imported) return;
+      css::MediaQueryResultFlags flags;
+      bool matches = import.mediaQueries().evaluate(*ctx.env, &flags);
+      mediaFlags_.viewport |= flags.viewport;
+      mediaFlags_.device |= flags.device;
+      mediaFlags_.preferences |= flags.preferences;
+      if (!matches) return;
+      if (!import.supportsText().isNull() && !css::supportsConditionText(import.supportsText().view())) return;
+      if (auto layer = import.layerName()) {
+        inner.layer = layer->isEmpty() ? ctx.layers->declareAnonymous(ctx.layer) : ctx.layers->declarePath(ctx.layer, *layer);
+      }
+      addRules(imported->rules(), inner);
+      return;
+    }
+    case T::FontFace:
+      fontFaceRules_.push_back(static_cast<const css::CSSFontFaceRule*>(&r));
+      return;
+    case T::Keyframes:
+      addNamed(keyframes_, static_cast<const css::CSSKeyframesRule&>(r).name(), r, ctx);
+      return;
+    case T::CounterStyle:
+      addNamed(counterStyles_, static_cast<const css::CSSCounterStyleRule&>(r).name(), r, ctx);
+      return;
+    case T::Property:
+      propertyRules_.push_back(static_cast<const css::CSSPropertyRule*>(&r));
+      addNamed(properties_, static_cast<const css::CSSPropertyRule&>(r).name(), r, ctx);
+      return;
+    case T::PositionTry:
+      addNamed(positionTries_, static_cast<const css::CSSPositionTryRule&>(r).name(), r, ctx);
+      return;
+    case T::Function:
+      addNamed(functions_, static_cast<const css::CSSFunctionRule&>(r).name(), r, ctx);
+      return;
+    case T::Page:
+      pageRules_.push_back(static_cast<const css::CSSPageRule*>(&r));
+      pageLayerIds_.push_back(ctx.layer);
+      return;
+    case T::ViewTransition:
+      viewTransitionRules_.push_back(static_cast<const css::CSSViewTransitionRule*>(&r));
+      return;
+    case T::FontFeatureValues:
+      featureValues_.push_back(static_cast<const css::CSSFontFeatureValuesRule*>(&r));
+      return;
+    case T::FontPaletteValues:
+      paletteValues_.push_back(static_cast<const css::CSSFontPaletteValuesRule*>(&r));
+      return;
+    default:
+      return;  // @namespace (applied at parse time), keyframe/margin/function-body rules (read by their owners)
+  }
+}
+
+void RuleSet::addNamed(std::unordered_map<AtomicString, std::vector<NamedRule>>& map, const AtomicString& name,
+                       const css::CSSRule& rule, const Context& ctx) {
+  map[name].push_back(NamedRule{&rule, ctx.layer, 0, nextPosition_++});
+}
+
+const css::CSSRule* RuleSet::findNamed(const std::unordered_map<AtomicString, std::vector<NamedRule>>& map,
+                                       const AtomicString& name) const {
+  auto it = map.find(name);
+  if (it == map.end() || it->second.empty()) return nullptr;
+  const NamedRule* best = nullptr;
+  for (const NamedRule& n : it->second) {
+    if (!best || n.order > best->order || (n.order == best->order && n.position > best->position)) best = &n;
+  }
+  return best->rule;
+}
+
+const css::CSSKeyframesRule* RuleSet::keyframesRule(const AtomicString& name) const {
+  return static_cast<const css::CSSKeyframesRule*>(findNamed(keyframes_, name));
+}
+const css::CSSCounterStyleRule* RuleSet::counterStyleRule(const AtomicString& name) const {
+  return static_cast<const css::CSSCounterStyleRule*>(findNamed(counterStyles_, name));
+}
+const css::CSSPositionTryRule* RuleSet::positionTryRule(const AtomicString& name) const {
+  return static_cast<const css::CSSPositionTryRule*>(findNamed(positionTries_, name));
+}
+const css::CSSFunctionRule* RuleSet::functionRule(const AtomicString& name) const {
+  return static_cast<const css::CSSFunctionRule*>(findNamed(functions_, name));
+}
+const css::CSSPropertyRule* RuleSet::propertyRule(const AtomicString& name) const {
+  return static_cast<const css::CSSPropertyRule*>(findNamed(properties_, name));
+}
+
+// CSS Nesting 1 §3: a style rule contributes its own declarations (before its nested rules, §3.3), then its nested
+// rules and nested declarations in order. Nested selectors replace `&` with :is(parent); in a scoped style rule a
+// selector without `&` or :scope gets the implicit :scope ancestor (Cascade 6 §2.5).
+void RuleSet::addStyleRule(const css::CSSStyleRule& rule, const Context& ctx) {
   ++ruleCount_;
+  const css::SelectorList* selectors = &rule.selectors();
+  if (ctx.parentSelectors && selectors->hasNesting()) {
+    ownedLists_.push_back(expandNestingSelectors(*selectors, ctx.parentSelectors));
+    selectors = ownedLists_.back().get();
+  }
+  const StyleScope* scope = this->scope(ctx.scope);
+  const bool scopedTopLevel = scope && !ctx.parentRule;
+  if (scopedTopLevel) {
+    std::vector<std::vector<SimpleSelector>> complexes;
+    bool changed = false;
+    for (size_t i = 0; i < selectors->size(); ++i) {
+      css::ComplexSelectorView v = selectors->at(i);
+      if (selectorContainsScopeOrNesting(v)) {
+        complexes.push_back(copyComplex(v));
+      } else {
+        complexes.push_back(withImplicitScope(v));
+        changed = true;
+      }
+    }
+    if (changed) {
+      ownedLists_.push_back(buildList(std::move(complexes)));
+      // Specificities come from the selectors as written (the implicit :scope adds none).
+      const css::SelectorList* original = selectors;
+      selectors = ownedLists_.back().get();
+      if (rule.properties().size()) {
+        Context own = ctx;
+        own.parentSelectors = original;
+        addDeclarations(rule, *selectors, rule.properties(), own, scope->nestingSpecificity, true);
+      }
+      Context child = ctx;
+      child.parentSelectors = selectors;
+      child.parentRule = &rule;
+      ++child.depth;
+      for (const auto& c : rule.childRules()) {
+        if (c) addRule(*c, child);
+      }
+      return;
+    }
+  }
+  if (rule.properties().size()) addDeclarations(rule, *selectors, rule.properties(), ctx, scopedTopLevel ? scope->nestingSpecificity : 0, false);
+  Context child = ctx;
+  child.parentSelectors = selectors;
+  child.parentRule = &rule;
+  ++child.depth;
+  for (const auto& c : rule.childRules()) {
+    if (c) addRule(*c, child);
+  }
+}
+
+// One RuleData per complex selector of `list`. `implicitScope`: `ctx.parentSelectors` holds the selectors as
+// written, whose specificities are used.
+void RuleSet::addDeclarations(const css::CSSStyleRule& rule, const css::SelectorList& list,
+                              const css::CSSPropertyValueSet& properties, const Context& ctx,
+                              uint32_t nestingSpecificity, bool implicitScope) {
+  const css::SelectorList* specSource = implicitScope && ctx.parentSelectors ? ctx.parentSelectors : &list;
   for (size_t i = 0; i < list.size(); ++i) {
-    css::ComplexSelectorView view = list.at(i);
     RuleData data;
     data.rule = &rule;
+    data.list = &list == &rule.selectors() ? nullptr : &list;
     data.selectorIndex = static_cast<uint32_t>(i);
     data.position = nextPosition_++;
-    data.specificity = view.specificity;
-    const AtomicString* id = nullptr;
-    const AtomicString* cls = nullptr;
-    const AtomicString* tag = nullptr;
-    std::optional<css::PseudoElement> pseudo;
-    for (uint32_t k = 0; k < view.length; ++k) {
-      const css::SimpleSelector& s = view.rightmost[k];
-      switch (s.match) {
-        case css::SelectorMatch::Id: id = &s.value; break;
-        case css::SelectorMatch::Class: if (!cls) cls = &s.value; break;
-        case css::SelectorMatch::Tag: if (!s.lowerName.isNull() && !(s.lowerName == "*")) tag = &s.lowerName; break;
-        case css::SelectorMatch::PseudoElement: pseudo = s.pseudoElement; break;
-        default: break;
-      }
-      if (s.relation != css::Combinator::SubSelector || s.isLastInComplex) break;  // end of the subject compound
-    }
-    if (pseudo) pseudo_[static_cast<uint8_t>(*pseudo)].push_back(data);
-    else if (id) id_[*id].push_back(data);
-    else if (cls) class_[*cls].push_back(data);
-    else if (tag) tag_[*tag].push_back(data);
-    else universal_.push_back(data);
+    css::ComplexSelectorView spec = i < specSource->size() ? specSource->at(i) : list.at(i);
+    data.specificity = nestingSpecificity ? css::computeSpecificity(spec.rightmost, spec.length, nestingSpecificity)
+                                          : spec.specificity;
+    data.layerOrder = static_cast<uint16_t>(ctx.layer);  // layer id until finalize()
+    data.scopeIndex = ctx.scope;
+    data.containerIndex = ctx.container;
+    if (const auto* chain = containerChain(ctx.container)) data.container = chain->back();
+    data.startingStyle = ctx.startingStyle;
+    data.properties = &properties;
+    addRuleData(data);
   }
+}
+
+void RuleSet::addRuleData(RuleData data) {
+  css::ComplexSelectorView view = data.selector();
+  features_->addSelector(view);
+  SubjectInfo s = analyzeSubject(view);
+  if (s.pseudo && *s.pseudo == PseudoElement::Slotted) return slotted_.push_back(data);
+  if (s.pseudo && *s.pseudo == PseudoElement::Part) return part_.push_back(data);
+  if (s.pseudo && css::isShadowCrossingPseudoElement(*s.pseudo)) {
+    shadowPseudo_.push_back(data);
+    // The element-backed pseudo styles also match as `<originating compound>::pseudo` on the originating element.
+    if (auto backed = elementBackedPseudo(*s.pseudo); backed && s.shadowPseudoRelation) {
+      std::vector<SimpleSelector> c = copyComplex(view);
+      for (uint32_t k = 0; k < s.compoundLength && k < c.size(); ++k) {
+        if (c[k].match == SelectorMatch::PseudoElement) c[k].pseudoElement = *backed;
+      }
+      if (s.compoundLength && s.compoundLength <= c.size()) c[s.compoundLength - 1].relation = Combinator::SubSelector;
+      ownedLists_.push_back(buildList({std::move(c)}));
+      RuleData flat = data;
+      flat.list = ownedLists_.back().get();
+      flat.selectorIndex = 0;
+      pseudo_[static_cast<uint8_t>(*backed)].push_back(flat);
+    }
+    return;
+  }
+  if (s.host) return host_.push_back(data);
+  if (s.pseudo) return pseudo_[static_cast<uint8_t>(*s.pseudo)].push_back(data);
+  if (s.id) return id_[*s.id].push_back(data);
+  if (s.cls) return class_[*s.cls].push_back(data);
+  if (s.attr) return attr_[*s.attr].push_back(data);
+  if (s.tag) return tag_[*s.tag].push_back(data);
+  universal_.push_back(data);
+}
+
+// Turns the layer ids recorded while indexing into cascade orders (Cascade 5 §6.4.3).
+void RuleSet::finalize(CascadeLayerMap& layers) {
+  layers.finalize();
+  auto patch = [&](std::vector<RuleData>& list) {
+    for (RuleData& r : list) r.layerOrder = layers.orderOf(r.layerOrder);
+  };
+  if (!finalized_) {
+    for (auto* map : {&id_, &class_, &attr_, &tag_}) {
+      for (auto& [key, list] : *map) patch(list);
+    }
+    for (auto& [key, list] : pseudo_) patch(list);
+    for (auto* list : {&universal_, &host_, &slotted_, &part_, &shadowPseudo_}) patch(*list);
+    for (auto* map : {&keyframes_, &counterStyles_, &positionTries_, &functions_, &properties_}) {
+      for (auto& [name, list] : *map) {
+        for (NamedRule& n : list) n.order = layers.orderOf(n.layer);
+      }
+    }
+    pageLayers_.clear();
+    for (uint32_t id : pageLayerIds_) pageLayers_.push_back(layers.orderOf(id));
+  }
+  finalized_ = true;
 }
 
 static const std::vector<RuleData>* find(const std::unordered_map<AtomicString, std::vector<RuleData>>& map,
@@ -109,6 +616,7 @@ static const std::vector<RuleData>* find(const std::unordered_map<AtomicString, 
 
 const std::vector<RuleData>* RuleSet::idRules(const AtomicString& id) const { return find(id_, id); }
 const std::vector<RuleData>* RuleSet::classRules(const AtomicString& c) const { return find(class_, c); }
+const std::vector<RuleData>* RuleSet::attributeRules(const AtomicString& a) const { return find(attr_, a); }
 const std::vector<RuleData>* RuleSet::tagRules(const AtomicString& t) const { return find(tag_, t); }
 
 const std::vector<RuleData>* RuleSet::pseudoElementRules(css::PseudoElement p) const {

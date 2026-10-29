@@ -144,6 +144,14 @@ class StyleColor {
   StyleColor() = default;  // currentcolor
   static StyleColor currentColor() { return StyleColor(); }
   static StyleColor absolute(gfx::Color c) { StyleColor s; s.kind_ = Kind::Absolute; s.color_ = c; return s; }
+  // An absolute color whose computed value serializes in a non-legacy form (lab(), oklch(), color(display-p3 ...),
+  // CSS Color 4 §15): the computed css::CSSColorValue is kept for getComputedStyle, the gfx::Color for painting.
+  static StyleColor absolute(gfx::Color c, RefPtr<const css::CSSValue> computedForm) {
+    StyleColor s = absolute(c);
+    s.form_ = std::move(computedForm);
+    return s;
+  }
+  const css::CSSValue* computedForm() const { return form_.get(); }
   static StyleColor unresolvedMix(RefPtr<const UnresolvedColor> mix);
   bool isCurrentColor() const { return kind_ == Kind::CurrentColor; }
   bool isUnresolved() const { return kind_ == Kind::Unresolved; }
@@ -158,6 +166,7 @@ class StyleColor {
   Kind kind_ = Kind::CurrentColor;
   gfx::Color color_;
   RefPtr<const UnresolvedColor> mix_;
+  RefPtr<const css::CSSValue> form_;
 };
 
 class StyleImage;

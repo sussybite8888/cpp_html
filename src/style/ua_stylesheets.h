@@ -1,5 +1,5 @@
 // The UA style sheets (ARCHITECTURE.md §15, docs/design/style.md §3): Blink's html.css and friends embedded from
-// generated/style/ua_stylesheets.inc, parsed once per process in UserAgent mode. Created by w0-style; later owned by
+// generated/style/ua_stylesheets.inc, parsed once per process in UserAgent mode. Created by w0-style; owned by
 // style-cascade.
 #pragma once
 

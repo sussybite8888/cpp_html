@@ -1,5 +1,9 @@
-// ComputedStyle / ComputedStyleBuilder (docs/design/style.md §2.2). Created by w0-style; later owned by style-cascade.
+// ComputedStyle / ComputedStyleBuilder (docs/design/style.md §2.2). Created by w0-style; owned by style-cascade.
 #include "style/computed_style.h"
+
+#include "css/properties/property_registry.h"
+#include "style/builder/converters.h"
+#include "style/computed/computed_value.h"
 
 namespace web::style {
 
@@ -11,7 +15,7 @@ const std::shared_ptr<const ComputedStyle>& ComputedStyle::initialStyle() {
 StyleDifference ComputedStyle::diff(const ComputedStyle& other) const {
   StyleDifference d = diffFields(*this, other);
   // CSS Transforms 1 §3 / Compositing: becoming or ceasing to be a stacking context changes paint layers.
-  if (d.composite && establishesStackingContext() != other.establishesStackingContext()) d.layout = true;
+  if ((d.composite || d.paint) && establishesStackingContext() != other.establishesStackingContext()) d.layout = true;
   return d;
 }
 
@@ -26,14 +30,88 @@ bool ComputedStyle::isInlineLevel() const {
   }
 }
 
-// CSS 2.1 §9.9.1 and the later specs that add stacking context triggers (positioned with z-index, opacity < 1,
-// transform, CSS Position 3 fixed/sticky as Chrome). Group packages extend this as their fields arrive.
+namespace {
+
+bool isKeywordValue(const css::CSSValue* v, css::Keyword k) { return !v || builder::keywordOf(*v) == k; }
+
+// A list value (or a single value) containing one of `keywords`.
+bool listHasKeyword(const css::CSSValue* v, std::initializer_list<css::Keyword> keywords) {
+  if (!v) return false;
+  auto test = [&](const css::CSSValue& x) {
+    for (css::Keyword k : keywords) {
+      if (x.isKeyword(k)) return true;
+    }
+    return false;
+  };
+  if (v->kind() == css::CSSValue::Kind::List) {
+    for (const auto& i : v->to<css::CSSValueList>().items()) {
+      if (i && test(*i)) return true;
+    }
+    return false;
+  }
+  return test(*v);
+}
+
+// CSS Will Change 1 §2: will-change creates a stacking context when it names a property whose non-initial value
+// would.
+bool willChangeStacks(const css::CSSValue* v) {
+  if (!v || v->isKeyword(css::Keyword::Auto)) return false;
+  static const char* const kNames[] = {"opacity", "transform", "translate", "rotate", "scale", "perspective",
+                                       "filter", "backdrop-filter", "mix-blend-mode", "isolation", "clip-path",
+                                       "mask", "mask-image", "mask-border", "contain", "position", "z-index",
+                                       "offset-path", "view-transition-name", "-webkit-box-reflect"};
+  auto test = [&](const css::CSSValue& x) {
+    if (x.kind() != css::CSSValue::Kind::CustomIdent && x.kind() != css::CSSValue::Kind::Keyword) return false;
+    String name = x.cssText();
+    for (const char* n : kNames) {
+      if (name == n) return true;
+    }
+    return false;
+  };
+  if (v->kind() == css::CSSValue::Kind::List) {
+    for (const auto& i : v->to<css::CSSValueList>().items()) {
+      if (i && test(*i)) return true;
+    }
+    return false;
+  }
+  return test(*v);
+}
+
+}  // namespace
+
+// ARCHITECTURE.md §10 stacking-context triggers: root, top layer and flex/grid items with z-index (StyleAdjuster);
+// positioned with z-index; position fixed/sticky; opacity < 1; transforms and individual transforms, perspective,
+// offset-path; filter, backdrop-filter; mix-blend-mode; isolation: isolate; clip-path; mask / mask-border;
+// -webkit-box-reflect; contain: layout|paint|strict|content; will-change naming any of these; container-type: size |
+// inline-size (layout containment); view-transition-name.
 bool ComputedStyle::establishesStackingContext() const {
+  if (forcesStackingContext()) return true;
   if (position() != EPosition::Static && zIndex().has_value()) return true;
   if (position() == EPosition::Fixed || position() == EPosition::Sticky) return true;
   if (opacity() < 1) return true;
   if (transform().get() && !transform().isKeyword(css::Keyword::None)) return true;
-  return false;
+  auto value = [&](css::PropertyId id) { return computedValueForProperty(id, *this, {}); };
+  for (css::PropertyId id : {css::PropertyId::Translate, css::PropertyId::Rotate, css::PropertyId::Scale,
+                             css::PropertyId::Perspective, css::PropertyId::OffsetPath, css::PropertyId::Filter,
+                             css::PropertyId::BackdropFilter, css::PropertyId::ClipPath, css::PropertyId::MaskImage,
+                             css::PropertyId::MaskBorderSource, css::PropertyId::WebkitBoxReflect}) {
+    if (!isKeywordValue(value(id).get(), css::Keyword::None)) return true;
+  }
+  // html.css gives the root `view-transition-name: root`; the root stacking context is the LayoutView's root paint
+  // layer (paint.md §3.1), so only other elements count it.
+  if (!isDocumentElement() && !isKeywordValue(value(css::PropertyId::ViewTransitionName).get(), css::Keyword::None)) {
+    return true;
+  }
+  if (!isKeywordValue(value(css::PropertyId::MixBlendMode).get(), css::Keyword::Normal)) return true;
+  if (listHasKeyword(value(css::PropertyId::Isolation).get(), {css::Keyword::Isolate})) return true;
+  if (listHasKeyword(value(css::PropertyId::Contain).get(), {css::Keyword::Layout, css::Keyword::Paint,
+                                                              css::Keyword::Strict, css::Keyword::Content})) {
+    return true;
+  }
+  if (listHasKeyword(value(css::PropertyId::ContainerType).get(), {css::Keyword::Size, css::Keyword::InlineSize})) {
+    return true;
+  }
+  return willChangeStacks(value(css::PropertyId::WillChange).get());
 }
 
 fonts::FontList& ComputedStyle::fontList() const {
@@ -76,11 +154,15 @@ ComputedStyleBuilder ComputedStyleBuilder::inheriting(const ComputedStyle& paren
 void ComputedStyleBuilder::setGenericValue(css::PropertyId id, RefPtr<const css::CSSValue> value) {
   const css::CSSValue* current = genericValues().get(id);
   if (!current && !value) return;
+  if (current && value && (current == value.get() || current->equals(*value))) return;
   mutableGenericData().genericValues.set(id, std::move(value));
 }
 
 void ComputedStyleBuilder::setCustomProperty(const AtomicString& name, RefPtr<const css::CSSValue> value,
                                              bool inherited) {
+  const css::CSSValue* current = customProperties().get(name);
+  if (!current && !value) return;
+  if (current && value && current == value.get()) return;
   mutableGenericData().customProperties.set(name, std::move(value), inherited);
 }
 
@@ -95,6 +177,15 @@ const ComputedStyle& ComputedStyleBuilder::style() const { return static_cast<co
 
 std::shared_ptr<const ComputedStyle> ComputedStyleBuilder::build() {
   return std::static_pointer_cast<const ComputedStyle>(std::make_shared<ComputedStyle>(*style_));
+}
+
+bool propertyEqual(css::PropertyId id, const ComputedStyle& a, const ComputedStyle& b) {
+  bool hasField = false;
+  bool equal = propertyFieldsEqual(id, a, b, hasField);
+  if (hasField) return equal;
+  RefPtr<const css::CSSValue> x = computedValueForProperty(id, a, {});
+  RefPtr<const css::CSSValue> y = computedValueForProperty(id, b, {});
+  return css::valuesEqual(x.get(), y.get());
 }
 
 }  // namespace web::style

@@ -1,6 +1,6 @@
 // StyleEngine: one per Document; implements dom::RenderingHost and dom::SelectorEngine (docs/design/style.md §3,
-// §11). Created by w0-style as the stub engine (document <style> sheets + UA sheets, naive matching, generated
-// dispatch); later owned by style-cascade.
+// §11). Owns the per-tree-scope sheet collections and rule sets, the registered custom properties, the resolver and
+// the recalc walk. Created by w0-style; owned by style-cascade.
 #pragma once
 
 #include <memory>
@@ -12,10 +12,12 @@
 #include "style/cascade.h"
 #include "style/computed_style.h"
 #include "style/container/container_query_evaluator.h"
+#include "style/rule_set.h"
 #include "style/style_resolver.h"
 
 namespace web::css {
 class CSSCounterStyleRule;
+class CSSFunctionRule;
 class CSSKeyframesRule;
 class CSSPositionTryRule;
 class CSSPropertyRule;
@@ -28,8 +30,8 @@ namespace web::style {
 
 class AnimationEngine;
 class FontFaceSet;
-class RuleSet;
 class ScrollTimelineSource;
+class StyleEngine;
 class StyleSheetCollection;
 
 class LayoutDetachClient {
@@ -37,6 +39,25 @@ class LayoutDetachClient {
   virtual ~LayoutDetachClient() = default;
   virtual void detachSubtree(dom::Node&) = 0;
 };
+
+// Selector-driven invalidation (docs/design/style.md §7): StyleEngine forwards the dom::RenderingHost notifications
+// that can change selector matching to the installed handler (style-selectors-invalidation's RuleFeatureSet-based
+// one, installed from src/style/invalidation/**). Each hook returns true when it scheduled the invalidation
+// itself; false (or no handler) makes the engine mark the narrowest subtree that is always correct.
+class SelectorInvalidationHandler {
+ public:
+  virtual ~SelectorInvalidationHandler() = default;
+  virtual bool classChanged(StyleEngine&, dom::Element&, const std::vector<AtomicString>& oldClasses,
+                            const std::vector<AtomicString>& newClasses) = 0;
+  virtual bool idChanged(StyleEngine&, dom::Element&, const AtomicString& oldId, const AtomicString& newId) = 0;
+  virtual bool attributeChanged(StyleEngine&, dom::Element&, const dom::QualifiedName&) = 0;
+  virtual bool pseudoStateChanged(StyleEngine&, dom::Element&, dom::PseudoState) = 0;
+  virtual bool childrenChanged(StyleEngine&, dom::ContainerNode& parent, const dom::ChildChange&) = 0;
+  virtual void nodeWillBeRemoved(StyleEngine&, dom::Node& child) = 0;
+  virtual void beforeRecalc(StyleEngine&) = 0;  // StyleInvalidator::invalidate
+};
+void setSelectorInvalidationHandler(SelectorInvalidationHandler*);
+SelectorInvalidationHandler* selectorInvalidationHandler();
 
 // Collected during recalcStyle(), consumed by layout::LayoutTreeBuilder::update.
 struct StyleRecalcChange {
@@ -79,21 +100,35 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   css::StyleSheetList& styleSheetsFor(dom::TreeScope&);
   FontFaceSet& fontFaceSet();
   AnimationEngine& animations();
+  AnimationEngine* animationsIfCreated() const { return animations_.get(); }
   const css::CSSKeyframesRule* keyframesRule(const AtomicString& name, const dom::TreeScope&) const;
   const css::CSSCounterStyleRule* counterStyleRule(const AtomicString& name) const;  // layout counters
   const css::CSSPositionTryRule* positionTryRule(const AtomicString& name, const dom::TreeScope&) const;
   const css::CSSPropertyRule* propertyRegistration(const AtomicString& name) const;  // @property + registerProperty
   void registerProperty(const PropertyRegistration&, ExceptionState&);               // CSS.registerProperty
+  // The effective registration of a custom property: CSS.registerProperty() first, else the winning @property rule
+  // (CSS Properties and Values API 1 §2.1, §3.1). Null when unregistered.
   const PropertyRegistration* registeredProperty(const AtomicString& name) const;
+  const std::unordered_map<AtomicString, PropertyRegistration>& registeredProperties() const;
+  // CSS Mixins 1 §2.1: custom function names are tree-scoped (the declaration's scope, then outer scopes).
+  const css::CSSFunctionRule* functionRule(const AtomicString& name, const dom::TreeScope*) const;
   void setLayoutDetachClient(LayoutDetachClient* client) { layoutDetachClient_ = client; }
 
-  // Rule sets the resolver matches (UA sheets per process, the document's author sheets).
+  // Rule sets the resolver matches: the UA sheets (per process), the document's author sheets, and each shadow
+  // tree's (null when the scope has no active rules). There are no user style sheets in this engine.
   const RuleSet& userAgentRules() const;
   const RuleSet& authorRules() const;
-  // The style="" declarations of `element`, parsed in the element's context (cached until the attribute changes).
+  const RuleSet* authorRules(const dom::TreeScope&) const;
+  const RuleSet* userRules() const { return nullptr; }
+  // The laid-out size layout reported for a size container (recalcStyleForContainer), for @container evaluation.
+  const ContainerSize* containerSize(const dom::Element&) const;
+  // The shadow depth of a tree scope (CSS Scoping 1 §3.3 context order): 0 for the document.
+  static uint16_t shadowDepth(const dom::TreeScope&);
+  // The style="" declarations of `element` (css::InlineStyle, parsed in the element's context).
   const css::CSSPropertyValueSet* inlineStyle(const dom::Element&);
-  // Presentational hints (HTML §15) collected through Element::collectPresentationalHints, cached per element.
-  const css::CSSPropertyValueSet* presentationalHints(const dom::Element&);
+  // Presentational hints (HTML §15) collected through Element::collectPresentationalHints (null when none).
+  RefPtr<css::CSSPropertyValueSet> presentationalHints(const dom::Element&);
+  StyleResolver& resolver() { return *resolver_; }
 
   // dom::RenderingHost
   void nodeWillBeDestroyed(dom::Node&) override;
@@ -115,31 +150,45 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   void queryAll(const Compiled&, dom::ContainerNode&, std::vector<dom::Element*>&, bool firstOnly) override;
 
  private:
-  struct CachedDeclarations {
-    AtomicString source;
-    RefPtr<css::CSSPropertyValueSet> set;
+  struct ScopedStyle {
+    dom::TreeScope* scope = nullptr;
+    std::unique_ptr<StyleSheetCollection> collection;
+    std::unique_ptr<RuleSet> rules;  // null when the scope has no active sheets
+    CascadeLayerMap layers;
   };
-  void recalcElement(dom::Element&, const ComputedStyle* parent, const ComputedStyle* layoutParent, bool force);
+  struct RecalcFlags {
+    bool force = false;     // restyle this element and its descendants
+    bool visitAll = false;  // descend into every flat-tree child (slotted dirt hides behind the host)
+  };
+  ScopedStyle& scopedStyle(dom::TreeScope&);
+  void collectTreeScopes(std::vector<dom::TreeScope*>&);
+  void rebuildRegistrations();
+  void recalcElement(dom::Element&, const ComputedStyle* parent, const ComputedStyle* layoutParent, RecalcFlags);
   void updatePseudoStyles(dom::Element&, const ComputedStyle&, StyleRecalcChange&);
   void clearSubtreeStyles(dom::Element&);
   void markSheetsDirtyIfStyleElement(const dom::Node&);
   void invalidateForSelectorChange(dom::Element&);
+  std::shared_ptr<const ComputedStyle> highlightParentStyle(dom::Element&, const dom::PseudoKey&);
+  std::shared_ptr<const ComputedStyle> parentStyleForPseudo(dom::Element&, const dom::PseudoKey&,
+                                                            const std::shared_ptr<const ComputedStyle>& elementStyle);
 
   dom::Document& document_;
   css::MediaEnvironment media_;
   std::unique_ptr<StyleResolver> resolver_;
-  std::unique_ptr<RuleSet> authorRules_;
-  std::unordered_map<const dom::TreeScope*, std::unique_ptr<StyleSheetCollection>> collections_;
-  std::unordered_map<const dom::Element*, CachedDeclarations> inlineStyles_;
-  std::unordered_map<const dom::Element*, RefPtr<css::CSSPropertyValueSet>> hintCache_;
-  std::unordered_map<AtomicString, PropertyRegistration> registrations_;
+  std::unique_ptr<RuleSet> emptyRules_;
+  std::unordered_map<const dom::TreeScope*, std::unique_ptr<ScopedStyle>> scopes_;
+  std::unordered_map<AtomicString, PropertyRegistration> registrations_;   // CSS.registerProperty
+  std::unordered_map<AtomicString, PropertyRegistration> effectiveRegistrations_;
   std::shared_ptr<const ComputedStyle> initialStyle_;
   RefPtr<FontFaceSet> fontFaceSet_;
   std::unique_ptr<AnimationEngine> animations_;
   std::vector<StyleRecalcChange> recalcChanges_;
   ScrollTimelineSource* scrollTimelineSource_ = nullptr;
   LayoutDetachClient* layoutDetachClient_ = nullptr;
+  std::unordered_map<const dom::Element*, ContainerSize> containerSizes_;
+  css::MediaQueryResultFlags mediaFlags_;
   bool sheetsDirty_ = true;
+  bool inRecalc_ = false;
 };
 
 }  // namespace web::style

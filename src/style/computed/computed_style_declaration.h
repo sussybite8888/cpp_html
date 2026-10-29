@@ -1,6 +1,8 @@
 // getComputedStyle(element, pseudo) (CSSOM §9, docs/design/style.md §5): the read-only CSSStyleDeclaration over an
-// element's computed style. Created by w0-style; later owned by style-cascade.
+// element's computed style. Created by w0-style; owned by style-cascade.
 #pragma once
+
+#include <vector>
 
 #include "css/om/css_style_declaration.h"
 #include "dom/element.h"
@@ -14,7 +16,11 @@ class ComputedStyleDeclaration final : public css::CSSStyleDeclaration {
 
  public:
   ComputedStyleDeclaration(dom::Element&, dom::Element::PseudoId, const AtomicString& pseudoArgument);
-  // CSSOM §6.6: enumeration order is Chrome's (enabled unprefixed longhands alphabetically, then -webkit- ones).
+  // An empty declaration (length 0, every value ""): getComputedStyle with an invalid pseudo-element (Chrome 156).
+  static RefPtr<ComputedStyleDeclaration> createEmpty(dom::Element&);
+  // CSSOM §9 / Chrome 156: the longhands Chrome computes, unprefixed names alphabetically, then -webkit- names
+  // alphabetically (src/css/properties/chrome_properties.json), then the custom properties (sorted by name; Chrome's
+  // own order is its hash-map order).
   unsigned length() const override;
   String item(unsigned) const override;
   String getPropertyValue(const String& name) const override;
@@ -27,14 +33,24 @@ class ComputedStyleDeclaration final : public css::CSSStyleDeclaration {
   css::CSSRule* parentRule() const override { return nullptr; }
   const ScriptWrappable* wrapperOwner() const override;
 
+  // The enumerated longhand names (without custom properties), in order.
+  static const std::vector<String>& enumeratedNames();
+
  private:
   std::shared_ptr<const ComputedStyle> computedStyle() const;  // forces style first
+  std::vector<AtomicString> customPropertyNames(const ComputedStyle&) const;
+  String valueFor(css::PropertyId, const String& name, const ComputedStyle&) const;
   RefPtr<dom::Element> element_;
   dom::Element::PseudoId pseudo_;
   AtomicString pseudoArgument_;
+  bool empty_ = false;
 };
 
-// Window.getComputedStyle(elt, pseudoElt) (CSSOM §9): parses `pseudo` ("", "::before", ":after", "::marker", ...).
+// Window.getComputedStyle(elt, pseudoElt) (CSSOM §9 step 3-4 as Chrome 156 parses it): "" and names without a colon
+// other than before/after/first-line/first-letter style the element; a ':'-prefixed name must be a supported
+// pseudo-element (one colon only for the four legacy names) or the declaration is empty.
 RefPtr<css::CSSStyleDeclaration> getComputedStyle(dom::Element&, const String& pseudo);
+// The pseudo-element a getComputedStyle argument names: nullopt for an invalid argument (empty declaration).
+std::optional<dom::PseudoKey> parseComputedStylePseudo(const String& pseudo);
 
 }  // namespace web::style

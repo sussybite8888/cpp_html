@@ -1,15 +1,23 @@
-// StyleEngine (docs/design/style.md §3, §11). Created by w0-style as the stub engine: document <style> sheets and
-// the UA sheets, naive matching, whole-subtree invalidation. Later owned by style-cascade.
+// StyleEngine (docs/design/style.md §3, §11): per-tree-scope sheet collections and rule sets, registered custom
+// properties (CSS Properties and Values API 1), the recalc walk over the flat tree (CSS Scoping 1 §3.1) with
+// display:contents and pseudo-element styles, ensureComputedStyle for unrendered elements (CSSOM §9) and the
+// conservative selector invalidation used until a SelectorInvalidationHandler is installed. Created by w0-style;
+// owned by style-cascade.
 #include "style/style_engine.h"
 
+#include "css/om/css_style_declaration.h"
 #include "css/om/css_style_sheet.h"
+#include "css/parser/tokenizer.h"
+#include "css/properties/property_parser.h"
+#include "css/om/descriptors.h"
 #include "dom/character_data.h"
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "style/animation/animation_engine.h"
+#include "style/computed/computed_value.h"
 #include "style/fonts/font_face_set.h"
+#include "style/matched_properties_cache.h"
 #include "style/presentational_hints.h"
-#include "style/rule_set.h"
 #include "style/style_sheet_collection.h"
 #include "style/ua_stylesheets.h"
 
@@ -17,21 +25,48 @@ namespace web::style {
 
 namespace {
 
-bool isStyleElement(const dom::Node& n) {
-  return n.isElementNode() && static_cast<const dom::Element&>(n).isHTMLElement() &&
-         static_cast<const dom::Element&>(n).localName() == "style";
+SelectorInvalidationHandler* gInvalidationHandler = nullptr;
+
+const AtomicString& svgNamespace() {
+  static const AtomicString ns("http://www.w3.org/2000/svg");
+  return ns;
 }
 
-bool hasGeneratedContent(const ComputedStyle& style) {
-  const css::CSSValue* content = style.content().get();
+bool isStyleElement(const dom::Node& n) {
+  if (!n.isElementNode()) return false;
+  const auto& e = static_cast<const dom::Element&>(n);
+  return e.localName() == "style" && (e.isHTMLElement() || e.namespaceURI() == svgNamespace());
+}
+
+// CSS Content 3 §2 / CSS Pseudo 4 §2: ::before and ::after generate a box unless content computes to none (normal
+// computes to none for them).
+bool generatesBox(const ComputedStyle& pseudo) {
+  if (pseudo.isDisplayNone()) return false;
+  RefPtr<const css::CSSValue> content = computedValueForProperty(css::PropertyId::Content, pseudo, {});
   return content && !content->isKeyword(css::Keyword::None) && !content->isKeyword(css::Keyword::Normal);
+}
+
+bool isHighlightPseudo(dom::PseudoId id) {
+  return id == dom::PseudoId::Selection || id == dom::PseudoId::Highlight || id == dom::PseudoId::TargetText ||
+         id == dom::PseudoId::SpellingError || id == dom::PseudoId::GrammarError;
+}
+
+bool inTopLayer(const dom::Element& e) {
+  for (const auto& t : e.document().topLayerElements()) {
+    if (t.get() == &e) return true;
+  }
+  return false;
 }
 
 }  // namespace
 
+void setSelectorInvalidationHandler(SelectorInvalidationHandler* h) { gInvalidationHandler = h; }
+SelectorInvalidationHandler* selectorInvalidationHandler() { return gInvalidationHandler; }
+
 StyleEngine::StyleEngine(dom::Document& document)
-    : document_(document), resolver_(std::make_unique<StyleResolver>(*this)),
-      authorRules_(std::make_unique<RuleSet>()) {
+    : document_(document), resolver_(std::make_unique<StyleResolver>(*this)), emptyRules_(std::make_unique<RuleSet>()) {
+  CascadeLayerMap layers;
+  emptyRules_->finalize(layers);
   initialStyle_ = ComputedStyle::initialStyle();
 }
 
@@ -45,77 +80,311 @@ StyleEngine& StyleEngine::from(dom::Document& document) {
 }
 
 // Media Queries 5 §2: a changed environment re-evaluates @media (RuleSets are rebuilt) and restyles everything when
-// any rule depended on it or a style used viewport units.
+// any rule or sheet depended on it, or a style used viewport units.
 void StyleEngine::setMediaEnvironment(const css::MediaEnvironment& env) {
   media_ = env;
   sheetsDirty_ = true;
   if (dom::Element* root = document_.documentElement()) root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
 }
 
+uint16_t StyleEngine::shadowDepth(const dom::TreeScope& scope) {
+  uint16_t depth = 0;
+  for (const dom::TreeScope* s = scope.parentTreeScope(); s && depth < 0xFFF0; s = s->parentTreeScope()) ++depth;
+  return depth;
+}
+
+StyleEngine::ScopedStyle& StyleEngine::scopedStyle(dom::TreeScope& scope) {
+  auto& slot = scopes_[&scope];
+  if (!slot) {
+    slot = std::make_unique<ScopedStyle>();
+    slot->scope = &scope;
+    slot->collection = std::make_unique<StyleSheetCollection>(scope);
+  }
+  return *slot;
+}
+
+// The document and every shadow root of its shadow-including tree (CSSOM §6.2: each has its own sheets).
+void StyleEngine::collectTreeScopes(std::vector<dom::TreeScope*>& out) {
+  out.push_back(&document_);
+  for (dom::Node* n = dom::ShadowIncludingTraversal::next(document_, &document_); n;
+       n = dom::ShadowIncludingTraversal::next(*n, &document_)) {
+    if (n->isShadowRoot()) out.push_back(static_cast<dom::ShadowRoot*>(n));
+  }
+}
+
 void StyleEngine::updateActiveStyleSheets() {
-  auto& collection = collections_[&document_];
-  if (!collection) collection = std::make_unique<StyleSheetCollection>(document_);
-  collection->update(media_);
-  auto rules = std::make_unique<RuleSet>();
-  CascadeLayerMap layers;
-  uint16_t order = 0;
-  for (const auto& sheet : collection->activeSheets()) rules->addSheet(*sheet, media_, layers, order++);
-  authorRules_ = std::move(rules);
-  hintCache_.clear();
+  std::vector<dom::TreeScope*> scopes;
+  collectTreeScopes(scopes);
+  std::unordered_map<const dom::TreeScope*, std::unique_ptr<ScopedStyle>> next;
+  css::MediaQueryResultFlags flags;
+  for (dom::TreeScope* scope : scopes) {
+    std::unique_ptr<ScopedStyle> data;
+    if (auto it = scopes_.find(scope); it != scopes_.end()) data = std::move(it->second);
+    if (!data) {
+      data = std::make_unique<ScopedStyle>();
+      data->scope = scope;
+      data->collection = std::make_unique<StyleSheetCollection>(*scope);
+    }
+    data->collection->update(media_);
+    // CSS Cascade 5 §6.4: one layer order per tree scope, shared by all of its sheets.
+    data->layers = CascadeLayerMap();
+    if (data->collection->activeSheets().empty()) {
+      data->rules = nullptr;
+    } else {
+      auto rules = std::make_unique<RuleSet>();
+      uint16_t order = 0;
+      for (const auto& sheet : data->collection->activeSheets()) rules->addSheet(*sheet, media_, data->layers, order++);
+      rules->finalize(data->layers);
+      flags.viewport |= rules->mediaFlags().viewport;
+      flags.device |= rules->mediaFlags().device;
+      flags.preferences |= rules->mediaFlags().preferences;
+      data->rules = std::move(rules);
+    }
+    const auto& f = data->collection->mediaFlags();
+    flags.viewport |= f.viewport;
+    flags.device |= f.device;
+    flags.preferences |= f.preferences;
+    next[scope] = std::move(data);
+  }
+  scopes_ = std::move(next);
+  mediaFlags_ = flags;
+  rebuildRegistrations();
+  if (const RuleSet* rules = authorRules(document_)) fontFaceSet().rebuildFromRules(rules->fontFaceRules());
+  else fontFaceSet().rebuildFromRules({});
+  resolver_->cache().clear();
   sheetsDirty_ = false;
   document_.setStyleSheetsDirty(false);
-  // CSS Cascade 5: a changed sheet set restyles the whole scope (ARCHITECTURE.md §8.2 granularity).
+  // CSS Cascade 5: a changed sheet set restyles the whole tree (ARCHITECTURE.md §8.2 granularity).
   if (dom::Element* root = document_.documentElement()) root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
 }
 
 bool StyleEngine::needsStyleRecalc() const { return sheetsDirty_ || document_.needsStyleRecalc(); }
 
 const RuleSet& StyleEngine::userAgentRules() const { return uaRuleSet(document_.inQuirksMode()); }
-const RuleSet& StyleEngine::authorRules() const { return *authorRules_; }
+
+const RuleSet& StyleEngine::authorRules() const {
+  const RuleSet* r = authorRules(document_);
+  return r ? *r : *emptyRules_;
+}
+
+const RuleSet* StyleEngine::authorRules(const dom::TreeScope& scope) const {
+  auto it = scopes_.find(&scope);
+  return it == scopes_.end() || !it->second ? nullptr : it->second->rules.get();
+}
 
 const ComputedStyle& StyleEngine::initialStyle() const { return *initialStyle_; }
 
-// style.md §11: walk the flat tree from the document element, restyling dirty elements and descending where the
-// change is subtree-wide, inherited data changed, or children are dirty.
-void StyleEngine::recalcStyle() {
-  if (sheetsDirty_ || document_.styleSheetsDirty()) updateActiveStyleSheets();
-  if (dom::Element* root = document_.documentElement()) {
-    recalcElement(*root, nullptr, nullptr, false);
+// --- registered custom properties (CSS Properties and Values API 1) ----------------------------------------------
+
+namespace {
+
+// §2.1 / §3.1: the initial value must parse against the syntax; its computed value is context-free (absolute and
+// viewport lengths, colors) and is computed against the root (or a detached element) for viewport units.
+RefPtr<const css::CSSValue> computeInitial(StyleEngine& engine, const PropertyRegistration& reg,
+                                           const css::CSSValue* specified) {
+  if (!specified) return nullptr;
+  if (!reg.grammar) {
+    if (specified->kind() == css::CSSValue::Kind::Unparsed) return RefPtr<const css::CSSValue>(specified);
+    String text = specified->cssText();
+    RefPtr<const css::TokenizedText> t = css::TokenizedText::tokenize(text.view());
+    return css::parseCustomPropertyValue(t->range(), css::ParserContext());
   }
+  css::TokenRange range;
+  RefPtr<const css::TokenizedText> keep;
+  if (specified->kind() == css::CSSValue::Kind::Unparsed) {
+    range = specified->to<css::CSSUnparsedValue>().tokens();
+  } else {
+    keep = css::TokenizedText::tokenize(specified->cssText().view());
+    range = keep->range();
+  }
+  RefPtr<const css::CSSValue> parsed = reg.grammar->parse(range, css::ParserContext());
+  if (!parsed) return nullptr;
+  dom::Element* root = engine.document().documentElement();
+  if (!root) return parsed;
+  StyleResolverState state(engine, *root, dom::PseudoKey(), nullptr, nullptr);
+  RefPtr<const css::CSSValue> computed = computeRegisteredValue(&state, *parsed);
+  return computed ? computed : parsed;
+}
+
+bool sameRegistration(const PropertyRegistration& a, const PropertyRegistration& b) {
+  return a.syntax == b.syntax && a.inherits == b.inherits &&
+         css::valuesEqual(a.initialValue.get(), b.initialValue.get());
+}
+
+}  // namespace
+
+// §2.1: a registration made with CSS.registerProperty() wins over @property rules; among @property rules the one
+// the cascade picks (highest layer, last in order) applies. Invalid @property rules were dropped by the parser.
+void StyleEngine::rebuildRegistrations() {
+  std::unordered_map<AtomicString, PropertyRegistration> regs;
+  if (const RuleSet* rules = authorRules(document_)) {
+    for (const css::CSSPropertyRule* rule : rules->propertyRules()) {
+      if (regs.count(rule->name())) continue;
+      const css::CSSPropertyRule* winner = rules->propertyRule(rule->name());
+      if (!winner) continue;
+      PropertyRegistration reg;
+      reg.name = winner->name();
+      reg.syntax = winner->syntax();
+      reg.inherits = winner->inherits();
+      if (!compileRegistrationSyntax(reg.syntax, reg.grammar)) continue;
+      reg.initialValue = computeInitial(*this, reg, winner->descriptors().find("initial-value"));
+      if (reg.grammar && !reg.initialValue) continue;
+      regs.emplace(reg.name, std::move(reg));
+    }
+  }
+  for (const auto& [name, reg] : registrations_) regs[name] = reg;
+  bool changed = regs.size() != effectiveRegistrations_.size();
+  for (const auto& [name, reg] : regs) {
+    auto it = effectiveRegistrations_.find(name);
+    if (it == effectiveRegistrations_.end() || !sameRegistration(it->second, reg)) changed = true;
+  }
+  effectiveRegistrations_ = std::move(regs);
+  if (changed) {
+    resolver_->cache().clear();
+    if (dom::Element* root = document_.documentElement()) root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+  }
+}
+
+// CSS Properties and Values API 1 §3.1 registerProperty(): the name must be a custom property name not yet
+// registered; the syntax must parse; unless it is "*", the initial value must be present, match the syntax and be
+// computationally independent.
+void StyleEngine::registerProperty(const PropertyRegistration& registration, ExceptionState& es) {
+  StringView name = registration.name.view();
+  if (name.size() < 3 || name[0] != '-' || name[1] != '-') {
+    es.throwDOMException(DOMExceptionCode::SyntaxError, String("The name provided is not a valid custom property name."));
+    return;
+  }
+  if (registrations_.count(registration.name)) {
+    es.throwDOMException(DOMExceptionCode::InvalidModificationError, String("The name has already been registered."));
+    return;
+  }
+  PropertyRegistration reg = registration;
+  if (!compileRegistrationSyntax(reg.syntax, reg.grammar)) {
+    es.throwDOMException(DOMExceptionCode::SyntaxError, String("The syntax provided is not a valid custom property syntax."));
+    return;
+  }
+  if (reg.grammar) {
+    if (!registration.initialValue) {
+      es.throwDOMException(DOMExceptionCode::SyntaxError, String("An initial value must be provided if the syntax is not '*'"));
+      return;
+    }
+    String text = registration.initialValue->cssText();
+    RefPtr<const css::TokenizedText> t = css::TokenizedText::tokenize(text.view());
+    if (!css::validPropertyInitialValue(reg.syntax.view(), t->range(), css::ParserContext())) {
+      es.throwDOMException(DOMExceptionCode::SyntaxError,
+                           String("The initial value provided does not parse for the given syntax, or is not "
+                                  "computationally independent."));
+      return;
+    }
+  }
+  reg.initialValue = computeInitial(*this, reg, registration.initialValue.get());
+  registrations_.emplace(reg.name, std::move(reg));
+  rebuildRegistrations();
+}
+
+const PropertyRegistration* StyleEngine::registeredProperty(const AtomicString& name) const {
+  auto it = effectiveRegistrations_.find(name);
+  return it == effectiveRegistrations_.end() ? nullptr : &it->second;
+}
+
+const std::unordered_map<AtomicString, PropertyRegistration>& StyleEngine::registeredProperties() const {
+  return effectiveRegistrations_;
+}
+
+const css::CSSPropertyRule* StyleEngine::propertyRegistration(const AtomicString& name) const {
+  const RuleSet* rules = authorRules(document_);
+  return rules ? rules->propertyRule(name) : nullptr;
+}
+
+// Tree-scoped names (CSS Scoping 1 §3.5): the name resolves in the given tree scope, then its ancestors.
+const css::CSSKeyframesRule* StyleEngine::keyframesRule(const AtomicString& name, const dom::TreeScope& scope) const {
+  for (const dom::TreeScope* s = &scope; s; s = s->parentTreeScope()) {
+    if (const RuleSet* rules = authorRules(*s)) {
+      if (const auto* r = rules->keyframesRule(name)) return r;
+    }
+  }
+  return userAgentRules().keyframesRule(name);
+}
+
+const css::CSSCounterStyleRule* StyleEngine::counterStyleRule(const AtomicString& name) const {
+  if (const RuleSet* rules = authorRules(document_)) {
+    if (const auto* r = rules->counterStyleRule(name)) return r;
+  }
+  return userAgentRules().counterStyleRule(name);
+}
+
+const css::CSSPositionTryRule* StyleEngine::positionTryRule(const AtomicString& name,
+                                                            const dom::TreeScope& scope) const {
+  for (const dom::TreeScope* s = &scope; s; s = s->parentTreeScope()) {
+    if (const RuleSet* rules = authorRules(*s)) {
+      if (const auto* r = rules->positionTryRule(name)) return r;
+    }
+  }
+  return nullptr;
+}
+
+const css::CSSFunctionRule* StyleEngine::functionRule(const AtomicString& name, const dom::TreeScope* scope) const {
+  for (const dom::TreeScope* s = scope ? scope : &document_; s; s = s->parentTreeScope()) {
+    if (const RuleSet* rules = authorRules(*s)) {
+      if (const auto* r = rules->functionRule(name)) return r;
+    }
+  }
+  return userAgentRules().functionRule(name);
+}
+
+// --- recalc (style.md §11) --------------------------------------------------------------------------------------
+
+void StyleEngine::recalcStyle() {
+  if (inRecalc_) return;
+  inRecalc_ = true;
+  if (gInvalidationHandler) gInvalidationHandler->beforeRecalc(*this);
+  if (sheetsDirty_ || document_.styleSheetsDirty()) updateActiveStyleSheets();
+  if (dom::Element* root = document_.documentElement()) recalcElement(*root, nullptr, nullptr, RecalcFlags{});
   document_.clearNeedsStyleRecalc();
   document_.setChildNeedsStyleRecalc(false);
+  inRecalc_ = false;
 }
 
 void StyleEngine::recalcElement(dom::Element& element, const ComputedStyle* parent, const ComputedStyle* layoutParent,
-                                bool force) {
-  const bool dirty = force || element.needsStyleRecalc() || !element.computedStyle();
-  if (!dirty && !element.childNeedsStyleRecalc()) return;
-  bool forceChildren = force;
+                                RecalcFlags flags) {
+  const bool dirty = flags.force || element.needsStyleRecalc() || !element.computedStyle();
+  if (!dirty && !element.childNeedsStyleRecalc() && !flags.visitAll) return;
+  RecalcFlags childFlags{flags.force, false};
+  bool nonInheritedChanged = false;
   if (dirty) {
-    const bool subtree = element.styleChangeType() == dom::StyleChangeType::SubtreeChange ||
-                         element.styleChangeType() == dom::StyleChangeType::Reattach;
+    const dom::StyleChangeType change = element.styleChangeType();
     std::shared_ptr<const ComputedStyle> old = element.computedStyle();
     StyleRecalcContext ctx;
     ctx.oldStyle = old.get();
     std::shared_ptr<const ComputedStyle> style = resolver_->resolveStyle(element, ctx, parent, layoutParent);
-    StyleRecalcChange change;
-    change.element = &element;
-    change.diff = old ? old->diff(*style) : StyleDifference{true};
-    change.reattach = change.diff.reattach || element.needsReattachLayoutTree();
+    StyleRecalcChange record;
+    record.element = &element;
+    record.diff = old ? old->diff(*style) : StyleDifference{true};
+    record.reattach = record.diff.reattach || element.needsReattachLayoutTree();
     if (animations_) animations_->updateCSSAnimations(element, dom::PseudoId::None, old.get(), *style);
     element.setComputedStyle(style);
-    if (!style->isDisplayNone()) updatePseudoStyles(element, *style, change);
-    if (!change.diff.isEmpty() || change.reattach) recalcChanges_.push_back(change);
-    forceChildren = force || subtree || !old || !old->inheritedEqual(*style);
+    if (!style->isDisplayNone()) updatePseudoStyles(element, *style, record);
+    if (!record.diff.isEmpty() || record.reattach) recalcChanges_.push_back(record);
+    // Descend when the change is subtree-wide or the inherited data changed (custom properties included); a child
+    // that inherited a non-inherited property explicitly follows non-inherited changes too.
+    childFlags.force = flags.force || change == dom::StyleChangeType::SubtreeChange ||
+                       change == dom::StyleChangeType::Reattach || !old || !old->inheritedEqual(*style);
+    // The root's font is every rem unit's base (CSS Values 4 §6.1.1).
+    if (old && document_.documentElement() == &element && !(old->fontDescription() == style->fontDescription())) {
+      childFlags.force = true;
+    }
+    nonInheritedChanged = old && !old->nonInheritedEqual(*style);
   }
   // Dirty bits of shadow trees and slotted light children climb to the host through the DOM tree, not the flat
-  // tree; the stub restyles a dirty host's whole flat subtree (style-selectors-invalidation narrows this).
+  // tree: a host whose descendants are dirty visits its whole flat subtree (restyling only what is dirty).
+  if (element.isShadowHost() && element.childNeedsStyleRecalc()) childFlags.visitAll = true;
   for (dom::ShadowRoot* root : {element.authorShadowRoot(), element.userAgentShadowRoot()}) {
     if (!root) continue;
-    if (element.childNeedsStyleRecalc()) forceChildren = true;
+    if (root->childNeedsStyleRecalc() || root->needsStyleRecalc()) childFlags.visitAll = true;
     root->clearNeedsStyleRecalc();
     root->setChildNeedsStyleRecalc(false);
   }
+  if (flags.visitAll) childFlags.visitAll = true;
   element.clearNeedsStyleRecalc();
   element.setChildNeedsStyleRecalc(false);
   const ComputedStyle& style = *element.computedStyle();
@@ -127,83 +396,161 @@ void StyleEngine::recalcElement(dom::Element& element, const ComputedStyle* pare
   const ComputedStyle* childLayoutParent = style.isDisplayContents() && layoutParent ? layoutParent : &style;
   for (dom::Node* child = dom::FlatTreeTraversal::firstChild(element); child;
        child = dom::FlatTreeTraversal::nextSibling(*child)) {
-    if (child->isElementNode()) {
-      recalcElement(static_cast<dom::Element&>(*child), &style, childLayoutParent, forceChildren);
-    }
+    if (!child->isElementNode()) continue;
+    auto& e = static_cast<dom::Element&>(*child);
+    RecalcFlags f = childFlags;
+    if (nonInheritedChanged && e.computedStyle() && e.computedStyle()->hasExplicitInheritance()) f.force = true;
+    recalcElement(e, &style, childLayoutParent, f);
   }
 }
 
-// CSS Pseudo 4 §2-§3: ::before/::after exist when `content` computes to something other than none/normal;
-// ::marker for list items (CSS Lists 3 §2).
+// CSS Pseudo 4 §2-§3: ::before/::after exist when `content` generates something; ::marker for list items (CSS Lists
+// 3 §2); ::backdrop for elements in the top layer (CSS Position 4 §4). Their parent style is the element's.
 void StyleEngine::updatePseudoStyles(dom::Element& element, const ComputedStyle& style, StyleRecalcChange& change) {
   StyleRecalcContext ctx;
-  for (dom::PseudoId id : {dom::PseudoId::Before, dom::PseudoId::After, dom::PseudoId::Marker}) {
+  const bool topLayer = inTopLayer(element);
+  for (dom::PseudoId id : {dom::PseudoId::Before, dom::PseudoId::After, dom::PseudoId::Marker, dom::PseudoId::Backdrop}) {
     std::shared_ptr<const ComputedStyle> pseudo;
-    if (id != dom::PseudoId::Marker || style.display() == EDisplay::ListItem) {
-      pseudo = resolver_->resolvePseudoStyle(element, id, AtomicString(), style, ctx);
-      if (pseudo && id != dom::PseudoId::Marker && (!hasGeneratedContent(*pseudo) || pseudo->isDisplayNone())) {
-        pseudo = nullptr;
+    const dom::PseudoKey key(id);
+    if (id == dom::PseudoId::Before || id == dom::PseudoId::After) {
+      pseudo = resolver_->resolvePseudoStyle(element, key, style, style, ctx, true);
+      if (pseudo && !generatesBox(*pseudo)) pseudo = nullptr;
+    } else if (id == dom::PseudoId::Marker) {
+      if (style.display() == EDisplay::ListItem) {
+        pseudo = resolver_->resolvePseudoStyle(element, key, style, style, ctx, false);
+        if (pseudo && pseudo->isDisplayNone()) pseudo = nullptr;
       }
+    } else if (topLayer) {
+      pseudo = resolver_->resolvePseudoStyle(element, key, style, style, ctx, false);
+      if (pseudo && pseudo->isDisplayNone()) pseudo = nullptr;
     }
-    const auto& old = element.pseudoElementStyle(dom::PseudoKey(id));
+    const auto& old = element.pseudoElementStyle(key);
     if (!old && !pseudo) continue;
     if (!old || !pseudo) change.reattach = true;
     else change.diff.merge(old->diff(*pseudo));
-    element.setPseudoElementStyle(dom::PseudoKey(id), std::move(pseudo));
+    element.setPseudoElementStyle(key, std::move(pseudo));
   }
 }
 
 void StyleEngine::clearSubtreeStyles(dom::Element& element) {
-  for (dom::Element* e = dom::ElementTraversal::firstWithin(element); e; e = dom::ElementTraversal::next(*e, &element)) {
-    if (!e->computedStyle()) continue;
-    e->setComputedStyle(nullptr);
-    e->clearPseudoElementData();
-    e->clearNeedsStyleRecalc();
-    e->setChildNeedsStyleRecalc(false);
+  for (dom::Node* n = dom::ShadowIncludingTraversal::next(element, &element); n;
+       n = dom::ShadowIncludingTraversal::next(*n, &element)) {
+    n->clearNeedsStyleRecalc();
+    n->setChildNeedsStyleRecalc(false);
+    if (!n->isElementNode()) continue;
+    auto& e = static_cast<dom::Element&>(*n);
+    if (!e.computedStyle()) continue;
+    e.setComputedStyle(nullptr);
+    e.clearPseudoElementData();
   }
 }
 
 std::vector<StyleRecalcChange> StyleEngine::takeRecalcChanges() { return std::move(recalcChanges_); }
 
-// CSSOM §9: styles of elements outside the rendered tree (display:none subtrees) are computed on demand from their
-// ancestors' and not stored.
+// CSSOM §9: styles of elements outside the rendered tree (display:none subtrees, elements outside the flat tree)
+// are computed on demand from their ancestors' and not stored.
 std::shared_ptr<const ComputedStyle> StyleEngine::ensureComputedStyle(dom::Element& element, const dom::PseudoKey& key) {
-  if (needsStyleRecalc()) recalcStyle();
+  if (!inRecalc_ && needsStyleRecalc()) recalcStyle();
   std::shared_ptr<const ComputedStyle> style = element.computedStyle();
   if (!style) {
     dom::Element* parent = dom::FlatTreeTraversal::parentElement(element);
+    StyleRecalcContext ctx;
+    if (!parent && element.parentElement() && document_.documentElement() != &element) {
+      parent = element.parentElement();  // outside the flat tree (an unassigned host child): its DOM parent
+      ctx.isOutsideFlatTree = true;
+    }
     std::shared_ptr<const ComputedStyle> parentStyle = parent ? ensureComputedStyle(*parent) : nullptr;
-    style = resolver_->resolveStyle(element, {}, parentStyle.get(), parentStyle.get());
+    const ComputedStyle* layoutParent = parentStyle.get();
+    style = resolver_->resolveStyle(element, ctx, parentStyle.get(), layoutParent);
   }
   if (key.isNone()) return style;
   if (const auto& stored = element.pseudoElementStyle(key)) return stored;
-  auto pseudo = resolvePseudoStyle(element, key, *style);
-  // CSSOM §9: a pseudo-element without matching rules still has a style inheriting from its originating element.
-  return pseudo ? pseudo : std::make_shared<const ComputedStyle>(ComputedStyleBuilder::inheriting(*style).style());
+  // CSSOM §9: a pseudo-element without a box (or matching rules) still has the style its rules would give it.
+  std::shared_ptr<const ComputedStyle> parentStyle = parentStyleForPseudo(element, key, style);
+  StyleRecalcContext ctx;
+  return resolver_->resolvePseudoStyle(element, key, *parentStyle, *style, ctx, false);
+}
+
+// CSS Pseudo 4 §3.5 highlight inheritance (shipped by Chrome): ::selection, ::highlight(), ::target-text,
+// ::spelling-error and ::grammar-error inherit from the same pseudo of the parent element; the root's inherit from
+// the root element itself (Chrome 156). Nested pseudos inherit from the outer pseudo-element.
+std::shared_ptr<const ComputedStyle> StyleEngine::parentStyleForPseudo(
+    dom::Element& element, const dom::PseudoKey& key, const std::shared_ptr<const ComputedStyle>& elementStyle) {
+  if (key.parent && !key.parent->isNone()) {
+    std::shared_ptr<const ComputedStyle> outer = ensureComputedStyle(element, *key.parent);
+    return outer ? outer : elementStyle;
+  }
+  if (isHighlightPseudo(key.id)) {
+    std::shared_ptr<const ComputedStyle> p = highlightParentStyle(element, key);
+    return p ? p : elementStyle;
+  }
+  return elementStyle;
+}
+
+std::shared_ptr<const ComputedStyle> StyleEngine::highlightParentStyle(dom::Element& element, const dom::PseudoKey& key) {
+  dom::Element* parent = dom::FlatTreeTraversal::parentElement(element);
+  if (!parent) return nullptr;
+  return ensureComputedStyle(*parent, dom::PseudoKey(key.id, key.argument));
 }
 
 std::shared_ptr<const ComputedStyle> StyleEngine::resolvePseudoStyle(dom::Element& element, const dom::PseudoKey& key,
                                                                      const ComputedStyle& parentStyle) {
-  return resolver_->resolvePseudoStyle(element, key.id, key.argument, parentStyle, {});
+  StyleRecalcContext ctx;
+  const ComputedStyle* originating = element.computedStyle() ? element.computedStyle().get() : &parentStyle;
+  std::shared_ptr<const ComputedStyle> parent;
+  if (isHighlightPseudo(key.id) || (key.parent && !key.parent->isNone())) {
+    parent = parentStyleForPseudo(element, key, element.computedStyle());
+  }
+  return resolver_->resolvePseudoStyle(element, key, parent ? *parent : parentStyle, *originating, ctx, true);
 }
 
-// CSS Anchor Positioning 1 §5: wave 0 has no @position-try rules, so every attempt keeps the element's style.
+// CSS Anchor Positioning 1 §5: the style of one @position-try attempt.
 std::shared_ptr<const ComputedStyle> StyleEngine::styleForPositionTry(dom::Element& element,
-                                                                      const css::CSSPositionTryRule*, TryTactics) {
-  return element.computedStyle() ? element.computedStyle() : ensureComputedStyle(element);
+                                                                      const css::CSSPositionTryRule* rule,
+                                                                      TryTactics tactics) {
+  dom::Element* parent = dom::FlatTreeTraversal::parentElement(element);
+  std::shared_ptr<const ComputedStyle> parentStyle = parent ? ensureComputedStyle(*parent) : nullptr;
+  if (!rule && tactics == TryTactics{}) {
+    return element.computedStyle() ? element.computedStyle() : ensureComputedStyle(element);
+  }
+  return resolver_->styleForPositionTry(element, rule, tactics, parentStyle.get(), parentStyle.get());
 }
 
-// style.md §9: container-query interleaving belongs to style-layout-container-queries; without @container support
-// a container's size never changes any style.
-std::vector<StyleRecalcChange> StyleEngine::recalcStyleForContainer(dom::Element&, const ContainerSize&) { return {}; }
+const ContainerSize* StyleEngine::containerSize(const dom::Element& e) const {
+  auto it = containerSizes_.find(&e);
+  return it == containerSizes_.end() ? nullptr : &it->second;
+}
+
+// style.md §9: layout reports a size container's size; the container's flat subtree is restyled with it and the
+// resulting changes are returned for the layout tree builder (interleaving is layout's).
+std::vector<StyleRecalcChange> StyleEngine::recalcStyleForContainer(dom::Element& container, const ContainerSize& size) {
+  auto it = containerSizes_.find(&container);
+  if (it != containerSizes_.end() && it->second == size) return {};
+  containerSizes_[&container] = size;
+  std::shared_ptr<const ComputedStyle> style = container.computedStyle();
+  if (!style || style->isDisplayNone()) return {};
+  std::vector<StyleRecalcChange> saved = std::move(recalcChanges_);
+  recalcChanges_.clear();
+  const bool wasInRecalc = inRecalc_;
+  inRecalc_ = true;
+  resolver_->cache().clear();
+  const ComputedStyle* childLayoutParent = style.get();
+  for (dom::Node* child = dom::FlatTreeTraversal::firstChild(container); child;
+       child = dom::FlatTreeTraversal::nextSibling(*child)) {
+    if (child->isElementNode()) {
+      recalcElement(static_cast<dom::Element&>(*child), style.get(), childLayoutParent, RecalcFlags{true, true});
+    }
+  }
+  inRecalc_ = wasInRecalc;
+  std::vector<StyleRecalcChange> changes = std::move(recalcChanges_);
+  recalcChanges_ = std::move(saved);
+  return changes;
+}
 
 css::StyleSheetList& StyleEngine::styleSheetsFor(dom::TreeScope& scope) {
-  auto& collection = collections_[&scope];
-  if (!collection) {
-    collection = std::make_unique<StyleSheetCollection>(scope);
-    collection->update(media_);
-  }
-  return collection->styleSheetList();
+  ScopedStyle& data = scopedStyle(scope);
+  if (sheetsDirty_ || document_.styleSheetsDirty()) data.collection->update(media_);
+  return data.collection->styleSheetList();
 }
 
 FontFaceSet& StyleEngine::fontFaceSet() {
@@ -216,56 +563,26 @@ AnimationEngine& StyleEngine::animations() {
   return *animations_;
 }
 
-// Rule lookups by name: the stub RuleSet does not index these at-rules yet (style-cascade, props-layout).
-const css::CSSKeyframesRule* StyleEngine::keyframesRule(const AtomicString&, const dom::TreeScope&) const {
-  return nullptr;
-}
-const css::CSSCounterStyleRule* StyleEngine::counterStyleRule(const AtomicString&) const { return nullptr; }
-const css::CSSPositionTryRule* StyleEngine::positionTryRule(const AtomicString&, const dom::TreeScope&) const {
-  return nullptr;
-}
-const css::CSSPropertyRule* StyleEngine::propertyRegistration(const AtomicString&) const { return nullptr; }
-
-// CSS Properties and Values API 1 §4.1 registerProperty(): a name may be registered once.
-void StyleEngine::registerProperty(const PropertyRegistration& registration, ExceptionState& es) {
-  if (registrations_.count(registration.name)) {
-    es.throwDOMException(DOMExceptionCode::InvalidModificationError, String("The name has already been registered."));
-    return;
-  }
-  registrations_.emplace(registration.name, registration);
-  if (dom::Element* root = document_.documentElement()) root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
-}
-
-const PropertyRegistration* StyleEngine::registeredProperty(const AtomicString& name) const {
-  auto it = registrations_.find(name);
-  return it == registrations_.end() ? nullptr : &it->second;
-}
-
-// CSS Style Attributes §3: the style attribute's declarations, parsed in the document's mode.
+// CSS Style Attributes §3 / CSSOM §6.6.1: the style attribute's declarations live in css::InlineStyle on the
+// element (CSSOM writes go there directly); an attribute set by the parser is parsed on first use.
 const css::CSSPropertyValueSet* StyleEngine::inlineStyle(const dom::Element& element) {
   const AtomicString& text = element.getAttribute(dom::QualifiedName::attribute("style"));
-  if (text.isNull()) {
-    inlineStyles_.erase(&element);
-    return nullptr;
+  css::InlineStyle* inlineStyle = css::InlineStyle::from(element);
+  if (!inlineStyle) {
+    if (text.isNull()) return nullptr;
+    auto& mutableElement = const_cast<dom::Element&>(element);
+    inlineStyle = &css::InlineStyle::ensure(mutableElement);
+    inlineStyle->attributeChanged(mutableElement, text.string());
   }
-  CachedDeclarations& cached = inlineStyles_[&element];
-  if (!cached.set || !(cached.source == text)) {
-    css::ParserContext ctx;
-    ctx.mode = document_.inQuirksMode() ? css::ParserMode::Quirks : css::ParserMode::Standards;
-    ctx.baseURL = document_.baseURL();
-    cached.source = text;
-    cached.set = css::CSSPropertyValueSet::parseDeclarations(text.view(), ctx);
-  }
-  return cached.set.get();
+  const css::CSSPropertyValueSet& set = inlineStyle->properties();
+  return set.size() ? &set : nullptr;
 }
 
-const css::CSSPropertyValueSet* StyleEngine::presentationalHints(const dom::Element& element) {
-  auto it = hintCache_.find(&element);
-  if (it == hintCache_.end()) it = hintCache_.emplace(&element, collectPresentationalHints(element)).first;
-  return it->second.get();
+RefPtr<css::CSSPropertyValueSet> StyleEngine::presentationalHints(const dom::Element& element) {
+  return collectPresentationalHints(element);
 }
 
-// --- dom::RenderingHost: wave-0 invalidation is whole-subtree (style-selectors-invalidation narrows it) ----------
+// --- dom::RenderingHost -----------------------------------------------------------------------------------------
 
 void StyleEngine::markSheetsDirtyIfStyleElement(const dom::Node& node) {
   if (isStyleElement(node)) {
@@ -273,28 +590,28 @@ void StyleEngine::markSheetsDirtyIfStyleElement(const dom::Node& node) {
     return;
   }
   if (!node.isElementNode() && !node.isShadowRoot() && node.nodeType() != dom::NodeType::DocumentFragment) return;
-  for (const dom::Element* e = dom::ElementTraversal::firstWithin(node); e; e = dom::ElementTraversal::next(*e, &node)) {
-    if (isStyleElement(*e)) {
+  for (const dom::Node* n = dom::ShadowIncludingTraversal::next(node, &node); n;
+       n = dom::ShadowIncludingTraversal::next(*n, &node)) {
+    if (isStyleElement(*n) || n->isShadowRoot()) {
       sheetsDirty_ = true;
       return;
     }
   }
 }
 
+// Without an invalidation handler: sibling combinators and structural pseudo-classes can reach the parent's other
+// children, so the parent's subtree is restyled (a superset of any invalidation set).
 void StyleEngine::invalidateForSelectorChange(dom::Element& element) {
-  // Sibling combinators and structural pseudo-classes can reach the parent's other children.
   dom::Element* parent = element.parentElement();
   (parent ? *parent : element).setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
 }
 
 void StyleEngine::nodeWillBeDestroyed(dom::Node& node) {
-  if (!node.isElementNode()) return;
-  auto* element = static_cast<const dom::Element*>(&node);
-  inlineStyles_.erase(element);
-  hintCache_.erase(element);
+  if (node.isElementNode()) containerSizes_.erase(static_cast<const dom::Element*>(&node));
 }
 
 void StyleEngine::nodeWillBeRemoved(dom::Node& child) {
+  if (gInvalidationHandler) gInvalidationHandler->nodeWillBeRemoved(*this, child);
   if (layoutDetachClient_) layoutDetachClient_->detachSubtree(child);
   markSheetsDirtyIfStyleElement(child);
 }
@@ -315,6 +632,7 @@ void StyleEngine::childrenChanged(dom::ContainerNode& parent, const dom::ChildCh
   if (change.changed && change.changed->isElementNode()) {
     static_cast<dom::Element*>(change.changed)->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
   }
+  if (gInvalidationHandler && gInvalidationHandler->childrenChanged(*this, parent, change)) return;
   // :empty, :first/last-child, :nth-*, + and ~ (Blink CheckForChildrenAdjacentRuleChanges): restyle the siblings.
   if (parent.isElementNode()) static_cast<dom::Element&>(parent).setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
 }
@@ -322,26 +640,41 @@ void StyleEngine::childrenChanged(dom::ContainerNode& parent, const dom::ChildCh
 void StyleEngine::styleInvalidated(dom::Node&, dom::StyleChangeType) {}
 
 void StyleEngine::attributeChanged(dom::Element& element, const dom::QualifiedName& name) {
-  if (name.localName() == "style" && name.namespaceURI().isNull()) {
-    inlineStyles_.erase(&element);
-    element.setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
-    return;
+  if (name.namespaceURI().isNull()) {
+    const AtomicString& local = name.localName();
+    if (local == "style") {
+      // CSSOM §6.6.1: re-parse the declarations unless CSSOM itself wrote the attribute.
+      if (css::InlineStyle* s = css::InlineStyle::from(element)) {
+        const AtomicString& v = element.getAttribute(name);
+        s->attributeChanged(element, v.isNull() ? String() : v.string());
+      }
+      element.setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+      return;
+    }
+    if (isStyleElement(element) && (local == "media" || local == "type" || local == "title")) sheetsDirty_ = true;
   }
-  hintCache_.erase(&element);
-  if (isStyleElement(element) && name.localName() == "media") sheetsDirty_ = true;
+  // Presentational hints and attr() read attributes directly.
+  if (element.isPresentationAttribute(name) ||
+      (element.computedStyle() && element.computedStyle()->dependsOnAttributes())) {
+    element.setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+  }
+  if (gInvalidationHandler && gInvalidationHandler->attributeChanged(*this, element, name)) return;
   invalidateForSelectorChange(element);
 }
 
-void StyleEngine::classAttributeChanged(dom::Element& element, const std::vector<AtomicString>&,
-                                        const std::vector<AtomicString>&) {
+void StyleEngine::classAttributeChanged(dom::Element& element, const std::vector<AtomicString>& oldClasses,
+                                        const std::vector<AtomicString>& newClasses) {
+  if (gInvalidationHandler && gInvalidationHandler->classChanged(*this, element, oldClasses, newClasses)) return;
   invalidateForSelectorChange(element);
 }
 
-void StyleEngine::idChanged(dom::Element& element, const AtomicString&, const AtomicString&) {
+void StyleEngine::idChanged(dom::Element& element, const AtomicString& oldId, const AtomicString& newId) {
+  if (gInvalidationHandler && gInvalidationHandler->idChanged(*this, element, oldId, newId)) return;
   invalidateForSelectorChange(element);
 }
 
-void StyleEngine::pseudoStateChanged(dom::Element& element, dom::PseudoState) {
+void StyleEngine::pseudoStateChanged(dom::Element& element, dom::PseudoState state) {
+  if (gInvalidationHandler && gInvalidationHandler->pseudoStateChanged(*this, element, state)) return;
   invalidateForSelectorChange(element);
 }
 

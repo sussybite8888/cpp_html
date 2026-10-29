@@ -192,7 +192,8 @@ gfx::Color StyleColor::resolve(gfx::Color currentColor) const {
 bool StyleColor::operator==(const StyleColor& o) const {
   if (kind_ != o.kind_) return false;
   switch (kind_) {
-    case Kind::Absolute: return color_ == o.color_;
+    case Kind::Absolute:
+      return color_ == o.color_ && (form_ == o.form_ || (form_ && o.form_ && form_->equals(*o.form_)));
     case Kind::CurrentColor: return true;
     case Kind::Unresolved: return mix_ == o.mix_ || (mix_ && o.mix_ && *mix_ == *o.mix_);
   }
