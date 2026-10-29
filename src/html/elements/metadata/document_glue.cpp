@@ -116,4 +116,13 @@ void setOnvisibilitychange(dom::Document& d, RefPtr<dom::EventListener> l) {
   state(d).handlers.set(&d, AtomicString("visibilitychange"), std::move(l));
 }
 
+#define HTML_DEFINE_DOCUMENT_EVENT_HANDLER(name)                                                              \
+  dom::EventListener* documentOn##name(dom::Document& d) { return state(d).handlers.get(AtomicString(#name)); } \
+  void setDocumentOn##name(dom::Document& d, RefPtr<dom::EventListener> l) {                                  \
+    state(d).handlers.set(&d, AtomicString(#name), std::move(l));                                             \
+  }
+HTML_GLOBAL_EVENT_HANDLERS(HTML_DEFINE_DOCUMENT_EVENT_HANDLER)
+HTML_EXTRA_GLOBAL_EVENT_HANDLERS(HTML_DEFINE_DOCUMENT_EVENT_HANDLER)
+#undef HTML_DEFINE_DOCUMENT_EVENT_HANDLER
+
 }  // namespace web::html

@@ -93,16 +93,16 @@ void HTMLHRElement::collectPresentationalHints(dom::PresentationalHintCollector&
     core::addColorHint(out, "background-color", color);
   } else if (hasAttribute(CORE_ATTR("noshade"))) {
     out.add("border-style", "solid");
-    out.add("border-color", "#9a9a9a");
-    out.add("background-color", "#9a9a9a");
+    out.add("border-color", "#808080");
+    out.add("background-color", "#808080");
   }
   const AtomicString& size = getAttribute(CORE_ATTR("size"));
   if (!size.isNull()) {
+    // Blink StringToInt: the leading integer, 0 when the value is not numeric.
     std::optional<int> n = parseHTMLInteger(size.view());
-    if (n) {
-      if (*n <= 1) out.add("border-bottom-width", "0");
-      else out.add("height", String::number(*n - 2) + "px");
-    }
+    int px = n ? *n : 0;
+    if (px <= 1) out.add("border-bottom-width", "0");
+    else out.add("height", String::number(px - 2) + "px");
   }
   HTMLElement::collectPresentationalHints(out);
 }

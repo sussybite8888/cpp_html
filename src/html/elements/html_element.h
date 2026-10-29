@@ -155,6 +155,7 @@ class HTMLElement : public dom::Element {
 #undef HTML_ELEMENT_EH
   HTML_EXTRA_GLOBAL_EVENT_HANDLERS(HTML_DECLARE_EVENT_HANDLER_ACCESSOR)
   void attributeChanged(const dom::AttributeModification& mod) override;
+  void childrenChanged(const ChildrenChange& change) override;
   bool isPresentationAttribute(const dom::QualifiedName& name) const override;
   void collectPresentationalHints(dom::PresentationalHintCollector& out) const override;
   void traceJS(JSTracer& tracer) const override;

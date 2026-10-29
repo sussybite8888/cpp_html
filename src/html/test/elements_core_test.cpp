@@ -1030,6 +1030,77 @@ TEST(CoreTables, LegacyAttributesBecomeHints) {
   EXPECT_EQ(hints(*empty)["border-width"], "<none>");
 }
 
+TEST(CoreTables, CellPaddingBorderAndRulesMatchBlink) {
+  Fixture f;
+  f.markup(u"<table id=t><tr><td id=d>x</td></tr></table>");
+  dom::Element* t = f.doc->getElementById(AtomicString("t"));
+  auto padding = [&] { return hints(*f.doc->getElementById(AtomicString("d")))["padding"]; };
+  EXPECT_EQ(padding(), "1px");  // no cellpadding: Blink's default of 1
+  const struct { const char* value; const char* expected; } cases[] = {{"", "1px"}, {"3.9", "3px"}, {"10%", "10px"}, {"-3", "0px"}, {"abc", "0px"}, {"6", "6px"}};
+  for (const auto& c : cases) {
+    t->setAttribute(qn("cellpadding"), attr(c.value));
+    EXPECT_EQ(padding(), c.expected);
+  }
+  auto cell = f.make<HTMLTableCellElement>("td");  // outside a table: the UA stylesheet's own padding
+  EXPECT_EQ(hints(*cell)["padding"], "<none>");
+  t->setAttribute(qn("border"), attr("x"));  // an unparsable table border counts as 1
+  EXPECT_EQ(hints(*t)["border-width"], "1px");
+  EXPECT_EQ(hints(*f.doc->getElementById(AtomicString("d")))["border-style"], "inset");
+  t->setAttribute(qn("rules"), attr("bogus"));  // unknown rules: the same as none given
+  EXPECT_EQ(hints(*f.doc->getElementById(AtomicString("d")))["border-style"], "inset");
+  t->removeAttribute(qn("border"));
+  EXPECT_EQ(hints(*f.doc->getElementById(AtomicString("d")))["border-width"], "<none>");
+  t->setAttribute(qn("rules"), attr("all"));
+  EXPECT_EQ(hints(*f.doc->getElementById(AtomicString("d")))["border-style"], "solid");
+  f.doc->getElementById(AtomicString("d"))->setAttribute(qn("align"), attr("absmiddle"));
+  EXPECT_EQ(hints(*f.doc->getElementById(AtomicString("d")))["text-align"], "center");
+}
+
+TEST(CoreHTMLElement, HiddenAndDirArePresentationAttributes) {
+  Fixture f;
+  f.markup(u"<div id=a hidden>x</div><div id=b hidden=until-found>x</div><p id=c dir=rtl>x</p><p id=d dir=bogus>x</p>"
+           u"<div id=e dir=auto>\u05d0</div><embed id=g hidden>");
+  auto get = [&](const char* id) { return f.doc->getElementById(AtomicString(id)); };
+  EXPECT_EQ(hints(*get("a"))["display"], "none");
+  EXPECT_EQ(hints(*get("b"))["display"], "<none>");
+  EXPECT_EQ(hints(*get("b"))["content-visibility"], "hidden");
+  EXPECT_EQ(hints(*get("g"))["display"], "<none>");
+  EXPECT_EQ(hints(*get("c"))["direction"], "rtl");
+  EXPECT_EQ(hints(*get("d"))["direction"], "<none>");
+  EXPECT_EQ(hints(*get("e"))["direction"], "rtl");
+  EXPECT_TRUE(get("a")->isPresentationAttribute(qn("hidden")));
+  EXPECT_TRUE(get("a")->isPresentationAttribute(qn("dir")));
+  f.body->setAttribute(qn("dir"), attr("sideways"));
+  EXPECT_EQ(hints(*f.body)["direction"], "ltr");
+}
+
+TEST(CoreMetadata, DocumentGlobalEventHandlersStoreAndFire) {
+  Fixture f;
+  int seen = 0;
+  EXPECT_TRUE(documentOnclick(*f.doc) == nullptr);
+  setDocumentOnclick(*f.doc, makeRef<dom::NativeEventListener>([&seen](dom::Event&) { ++seen; }));
+  EXPECT_TRUE(documentOnclick(*f.doc) != nullptr);
+  f.body->dispatchEvent(*dom::Event::create(AtomicString("click"), true, false));  // bubbles to the document
+  EXPECT_EQ(seen, 1);
+  setDocumentOnclick(*f.doc, nullptr);
+  f.body->dispatchEvent(*dom::Event::create(AtomicString("click"), true, false));
+  EXPECT_EQ(seen, 1);
+  setDocumentOnpointerdown(*f.doc, makeRef<dom::NativeEventListener>([&seen](dom::Event&) { seen += 10; }));
+  f.body->dispatchEvent(*dom::Event::create(AtomicString("pointerdown"), true, false));
+  EXPECT_EQ(seen, 11);
+}
+
+TEST(CoreSections, HrNoshadeAndSizeFollowBlink) {
+  Fixture f;
+  auto hr = f.make<HTMLHRElement>("hr");
+  hr->setAttribute(qn("noshade"), attr(""));
+  EXPECT_EQ(hints(*hr)["background-color"], "#808080");
+  hr->setAttribute(qn("size"), attr("x"));
+  EXPECT_EQ(hints(*hr)["border-bottom-width"], "0");
+  auto marquee = f.make<HTMLMarqueeElement>("marquee");
+  EXPECT_EQ(hints(*marquee)["white-space"], "nowrap");
+}
+
 // --- obsolete, microsyntaxes --------------------------------------------------------------------------------------------------------
 
 TEST(CoreObsolete, FontSizeKeywordsAndHints) {

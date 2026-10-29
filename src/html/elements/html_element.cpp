@@ -625,7 +625,21 @@ void HTMLElement::attributeChanged(const dom::AttributeModification& mod) {
 }
 
 void HTMLElement::collectPresentationalHints(dom::PresentationalHintCollector& out) const {
-  // contenteditable maps to -webkit-user-modify (Blink); `hidden` and `dir` are covered by the UA stylesheet.
+  // contenteditable maps to -webkit-user-modify (Blink). `hidden` and `dir` are presentation attributes as in Blink
+  // (HTMLElement::CollectStyleForPresentationAttribute): the UA stylesheet has no [hidden] rule and only sets unicode-bidi for [dir].
+  const AtomicString& hiddenAttr = getAttribute(qn(attr_names::kHidden));
+  if (!hiddenAttr.isNull() && localName() != "embed") {
+    if (hiddenAttr.equalsIgnoringASCIICase(u"until-found")) out.add("content-visibility", "hidden");
+    else out.add("display", "none");
+  }
+  const AtomicString& dirAttr = getAttribute(qn(attr_names::kDir));
+  if (dirAttr.equalsIgnoringASCIICase(u"ltr") || dirAttr.equalsIgnoringASCIICase(u"rtl")) {
+    out.add("direction", dirAttr.string().toLowerASCII());
+  } else if (dirAttr.equalsIgnoringASCIICase(u"auto") || (localName() == "bdi" && dirAttr.isNull())) {
+    out.add("direction", directionality() == gfx::TextDirection::Rtl ? "rtl" : "ltr");
+  } else if (localName() == "body" && !dirAttr.isNull()) {
+    out.add("direction", "ltr");  // an invalid dir on body resets the direction (Blink)
+  }
   const AtomicString& ce = getAttribute(qn(attr_names::kContenteditable));
   if (!ce.isNull()) {
     bool plain = ce.equalsIgnoringASCIICase(u"plaintext-only");
@@ -643,7 +657,17 @@ void HTMLElement::collectPresentationalHints(dom::PresentationalHintCollector& o
 }
 
 bool HTMLElement::isPresentationAttribute(const dom::QualifiedName& name) const {
-  return name.namespaceURI().isNull() && (name.localName() == attr_names::kContenteditable || name.localName() == attr_names::kDraggable);
+  return name.namespaceURI().isNull() && (name.localName() == attr_names::kContenteditable || name.localName() == attr_names::kDraggable ||
+                                          name.localName() == attr_names::kHidden || name.localName() == attr_names::kDir);
+}
+
+void HTMLElement::childrenChanged(const ChildrenChange& change) {
+  Element::childrenChanged(change);
+  // dir=auto (and bdi) take their direction from the descendant text, which feeds the `direction` hint.
+  if (document().renderingHost()) {
+    const AtomicString& d = getAttribute(qn(attr_names::kDir));
+    if (d.equalsIgnoringASCIICase(u"auto") || (localName() == "bdi" && d.isNull())) setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+  }
 }
 
 void HTMLElement::traceJS(JSTracer& tracer) const {

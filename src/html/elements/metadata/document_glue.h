@@ -51,4 +51,15 @@ void setOnreadystatechange(dom::Document& document, RefPtr<dom::EventListener> l
 dom::EventListener* onvisibilitychange(dom::Document& document);
 void setOnvisibilitychange(dom::Document& document, RefPtr<dom::EventListener> listener);
 
+// GlobalEventHandlers on Document (HTML "event handlers": every Document object supports them as IDL attributes):
+// documentOn<type>(document) / setDocumentOn<type>(document, listener), over the document's EventHandlerMap. Not yet
+// named in html_core.json: the generator cannot claim a mixin's members for one includer (contract change request);
+// the manifest entries are {"get": "web::html::documentOn<type>", "set": "web::html::setDocumentOn<type>"}.
+#define HTML_DECLARE_DOCUMENT_EVENT_HANDLER(name)                  \
+  dom::EventListener* documentOn##name(dom::Document& document);   \
+  void setDocumentOn##name(dom::Document& document, RefPtr<dom::EventListener> listener);
+HTML_GLOBAL_EVENT_HANDLERS(HTML_DECLARE_DOCUMENT_EVENT_HANDLER)
+HTML_EXTRA_GLOBAL_EVENT_HANDLERS(HTML_DECLARE_DOCUMENT_EVENT_HANDLER)
+#undef HTML_DECLARE_DOCUMENT_EVENT_HANDLER
+
 }  // namespace web::html

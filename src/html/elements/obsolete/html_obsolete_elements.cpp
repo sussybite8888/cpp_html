@@ -78,6 +78,8 @@ bool HTMLMarqueeElement::isPresentationAttribute(const dom::QualifiedName& name)
 void HTMLMarqueeElement::collectPresentationalHints(dom::PresentationalHintCollector& out) const {
   // Blink HTMLMarqueeElement::CollectStyleForPresentationAttribute.
   HTMLElement::collectPresentationalHints(out);
+  out.add("white-space", "nowrap");  // Blink's marquee shadow host style: inline-block, overflow hidden, text-align initial, nowrap
+  out.add("text-align", "initial");
   core::addDimensionHint(out, "width", HTMLElement::getAttribute(CORE_ATTR("width")));
   core::addDimensionHint(out, "height", HTMLElement::getAttribute(CORE_ATTR("height")));
   core::addColorHint(out, "background-color", HTMLElement::getAttribute(CORE_ATTR("bgcolor")));

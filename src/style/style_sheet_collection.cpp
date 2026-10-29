@@ -2,10 +2,14 @@
 // Created by w0-style; owned by style-cascade.
 #include "style/style_sheet_collection.h"
 
+#include <algorithm>
+
 #include "dom/character_data.h"
 #include "dom/document.h"
 #include "dom/node_traversal.h"
 #include "dom/tree_scope.h"
+#include "html/elements/html_element.h"
+#include "html/elements/metadata/style_sheet_owner.h"
 
 namespace web::style {
 
@@ -14,6 +18,14 @@ namespace {
 const AtomicString& svgNamespace() {
   static const AtomicString ns("http://www.w3.org/2000/svg");
   return ns;
+}
+
+// HTML <link> and <style> elements own their sheet (fetched, @import-processed, disabled by script): the collection
+// takes it from html::sheetOwnerState instead of building a second one.
+bool isHTMLSheetOwner(const dom::Element& e) {
+  if (!e.isHTMLElement()) return false;
+  const auto& html = static_cast<const html::HTMLElement&>(e);
+  return html.isLinkElement() || html.isStyleElement();  // a plain HTMLElement named style (classes not registered) is built below
 }
 
 bool isStyleElement(const dom::Element& e) {
@@ -68,10 +80,19 @@ bool StyleSheetCollection::update(const css::MediaEnvironment& env) {
   dom::Document& document = scope_.scopeDocument();
   std::vector<OwnedSheet> owned;
   std::vector<RefPtr<css::CSSStyleSheet>> all;
+  std::vector<const css::CSSStyleSheet*> inactiveAlternates;  // alternate sheets script has not explicitly enabled
   // HTML §4.2.6 "update a style block": every connected style element of this tree (not inside a shadow tree of
   // it: those are their own scopes) whose type is CSS gets a sheet of its child text content.
   dom::ContainerNode& root = scope_.rootNode();
   for (dom::Element* e = dom::ElementTraversal::firstWithin(root); e; e = dom::ElementTraversal::next(*e, &root)) {
+    if (isHTMLSheetOwner(*e)) {
+      html::SheetOwnerState state = html::sheetOwnerState(*e);
+      if (!state.sheet) continue;
+      RefPtr<css::CSSStyleSheet> sheet(state.sheet);
+      if (state.alternate && !state.enabledViaScript) inactiveAlternates.push_back(sheet.get());
+      all.push_back(sheet);
+      continue;
+    }
     if (!isStyleElement(*e) || !hasCSSType(*e)) continue;
     String text = childTextContent(*e);
     AtomicString media = e->getAttribute(dom::QualifiedName::attribute("media"));
@@ -114,7 +135,8 @@ bool StyleSheetCollection::update(const css::MediaEnvironment& env) {
   String preferred = defaultStylePragma(scope_);
   if (preferred.isNull()) {
     for (const auto& s : all) {
-      if (!s->title().isEmpty()) {
+      bool alternate = std::find(inactiveAlternates.begin(), inactiveAlternates.end(), s.get()) != inactiveAlternates.end();
+      if (!alternate && !s->title().isEmpty()) {
         preferred = s->title();
         break;
       }
@@ -124,6 +146,7 @@ bool StyleSheetCollection::update(const css::MediaEnvironment& env) {
   std::vector<RefPtr<css::CSSStyleSheet>> active;
   auto consider = [&](const RefPtr<css::CSSStyleSheet>& sheet, bool titled) {
     if (!sheet || sheet->disabled()) return;
+    if (std::find(inactiveAlternates.begin(), inactiveAlternates.end(), sheet.get()) != inactiveAlternates.end()) return;
     if (titled && !sheet->title().isEmpty() && !(sheet->title() == preferred)) return;
     css::MediaQueryResultFlags f;
     bool matches = sheet->mediaQueries().empty() || sheet->mediaQueries().evaluate(env, &f);

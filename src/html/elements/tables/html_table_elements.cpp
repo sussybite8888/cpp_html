@@ -1,5 +1,7 @@
 #include "html/elements/tables/html_table_elements.h"
 
+#include <algorithm>
+
 #include "base/string_utils.h"
 #include "dom/collections.h"
 #include "dom/node_traversal.h"
@@ -52,19 +54,35 @@ bool nameIn(const QualifiedName& name, std::initializer_list<const char*> names)
 void addTablePartHints(dom::PresentationalHintCollector& out, const Element& e, bool height) {
   core::addColorHint(out, "background-color", e.getAttribute(CORE_ATTR("bgcolor")));
   core::addBackgroundHint(out, e, e.getAttribute(CORE_ATTR("background")));
-  core::addAlignTextHint(out, e.getAttribute(CORE_ATTR("align")));
+  const AtomicString& align = e.getAttribute(CORE_ATTR("align"));
+  if (align.equalsIgnoringASCIICase(u"absmiddle")) out.add("text-align", "center");  // Blink: HTMLTablePartElement
+  else core::addAlignTextHint(out, align);
   const AtomicString& valign = e.getAttribute(CORE_ATTR("valign"));
   if (!valign.isNull() && !valign.isEmpty()) out.add("vertical-align", valign.string());
   if (height) core::addDimensionHint(out, "height", e.getAttribute(CORE_ATTR("height")));
 }
 
-// The border width of table[border] (HTML §15.3.8): the empty string counts as 1, an invalid value as 0.
+// The border width of table[border] (Blink ParseBorderWidthAttribute): the empty string and an unparsable value count as 1.
 unsigned tableBorderWidth(const Element& table) {
   const AtomicString& v = table.getAttribute(CORE_ATTR("border"));
   if (v.isNull()) return 0;
   if (v.isEmpty()) return 1;
   std::optional<unsigned> n = parseHTMLNonNegativeInteger(v.view());
-  return n ? *n : 0;
+  return n ? *n : 1;
+}
+
+// Blink String::ToInt over cellpadding: the leading (signed) decimal integer after ASCII whitespace, 0 when there is none.
+int leadingInt(StringView v) {
+  size_t i = 0;
+  while (i < v.length() && (v[i] == ' ' || v[i] == '\t' || v[i] == '\n' || v[i] == '\f' || v[i] == '\r')) ++i;
+  bool neg = false;
+  if (i < v.length() && (v[i] == '+' || v[i] == '-')) neg = v[i++] == '-';
+  long long n = 0;
+  for (; i < v.length() && v[i] >= '0' && v[i] <= '9'; ++i) {
+    n = n * 10 + (v[i] - '0');
+    if (n > 1000000) n = 1000000;
+  }
+  return static_cast<int>(neg ? -n : n);
 }
 
 }  // namespace
@@ -470,13 +488,18 @@ void HTMLTableCellElement::collectPresentationalHints(dom::PresentationalHintCol
   // The enclosing table's cellpadding and border/rules decide the cell's padding and borders (HTML §15.3.8).
   Element* table = core::closestHTMLAncestor(*this, "table");
   if (!table) return;
+  // Blink keeps padding_ = 1 until cellpadding says otherwise (an empty value resets it to 1, a bad one gives 0).
   const AtomicString& padding = table->getAttribute(CORE_ATTR("cellpadding"));
-  if (!padding.isNull()) core::addPixelHint(out, "padding", padding);
+  int padPx = padding.isNull() || padding.isEmpty() ? 1 : std::max(0, leadingInt(padding.view()));
+  out.add("padding", String::number(padPx) + "px");
   const AtomicString& rules = table->getAttribute(CORE_ATTR("rules"));
   bool border = tableBorderWidth(*table) > 0;
-  if (rules.isNull() ? border : !rules.equalsIgnoringASCIICase(u"none") && !rules.equalsIgnoringASCIICase(u"groups")) {
+  bool rulesSolid = rules.equalsIgnoringASCIICase(u"all") || rules.equalsIgnoringASCIICase(u"rows") || rules.equalsIgnoringASCIICase(u"cols");
+  bool rulesNone = rules.equalsIgnoringASCIICase(u"none") || rules.equalsIgnoringASCIICase(u"groups");
+  // An unknown rules value is the same as none given: only a table border produces (inset) cell borders.
+  if (rulesSolid || (!rulesNone && border)) {
     out.add("border-width", "1px");
-    String style = rules.isNull() || rules.equalsIgnoringASCIICase(u"all") ? "inset" : "solid";
+    String style = rulesSolid ? "solid" : "inset";
     if (rules.equalsIgnoringASCIICase(u"rows")) {
       out.add("border-left-style", "none");
       out.add("border-right-style", "none");
