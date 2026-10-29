@@ -463,3 +463,12 @@ symmetric
 linethickness
 voffset
 depth
+# html-elements-core: HTMLElement, legacy body/marquee attributes
+autocorrect
+headingoffset
+headingreset
+rightmargin
+bottommargin
+scrollamount
+scrolldelay
+direction

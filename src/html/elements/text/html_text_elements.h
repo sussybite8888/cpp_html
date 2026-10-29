@@ -56,6 +56,7 @@ class HTMLAnchorElement final : public HTMLElement {
   bool isLink() const override { return hasAttribute(dom::QualifiedName::attribute(AtomicString("href"))); }
   bool isInteractiveContent() const override { return isLink(); }
   bool supportsFocus() const override { return isLink() || HTMLElement::supportsFocus(); }
+  int tabIndex() const override;  // 0 unless a tabindex attribute says otherwise, with or without href (Chrome)
   bool hasActivationBehavior() const override { return isLink(); }
   void activationBehavior(dom::Event& event) override;
   void attributeChanged(const dom::AttributeModification& mod) override;

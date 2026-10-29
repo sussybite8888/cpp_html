@@ -88,23 +88,24 @@ bool HTMLElement::spellcheck() const {
 }
 void HTMLElement::setSpellcheck(bool v) { setAttribute(qn(attr_names::kSpellcheck), AtomicString(v ? "true" : "false")); }
 String HTMLElement::autocapitalize() const {
-  // HTML §6.? autocapitalization hint: "off" is the none state; "on" is sentences; missing and invalid are the default.
-  String v = core::enumerated(*this, qn(attr_names::kAutocapitalize), {"none", "off", "on", "sentences", "words", "characters"}, nullptr, nullptr);
+  // HTML §6.? autocapitalization hint: "off" is the none state, "on" is sentences; a missing attribute is "" and, as Chrome
+  // does, an invalid value is the sentences state.
+  String v = core::enumerated(*this, qn(attr_names::kAutocapitalize), {"", "none", "off", "on", "sentences", "words", "characters"}, "", "sentences");
   return v == "off" ? String("none") : v == "on" ? String("sentences") : v;
 }
 void HTMLElement::setAutocapitalize(const String& v) { setAttribute(qn(attr_names::kAutocapitalize), AtomicString(v)); }
 bool HTMLElement::autocorrect() const {
-  return !getAttribute(CORE_ATTR("autocorrect")).equalsIgnoringASCIICase(u"off");
+  return !getAttribute(qn(attr_names::kAutocorrect)).equalsIgnoringASCIICase(u"off");
 }
-void HTMLElement::setAutocorrect(bool v) { setAttribute(CORE_ATTR("autocorrect"), AtomicString(v ? "on" : "off")); }
+void HTMLElement::setAutocorrect(bool v) { setAttribute(qn(attr_names::kAutocorrect), AtomicString(v ? "on" : "off")); }
 String HTMLElement::writingSuggestions() const {
   return core::enumerated(*this, qn(attr_names::kWritingsuggestions), {"true", "false"}, "true", "true");
 }
 void HTMLElement::setWritingSuggestions(const String& v) { setAttribute(qn(attr_names::kWritingsuggestions), AtomicString(v)); }
-unsigned HTMLElement::headingOffset() const { return core::reflectedUnsigned(*this, CORE_ATTR("headingoffset"), 0, 0, 8); }
-void HTMLElement::setHeadingOffset(unsigned v) { core::setReflectedUnsigned(*this, CORE_ATTR("headingoffset"), v, 0, 0, 8); }
-bool HTMLElement::headingReset() const { return hasAttribute(CORE_ATTR("headingreset")); }
-void HTMLElement::setHeadingReset(bool v) { setBooleanAttribute(CORE_ATTR("headingreset"), v); }
+unsigned HTMLElement::headingOffset() const { return core::reflectedUnsigned(*this, qn(attr_names::kHeadingoffset), 0, 0, 8); }
+void HTMLElement::setHeadingOffset(unsigned v) { core::setReflectedUnsigned(*this, qn(attr_names::kHeadingoffset), v, 0, 0, 8); }
+bool HTMLElement::headingReset() const { return hasAttribute(qn(attr_names::kHeadingreset)); }
+void HTMLElement::setHeadingReset(bool v) { setBooleanAttribute(qn(attr_names::kHeadingreset), v); }
 bool HTMLElement::autofocus() const { return hasAttribute(qn(attr_names::kAutofocus)); }
 
 String HTMLElement::contentEditable() const {
@@ -155,8 +156,10 @@ void HTMLElement::setPopover(const String& v) {
   else
     setAttribute(qn(attr_names::kPopover), AtomicString(v));
 }
-String HTMLElement::nonce() const { return getAttribute(qn(attr_names::kNonce)).string(); }
-void HTMLElement::setNonce(const String& v) { setAttribute(qn(attr_names::kNonce), AtomicString(v)); }
+// The [CryptographicNonce] internal slot (CSP §"nonce hiding"): the IDL attribute reads and writes the slot, never the
+// content attribute (Chrome: tests/probes/html-elements-core); the content attribute updates the slot.
+String HTMLElement::nonce() const { return nonce_.isNull() ? String::emptyString() : nonce_; }
+void HTMLElement::setNonce(const String& v) { nonce_ = v; }
 
 // --- innerText / outerText (HTML §3.2.8) -------------------------------------------------------------------------------
 
@@ -171,6 +174,7 @@ HTMLElement::InnerTextProvider& innerTextProvider() {
 struct TextItem {
   String text;
   int breaks = 0;
+  bool preserved = false;  // white-space: pre-like text keeps its spaces
 };
 
 bool isOneOf(const dom::Element& e, std::initializer_list<const char*> names) {
@@ -195,7 +199,9 @@ void collectRenderedText(const dom::Node& node, bool preserve, std::vector<TextI
     // either but its children are rendered, so they are visited.
     bool rendered = element.layoutObject() != nullptr;
     if (!rendered && !element.computedStyle()) return;
-    bool pre = preserve || isOneOf(element, {"pre", "listing", "xmp", "plaintext", "textarea"});
+    // A textarea is a replaced-like control: its text is not part of the rendered text of its container.
+    if (element.isHTMLElement() && element.localName() == "textarea") return;
+    bool pre = preserve || isOneOf(element, {"pre", "listing", "xmp", "plaintext"});
     size_t start = out.size();
     for (const dom::Node* c = element.firstChild(); c; c = c->nextSibling()) collectRenderedText(*c, pre, out);
     if (element.isHTMLElement() && element.localName() == "br") out.push_back({"\n", 0});
@@ -220,7 +226,7 @@ void collectRenderedText(const dom::Node& node, bool preserve, std::vector<TextI
   if (node.isTextNode() && node.layoutObject()) {
     String data = static_cast<const dom::CharacterData&>(node).data();
     if (preserve) {
-      out.push_back({data, 0});
+      out.push_back({data, 0, true});
       return;
     }
     // white-space: normal: collapse each run of ASCII whitespace to one space.
@@ -256,7 +262,7 @@ String HTMLElement::innerText() const {
   // collapsible spaces next to a line break are removed (the white-space processing "at start and end of lines").
   StringBuilder b;
   int pending = 0;
-  bool lineStart = true, started = false;
+  bool lineStart = true, started = false, lastPreserved = false;
   auto trimTrailingSpaces = [&b]() {
     String s = b.toString();
     size_t n = s.length();
@@ -269,8 +275,8 @@ String HTMLElement::innerText() const {
       pending = std::max(pending, item.breaks);
       continue;
     }
-    if (item.text == "\n") {
-      trimTrailingSpaces();
+    if (item.text == "\n" && !item.preserved) {
+      if (!lastPreserved) trimTrailingSpaces();
       b.append(u'\n');
       lineStart = true;
       started = true;
@@ -278,12 +284,12 @@ String HTMLElement::innerText() const {
     }
     String text = item.text;
     if (pending && started) {
-      trimTrailingSpaces();
+      if (!lastPreserved) trimTrailingSpaces();
       for (int i = 0; i < pending; ++i) b.append(u'\n');
       lineStart = true;
     }
     pending = 0;
-    if (lineStart) {
+    if (lineStart && !item.preserved) {
       size_t skip = 0;
       while (skip < text.length() && text.view()[skip] == ' ') ++skip;
       text = String(text.view().substr(skip));
@@ -292,8 +298,9 @@ String HTMLElement::innerText() const {
     b.append(text.view());
     lineStart = text.view().back() == '\n';
     started = true;
+    lastPreserved = item.preserved;
   }
-  trimTrailingSpaces();
+  if (!lastPreserved) trimTrailingSpaces();
   return b.releaseString();
 }
 
@@ -528,6 +535,12 @@ bool HTMLElement::supportsFocus() const {
 
 bool HTMLElement::isInteractiveContent() const { return false; }
 
+// :read-write matches editing hosts: an element whose own contenteditable state is true or plaintext-only.
+bool HTMLElement::matchesReadWritePseudo() const {
+  const AtomicString& v = getAttribute(qn(attr_names::kContenteditable));
+  return !v.isNull() && (v.isEmpty() || v.equalsIgnoringASCIICase(u"true") || v.equalsIgnoringASCIICase(u"plaintext-only"));
+}
+
 // --- event handlers ------------------------------------------------------------------------------------------------------
 
 dom::EventListener* HTMLElement::attributeEventHandler(const AtomicString& type) { return handlers_.get(type); }
@@ -599,6 +612,7 @@ void HTMLElement::attributeChanged(const dom::AttributeModification& mod) {
   });
   const AtomicString& local = mod.name.localName();
   if (mod.name.namespaceURI().isNull()) clearAriaReferences(*this, mod.name);
+  if (mod.name.namespaceURI().isNull() && local == attr_names::kNonce && !mod.newValue.isNull()) nonce_ = mod.newValue.string();
   if (mod.name.namespaceURI().isNull() &&
       (local == attr_names::kHidden || local == attr_names::kDir || local == attr_names::kLang || local == attr_names::kContenteditable ||
        local == attr_names::kInert))

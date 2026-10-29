@@ -1,0 +1,22 @@
+{
+  "t1": "\"plain text with spaces\"",
+  "t2": "\"ab c\\nd\\n\\ne\"",
+  "t3": "\"one\\n\\ntwo\\n\\nthree\"",
+  "t4": "\"x\\ny\\nz\"",
+  "t5": "\"abc\"",
+  "t6": "\"  pre\\n formatted  \\nafter\"",
+  "t7": "\"a\\tb\\nc\\td\"",
+  "t8": "\"one\\ntwo\"",
+  "t9": "\"leading and trailing\"",
+  "t10": "\"before\\nHeading\\nafter\"",
+  "t11": "\"MIXED CASE\"",
+  "t12": "\"a b c\"",
+  "t13": "\"line1\\nline2\\nline3\"",
+  "t14": "\"a\\nb\"",
+  "t15": "\"ab\"",
+  "t16": "\"p1\\n\\np2\"",
+  "t17": "\"a b  c\"",
+  "t18": "\"a\\nb\"",
+  "t19": "\"\"",
+  "t20": "\"after\""
+}

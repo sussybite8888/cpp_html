@@ -127,6 +127,7 @@ class HTMLElement : public dom::Element {
   virtual bool autoDirectionalityControlValue(String& value) const { return false; }
   bool supportsFocus() const override;
   bool isInteractiveContent() const override;
+  bool matchesReadWritePseudo() const override;
   bool isLabelable() const override { return false; }
   bool isHTMLElement() const override { return true; }
   // Element type checks without RTTI (overridden by subclasses).
@@ -168,6 +169,7 @@ class HTMLElement : public dom::Element {
  private:
   EventHandlerMap handlers_;
   RefPtr<dom::DOMStringMap> dataset_;
+  String nonce_;
   bool popoverOpen_ = false;
 };
 

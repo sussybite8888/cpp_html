@@ -127,7 +127,7 @@ class HTMLTableCellElement final : public HTMLElement {
   unsigned rowSpan() const;  // 0..65534, default 1
   void setRowSpan(unsigned value);
   int cellIndex() const;     // position in the parent tr's cells, -1 outside a tr
-  String scope() const;      // limited to only known values: row, col, rowgroup, colgroup, auto
+  String scope() const;      // limited to only known values: row, col, rowgroup, colgroup
   void setScope(const String& value);
   // Binding-facing reflection shim for the clamped colSpan / rowSpan.
   const AtomicString& getAttribute(const AtomicString& name) const;

@@ -20,7 +20,8 @@ using core::queueTask;
 namespace {
 
 bool supportedRelToken(const String& token) {
-  static const char* const kTokens[] = {"alternate", "dns-prefetch", "expect", "icon", "manifest", "modulepreload",
+  // Chrome 156 (tests/probes/html-elements-core): link.relList.supports() is true for exactly these.
+  static const char* const kTokens[] = {"alternate", "canonical", "dns-prefetch", "icon", "manifest", "modulepreload",
                                         "preconnect", "prefetch", "preload", "stylesheet"};
   for (const char* t : kTokens)
     if (token.equalsIgnoringASCIICase(String(t).view())) return true;
@@ -52,10 +53,8 @@ void HTMLLinkElement::setCrossOrigin(const String& value) {
 }
 
 String HTMLLinkElement::as() const {
-  return core::enumerated(*this, CORE_ATTR("as"),
-                          {"audio", "document", "embed", "fetch", "font", "image", "manifest", "object", "report", "script",
-                           "serviceworker", "sharedworker", "style", "track", "video", "worker", "xslt"},
-                          nullptr, nullptr);
+  // Chrome limits the known destinations to these (probe), not the whole request destination list.
+  return core::enumerated(*this, CORE_ATTR("as"), {"fetch", "font", "image", "script", "style", "track"}, nullptr, nullptr);
 }
 void HTMLLinkElement::setAs(const String& value) { setAttribute(CORE_ATTR("as"), AtomicString(value)); }
 

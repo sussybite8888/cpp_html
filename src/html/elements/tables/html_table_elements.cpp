@@ -454,7 +454,7 @@ int HTMLTableCellElement::cellIndex() const {
 }
 
 String HTMLTableCellElement::scope() const {
-  return core::enumerated(*this, CORE_ATTR("scope"), {"row", "col", "rowgroup", "colgroup", "auto"}, nullptr, nullptr);
+  return core::enumerated(*this, CORE_ATTR("scope"), {"row", "col", "rowgroup", "colgroup"}, nullptr, nullptr);  // Chrome does not know `auto`
 }
 void HTMLTableCellElement::setScope(const String& value) { setAttribute(CORE_ATTR("scope"), AtomicString(value)); }
 

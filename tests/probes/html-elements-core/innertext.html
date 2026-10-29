@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><title>innerText probe</title>
+<style>.hidden { display: none } .inv { visibility: hidden } .tr { text-transform: uppercase } .b { display: block } .ib { display: inline-block } .flex { display: flex }</style>
+<body>
+<div id=t1>plain   text
+  with   spaces</div>
+<div id=t2>a<b>b</b> c<br>d<br><br>e</div>
+<div id=t3><p>one</p><p>two</p>three</div>
+<div id=t4>x<div>y</div>z</div>
+<div id=t5>a<span class=hidden>HIDDEN</span>b<span class=inv>invisible</span>c</div>
+<div id=t6><pre>  pre
+ formatted  </pre>after</div>
+<div id=t7><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table></div>
+<div id=t8><ul><li>one</li><li>two</li></ul></div>
+<div id=t9>  leading and trailing  </div>
+<div id=t10>before<h1>Heading</h1>after</div>
+<div id=t11 class=tr>mixed Case</div>
+<div id=t12><span>a</span> <span>b</span>
+<span>c</span></div>
+<div id=t13>line1<br>   line2   <br>line3</div>
+<div id=t14><div>a</div><div></div><div>b</div></div>
+<div id=t15><span class=ib>a</span><span class=ib>b</span></div>
+<div id=t16><p>p1</p><div class=hidden>x</div><p>p2</p></div>
+<div id=t17>a&nbsp;b&nbsp;&nbsp;c</div>
+<div id=t18><div class=flex><span>a</span><span>b</span></div></div>
+<div id=t19></div>
+<div id=t20><textarea>text in area</textarea>after</div>
+</body>

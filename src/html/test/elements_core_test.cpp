@@ -246,6 +246,9 @@ TEST(CoreHTMLElement, HiddenAndEnumeratedAttributes) {
   EXPECT_EQ(d->inputMode(), String(""));
   d->setAttribute(qn("enterkeyhint"), attr("Go"));
   EXPECT_EQ(d->enterKeyHint(), String("go"));
+  EXPECT_EQ(d->autocapitalize(), String(""));
+  d->setAttribute(qn("autocapitalize"), attr("bogus"));
+  EXPECT_EQ(d->autocapitalize(), String("sentences"));  // Chrome
   d->setAttribute(qn("autocapitalize"), attr("off"));
   EXPECT_EQ(d->autocapitalize(), String("none"));
   d->setAttribute(qn("autocapitalize"), attr("on"));
@@ -298,7 +301,10 @@ TEST(CoreHTMLElement, PopoverContentEditableAndTabIndex) {
   EXPECT_EQ(d->getAttribute(qn("tabindex")).string(), String("3"));
   EXPECT_EQ(d->tabIndex(), 3);
   auto a = f.make<HTMLAnchorElement>("a");
-  EXPECT_EQ(a->tabIndex(), -1);
+  EXPECT_EQ(a->tabIndex(), 0);  // Chrome: 0 with or without href
+  a->setAttribute(qn("tabindex"), attr("-2"));
+  EXPECT_EQ(a->tabIndex(), -2);
+  a->removeAttribute(qn("tabindex"));
   a->setAttribute(qn("href"), attr("x"));
   EXPECT_EQ(a->tabIndex(), 0);
   EXPECT_TRUE(a->draggable());
@@ -959,6 +965,8 @@ TEST(CoreTables, SpansClampAndScopeIsEnumerated) {
   EXPECT_EQ(th->scope(), String("rowgroup"));
   th->setAttribute(qn("scope"), attr("diagonal"));
   EXPECT_EQ(th->scope(), String(""));
+  th->setAttribute(qn("scope"), attr("auto"));
+  EXPECT_EQ(th->scope(), String(""));  // Chrome limits the known values to row, col, rowgroup and colgroup
 }
 
 TEST(CoreTables, LegacyAttributesBecomeHints) {

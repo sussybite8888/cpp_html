@@ -1,5 +1,6 @@
 #include "html/elements/text/html_text_elements.h"
 
+#include "base/string_utils.h"
 #include "dom/collections.h"
 #include "dom/node_traversal.h"
 #include "html/elements/embedded/embedded_support.h"
@@ -116,6 +117,12 @@ String HTMLAnchorElement::hash() const {
   return u.isValid() ? String::fromUtf8(u.hash()) : String::emptyString();
 }
 void HTMLAnchorElement::setHash(const String& value) { setURLComponent(&url::URL::setHash, value); }
+
+int HTMLAnchorElement::tabIndex() const {
+  const AtomicString& v = getAttribute(CORE_ATTR("tabindex"));
+  std::optional<int> n = v.isNull() ? std::nullopt : parseHTMLInteger(v.view());
+  return n ? *n : 0;
+}
 
 // --- activation ------------------------------------------------------------------------------------------------------------
 
