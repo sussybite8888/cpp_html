@@ -56,10 +56,12 @@ test(function() {
 test(function() {
   assert_equals(input('color').value, '#000000');
   assert_equals(sanitized('color', {}, '#ABCDEF'), '#abcdef');
-  assert_equals(sanitized('color', {}, '#abc'), '#000000');
-  assert_equals(sanitized('color', {}, 'red'), '#000000');
+  assert_equals(sanitized('color', {}, '#abc'), '#aabbcc', 'Chrome accepts any CSS color and keeps its opaque sRGB channels');
+  assert_equals(sanitized('color', {}, 'red'), '#ff0000');
+  assert_equals(sanitized('color', {}, 'rgba(1, 2, 3, 0.5)'), '#010203');
+  assert_equals(sanitized('color', {}, 'bogus'), '#000000');
   assert_equals(sanitized('color', {}, '#12345g'), '#000000');
-  assert_equals(sanitized('color', {}, ' #123456'), '#000000');
+  assert_equals(sanitized('color', {}, ' #123456'), '#000000', 'surrounding whitespace is not allowed');
 }, 'color value sanitization');
 
 test(function() {

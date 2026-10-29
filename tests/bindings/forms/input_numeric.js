@@ -99,7 +99,7 @@ test(function() {
   assert_equals(step('week', {}, '2015-W53', 'stepUp'), '2016-W01');
   assert_equals(step('time', {}, '12:30', 'stepUp'), '12:31');
   assert_equals(step('time', {step: '1'}, '12:30', 'stepUp'), '12:30:01');
-  assert_equals(step('time', {step: '0.5'}, '12:30', 'stepUp'), '12:30:00.5');
+  assert_equals(step('time', {step: '0.5'}, '12:30', 'stepUp'), '12:30:00.500');
   assert_equals(step('time', {max: '12:30'}, '12:30', 'stepUp'), '12:30');
   assert_equals(step('datetime-local', {}, '2011-11-18T14:54', 'stepUp'), '2011-11-18T14:55');
   assert_equals(step('datetime-local', {step: '86400'}, '2011-11-18T00:00', 'stepUp'), '2011-11-19T00:00');

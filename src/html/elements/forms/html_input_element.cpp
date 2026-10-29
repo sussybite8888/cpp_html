@@ -288,7 +288,7 @@ void HTMLInputElement::step(int n, ExceptionState& es) {
   auto result = stepValue(type_, rangeAttributes(), valueAsNumber(), n, error);
   if (error) return es.throwDOMException(DOMExceptionCode::InvalidStateError, "This form element does not have an allowed value step.");
   if (!result) return;
-  if (auto s = numberToString(type_, *result)) setValue(*s, es);
+  if (auto s = stepToString(type_, stepRangeFor(type_, rangeAttributes()), *result)) setValue(*s, es);
 }
 
 std::optional<StepRange> HTMLInputElement::stepRange() const {
@@ -456,7 +456,7 @@ uint16_t HTMLInputElement::computeValidity() const {
         anyChecked = anyChecked || m->checked_;
         required = required || hasAttr(*m, attr_names::kRequired);
       }
-      missing = required && !anyChecked;
+      missing = required && !anyChecked && !attrString(*this, attr_names::kName).isEmpty();  // a nameless radio is in no group (Blink)
     } else if (type_ == InputType::File) missing = required;
     else missing = required && value_.isEmpty();
     if (missing) bits |= kValueMissing;
@@ -471,7 +471,7 @@ uint16_t HTMLInputElement::computeValidity() const {
     bits |= kTypeMismatch;
   }
   const AtomicString& pattern = attrOf(*this, attr_names::kPattern);
-  if (isTextInputType(type_) && type_ != InputType::Password && !pattern.isEmpty() && !value_.isEmpty()) {
+  if (isTextInputType(type_) && !pattern.isEmpty() && !value_.isEmpty()) {
     bool valid = true, matched = true;
     if (type_ == InputType::Email && hasAttr(*this, attr_names::kMultiple)) {
       for (const String& part : value_.split(',', true)) matched = matched && patternMatches(pattern.string(), stripLeadingAndTrailingWhitespace(part), valid);
@@ -526,21 +526,22 @@ String HTMLInputElement::messageFor(ValidityBit bit) const {
       return "Please lengthen this text to " + String::number(static_cast<int64_t>(minLength())) + " characters or more (you are currently using " +
              String::number(static_cast<uint64_t>(value_.length())) + " characters).";
     case kRangeUnderflow: {
-      String min = attrString(*this, attr_names::kMin);
-      return isDateTimeType(type_) ? "Value must be " + min + " or later." : "Value must be greater than or equal to " + (type_ == InputType::Range ? String("0") : min) + ".";
+      StepRange r = stepRangeFor(type_, rangeAttributes());
+      String min = formatForMessage(type_, r.min);
+      return isDateTimeType(type_) ? "Value must be " + min + " or later." : "Value must be greater than or equal to " + min + ".";
     }
     case kRangeOverflow: {
-      String max = attrString(*this, attr_names::kMax);
-      return isDateTimeType(type_) ? "Value must be " + max + " or earlier." : "Value must be less than or equal to " + (type_ == InputType::Range ? String("100") : max) + ".";
+      StepRange r = stepRangeFor(type_, rangeAttributes());
+      String max = formatForMessage(type_, r.max);
+      return isDateTimeType(type_) ? "Value must be " + max + " or earlier." : "Value must be less than or equal to " + max + ".";
     }
     case kStepMismatch: {
       StepRange r = stepRangeFor(type_, rangeAttributes());
       auto v = stringToNumber(type_, value_);
       if (!v) return "Please enter a valid value.";
       double lo = r.base + std::floor((*v - r.base) / r.step) * r.step, hi = lo + r.step;
-      auto a = numberToString(type_, lo), b = numberToString(type_, hi);
-      if (!a || !b) return "Please enter a valid value.";
-      return "Please enter a valid value. The two nearest valid values are " + *a + " and " + *b + ".";
+      if (!numberToString(type_, lo) || !numberToString(type_, hi)) return "Please enter a valid value.";
+      return "Please enter a valid value. The two nearest valid values are " + formatForMessage(type_, lo) + " and " + formatForMessage(type_, hi) + ".";
     }
     case kBadInput: return type_ == InputType::Number ? "Please enter a number." : "Please enter a valid value.";
     default: return ListedElement::messageFor(bit);

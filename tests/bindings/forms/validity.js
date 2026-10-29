@@ -134,7 +134,7 @@ test(function() {
   assert_equals(n({min: '5'}, '3').validationMessage, 'Value must be greater than or equal to 5.');
   assert_equals(n({max: '5'}, '7').validationMessage, 'Value must be less than or equal to 5.');
   assert_equals(n({step: '2'}, '3').validationMessage, 'Please enter a valid value. The two nearest valid values are 2 and 4.');
-  assert_equals(input('date', {min: '2011-01-01'}, '2010-12-31').validationMessage, 'Value must be 2011-01-01 or later.');
+  assert_equals(input('date', {min: '2011-01-01'}, '2010-12-31').validationMessage, 'Value must be 01/01/2011 or later.');
 }, 'rangeUnderflow, rangeOverflow and stepMismatch');
 
 test(function() {

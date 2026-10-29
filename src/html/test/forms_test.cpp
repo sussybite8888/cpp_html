@@ -159,7 +159,9 @@ TEST(FormsInputTypes, SanitizationTables) {
   EXPECT_EQ(sanitized(InputType::Number, "1e3"), "1e3");
   EXPECT_EQ(sanitized(InputType::Number, "+1"), "");
   EXPECT_EQ(sanitized(InputType::Color, "#ABCDEF"), "#abcdef");
-  EXPECT_EQ(sanitized(InputType::Color, "red"), "#000000");
+  EXPECT_EQ(sanitized(InputType::Color, "red"), "#ff0000");
+  EXPECT_EQ(sanitized(InputType::Color, "#abc"), "#aabbcc");
+  EXPECT_EQ(sanitized(InputType::Color, " red"), "#000000");
   EXPECT_EQ(sanitized(InputType::Date, "2011-02-30"), "");
   EXPECT_EQ(sanitized(InputType::DatetimeLocal, "2011-11-18 14:54:00"), "2011-11-18T14:54");
   RangeAttributes range;

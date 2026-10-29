@@ -5,6 +5,9 @@
 #include <cstdlib>
 
 #include "base/string_utils.h"
+#include "css/values/color_parser.h"
+#include "gfx/color.h"
+#include "gfx/color_space.h"
 #include "html/forms/form_support.h"
 
 namespace web::html::forms {
@@ -232,7 +235,7 @@ std::optional<String> numberToString(InputType t, double v) {
       return date + StringView(u"T") + formatTimeOfDay(static_cast<int>(std::floor(v - days * kDayMs)));
     }
     case InputType::Month: {
-      double months = std::floor(v);
+      double months = std::round(v);  // Chrome rounds fractional months
       y = 1970 + static_cast<int64_t>(std::floor(months / 12));
       int mo = static_cast<int>(months - std::floor(months / 12) * 12) + 1;
       if (!yearInRange(y) || (y == 275760 && mo > 9)) return std::nullopt;
@@ -311,6 +314,14 @@ StepRange stepRangeFor(InputType t, const RangeAttributes& a) {
     else if (auto s = parseValidFloat(a.step); s && *s > 0) stepValue = *s;
   }
   r.step = stepValue * r.scale;
+  switch (t) {  // the limits stepping stays inside (Blink's per-type default minimum and maximum)
+    case InputType::Date: r.stepMin = -62135596800000.0, r.stepMax = kMaxTimeMs; break;
+    case InputType::DatetimeLocal: r.stepMin = -62135596800000.0, r.stepMax = kMaxTimeMs + kDayMs - 1; break;
+    case InputType::Month: r.stepMin = -23628, r.stepMax = (275760 - 1970) * 12 + 8; break;
+    case InputType::Week: r.stepMin = -62135596800000.0, r.stepMax = *stringToNumber(InputType::Week, "275760-W37"); break;
+    case InputType::Time: r.stepMin = 0, r.stepMax = kDayMs - 1; break;
+    default: break;
+  }
   if (r.hasMin) r.base = r.min;
   else if (auto v = num(a.valueAttribute)) r.base = *v;
   return r;
@@ -355,14 +366,90 @@ std::optional<double> stepValue(InputType t, const RangeAttributes& attrs, doubl
   StepRange r = stepRangeFor(t, attrs);
   if (!r.hasStep) return error = true, std::nullopt;
   if (r.reversed()) return std::nullopt;
-  if (r.hasMin && r.hasMax && stepCeil(r, r.min) > r.max) return std::nullopt;  // no valid value between min and max
-  double value = std::isnan(current) ? 0 : current, before = value;
-  if (!stepMatches(r, value)) value = n < 0 ? stepFloor(r, value) : stepCeil(r, value);
-  else value = tidy(value + static_cast<double>(n) * r.step);
-  if (r.hasMin && value < r.min) value = stepCeil(r, r.min);
-  if (r.hasMax && value > r.max) value = stepFloor(r, r.max);
-  if ((n < 0 && value > before) || (n > 0 && value < before)) return std::nullopt;
+  double lo = r.hasMin ? r.min : r.stepMin, hi = r.hasMax ? r.max : r.stepMax;
+  // An empty value steps from 0, but moving to the limit that value lies beyond is not "the wrong direction" (Blink).
+  bool empty = std::isnan(current);
+  double value = empty ? 0 : current;
+  double reference = empty ? std::min(std::max(0.0, lo), hi) : value;
+  int count = n < 0 ? -n : n, dir = n < 0 ? -1 : 1;
+  if (!stepMatches(r, value)) {
+    value = dir < 0 ? stepFloor(r, value) : stepCeil(r, value);
+    if (count > 0) --count;  // the snap onto the grid is the first step
+  }
+  value = tidy(value + dir * static_cast<double>(count) * r.step);
+  if (value < lo) value = stepCeil(r, lo);
+  if (value > hi) value = stepFloor(r, hi);
+  // HTML step 10, as Blink applies it: stepping that moved outward past a limit changes nothing.
+  if (count > 0 && ((dir < 0 && value > reference) || (dir > 0 && value < reference))) return std::nullopt;
   return value;
+}
+
+std::optional<String> stepToString(InputType t, const StepRange& r, double v) {
+  auto s = numberToString(t, v);
+  if (!s || (t != InputType::Time && t != InputType::DatetimeLocal)) return s;
+  // Blink SerializeWithComponents: the step decides how much of the time shows.
+  double step = r.step;
+  int64_t whole = static_cast<int64_t>(std::llround(v));
+  double dayMs = std::fmod(std::fmod(static_cast<double>(whole), kDayMs) + kDayMs, kDayMs);
+  int hour = static_cast<int>(dayMs / 3600000), minute = static_cast<int>(dayMs / 60000) % 60, second = static_cast<int>(dayMs / 1000) % 60, ms = static_cast<int>(dayMs) % 1000;
+  String time = pad(hour, 2) + StringView(u":") + pad(minute, 2);
+  if (std::fmod(step, 60000.0) != 0) {
+    time = time + StringView(u":") + pad(second, 2);
+    if (std::fmod(step, 1000.0) != 0) time = time + StringView(u".") + pad(ms, 3);
+  }
+  if (t == InputType::Time) return time;
+  return s->substring(0, s->find('T') + 1) + time.view();
+}
+
+namespace {
+// Blink ColorInputType::SanitizeValue (Chrome parity, a deliberate widening of HTML's "valid simple color"): any CSS <color>
+// written without surrounding whitespace resolves to its opaque sRGB channels; everything else is black.
+String sanitizeColor(const String& value) {
+  StringView v = value.view();
+  if (v.empty() || isASCIIWhitespace(v.front()) || isASCIIWhitespace(v.back())) return "#000000";
+  RefPtr<const css::CSSColorValue> parsed = css::parseColorText(v);
+  if (!parsed) return "#000000";
+  const css::CSSColor& c = parsed->color();
+  if (c.form != css::CSSColor::Form::Absolute && c.form != css::CSSColor::Form::System) return "#000000";
+  gfx::Color rgb;
+  if (c.form == css::CSSColor::Form::Absolute) {  // Chrome clips colors outside sRGB instead of gamut-mapping them
+    gfx::Vec3 v{c.noneMask & 1 ? 0 : c.components[0], c.noneMask & 2 ? 0 : c.components[1], c.noneMask & 4 ? 0 : c.components[2]};
+    gfx::Vec3 s = gfx::convert(v, c.space, gfx::CssColorSpace::Srgb);
+    rgb = gfx::Color(static_cast<float>(s[0]), static_cast<float>(s[1]), static_cast<float>(s[2]));
+  } else {
+    rgb = css::resolveColor(c, css::ColorResolveContext{});
+  }
+  auto channel = [](float x) { return static_cast<int>(std::lround(std::min(1.0f, std::max(0.0f, x)) * 255)); };
+  static const char hex[] = "0123456789abcdef";
+  std::string out = "#";
+  for (int ch : {channel(rgb.r), channel(rgb.g), channel(rgb.b)}) {
+    out.push_back(hex[ch >> 4]);
+    out.push_back(hex[ch & 15]);
+  }
+  return String(out.c_str());
+}
+}  // namespace
+
+String formatForMessage(InputType t, double number) {
+  if (t == InputType::Number || t == InputType::Range) return floatToString(number);
+  auto text = numberToString(t, number);
+  if (!text) return floatToString(number);
+  DateTimeFields f = splitDateTimeValue(t, *text);
+  static const char* const months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+  auto date = [&] { return pad(f.month, 2) + StringView(u"/") + pad(f.day, 2) + StringView(u"/") + String(std::to_string(f.year).c_str()); };
+  auto time = [&] {
+    String out = String(std::to_string(f.hour % 12 == 0 ? 12 : f.hour % 12).c_str()) + StringView(u":") + pad(f.minute, 2);
+    if (f.second || f.millisecond) out = out + StringView(u":") + pad(f.second, 2);
+    if (f.millisecond) out = out + StringView(u".") + pad(f.millisecond, 3);
+    return out + StringView(f.hour >= 12 ? u" PM" : u" AM");
+  };
+  switch (t) {
+    case InputType::Date: return date();
+    case InputType::Month: return String(months[f.month - 1]) + StringView(u" ") + String(std::to_string(f.year).c_str());
+    case InputType::Week: return String("Week ") + pad(f.week, 2) + StringView(u", ") + String(std::to_string(f.year).c_str());
+    case InputType::Time: return time();
+    default: return date() + StringView(u", ") + time();
+  }
 }
 
 String sanitizeValue(InputType t, const String& value, const RangeAttributes& range) {
@@ -390,10 +477,9 @@ String sanitizeValue(InputType t, const String& value, const RangeAttributes& ra
       if (fixed < r.min) fixed = r.min;
       if (fixed > r.max) fixed = r.max;
       if (!stepMatches(r, fixed)) fixed = nearestValidValue(r, fixed);
-      if (parsed && fixed == v) return value;
-      return floatToString(fixed);
+      return floatToString(fixed);  // Chrome serializes the number canonically (".5" becomes "0.5")
     }
-    case InputType::Color: return isValidSimpleColor(value) ? value.toLowerASCII() : String("#000000");
+    case InputType::Color: return sanitizeColor(value);
     case InputType::Date: case InputType::Month: case InputType::Week: case InputType::Time:
       return stringToNumber(t, value) ? value : String::emptyString();
     case InputType::DatetimeLocal: {
