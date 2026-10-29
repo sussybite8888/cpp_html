@@ -117,6 +117,11 @@ void StyleEngine::updateActiveStyleSheets() {
   collectTreeScopes(scopes);
   std::unordered_map<const dom::TreeScope*, std::unique_ptr<ScopedStyle>> next;
   css::MediaQueryResultFlags flags;
+  auto merge = [&flags](const css::MediaQueryResultFlags& f) {
+    flags.viewport |= f.viewport;
+    flags.device |= f.device;
+    flags.preferences |= f.preferences;
+  };
   for (dom::TreeScope* scope : scopes) {
     std::unique_ptr<ScopedStyle> data;
     if (auto it = scopes_.find(scope); it != scopes_.end()) data = std::move(it->second);
@@ -135,18 +140,30 @@ void StyleEngine::updateActiveStyleSheets() {
       uint16_t order = 0;
       for (const auto& sheet : data->collection->activeSheets()) rules->addSheet(*sheet, media_, data->layers, order++);
       rules->finalize(data->layers);
-      flags.viewport |= rules->mediaFlags().viewport;
-      flags.device |= rules->mediaFlags().device;
-      flags.preferences |= rules->mediaFlags().preferences;
+      merge(rules->mediaFlags());
       data->rules = std::move(rules);
     }
-    const auto& f = data->collection->mediaFlags();
-    flags.viewport |= f.viewport;
-    flags.device |= f.device;
-    flags.preferences |= f.preferences;
+    merge(data->collection->mediaFlags());
     next[scope] = std::move(data);
   }
   scopes_ = std::move(next);
+  // User sheets: one RuleSet with its own layer order (Cascade 5 §6.4: layers are per origin).
+  userRules_ = nullptr;
+  if (!userSheets_.empty()) {
+    auto rules = std::make_unique<RuleSet>();
+    CascadeLayerMap layers;
+    uint16_t order = 0;
+    for (const auto& sheet : userSheets_) {
+      if (sheet->disabled()) continue;
+      css::MediaQueryResultFlags f;
+      bool matches = sheet->mediaQueries().empty() || sheet->mediaQueries().evaluate(media_, &f);
+      merge(f);
+      if (matches) rules->addSheet(*sheet, media_, layers, order++);
+    }
+    rules->finalize(layers);
+    merge(rules->mediaFlags());
+    userRules_ = std::move(rules);
+  }
   mediaFlags_ = flags;
   rebuildRegistrations();
   if (const RuleSet* rules = authorRules(document_)) fontFaceSet().rebuildFromRules(rules->fontFaceRules());
@@ -173,6 +190,13 @@ const RuleSet* StyleEngine::authorRules(const dom::TreeScope& scope) const {
 }
 
 const ComputedStyle& StyleEngine::initialStyle() const { return *initialStyle_; }
+
+void StyleEngine::addUserStyleSheet(RefPtr<css::CSSStyleSheet> sheet) {
+  if (!sheet) return;
+  userSheets_.push_back(std::move(sheet));
+  sheetsDirty_ = true;
+  if (dom::Element* root = document_.documentElement()) root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+}
 
 // --- registered custom properties (CSS Properties and Values API 1) ----------------------------------------------
 
@@ -599,10 +623,13 @@ AnimationEngine& StyleEngine::animations() {
 const css::CSSPropertyValueSet* StyleEngine::inlineStyle(const dom::Element& element) {
   const AtomicString& text = element.getAttribute(dom::QualifiedName::attribute("style"));
   css::InlineStyle* inlineStyle = css::InlineStyle::from(element);
+  auto& mutableElement = const_cast<dom::Element&>(element);
   if (!inlineStyle) {
     if (text.isNull()) return nullptr;
-    auto& mutableElement = const_cast<dom::Element&>(element);
     inlineStyle = &css::InlineStyle::ensure(mutableElement);
+    inlineStyle->attributeChanged(mutableElement, text.string());
+  } else if (!inlineStyle->properties().size() && !text.isNull() && !text.isEmpty()) {
+    // An InlineStyle created by CSSOM before the attribute was ever parsed is empty: parse the attribute now.
     inlineStyle->attributeChanged(mutableElement, text.string());
   }
   const css::CSSPropertyValueSet& set = inlineStyle->properties();

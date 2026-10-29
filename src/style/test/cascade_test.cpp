@@ -747,6 +747,32 @@ TEST(MatchedPropertiesCache, SiblingsShareTheCascadeAndExplicitInheritanceDoesNo
   p.doc->setStyleSheetsDirty(true);  // a changed sheet clears the cache
   p.update();
   EXPECT_EQ(p.value("a", "margin-left"), "3px");
+  // sibling-index() depends on the element's position: siblings with equal matches must not share the result.
+  Page s(u"<!DOCTYPE html><style>p { margin-left: calc(sibling-index() * 1px); order: sibling-count() }</style>"
+         u"<div><p id=p1></p><p id=p2></p><p id=p3></p></div>");
+  EXPECT_EQ(s.value("p1", "margin-left"), "1px");
+  EXPECT_EQ(s.value("p3", "margin-left"), "3px");
+  EXPECT_EQ(s.value("p2", "order"), "3");
+}
+
+TEST(StyleSheets, ImportedSheetsWithLayerAndConditions) {
+  // CSS Cascade 5 §2.1: an imported sheet applies in its layer when its media and supports() conditions hold (the
+  // fetch itself is html-elements-core's; here the imported sheet is attached directly).
+  Page p(u"<!DOCTYPE html><style id=s>@import url(a.css) layer(lib); @import url(b.css) print; "
+         u"@import url(c.css) supports(display: nonsense); #x { margin-top: 3px }</style><div id=x></div>");
+  css::CSSStyleSheet* sheet = p.engine->styleSheetsFor(*p.doc).item(0);
+  ASSERT_TRUE(sheet && sheet->rules().size() >= 4);
+  const char* texts[] = {"#x { margin-left: 1px; margin-top: 1px }", "#x { margin-right: 2px }", "#x { padding-left: 4px }"};
+  for (size_t i = 0; i < 3; ++i) {
+    auto& import = static_cast<css::CSSImportRule&>(*sheet->rules()[i]);
+    import.setStyleSheet(css::CSSStyleSheet::createImported(import, url::URL::parse(std::string_view("about:blank")),
+                                                            String(texts[i]).view(), true));
+  }
+  sheet->didMutate();
+  EXPECT_EQ(p.value("x", "margin-left"), "1px");
+  EXPECT_EQ(p.value("x", "margin-top"), "3px");   // the layered import loses to unlayered rules
+  EXPECT_EQ(p.value("x", "margin-right"), "0px"); // print media
+  EXPECT_EQ(p.value("x", "padding-left"), "0px"); // supports() false
 }
 
 // --- inheritance of every inherited property via the registry ----------------------------------------------------
@@ -1125,4 +1151,17 @@ TEST(Robustness, DeepUnrenderedSubtreesResolveIteratively) {
   cur->setAttribute(dom::QualifiedName::attribute("id"), AtomicString("deep"));
   EXPECT_EQ(p.value("deep", "color"), "rgb(1, 2, 3)");
   EXPECT_EQ(p.value("deep", "color", "::selection"), "rgb(1, 2, 3)");  // no highlight rules: the element's color
+}
+
+TEST(StyleSheets, UserOriginSitsBetweenUserAgentAndAuthor) {
+  // CSS Cascade 5 §6.2: user normal beats UA normal and loses to author normal; user !important beats author
+  // !important.
+  Page p(u"<!DOCTYPE html><style>#a { margin-left: 3px; margin-top: 3px !important }</style><div id=a></div><p id=b></p>");
+  css::ParserContext ctx;
+  p.engine->addUserStyleSheet(css::CSSStyleSheet::createDetached(
+      u"#a { margin-left: 2px; margin-top: 2px !important; margin-right: 2px } p { margin-top: 5px }", ctx));
+  EXPECT_EQ(p.value("a", "margin-left"), "3px");
+  EXPECT_EQ(p.value("a", "margin-top"), "2px");
+  EXPECT_EQ(p.value("a", "margin-right"), "2px");
+  EXPECT_EQ(p.value("b", "margin-top"), "5px");  // beats html.css p { margin-block: 1em }
 }

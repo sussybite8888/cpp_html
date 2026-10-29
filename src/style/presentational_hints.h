@@ -1,5 +1,5 @@
 // Presentational hints (HTML §15.3 "presentational hints"; CSS Cascade 5 §6.2 treats them as author-level
-// declarations with the lowest priority). Created by w0-style; later owned by style-cascade.
+// declarations with the lowest priority). Created by w0-style; owned by style-cascade.
 #pragma once
 
 #include "base/ref_counted.h"

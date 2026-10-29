@@ -523,7 +523,7 @@ void ElementRuleCollector::sortAndTransferMatchedRules(MatchResult& result) {
 StyleResolver::StyleResolver(StyleEngine& engine) : engine_(engine), cache_(std::make_unique<MatchedPropertiesCache>()) {}
 StyleResolver::~StyleResolver() = default;
 
-// CSS Cascade 5 §6.2 origins in increasing priority: UA, (user: none in this engine), presentational hints, author
+// CSS Cascade 5 §6.2 origins in increasing priority: UA, user, presentational hints, author
 // rules from the CSS Scoping 1 §3.3 contexts (:host rules of the element's shadow root, ::slotted() rules of the
 // slots it is assigned to, its own tree's rules, ::part() rules of outer trees), the style attribute.
 void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& pseudo, MatchResult& result,
@@ -543,6 +543,14 @@ void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& p
   }
   anyRuleMatched |= ua.hasMatches();
   ua.sortAndTransferMatchedRules(result);
+
+  if (const RuleSet* userRules = engine_.userRules()) {
+    ElementRuleCollector user(element, pseudo, &engine_);
+    user.setIncludeStartingStyle(includeStartingStyle);
+    user.collectMatchingRules(*userRules, CascadeOrigin::User, ownContext, &scope);
+    anyRuleMatched |= user.hasMatches();
+    user.sortAndTransferMatchedRules(result);
+  }
 
   if (pseudo.isNone()) {
     if (RefPtr<css::CSSPropertyValueSet> hints = engine_.presentationalHints(element)) {
@@ -642,7 +650,9 @@ std::shared_ptr<const ComputedStyle> StyleResolver::cascadeAndBuild(StyleResolve
   }
   cascade.apply();
   state.recordUnitFlags();
-  if (key && MatchedPropertiesCache::isCacheable(state.style().style())) {
+  // sibling-index() / sibling-count() make the style depend on the element's position among its siblings.
+  if (key && MatchedPropertiesCache::isCacheable(state.style().style()) &&
+      !state.lengthConversion().usedSiblingFunctions()) {
     cache_->add(*key, *state.parentStyle(), std::make_shared<const ComputedStyle>(state.style().style()), r);
   }
   if (flags) applyFlags(state.style(), *flags);

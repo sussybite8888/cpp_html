@@ -1,4 +1,4 @@
-// PresentationalHintCollector implementation (HTML §15.3). Created by w0-style; later owned by style-cascade.
+// PresentationalHintCollector implementation (HTML §15.3). Created by w0-style; owned by style-cascade.
 #include "style/presentational_hints.h"
 
 #include "css/properties/property_registry.h"

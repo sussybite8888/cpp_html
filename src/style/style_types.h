@@ -1,5 +1,5 @@
 // Core computed-value types of the style module (docs/design/style.md §2.3, §13).
-// Created by w0-style; later owned by style-cascade. Group-specific types live in
+// Created by w0-style; owned by style-cascade. Group-specific types live in
 // style/types/<group>.h (owned by the property group packages).
 #pragma once
 

@@ -629,6 +629,7 @@ RefPtr<const css::CSSValue> StyleCascade::Impl::substituteLonghand(css::Property
   if (!substitute(u.tokens(), c, seq) || seq.overflowed()) return nullptr;
   if (seq.usesAttr) usedAttr_ = true;
   String text = seq.serialize();
+  if (text.length() > kMaxSubstitutedChars) return nullptr;
   RefPtr<const css::TokenizedText> tokens = css::TokenizedText::tokenize(text.view());
   css::ParserContext ctx = parserContextFor(uaOrigin, u.baseURL());
   RefPtr<const css::CSSValue> v = css::parseLonghandValue(id, tokens->range(), ctx);
@@ -659,6 +660,7 @@ RefPtr<const css::CSSValue> StyleCascade::Impl::resolvePending(css::PropertyId i
     if (substitute(u.tokens(), ctx, seq) && !seq.overflowed()) {
       if (seq.usesAttr) usedAttr_ = true;
       String text = seq.serialize();
+      if (text.length() > kMaxSubstitutedChars) text = String();
       RefPtr<const css::TokenizedText> tokens = css::TokenizedText::tokenize(text.view());
       keep_.push_back(css::CSSUnparsedValue::create(tokens, tokens->range(), false, u.baseURL()));  // keeps tokens
       css::parseDeclarationValue(pending.shorthand(), AtomicString(), tokens->range(), false,

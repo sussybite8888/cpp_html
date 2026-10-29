@@ -1,4 +1,4 @@
-// Core computed-value types (docs/design/style.md §2.3). Created by w0-style; later owned by style-cascade.
+// Core computed-value types (docs/design/style.md §2.3). Created by w0-style; owned by style-cascade.
 #include "style/style_types.h"
 
 #include <algorithm>

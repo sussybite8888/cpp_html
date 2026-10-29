@@ -120,7 +120,9 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   const RuleSet& userAgentRules() const;
   const RuleSet& authorRules() const;
   const RuleSet* authorRules(const dom::TreeScope&) const;
-  const RuleSet* userRules() const { return nullptr; }
+  // CSS Cascade 5 §6.2 user origin: sheets the embedder adds (none in headless Chrome parity runs).
+  void addUserStyleSheet(RefPtr<css::CSSStyleSheet>);
+  const RuleSet* userRules() const { return userRules_.get(); }
   // The laid-out size layout reported for a size container (recalcStyleForContainer), for @container evaluation.
   const ContainerSize* containerSize(const dom::Element&) const;
   // The shadow depth of a tree scope (CSS Scoping 1 §3.3 context order): 0 for the document.
@@ -179,6 +181,8 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   std::unique_ptr<StyleResolver> resolver_;
   std::unique_ptr<RuleSet> emptyRules_;
   std::unordered_map<const dom::TreeScope*, std::unique_ptr<ScopedStyle>> scopes_;
+  std::vector<RefPtr<css::CSSStyleSheet>> userSheets_;
+  std::unique_ptr<RuleSet> userRules_;
   std::unordered_map<AtomicString, PropertyRegistration> registrations_;   // CSS.registerProperty
   std::unordered_map<AtomicString, PropertyRegistration> effectiveRegistrations_;
   std::shared_ptr<const ComputedStyle> initialStyle_;

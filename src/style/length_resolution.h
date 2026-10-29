@@ -55,6 +55,7 @@ class CSSToLengthConversionData final : public css::CalcResolver {
   bool usedContainerUnits() const { return usedContainer_; }
   bool usedFontRelativeUnits() const { return usedFont_; }
   bool usedLineHeightUnits() const { return usedLh_; }
+  bool usedSiblingFunctions() const { return siblingsResolved_; }  // the style depends on the element's position
   void resetFlags() const { usedViewport_ = usedRem_ = usedContainer_ = usedFont_ = usedLh_ = false; }
 
  private:

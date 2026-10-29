@@ -1,5 +1,5 @@
 // Builder dispatch (generated table) and CSS-wide keyword handling (CSS Cascade 5 §7.3, docs/design/style.md §5).
-// Created by w0-style; later owned by style-cascade.
+// Created by w0-style; owned by style-cascade.
 #pragma once
 
 #include "css/values/css_value.h"
@@ -20,8 +20,8 @@ struct GeneratedApplier {
 const GeneratedApplier* generatedApplier(css::PropertyId);  // null: generic storage
 
 // Applies one cascaded longhand value: CSS-wide keywords, then the typed field's converter, else the generic
-// computed value (style.md §2.1). Values still containing var()/env()/attr() are invalid at computed-value time in
-// wave 0 (substitution belongs to style-cascade) and apply as `unset`.
+// computed value (style.md §2.1). StyleCascade substitutes var()/env()/attr()/if()/custom functions first; a value
+// that still holds references here is invalid at computed-value time and applies as `unset`.
 void applyProperty(css::PropertyId, StyleResolverState&, const css::CSSValue&);
 // Custom properties (CSS Variables 1 §2): stored unsubstituted; CSS-wide keywords per §2.3.
 void applyCustomProperty(const AtomicString& name, StyleResolverState&, const css::CSSValue&);
