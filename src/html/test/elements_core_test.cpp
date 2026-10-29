@@ -1023,7 +1023,7 @@ TEST(CoreTables, LegacyAttributesBecomeHints) {
   EXPECT_EQ(rows["border-top-style"], "solid");
   f.doc->getElementById(AtomicString("t"))->setAttribute(qn("frame"), attr("hsides"));
   Collector frame = hints(*f.doc->getElementById(AtomicString("t")));
-  EXPECT_EQ(frame["border-left-style"], "none");
+  EXPECT_EQ(frame["border-left-style"], "hidden");  // Blink and Chrome 156: excluded sides are hidden
   EXPECT_EQ(frame["border-top-style"], "solid");
   auto empty = f.make<HTMLTableElement>("table");
   empty->setAttribute(qn("border"), attr(""));
