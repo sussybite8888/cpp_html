@@ -124,7 +124,10 @@ RefPtr<dom::NodeList> HTMLFormControlElement::labels() {
   return labels_;
 }
 String HTMLFormControlElement::nameAttribute() const { return attrString(*this, attr_names::kName); }
-bool HTMLFormControlElement::supportsFocus() const { return !isActuallyDisabled() && HTMLElement::supportsFocus(); }
+bool HTMLFormControlElement::supportsFocus() const {
+  // Buttons, inputs, selects and textareas are focusable by default (HTML §6.6.3); fieldset and output only with a tabindex.
+  return !isActuallyDisabled() && (isFocusableByDefault() || HTMLElement::supportsFocus());
+}
 
 bool HTMLFormControlElement::matchesValidityPseudo(bool valid) const {
   auto* self = const_cast<HTMLFormControlElement*>(this);
@@ -151,6 +154,7 @@ void HTMLFormControlElement::attributeChanged(const dom::AttributeModification& 
   if (!mod.name.namespaceURI().isNull()) return;
   const AtomicString& n = mod.name.localName();
   if (n == attr_names::kForm) {
+    setParserFormOwner(nullptr);  // script changed the association: the parser's form element pointer no longer applies
     ancestorChainChanged(true);
   } else if (n == attr_names::kDisabled) {
     pseudoChanged(*this, dom::PseudoState::Disabled);
@@ -191,7 +195,7 @@ void HTMLFormControlsCollection::retarget(dom::ContainerNode& root) {
 const ScriptWrappable* HTMLFormControlsCollection::wrapperOwner() const { return form_; }
 
 HTMLFormControlsCollection::NamedResult HTMLFormControlsCollection::namedItem(const AtomicString& name) const {
-  if (name.isEmpty()) return std::nullopt;
+  if (name.isEmpty() || !form_) return std::nullopt;
   std::vector<dom::Element*> matches;
   for (dom::Element* e : elements())
     if (e->idAttribute() == name || attrOf(*e, attr_names::kName) == name) matches.push_back(e);

@@ -115,7 +115,7 @@ class HTMLInputElement final : public HTMLFormControlElement {
   uint16_t computeValidity() const override;
   String messageFor(ValidityBit bit) const override;
   bool isLabelable() const override { return type_ != forms::InputType::Hidden; }
-  bool supportsFocus() const override { return type_ != forms::InputType::Hidden && HTMLFormControlElement::supportsFocus(); }
+  bool isFocusableByDefault() const override { return type_ != forms::InputType::Hidden; }
   bool matchesReadWritePseudo() const override;
   bool isReplacedElement() const override { return type_ == forms::InputType::Image; }
   // Activation behavior (§4.10.5.1.x): checkbox and radio toggle, buttons submit or reset.

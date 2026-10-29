@@ -118,8 +118,9 @@ String HTMLOptionElement::value() const {
 }
 void HTMLOptionElement::setValue(const String& v) { setAttr(*this, attr_names::kValue, v); }
 String HTMLOptionElement::label() const {
+  // Deviation (Chrome parity, Blink HTMLOptionElement::label): an empty label attribute falls back to the text too.
   const AtomicString& v = attrOf(*this, attr_names::kLabel);
-  return v.isNull() ? text() : v.string();
+  return v.isEmpty() ? text() : v.string();
 }
 void HTMLOptionElement::setLabel(const String& v) { setAttr(*this, attr_names::kLabel, v); }
 
@@ -184,6 +185,8 @@ void HTMLOptionElement::attributeChanged(const dom::AttributeModification& mod) 
 
 void HTMLOptionElement::insertedInto(dom::ContainerNode& insertionPoint) {
   HTMLElement::insertedInto(insertionPoint);
+  // While the parser builds the select, the select's popping steps run the selectedness algorithm once (linear parsing).
+  if (createdByParser() && document().parsing()) return;
   if (HTMLSelectElement* s = ownerSelect()) {
     if (selectedness_ && !s->isMultiple()) s->optionSelected(*this);
     else s->optionsChanged();
@@ -261,13 +264,18 @@ HTMLOptionElement* HTMLSelectElement::namedItem(const AtomicString& name) {
 }
 
 void HTMLSelectElement::setLength(unsigned v, ExceptionState& es) {
+  // §4.10.7: grow with blank options or shrink from the end. The selectedness algorithm runs once, after the bulk change.
   auto list = optionList();
   if (v > 100000) return;
+  RefPtr<HTMLSelectElement> keep(this);
+  updating_ = true;
   if (v > list.size()) {
-    for (size_t i = list.size(); i < v; ++i) appendChild(document().createElement(dom::QualifiedName::html(html_names::kOption), false), es);
+    for (size_t i = list.size(); i < v; ++i) appendChildInternal(document().createElement(dom::QualifiedName::html(html_names::kOption), false));
   } else {
     for (size_t i = list.size(); i > v; --i) list[i - 1]->remove();
   }
+  updating_ = false;
+  optionsChanged();
 }
 
 void HTMLSelectElement::add(dom::Element& element, dom::Node* before, ExceptionState& es) {
@@ -494,7 +502,7 @@ void HTMLSelectElement::attributeChanged(const dom::AttributeModification& mod) 
 
 void HTMLSelectElement::childrenChanged(const ChildrenChange& change) {
   HTMLFormControlElement::childrenChanged(change);
-  if (change.type != ChildrenChange::Type::TextChanged) optionsChanged();
+  if (change.type != ChildrenChange::Type::TextChanged && !change.byParser) optionsChanged();
 }
 
 }  // namespace web::html

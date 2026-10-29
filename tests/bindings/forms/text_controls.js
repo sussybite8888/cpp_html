@@ -112,7 +112,6 @@ test(function() {
   assert_true(fs.elements instanceof HTMLCollection); assert_equals(fs.elements.length, 4); assert_true(fs.elements === fs.elements);
   assert_equals(fs.elements.item(0), a); assert_equals(fs.disabled, false);
   fs.disabled = true;
-  assert_false(a.matches === undefined); 
   var willValidate = function(x) { x.required = true; return x.willValidate; };
   assert_true(willValidate(a), 'controls inside the first legend are not disabled');
   assert_false(willValidate(b), 'controls inside a later legend are disabled');
@@ -123,3 +122,26 @@ test(function() {
   inner.name = 'in'; assert_equals(inner.getAttribute('name'), 'in'); assert_equals(inner.form, null);
   var f = el('form'); f.appendChild(el('fieldset')); assert_equals(f.elements.length, 1);
 }, 'fieldset, legend and disabled propagation');
+
+test(function() {
+  var b = el('button');
+  assert_true(b instanceof HTMLButtonElement); assert_equals(b.type, 'submit'); b.type = 'RESET'; assert_equals(b.type, 'reset'); b.type = 'button'; assert_equals(b.type, 'button');
+  b.type = 'menu'; assert_equals(b.type, 'submit', 'unknown types are submit'); b.setAttribute('type', 'bogus'); assert_equals(b.type, 'submit');
+  assert_equals(b.value, ''); b.value = 'v'; assert_equals(b.getAttribute('value'), 'v'); b.name = 'n'; b.disabled = true;
+  assert_equals(b.formAction, document.URL); b.formAction = 'http://example.test/a'; assert_equals(b.formAction, 'http://example.test/a');
+  assert_equals(b.formEnctype, ''); b.formEnctype = 'text/plain'; assert_equals(b.formEnctype, 'text/plain'); b.formMethod = 'DIALOG'; assert_equals(b.formMethod, 'dialog');
+  b.formNoValidate = true; b.formTarget = 't'; assert_true(b.hasAttribute('formnovalidate')); assert_equals(b.getAttribute('formtarget'), 't');
+  assert_equals(b.command, ''); b.command = 'show-modal'; assert_equals(b.command, 'show-modal'); b.setAttribute('command', '--custom'); assert_equals(b.command, '--custom');
+  b.setAttribute('command', 'nonsense'); assert_equals(b.command, '');
+  assert_equals(b.popoverTargetAction, 'toggle'); b.popoverTargetAction = 'HIDE'; assert_equals(b.popoverTargetAction, 'hide'); b.popoverTargetAction = 'x'; assert_equals(b.popoverTargetAction, 'toggle');
+  assert_equals(b.labels.length, 0); assert_true(b.validity.valid);
+}, 'button');
+
+test(function() {
+  var l = el('label');
+  assert_true(l instanceof HTMLLabelElement); assert_equals(l.htmlFor, ''); l.htmlFor = 'x'; assert_equals(l.getAttribute('for'), 'x'); assert_equals(l.form, null);
+  var c = el('input', {id: 'x'}), f = el('form'); ROOT.appendChild(f); f.append(l, c);
+  assert_equals(l.form, f, 'label.form is the labeled control form owner');
+  var lg = el('legend'); assert_true(lg instanceof HTMLLegendElement); lg.align = 'left'; assert_equals(lg.getAttribute('align'), 'left');
+  f.remove();
+}, 'label and legend');

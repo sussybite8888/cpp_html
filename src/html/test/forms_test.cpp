@@ -263,6 +263,18 @@ TEST(FormsPattern, MatchesWholeValueLikeJavaScript) {
   }
 }
 
+TEST(FormsPattern, RandomPatternsAndValuesNeverCrash) {
+  std::mt19937 rng(11);
+  const std::u16string pieces[] = {u"a", u"b", u"[", u"]", u"(", u")", u"|", u"*", u"+", u"?", u"{2,3}", u"{", u"}", u"\\", u"\\d", u"\\1", u"^", u"$", u".", u"-", u"(?:", u"(?=", u"(?!", u"\\b", u"[^a]", u"\\u00", u"\\x4"};
+  for (int iter = 0; iter < 4000; ++iter) {
+    std::u16string pattern, value;
+    for (size_t n = rng() % 8; n > 0; --n) pattern += pieces[rng() % (sizeof(pieces) / sizeof(pieces[0]))];
+    for (size_t n = rng() % 12; n > 0; --n) value.push_back(u"ab1-\n("[rng() % 6]);
+    bool valid = false;
+    patternMatches(String(pattern), String(value), valid);
+  }
+}
+
 TEST(FormsPattern, HostilePatternsStayBounded) {
   bool valid = true;
   // Catastrophic backtracking gives up instead of hanging; the pattern still counts as compiled.
@@ -749,6 +761,16 @@ TEST(FormsMeter, GaugeRegionsAndProgressPosition) {
   EXPECT_EQ(region("d"), "-webkit-meter-even-less-good-value");
   EXPECT_EQ(region("e"), "-webkit-meter-suboptimum-value");
   EXPECT_EQ(f.get<HTMLProgressElement>("p")->position(), 0.75);
+}
+
+TEST(FormsFocus, ControlsAreFocusableByDefault) {
+  Fixture f;
+  f.parse(uR"(<form><input id=a><input id=h type=hidden><input id=d disabled><button id=b></button><select id=s></select><textarea id=t></textarea>
+    <fieldset id=fs></fieldset><output id=o></output><output id=o2 tabindex=0></output><fieldset disabled><legend><input id=inleg></legend><input id=in></fieldset></form>)");
+  auto focusable = [&](const char* id) { return f.doc->getElementById(AtomicString(id))->isFocusable(); };
+  for (const char* id : {"a", "b", "s", "t", "o2", "inleg"}) EXPECT_TRUE(focusable(id)) << id;
+  for (const char* id : {"h", "d", "fs", "o", "in"}) EXPECT_FALSE(focusable(id)) << id;
+  EXPECT_EQ(f.doc->getElementById(AtomicString("a"))->tabIndex(), 0);
 }
 
 // --- select ------------------------------------------------------------------------------------------------------------------

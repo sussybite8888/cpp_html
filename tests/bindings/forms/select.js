@@ -66,7 +66,7 @@ test(function() {
   o.label = 'L'; assert_equals(o.label, 'L'); assert_equals(o.getAttribute('label'), 'L'); o.text = 'T'; assert_equals(o.textContent, 'T');
   o.value = 'v'; assert_equals(o.getAttribute('value'), 'v');
   assert_false(o.defaultSelected); o.defaultSelected = true; assert_true(o.hasAttribute('selected')); assert_true(o.selected);
-  assert_equals(o.form, null === null ? o.form : null); assert_equals(el('option').index, 0);
+  assert_equals(el('option').index, 0);
   o.disabled = true; assert_true(o.hasAttribute('disabled'));
   var sc = el('option'); sc.append('a ', doc.createElement('legend'), ' b'); assert_equals(sc.text, 'a b');
 }, 'option attributes');
@@ -144,5 +144,6 @@ test(function() {
   assert_equals(p.validationMessage, '');
   p.selectedIndex = 0; assert_equals(p.validationMessage, 'Please select an item in the list.');
   var m = select(['a'], {required: '', multiple: ''}); assert_true(m.validity.valueMissing);
-  var ph = el('select', {required: '', size: '3'}); ph.append(el('option', {value: ''})); assert_true(ph.validity.valueMissing === true || ph.validity.valueMissing === false);
+  var lb = el('select', {required: '', size: '3'}); lb.append(el('option', {value: 'x'})); assert_true(lb.validity.valueMissing, 'a listbox with nothing selected is missing');
+  lb.options.item(0).selected = true; assert_false(lb.validity.valueMissing);
 }, 'select validity');

@@ -42,6 +42,7 @@ class HTMLFormControlElement : public HTMLElement, public ListedElement {
   bool isFormControl() const override { return true; }
   bool isDisabledFormControl() const override { return isActuallyDisabled(); }
   bool supportsFocus() const override;
+  virtual bool isFocusableByDefault() const { return true; }
   bool isLabelable() const override { return true; }
   bool isInteractiveContent() const override { return true; }
   bool matchesValidityPseudo(bool valid) const override;

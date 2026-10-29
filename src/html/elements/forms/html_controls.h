@@ -69,6 +69,7 @@ class HTMLOutputElement final : public HTMLFormControlElement {
   void resetControl() override;
   bool isBarredFromConstraintValidation() const override { return true; }
   bool hasDisabledAttribute() const override { return false; }
+  bool isFocusableByDefault() const override { return false; }
   void childrenChanged(const ChildrenChange& change) override;
 
  private:
@@ -137,6 +138,7 @@ class HTMLFieldSetElement final : public HTMLFormControlElement {
   String type() const { return "fieldset"; }
   RefPtr<dom::HTMLCollection> elements();
   bool isBarredFromConstraintValidation() const override { return true; }
+  bool isFocusableByDefault() const override { return false; }
   bool isLabelable() const override { return false; }
   bool matchesValidityPseudo(bool valid) const override;
   void attributeChanged(const dom::AttributeModification& mod) override;
