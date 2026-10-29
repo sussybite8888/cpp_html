@@ -28,7 +28,7 @@
  {
    "group": "mask", "inherited": false, "rare": true, "includes": ["style/types/shapes.h"],
    "fields": [
-     {"name": "maskImage", "property": "mask-image", "type": "ImageList", "initial": "ImageList()", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "maskImage", "property": "mask-image", "type": "MaskImageList", "initial": "MaskImageList()", "converter": "custom", "diff": "paint", "computed": "custom"},
      {"name": "maskMode", "property": "mask-mode", "type": "std::vector<MaskMode>", "initial": "std::vector<MaskMode>{MaskMode::MatchSource}", "converter": "custom", "diff": "paint", "computed": "custom"},
      {"name": "maskRepeat", "property": "mask-repeat", "type": "std::vector<MaskRepeatPair>", "initial": "std::vector<MaskRepeatPair>{MaskRepeatPair{}}", "converter": "custom", "diff": "paint", "computed": "custom"},
      {"name": "maskPositionX", "property": "-webkit-mask-position-x", "type": "std::vector<Length>", "initial": "std::vector<Length>{Length::percent(0)}", "converter": "custom", "diff": "paint", "computed": "custom"},
@@ -82,7 +82,7 @@
  },
  {
    "group": "scroll", "inherited": false, "rare": true, "includes": ["style/types/scroll.h"],
-   "enums": {"EScrollBehavior": ["auto", "smooth", "instant"], "EScrollSnapStop": ["normal", "always"], "EOverscrollBehavior": ["auto", "contain", "none"], "EScrollbarWidth": ["auto", "thin", "none"], "EScrollTargetGroup": ["none", "auto"], "EScrollInitialTarget": ["none", "nearest"], "EScrollAxisLock": ["none", "x", "y", "auto"]},
+   "enums": {"EScrollBehavior": ["auto", "smooth", "instant"], "EScrollSnapStop": ["normal", "always"], "EOverscrollBehavior": ["auto", "contain", "none"], "EScrollbarWidth": ["auto", "thin", "none"]},
    "fields": [
      {"name": "scrollBehavior", "property": "scroll-behavior", "type": "EScrollBehavior", "initial": "EScrollBehavior::Auto", "converter": "keyword", "diff": "none"},
      {"name": "scrollSnapType", "property": "scroll-snap-type", "type": "ScrollSnapType", "initial": "ScrollSnapType()", "converter": "custom", "diff": "layout", "computed": "custom"},
@@ -100,9 +100,6 @@
      {"name": "overscrollBehaviorY", "property": "overscroll-behavior-y", "type": "EOverscrollBehavior", "initial": "EOverscrollBehavior::Auto", "converter": "keyword", "diff": "none"},
      {"name": "scrollbarWidth", "property": "scrollbar-width", "type": "EScrollbarWidth", "initial": "EScrollbarWidth::Auto", "converter": "keyword", "diff": "layout"},
      {"name": "scrollbarGutter", "property": "scrollbar-gutter", "type": "ScrollbarGutter", "initial": "ScrollbarGutter()", "converter": "custom", "diff": "layout", "computed": "custom"},
-     {"name": "scrollTargetGroup", "property": "scroll-target-group", "type": "EScrollTargetGroup", "initial": "EScrollTargetGroup::None", "converter": "keyword", "diff": "none"},
-     {"name": "scrollInitialTarget", "property": "scroll-initial-target", "type": "EScrollInitialTarget", "initial": "EScrollInitialTarget::None", "converter": "keyword", "diff": "none"},
-     {"name": "scrollAxisLock", "property": "scroll-axis-lock", "type": "EScrollAxisLock", "initial": "EScrollAxisLock::Auto", "converter": "keyword", "diff": "none"},
      {"name": "scrollMarkerGroup", "property": "scroll-marker-group", "type": "ScrollMarkerGroup", "initial": "ScrollMarkerGroup()", "converter": "custom", "diff": "reattach", "computed": "custom"},
      {"name": "scrollTimelineName", "property": "scroll-timeline-name", "type": "std::vector<AtomicString>", "initial": "std::vector<AtomicString>{}", "converter": "custom", "diff": "none", "computed": "custom"},
      {"name": "scrollTimelineAxis", "property": "scroll-timeline-axis", "type": "std::vector<Axis>", "initial": "std::vector<Axis>{Axis::Block}", "converter": "custom", "diff": "none", "computed": "custom"},
@@ -121,13 +118,12 @@
      {"name": "resize", "property": "resize", "type": "EResize", "initial": "EResize::None", "converter": "keyword", "diff": "layout"},
      {"name": "overlay", "property": "overlay", "type": "EOverlay", "initial": "EOverlay::None", "converter": "keyword", "diff": "none", "computed": "custom"},
      {"name": "webkitUserDrag", "property": "-webkit-user-drag", "type": "EUserDrag", "initial": "EUserDrag::Auto", "converter": "keyword", "diff": "none"},
-     {"name": "touchAction", "property": "touch-action", "type": "uint8_t", "initial": "kTouchAuto", "converter": "custom", "diff": "none", "computed": "custom"},
-     {"name": "viewTransitionClass", "property": "view-transition-class", "type": "std::vector<AtomicString>", "initial": "std::vector<AtomicString>{}", "converter": "custom", "diff": "none", "computed": "custom"}
+     {"name": "touchAction", "property": "touch-action", "type": "uint8_t", "initial": "kTouchAuto", "converter": "custom", "diff": "none", "computed": "custom"}
    ]
  },
  {
    "group": "uiInherited", "inherited": true, "rare": false, "includes": ["style/types/ui.h", "style/types/scroll.h"],
-   "enums": {"EPointerEvents": ["auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box"], "EForcedColorAdjust": ["auto", "none", "preserve-parent-color"], "EPrintColorAdjust": ["economy", "exact"], "ECaretAnimation": ["auto", "manual"], "ECaretShape": ["auto", "bar", "block", "underscore"], "EUserModify": ["read-only", "read-write", "read-write-plaintext-only"], "EInteractivity": ["auto", "inert"]},
+   "enums": {"EPointerEvents": ["auto", "none", "visiblepainted", "visiblefill", "visiblestroke", "visible", "painted", "fill", "stroke", "all", "bounding-box"], "EForcedColorAdjust": ["auto", "none", "preserve-parent-color"], "EPrintColorAdjust": ["economy", "exact"], "ECaretShape": ["auto", "bar", "block", "underscore"], "EUserModify": ["read-only", "read-write", "read-write-plaintext-only"], "EInteractivity": ["auto", "inert"]},
    "fields": [
      {"name": "cursor", "property": "cursor", "type": "CursorList", "initial": "CursorList()", "converter": "custom", "diff": "none", "computed": "custom"},
      {"name": "caretColor", "property": "caret-color", "type": "AutoColor", "initial": "AutoColor()", "converter": "custom", "diff": "paint", "computed": "custom"},
@@ -138,7 +134,6 @@
      {"name": "colorScheme", "property": "color-scheme", "type": "ColorSchemeList", "initial": "ColorSchemeList()", "converter": "custom", "diff": "paint", "computed": "custom"},
      {"name": "forcedColorAdjust", "property": "forced-color-adjust", "type": "EForcedColorAdjust", "initial": "EForcedColorAdjust::Auto", "converter": "keyword", "diff": "paint"},
      {"name": "printColorAdjust", "property": "print-color-adjust", "type": "EPrintColorAdjust", "initial": "EPrintColorAdjust::Economy", "converter": "keyword", "diff": "paint"},
-     {"name": "caretAnimation", "property": "caret-animation", "type": "ECaretAnimation", "initial": "ECaretAnimation::Auto", "converter": "keyword", "diff": "none"},
      {"name": "caretShape", "property": "caret-shape", "type": "ECaretShape", "initial": "ECaretShape::Auto", "converter": "keyword", "diff": "paint"},
      {"name": "webkitUserModify", "property": "-webkit-user-modify", "type": "EUserModify", "initial": "EUserModify::ReadOnly", "converter": "keyword", "diff": "none"},
      {"name": "interactivity", "property": "interactivity", "type": "EInteractivity", "initial": "EInteractivity::Auto", "converter": "keyword", "diff": "reattach"},

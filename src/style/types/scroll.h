@@ -10,8 +10,10 @@
 namespace web::style {
 
 struct ScrollSnapType {   // scroll-snap-type: none | [ x | y | block | inline | both ] [ mandatory | proximity ]?
-  enum class Axis : uint8_t { None, X, Y, Block, Inline, Both } axis = Axis::None;
-  bool mandatory = false;   // proximity (the default) otherwise
+  enum class Axis : uint8_t { None, X, Y, Block, Inline, Both };
+  enum class Strictness : uint8_t { Proximity, Mandatory };
+  Axis axis = Axis::None;
+  Strictness strictness = Strictness::Proximity;
   bool operator==(const ScrollSnapType&) const = default;
 };
 

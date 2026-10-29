@@ -180,69 +180,7 @@ LengthPoint convertPosition(StyleResolverState& s, const CSSValue& v) {
   return {};
 }
 
-// --- transform functions (Transforms 1 §13, Transforms 2 §15) ---------------------------------------------------------
-
-std::optional<TransformOperation> convertTransformFunction(StyleResolverState& s, const css::CSSFunctionValue& f) {
-  using FN = css::FunctionName;
-  const Vec& a = f.items();
-  auto need = [&](size_t n) { return a.size() >= n && std::all_of(a.begin(), a.begin() + n, [](const Ref& r) { return r != nullptr; }); };
-  auto num = [&](size_t i) { return static_cast<double>(numberFrom(s, *a[i])); };
-  auto ang = [&](size_t i) { return convertAngle(s, *a[i]); };
-  auto lp = [&](size_t i) { return convertLength(s, *a[i]); };
-  using Op = TransformOperation;
-  switch (f.name()) {
-    case FN::Translate: if (need(1)) return Op::translate(lp(0), a.size() > 1 ? lp(1) : Length::fixed(0)); break;
-    case FN::TranslateX: if (need(1)) return Op::translate(lp(0), Length::fixed(0)); break;
-    case FN::TranslateY: if (need(1)) return Op::translate(Length::fixed(0), lp(0)); break;
-    case FN::TranslateZ: if (need(1)) return Op::translate(Length::fixed(0), Length::fixed(0), pxOf(s, *a[0])); break;
-    case FN::Translate3d: if (need(3)) return Op::translate(lp(0), lp(1), pxOf(s, *a[2])); break;
-    case FN::Scale: if (need(1)) return Op::scale(num(0), a.size() > 1 ? num(1) : num(0)); break;
-    case FN::ScaleX: if (need(1)) return Op::scale(num(0), 1); break;
-    case FN::ScaleY: if (need(1)) return Op::scale(1, num(0)); break;
-    case FN::ScaleZ: if (need(1)) return Op::scale(1, 1, num(0)); break;
-    case FN::Scale3d: if (need(3)) return Op::scale(num(0), num(1), num(2)); break;
-    case FN::Rotate: case FN::RotateZ: if (need(1)) return Op::rotate(0, 0, 1, ang(0)); break;
-    case FN::RotateX: if (need(1)) return Op::rotate(1, 0, 0, ang(0)); break;
-    case FN::RotateY: if (need(1)) return Op::rotate(0, 1, 0, ang(0)); break;
-    case FN::Rotate3d: if (need(4)) return Op::rotate(num(0), num(1), num(2), ang(3)); break;
-    case FN::Skew: if (need(1)) return Op::skew(ang(0), a.size() > 1 ? ang(1) : 0); break;
-    case FN::SkewX: if (need(1)) return Op::skew(ang(0), 0); break;
-    case FN::SkewY: if (need(1)) return Op::skew(0, ang(0)); break;
-    case FN::Perspective:
-      if (need(1)) return Op::perspective(keywordOf(*a[0]) == Keyword::None ? 0 : std::max(0.0, pxOf(s, *a[0])));
-      break;
-    case FN::Matrix:
-      if (need(6)) {
-        std::array<double, 16> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        m[0] = num(0), m[1] = num(1), m[4] = num(2), m[5] = num(3), m[12] = num(4), m[13] = num(5);
-        return Op::matrix4(m, false);
-      }
-      break;
-    case FN::Matrix3d:
-      if (need(16)) {
-        std::array<double, 16> m;
-        for (size_t i = 0; i < 16; ++i) m[i] = num(i);
-        return Op::matrix4(m, true);
-      }
-      break;
-    default: break;
-  }
-  s.markComputedValueInvalid();
-  return std::nullopt;
-}
-
-TransformOperations convertTransformList(StyleResolverState& s, const CSSValue& v) {
-  if (keywordOf(v) == Keyword::None) return {};
-  Vec items = v.is<css::CSSValueList>() ? v.to<css::CSSValueList>().items() : Vec{Ref(&v)};
-  std::vector<TransformOperation> ops;
-  for (const auto& item : items) {
-    if (!item || !item->is<css::CSSFunctionValue>()) return s.markComputedValueInvalid(), TransformOperations();
-    auto op = convertTransformFunction(s, item->to<css::CSSFunctionValue>());
-    if (!op) return {};
-    ops.push_back(std::move(*op));
-  }
-  return TransformOperations(std::move(ops));
-}
+// --- transform functions: computeGenericValue absolutizes lengths and angles, TransformOperations reads the result ---
 
 // translate: none | <length-percentage> [<length-percentage> <length>?]? (Transforms 2 §3).
 std::optional<TransformOperation> convertTranslate(StyleResolverState& s, const CSSValue& v) {
@@ -720,9 +658,9 @@ void applyValueOpacity(StyleResolverState& s, const css::CSSValue& v) {
 }
 
 void applyValueTransform(StyleResolverState& s, const css::CSSValue& v) {
-  TransformOperations t = convertTransformList(s, v);
-  if (s.takeComputedValueInvalid()) t = TransformOperations();
-  s.style().setTransform(std::move(t));
+  bool ok = true;
+  TransformOperations t = TransformOperations::fromComputedValue(*computeGenericValue(s, v), ok);
+  s.style().setTransform(ok ? std::move(t) : TransformOperations());
 }
 void applyValueTranslate(StyleResolverState& s, const css::CSSValue& v) {
   auto t = convertTranslate(s, v);
@@ -743,6 +681,9 @@ void applyValueTransformOrigin(StyleResolverState& s, const css::CSSValue& v) {
   TransformOrigin o = convertTransformOrigin(s, v);
   if (s.takeComputedValueInvalid()) o = TransformOrigin();
   s.style().setTransformOrigin(std::move(o));
+  // Layout's wave-0 geometry mapper still reads the origin from the generic store (transformForBox); keep it there too
+  // until layout reads transformOrigin().
+  s.style().setGenericValue(css::PropertyId::TransformOrigin, computeGenericValue(s, v));
 }
 void applyValuePerspective(StyleResolverState& s, const css::CSSValue& v) {
   std::optional<float> p;
@@ -841,13 +782,13 @@ void applyValueOffsetAnchor(StyleResolverState& s, const css::CSSValue& v) {
 // --- masks (Masking 1 §6) ---
 
 void applyValueMaskImage(StyleResolverState& s, const css::CSSValue& v) {
-  ImageList list;
+  MaskImageList list;
   for (const auto& i : commaItems(v)) {
     if (!i) { s.markComputedValueInvalid(); break; }
     const bool none = keywordOf(*i) == Keyword::None;
     list.images.push_back({none ? nullptr : convertImage(s, *i), none ? Ref(computedKeyword(Keyword::None)) : computeImage(s, *i)});
   }
-  if (s.takeComputedValueInvalid()) list = ImageList();
+  if (s.takeComputedValueInvalid()) list = MaskImageList();
   s.style().setMaskImage(std::move(list));
 }
 
@@ -1053,15 +994,6 @@ void applyValueViewTransitionName(StyleResolverState& s, const css::CSSValue& v)
   else if (keywordOf(v) != Keyword::None) s.markComputedValueInvalid();
   if (s.takeComputedValueInvalid()) n = ViewTransitionName();
   s.style().setViewTransitionName(std::move(n));
-}
-
-void applyValueViewTransitionClass(StyleResolverState& s, const css::CSSValue& v) {
-  std::vector<AtomicString> names;
-  if (keywordOf(v) != Keyword::None) {
-    for (const auto& i : flat(v)) names.push_back(convertCustomIdent(s, *i));
-  }
-  if (s.takeComputedValueInvalid()) names.clear();
-  s.style().setViewTransitionClass(std::move(names));
 }
 
 // -webkit-box-reflect: <direction> <length-percentage>? <border-image>? (the mask is kept as the computed value).
@@ -1444,7 +1376,7 @@ void applyValueScrollSnapType(StyleResolverState& s, const css::CSSValue& v) {
       case Keyword::Block: t.axis = ScrollSnapType::Axis::Block; break;
       case Keyword::Inline: t.axis = ScrollSnapType::Axis::Inline; break;
       case Keyword::Both: t.axis = ScrollSnapType::Axis::Both; break;
-      case Keyword::Mandatory: t.mandatory = true; break;
+      case Keyword::Mandatory: t.strictness = ScrollSnapType::Strictness::Mandatory; break;
       case Keyword::Proximity: break;
       default: s.markComputedValueInvalid();
     }

@@ -282,95 +282,63 @@ bool isBox(Keyword k) {
          k == Keyword::FillBox || k == Keyword::StrokeBox || k == Keyword::ViewBox;
 }
 
-// inset(): the grammar engine keeps only the first side; rebuild the side list (Box 4 §3 compression) and drop an
-// all-zero radius.
-Ref fixInset(const CSSFunctionValue& f) {
-  const Vec& items = f.items();
+// Box 4 §3: 1-4 values are top / right / bottom / left (or the four corners); a repeated trailing value is dropped.
+void expand4(Vec& v) {
+  if (v.size() == 1) v = {v[0], v[0], v[0], v[0]};
+  else if (v.size() == 2) v = {v[0], v[1], v[0], v[1]};
+  else if (v.size() == 3) v = {v[0], v[1], v[2], v[1]};
+}
+Vec compress4(Vec v) {
+  if (v.size() == 4 && valuesEqual(v[1].get(), v[3].get())) v.pop_back();
+  if (v.size() == 3 && valuesEqual(v[0].get(), v[2].get())) v.pop_back();
+  if (v.size() == 2 && valuesEqual(v[0].get(), v[1].get())) v.pop_back();
+  return v;
+}
+
+// Shapes 1 §3.1 inset(<lp>{1,4} [round <'border-radius'>]?) parsed from its own tokens (the grammar engine keeps only the
+// first written side). Chrome's serialization compresses the sides and drops an all-zero radius.
+Ref parseInsetTokens(TokenRange args, const ParserContext& ctx) {
   Vec sides;
-  Ref radius;
-  for (size_t i = 0; i < items.size(); ++i) {
-    if (kwOf(items[i]) == Keyword::Round && i + 1 < items.size()) {
-      radius = items[i + 1];
-      break;
-    }
-    flatten(items[i], sides);
+  while (true) {
+    args.consumeWhitespace();
+    if (args.atEnd() || (args.peek().type == TokenType::Ident && identEquals(args.peek().value, "round"))) break;
+    Ref side = consume::lengthPercentage(args, ctx);
+    if (!side || sides.size() == 4) return nullptr;
+    sides.push_back(side);
   }
   if (sides.empty()) return nullptr;
-  auto expand = [](Vec& v) {
-    if (v.size() == 1) v = {v[0], v[0], v[0], v[0]};
-    else if (v.size() == 2) v = {v[0], v[1], v[0], v[1]};
-    else if (v.size() == 3) v = {v[0], v[1], v[2], v[1]};
-  };
-  auto compress = [](Vec v) {
-    if (v.size() == 4 && valuesEqual(v[1].get(), v[3].get())) v.pop_back();
-    if (v.size() == 3 && valuesEqual(v[0].get(), v[2].get())) v.pop_back();
-    if (v.size() == 2 && valuesEqual(v[0].get(), v[1].get())) v.pop_back();
-    return v;
-  };
-  expand(sides);
-  Vec out = compress(sides);
-  if (radius) {
+  expand4(sides);
+  Vec out = compress4(sides);
+  if (!args.atEnd()) {
+    args.consume();   // round
     Vec h, v;
-    if (radius->is<CSSValueList>() && radius->to<CSSValueList>().separator() == Sep::Slash && radius->to<CSSValueList>().size() == 2) {
-      h = flat(radius->to<CSSValueList>().items()[0]);
-      v = flat(radius->to<CSSValueList>().items()[1]);
-    } else {
-      h = flat(radius);
+    Vec* cur = &h;
+    for (args.consumeWhitespace(); !args.atEnd(); args.consumeWhitespace()) {
+      if (args.peek().isDelim('/')) {
+        if (cur == &v) return nullptr;
+        args.consume();
+        cur = &v;
+        continue;
+      }
+      Ref l = consume::lengthPercentage(args, ctx, ValueRange{0, std::numeric_limits<double>::infinity()});
+      if (!l || cur->size() == 4) return nullptr;
+      cur->push_back(l);
     }
-    if (h.empty() || h.size() > 4) return nullptr;
+    if (h.empty() || (cur == &v && v.empty())) return nullptr;
     if (v.empty()) v = h;
-    expand(h), expand(v);
-    bool zero = true;
-    for (size_t i = 0; i < 4; ++i) zero = zero && isZeroLength(*h[i]) && isZeroLength(*v[i]);
+    expand4(h), expand4(v);
+    bool zero = true, same = true;
+    for (size_t i = 0; i < 4; ++i) {
+      zero = zero && isZeroLength(*h[i]) && isZeroLength(*v[i]);
+      same = same && valuesEqual(h[i].get(), v[i].get());
+    }
     if (!zero) {
-      bool same = true;
-      for (size_t i = 0; i < 4; ++i) same = same && valuesEqual(h[i].get(), v[i].get());
+      Ref hv = spaceList(compress4(h));
       out.push_back(kw(Keyword::Round));
-      Ref hv = spaceList(compress(h));
-      out.push_back(same ? hv : CSSValueList::create(Sep::Slash, {hv, spaceList(compress(v))}));
+      out.push_back(same ? hv : CSSValueList::create(Sep::Slash, {hv, spaceList(compress4(v))}));
     }
   }
   return CSSFunctionValue::create(FunctionName::Inset, std::move(out), Sep::Space);
-}
-
-// inset(<lp>{1,4} [round <'border-radius'>]?) parsed from its own tokens (the grammar engine keeps only the first
-// side of the written list).
-Ref parseInsetTokens(TokenRange args, const ParserContext& ctx) {
-  Vec parts;
-  while (true) {
-    args.consumeWhitespace();
-    if (args.atEnd()) break;
-    if (args.peek().type == TokenType::Ident && identEquals(args.peek().value, "round")) {
-      args.consume();
-      Vec h, v;
-      Vec* cur = &h;
-      while (true) {
-        args.consumeWhitespace();
-        if (args.atEnd()) break;
-        if (args.peek().isDelim('/')) {
-          if (cur == &v) return nullptr;
-          args.consume();
-          cur = &v;
-          continue;
-        }
-        Ref l = consume::lengthPercentage(args, ctx, ValueRange{0, std::numeric_limits<double>::infinity()});
-        if (!l) return nullptr;
-        cur->push_back(l);
-      }
-      if (h.empty() || h.size() > 4 || (cur == &v && v.empty()) || v.size() > 4) return nullptr;
-      Ref radius = v.empty() ? spaceList(h) : CSSValueList::create(Sep::Slash, {spaceList(h), spaceList(v)});
-      parts.push_back(kw(Keyword::Round));
-      parts.push_back(radius);
-      break;
-    }
-    Ref side = consume::lengthPercentage(args, ctx);
-    if (!side) return nullptr;
-    parts.push_back(side);
-  }
-  size_t sides = 0;
-  while (sides < parts.size() && kwOf(parts[sides]) != Keyword::Round) ++sides;
-  if (sides == 0 || sides > 4) return nullptr;
-  return CSSFunctionValue::create(FunctionName::Inset, std::move(parts), Sep::Space);
 }
 
 // ray(): angle, size (closest-side is the default), contain, at <position>.
@@ -406,7 +374,7 @@ Ref normalizeShapeSource(Ref v, const Vec* insets = nullptr) {
   for (auto& p : parts) {
     if (p->is<CSSFunctionValue>()) {
       const auto& f = p->to<CSSFunctionValue>();
-      if (f.name() == FunctionName::Inset) p = insets && !insets->empty() ? (*insets)[0] : fixInset(f);
+      if (f.name() == FunctionName::Inset) p = insets && !insets->empty() ? (*insets)[0] : nullptr;
       else if (f.name() == FunctionName::Ray) p = fixRay(f);
       if (!p) return nullptr;
       shape = p;
@@ -431,7 +399,6 @@ Ref parseShapeSource(TokenRange& r, const ParserContext& ctx) {
     if (t.type == TokenType::Function && identEquals(t.value, "inset")) {
       TokenRange block = scan.consumeBlock();
       Ref inset = parseInsetTokens(block, ctx);
-      if (inset) inset = fixInset(inset->to<CSSFunctionValue>());
       if (!inset) return nullptr;
       insets.push_back(inset);
     } else {

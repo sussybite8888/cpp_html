@@ -46,14 +46,17 @@ struct TransformOperation {
 class TransformOperations {
  public:
   TransformOperations() = default;
-  explicit TransformOperations(std::vector<TransformOperation> ops);
+  explicit TransformOperations(std::vector<TransformOperation> ops, RefPtr<const css::CSSValue> computed = nullptr);
+  // The wave-0 spelling of this field was a StyleValueRef holding the computed function list (layout's
+  // geometry_mapper.cpp and the layout / paint tests still build and read it that way): construct from one, and read
+  // it back with get() / isKeyword(). Contract change request: layout and paint read the typed operations instead.
+  TransformOperations(const StyleValueRef& computed);   // implicit, see above
+  // Typed operations of a computed `transform` value (lengths in px, angles in degrees, calc() already simplified).
+  static TransformOperations fromComputedValue(const css::CSSValue&, bool& ok);
   bool empty() const { return !ops_ || ops_->empty(); }
   size_t size() const { return ops_ ? ops_->size() : 0; }
   const std::vector<TransformOperation>& operations() const;
-  // Source compatibility with the wave-0 StyleValueRef field that ComputedStyle::establishesStackingContext reads
-  // (`transform().get() && !transform().isKeyword(None)`): get() is null for `none`. (Contract change request:
-  // style-cascade replaces that test with `!transform().empty()`.)
-  const TransformOperation* get() const { return empty() ? nullptr : &ops_->front(); }
+  const css::CSSValue* get() const;   // the computed function list; null for `none`
   bool isKeyword(css::Keyword k) const { return k == css::Keyword::None && empty(); }
   bool has3D() const;
   bool hasPercent() const;
@@ -63,6 +66,7 @@ class TransformOperations {
 
  private:
   std::shared_ptr<const std::vector<TransformOperation>> ops_;
+  mutable RefPtr<const css::CSSValue> value_;   // the computed list, built on demand
 };
 
 struct TransformOrigin {

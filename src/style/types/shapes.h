@@ -111,13 +111,13 @@ struct MaskLayer {
 std::vector<MaskLayer> maskLayersOf(const ComputedStyle&);
 
 // A list of computed images compared by StyleImage::equals (mask-image).
-struct ImageList {
+struct MaskImageList {
   struct Item {
     RefPtr<StyleImage> image;               // null without an image factory, or for none
     RefPtr<const css::CSSValue> value;      // the computed <image> | none (absolute URLs, computed colors)
   };
   std::vector<Item> images;
-  bool operator==(const ImageList&) const;
+  bool operator==(const MaskImageList&) const;
 };
 
 // offset-position: normal | auto | <position> (Motion Path 1 §3.2).

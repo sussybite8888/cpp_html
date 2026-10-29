@@ -148,7 +148,7 @@ bool ShapeSource::operator==(const ShapeSource& o) const {
   return shape == o.shape || (shape && o.shape && *shape == *o.shape);
 }
 
-bool ImageList::operator==(const ImageList& o) const {
+bool MaskImageList::operator==(const MaskImageList& o) const {
   if (images.size() != o.images.size()) return false;
   for (size_t i = 0; i < images.size(); ++i)
     if (!imagesEqual(images[i].image, o.images[i].image) || !css::valuesEqual(images[i].value.get(), o.images[i].value.get())) return false;
@@ -335,7 +335,7 @@ Ref ShapeSource::toCSSValue(const ComputedValueContext& ctx) const {
   switch (kind) {
     case Kind::None: return kw(css::Keyword::None);
     case Kind::Reference: return css::CSSURLValue::create(url, url::URL());
-    case Kind::Image: return image ? computedImage(image.get()) : imageValue ? imageValue : kw(css::Keyword::None);
+    case Kind::Image: return imageValue ? imageValue : image ? computedImage(image.get()) : kw(css::Keyword::None);
     case Kind::Box: return kw(boxKeyword(*box));
     case Kind::Shape: {
       Ref shapeValue = shape->toCSSValue(ctx);

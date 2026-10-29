@@ -100,8 +100,123 @@ gfx::Transform TransformOperation::toMatrix(double w, double h) const {
   return gfx::Transform();
 }
 
-TransformOperations::TransformOperations(std::vector<TransformOperation> ops)
-    : ops_(ops.empty() ? nullptr : std::make_shared<const std::vector<TransformOperation>>(std::move(ops))) {}
+TransformOperations::TransformOperations(std::vector<TransformOperation> ops, RefPtr<const css::CSSValue> computed)
+    : ops_(ops.empty() ? nullptr : std::make_shared<const std::vector<TransformOperation>>(std::move(ops))),
+      value_(std::move(computed)) {}
+
+TransformOperations::TransformOperations(const StyleValueRef& computed) {
+  bool ok = true;
+  if (computed.get()) *this = fromComputedValue(*computed.get(), ok);
+  if (!ok) *this = TransformOperations();
+}
+
+const css::CSSValue* TransformOperations::get() const {
+  if (empty()) return nullptr;
+  if (!value_) value_ = toCSSValue(ComputedValueContext());
+  return value_.get();
+}
+
+namespace {
+
+// Reads the arguments of a computed transform function: px lengths, deg angles, plain numbers.
+struct ComputedReader {
+  bool ok = true;
+  double number(const css::CSSValue& v) {
+    if (v.is<css::CSSNumericValue>()) {
+      const auto& n = v.to<css::CSSNumericValue>();
+      if (n.unit() == css::Unit::Percentage) return n.value() / 100;
+      if (n.unit() == css::Unit::Number || n.unit() == css::Unit::Integer) return n.value();
+    }
+    ok = false;
+    return 0;
+  }
+  double angle(const css::CSSValue& v) {
+    if (v.is<css::CSSNumericValue>()) {
+      const auto& n = v.to<css::CSSNumericValue>();
+      if (css::categoryOf(n.unit()) == css::UnitCategory::Angle) return css::toCanonical(n.value(), n.unit());
+      if (n.unit() == css::Unit::Number || n.unit() == css::Unit::Integer) return n.value();   // unitless zero
+    }
+    ok = false;
+    return 0;
+  }
+  Length length(const css::CSSValue& v) {
+    if (v.is<css::CSSNumericValue>()) {
+      const auto& n = v.to<css::CSSNumericValue>();
+      if (n.unit() == css::Unit::Percentage) return Length::percent(static_cast<float>(n.value()));
+      if (css::categoryOf(n.unit()) == css::UnitCategory::Length) return Length::fixed(static_cast<float>(css::toCanonical(n.value(), n.unit())));
+      if (n.unit() == css::Unit::Number || n.unit() == css::Unit::Integer) return Length::fixed(static_cast<float>(n.value()));
+    } else if (v.is<css::CSSCalcValue>()) {
+      const auto& calc = v.to<css::CSSCalcValue>();
+      return Length::calculated(CalculationValue::create(RefPtr<const css::CalcNode>(&calc.root()), calc.range()));
+    }
+    ok = false;
+    return Length::fixed(0);
+  }
+  double px(const css::CSSValue& v) {
+    Length l = length(v);
+    return l.isFixed() ? l.value() : (ok = false, 0);
+  }
+};
+
+}  // namespace
+
+// Transforms 1 §13 / Transforms 2 §15: each function in its canonical primitive (translateX(a) is translate(a, 0), ...).
+TransformOperations TransformOperations::fromComputedValue(const css::CSSValue& value, bool& ok) {
+  using FN = css::FunctionName;
+  using Op = TransformOperation;
+  ComputedReader r;
+  std::vector<Op> ops;
+  if (value.isKeyword(css::Keyword::None)) return {};
+  css::CSSValueVector items = value.is<css::CSSValueList>() ? value.to<css::CSSValueList>().items() : css::CSSValueVector{RefPtr<const css::CSSValue>(&value)};
+  for (const auto& item : items) {
+    if (!item || !item->is<css::CSSFunctionValue>()) { ok = false; return {}; }
+    const auto& f = item->to<css::CSSFunctionValue>();
+    const css::CSSValueVector& a = f.items();
+    auto need = [&](size_t n) {
+      if (a.size() < n) r.ok = false;
+      return a.size() >= n;
+    };
+    switch (f.name()) {
+      case FN::Translate: if (need(1)) ops.push_back(Op::translate(r.length(*a[0]), a.size() > 1 ? r.length(*a[1]) : Length::fixed(0))); break;
+      case FN::TranslateX: if (need(1)) ops.push_back(Op::translate(r.length(*a[0]), Length::fixed(0))); break;
+      case FN::TranslateY: if (need(1)) ops.push_back(Op::translate(Length::fixed(0), r.length(*a[0]))); break;
+      case FN::TranslateZ: if (need(1)) ops.push_back(Op::translate(Length::fixed(0), Length::fixed(0), r.px(*a[0]))); break;
+      case FN::Translate3d: if (need(3)) ops.push_back(Op::translate(r.length(*a[0]), r.length(*a[1]), r.px(*a[2]))); break;
+      case FN::Scale: if (need(1)) ops.push_back(Op::scale(r.number(*a[0]), a.size() > 1 ? r.number(*a[1]) : r.number(*a[0]))); break;
+      case FN::ScaleX: if (need(1)) ops.push_back(Op::scale(r.number(*a[0]), 1)); break;
+      case FN::ScaleY: if (need(1)) ops.push_back(Op::scale(1, r.number(*a[0]))); break;
+      case FN::ScaleZ: if (need(1)) ops.push_back(Op::scale(1, 1, r.number(*a[0]))); break;
+      case FN::Scale3d: if (need(3)) ops.push_back(Op::scale(r.number(*a[0]), r.number(*a[1]), r.number(*a[2]))); break;
+      case FN::Rotate: case FN::RotateZ: if (need(1)) ops.push_back(Op::rotate(0, 0, 1, r.angle(*a[0]))); break;
+      case FN::RotateX: if (need(1)) ops.push_back(Op::rotate(1, 0, 0, r.angle(*a[0]))); break;
+      case FN::RotateY: if (need(1)) ops.push_back(Op::rotate(0, 1, 0, r.angle(*a[0]))); break;
+      case FN::Rotate3d: if (need(4)) ops.push_back(Op::rotate(r.number(*a[0]), r.number(*a[1]), r.number(*a[2]), r.angle(*a[3]))); break;
+      case FN::Skew: if (need(1)) ops.push_back(Op::skew(r.angle(*a[0]), a.size() > 1 ? r.angle(*a[1]) : 0)); break;
+      case FN::SkewX: if (need(1)) ops.push_back(Op::skew(r.angle(*a[0]), 0)); break;
+      case FN::SkewY: if (need(1)) ops.push_back(Op::skew(0, r.angle(*a[0]))); break;
+      case FN::Perspective:
+        if (need(1)) ops.push_back(Op::perspective(a[0]->isKeyword(css::Keyword::None) ? 0 : std::max(0.0, r.px(*a[0]))));
+        break;
+      case FN::Matrix:
+        if (need(6)) {
+          std::array<double, 16> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+          m[0] = r.number(*a[0]), m[1] = r.number(*a[1]), m[4] = r.number(*a[2]), m[5] = r.number(*a[3]), m[12] = r.number(*a[4]), m[13] = r.number(*a[5]);
+          ops.push_back(Op::matrix4(m, false));
+        }
+        break;
+      case FN::Matrix3d:
+        if (need(16)) {
+          std::array<double, 16> m;
+          for (size_t i = 0; i < 16; ++i) m[i] = r.number(*a[i]);
+          ops.push_back(Op::matrix4(m, true));
+        }
+        break;
+      default: r.ok = false;
+    }
+    if (!r.ok) { ok = false; return {}; }
+  }
+  return TransformOperations(std::move(ops), RefPtr<const css::CSSValue>(&value));
+}
 
 const std::vector<TransformOperation>& TransformOperations::operations() const {
   static const std::vector<TransformOperation> kEmpty;

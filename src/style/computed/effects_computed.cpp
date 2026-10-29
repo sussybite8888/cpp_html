@@ -198,8 +198,8 @@ RefPtr<const css::CSSValue> computedValueOffsetAnchor(const ComputedStyle& style
 
 RefPtr<const css::CSSValue> computedValueMaskImage(const ComputedStyle& style, const ComputedValueContext&) {
   if (style.maskImage().images.empty()) return kw(Keyword::None);
-  return mapComma(style.maskImage().images, [](const ImageList::Item& i) -> Ref {
-    return i.image ? computedImage(i.image.get()) : i.value ? i.value : kw(Keyword::None);
+  return mapComma(style.maskImage().images, [](const MaskImageList::Item& i) -> Ref {
+    return i.value ? i.value : i.image ? computedImage(i.image.get()) : kw(Keyword::None);
   });
 }
 RefPtr<const css::CSSValue> computedValueMaskMode(const ComputedStyle& style, const ComputedValueContext&) {
@@ -274,13 +274,6 @@ RefPtr<const css::CSSValue> computedValueViewTransitionName(const ComputedStyle&
     case ViewTransitionName::Kind::Ident: return css::CSSCustomIdentValue::create(n.name);
   }
   return kw(Keyword::None);
-}
-
-RefPtr<const css::CSSValue> computedValueViewTransitionClass(const ComputedStyle& style, const ComputedValueContext&) {
-  if (style.viewTransitionClass().empty()) return kw(Keyword::None);
-  Vec items;
-  for (const auto& n : style.viewTransitionClass()) items.push_back(css::CSSCustomIdentValue::create(n));
-  return items.size() == 1 ? items[0] : spaceList(std::move(items));
 }
 
 RefPtr<const css::CSSValue> computedValueWebkitBoxReflect(const ComputedStyle& style, const ComputedValueContext& ctx) {
@@ -400,7 +393,7 @@ RefPtr<const css::CSSValue> computedValueScrollSnapType(const ComputedStyle& sty
   const ScrollSnapType& t = style.scrollSnapType();
   static const Keyword k[] = {Keyword::None, Keyword::X, Keyword::Y, Keyword::Block, Keyword::Inline, Keyword::Both};
   if (t.axis == ScrollSnapType::Axis::None) return kw(Keyword::None);
-  return t.mandatory ? spaceList({kw(k[static_cast<int>(t.axis)]), kw(Keyword::Mandatory)}) : kw(k[static_cast<int>(t.axis)]);
+  return t.strictness == ScrollSnapType::Strictness::Mandatory ? spaceList({kw(k[static_cast<int>(t.axis)]), kw(Keyword::Mandatory)}) : kw(k[static_cast<int>(t.axis)]);
 }
 RefPtr<const css::CSSValue> computedValueScrollSnapAlign(const ComputedStyle& style, const ComputedValueContext&) {
   const ScrollSnapAlign& a = style.scrollSnapAlign();

@@ -138,7 +138,7 @@ TEST(EffectsProbe, ChromeParseSerializeComputed) {
   // (aliases of the standard longhands here), steps(calc()), calc(infinity) and relative path() commands).
   EXPECT_GE(100.0 * okParse / n, 99.8);
   EXPECT_GE(100.0 * okSer / n, 99.7);
-  EXPECT_GE(100.0 * okComp / n, 99.6);
+  EXPECT_GE(100.0 * okComp / n, 99.7);
 }
 
 
@@ -330,7 +330,7 @@ TEST(EffectsTypes, ScrollAndUIFields) {
       "accent-color: green; caret-color: auto; will-change: transform, scroll-position; view-transition-name: hero; overlay: auto; "
       "offset-path: ray(90deg); offset-rotate: reverse 10deg; offset-distance: 25%; offset-anchor: left top; offset-position: auto; resize: both; appearance: none; user-select: all");
   const ComputedStyle& s = page->style("p");
-  EXPECT_TRUE(s.scrollSnapType().axis == ScrollSnapType::Axis::Y && s.scrollSnapType().mandatory);
+  EXPECT_TRUE(s.scrollSnapType().axis == ScrollSnapType::Axis::Y && s.scrollSnapType().strictness == ScrollSnapType::Strictness::Mandatory);
   EXPECT_TRUE(s.scrollSnapAlign().block == ScrollSnapAlign::Value::Start && s.scrollSnapAlign().inlineAxis == ScrollSnapAlign::Value::End);
   EXPECT_EQ(s.scrollMarginTop().value(), 1.0f);
   EXPECT_EQ(s.scrollMarginLeft().value(), 4.0f);
