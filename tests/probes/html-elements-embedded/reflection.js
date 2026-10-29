@@ -1,7 +1,6 @@
 // html-elements-embedded: IDL attribute reflection (HTML 2.6.1) of the embedded-content elements: defaults, the value read back after
-// setting each test value, and the content attribute that results. Captured with:
+// setting each test value, and the content attribute that results (one string per property, to keep the capture small). Captured with:
 //   node tools/chrome/chrome_ref.mjs --probe tests/probes/html-elements-embedded/reflection.js --out tests/probes/html-elements-embedded/reflection.chrome.json
-const base = 'http://example.test/dir/page.html';
 const kinds = {
   str: ['', 'x', 'Hello World', null, undefined, 5],
   url: ['', 'a.png', ' b.png ', 'http://h.test/p?q#f', 'http://[bad', 'javascript:1'],
@@ -32,23 +31,25 @@ const table = {
   canvas: { width: 'uint', height: 'uint' },
   map: { name: 'str' },
   area: { alt: 'str', coords: 'str', shape: 'str', download: 'str', ping: 'str', rel: 'str', referrerPolicy: 'enumReferrer', noHref: 'bool', href: 'url',
-          target: 'str', hreflang: 'str', type: 'str' },
+          target: 'str' },  // Chrome has no area.hreflang / area.type (HyperlinkElementUtils members the IDL gives to a only)
 };
 const out = {};
-const show = (v) => (typeof v === 'number' && Number.isNaN(v) ? 'NaN' : v === undefined ? 'undefined' : v);
+const dir = document.URL.replace(/[^/]*$/, '');
+const show = (v) => (typeof v === 'number' && Number.isNaN(v) ? 'NaN' : v === undefined ? 'undefined' : typeof v === 'string' ? v.split(dir).join('<dir>/') : v);
 for (const [tag, props] of Object.entries(table)) {
   out[tag] = {};
   for (const [prop, kind] of Object.entries(props)) {
     const el = document.createElement(tag);
-    const row = { default: show(el[prop]), sets: [] };
+    const sets = [];
     for (const value of kinds[kind]) {
       const e = document.createElement(tag);
       let r;
       try { e[prop] = value; r = show(e[prop]); } catch (err) { r = 'throws:' + err.name; }
       const attrName = [...e.getAttributeNames()][0];
-      row.sets.push([show(value), r, attrName === undefined ? null : e.getAttribute(attrName)]);
+      sets.push(JSON.stringify([show(value), r, attrName === undefined ? null : e.getAttribute(attrName)]));
     }
-    out[tag][prop] = row;
+    // One line per property: the default, then for each test value [value, value read back, content attribute].
+    out[tag][prop] = JSON.stringify(show(el[prop])) + ' ' + sets.join(' ');
   }
 }
 return out;
