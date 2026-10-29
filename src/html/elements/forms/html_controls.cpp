@@ -150,10 +150,8 @@ RefPtr<dom::DOMTokenList> HTMLOutputElement::htmlFor() {
 String HTMLOutputElement::defaultValue() const { return defaultMode_ ? textContent() : defaultOverride_; }
 void HTMLOutputElement::setDefaultValue(const String& v) {
   if (defaultMode_) {
-    settingValue_ = true;
     IgnoredExceptionState es;
     setTextContent(v, es);
-    settingValue_ = false;
   } else {
     defaultOverride_ = v;
   }
@@ -165,22 +163,14 @@ void HTMLOutputElement::setValue(const String& v) {
     defaultOverride_ = textContent();
     defaultMode_ = false;
   }
-  settingValue_ = true;
   IgnoredExceptionState es;
   setTextContent(v, es);
-  settingValue_ = false;
 }
 void HTMLOutputElement::resetControl() {
   if (defaultMode_) return;
-  settingValue_ = true;
   IgnoredExceptionState es;
   setTextContent(defaultOverride_, es);
-  settingValue_ = false;
   defaultMode_ = true;
-}
-void HTMLOutputElement::childrenChanged(const ChildrenChange& change) {
-  HTMLFormControlElement::childrenChanged(change);
-  (void)settingValue_;
 }
 
 // --- HTMLProgressElement -----------------------------------------------------------------------------------------------

@@ -70,13 +70,11 @@ class HTMLOutputElement final : public HTMLFormControlElement {
   bool isBarredFromConstraintValidation() const override { return true; }
   bool hasDisabledAttribute() const override { return false; }
   bool isFocusableByDefault() const override { return false; }
-  void childrenChanged(const ChildrenChange& change) override;
 
  private:
   RefPtr<dom::DOMTokenList> htmlFor_;
   bool defaultMode_ = true;  // §4.10.12: "default value override" unset
   String defaultOverride_;
-  bool settingValue_ = false;
 };
 
 class HTMLProgressElement final : public HTMLElement {

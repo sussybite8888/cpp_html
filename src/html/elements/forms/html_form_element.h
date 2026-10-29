@@ -154,7 +154,6 @@ class HTMLFormElement final : public HTMLElement {
   void insertedInto(dom::ContainerNode& insertionPoint) override;
   void removedFrom(dom::ContainerNode& insertionPoint) override;
   bool isInteractiveContent() const override { return false; }
-  void cloneNonAttributePropertiesFrom(const dom::Element&) override {}
 
  private:
   bool canNavigate() const { return isConnected(); }

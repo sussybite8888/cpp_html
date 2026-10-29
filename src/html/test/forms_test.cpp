@@ -6,6 +6,7 @@
 #include "dom/custom_elements.h"
 #include "dom/document.h"
 #include "dom/event.h"
+#include "dom/events/more_events.h"
 #include "dom/events/ui_events.h"
 #include "dom/node_traversal.h"
 #include "framework/test.h"
@@ -485,6 +486,68 @@ TEST(FormsSubmission, SubmitEventsAndValidation) {
   form->submit(es3);
   EXPECT_TRUE(es3.hadException());
   form->setConstructingEntryList(false);
+}
+
+TEST(FormsSubmission, ImplicitSubmissionFollowsTheDefaultButton) {
+  Fixture f;
+  f.parse(uR"(<form id=one action="/one"><input id=a name=a></form>
+    <form id=two action="/two"><input id=b name=b><input id=c name=c></form>
+    <form id=three action="/three"><input id=d name=d><input id=e name=e><input id=go type=submit name=go value=1></form>
+    <form id=four action="/four"><input id=h name=h><input type=submit disabled></form>)");
+  f.form("one")->implicitSubmission(*f.input("a"));
+  ASSERT_EQ(f.catcher.submissions.size(), 1u) << "a form with one text field submits without a button";
+  EXPECT_EQ(f.catcher.submissions[0].action.serialize(), "http://example.test/one?a=");
+  f.form("two")->implicitSubmission(*f.input("b"));
+  EXPECT_EQ(f.catcher.submissions.size(), 1u) << "two blocking fields and no submit button: nothing happens";
+  f.form("three")->implicitSubmission(*f.input("d"));
+  ASSERT_EQ(f.catcher.submissions.size(), 2u);
+  EXPECT_EQ(f.catcher.submissions[1].action.serialize(), "http://example.test/three?d=&e=&go=1") << "the default button is clicked, so it is the submitter";
+  f.form("four")->implicitSubmission(*f.input("h"));
+  EXPECT_EQ(f.catcher.submissions.size(), 2u) << "a disabled default button blocks implicit submission";
+  EXPECT_EQ(f.form("three")->defaultButton(), f.input("go"));
+}
+
+namespace {
+std::vector<std::string>& hookLog() {
+  static std::vector<std::string> log;
+  return log;
+}
+void closeDialog(dom::Element& dialog, const String& result) { hookLog().push_back("close:" + u8(dialog.getAttribute(qa(AtomicString("id"))).string()) + ":" + u8(result)); }
+void runCommand(dom::Element& target, const String& command, dom::Element& source) {
+  hookLog().push_back("command:" + u8(target.getAttribute(qa(AtomicString("id"))).string()) + ":" + u8(command) + ":" + u8(source.getAttribute(qa(AtomicString("id"))).string()));
+}
+}  // namespace
+
+TEST(FormsSubmission, DialogMethodAndCommandInvokers) {
+  Fixture f;
+  f.parse(uR"(<dialog id=dlg><form id=f method=dialog><input name=x value=1><button id=ok value=done>ok</button></form></dialog>
+    <div id=target></div><button id=inv command=toggle-popover commandfor=target></button><button id=none command=show-modal commandfor=missing></button>
+    <form id=g><button id=inv2 type=button command="--custom" commandfor=target></button></form>)");
+  hookLog().clear();
+  setDialogCloser(&closeDialog);
+  setCommandHandler(&runCommand);
+  f.click(*f.doc->getElementById(AtomicString("ok")));
+  EXPECT_EQ(hookLog(), (std::vector<std::string>{"close:dlg:done"}));
+  EXPECT_TRUE(f.catcher.submissions.empty()) << "a dialog form never navigates";
+  hookLog().clear();
+  std::vector<std::string> commandEvents;
+  f.doc->getElementById(AtomicString("target"))->addEventListener(AtomicString("command"), makeRef<dom::NativeEventListener>([&](dom::Event& e) {
+    commandEvents.push_back(u8(static_cast<dom::CommandEvent&>(e).command()));
+  }));
+  f.click(*f.doc->getElementById(AtomicString("inv")));
+  EXPECT_EQ(commandEvents, (std::vector<std::string>{"toggle-popover"}));
+  EXPECT_EQ(hookLog(), (std::vector<std::string>{"command:target:toggle-popover:inv"}));
+  hookLog().clear();
+  f.click(*f.doc->getElementById(AtomicString("none")));
+  EXPECT_TRUE(hookLog().empty()) << "no commandfor target, no command";
+  f.doc->getElementById(AtomicString("target"))->addEventListener(AtomicString("command"), makeRef<dom::NativeEventListener>([](dom::Event& e) { e.preventDefault(); }));
+  f.click(*f.doc->getElementById(AtomicString("inv")));
+  EXPECT_TRUE(hookLog().empty()) << "a canceled command event skips the command steps";
+  f.click(*f.doc->getElementById(AtomicString("inv2")));
+  EXPECT_TRUE(hookLog().empty());
+  EXPECT_EQ(commandEvents.back(), "--custom") << "a custom command still fires the event";
+  setDialogCloser(nullptr);
+  setCommandHandler(nullptr);
 }
 
 TEST(FormsSubmission, FormDataEventLetsListenersEditEntries) {

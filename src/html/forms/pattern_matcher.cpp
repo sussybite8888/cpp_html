@@ -230,7 +230,6 @@ class Parser {
 class Matcher {
  public:
   Matcher(StringView text, int captures) : t_(text), caps_(static_cast<size_t>(captures) + 1, {-1, -1}) {}
-  bool exhausted() const { return steps_ > 400000; }
   bool matchAll(const Node& root) { return m(root, 0, [&](size_t p) { return p == t_.size(); }); }
 
  private:
