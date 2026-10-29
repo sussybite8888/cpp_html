@@ -1,12 +1,5 @@
-{
-  "group": "backgrounds",
-  "inherited": false,
-  "rare": false,
-  "includes": ["style/style_types.h"],
-  "enums": {
-    "EBorderStyle": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"]
-  },
-  "fields": [
+{"groups": [
+ {"group": "backgrounds", "inherited": false, "rare": false, "includes": ["style/style_types.h", "style/types/backgrounds.h"], "enums": {"EBorderStyle": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "EOutlineStyle": ["auto", "none", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "EObjectFit": ["fill", "contain", "cover", "none", "scale-down"]}, "fields": [
     {"name": "backgroundColor", "property": "background-color", "type": "StyleColor", "initial": "StyleColor::absolute(gfx::Color::transparent())", "converter": "color", "diff": "paint"},
     {"name": "borderTopWidth", "property": "border-top-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
     {"name": "borderRightWidth", "property": "border-right-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
@@ -19,6 +12,40 @@
     {"name": "borderTopColor", "property": "border-top-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"},
     {"name": "borderRightColor", "property": "border-right-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"},
     {"name": "borderBottomColor", "property": "border-bottom-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"},
-    {"name": "borderLeftColor", "property": "border-left-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"}
-  ]
-}
+    {"name": "borderLeftColor", "property": "border-left-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"},
+    {"name": "backgroundImage", "property": "background-image", "type": "ImageList", "initial": "ImageList()", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "backgroundPositionX", "property": "background-position-x", "type": "std::vector<Length>", "initial": "{}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "backgroundPositionY", "property": "background-position-y", "type": "std::vector<Length>", "initial": "{}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "backgroundSize", "property": "background-size", "type": "std::vector<FillSize>", "initial": "{}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "backgroundRepeat", "property": "background-repeat", "type": "std::vector<FillRepeatXY>", "initial": "{}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "backgroundAttachment", "property": "background-attachment", "type": "std::vector<FillAttachment>", "initial": "{}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "backgroundOrigin", "property": "background-origin", "type": "std::vector<FillBox>", "initial": "{}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "backgroundClip", "property": "background-clip", "type": "std::vector<FillBox>", "initial": "{}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "backgroundBlendMode", "property": "background-blend-mode", "type": "std::vector<gfx::BlendMode>", "initial": "{}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "borderTopLeftRadius", "property": "border-top-left-radius", "type": "LengthSize", "initial": "LengthSize{Length::fixed(0), Length::fixed(0)}", "converter": "lengthSize", "diff": "paint"},
+    {"name": "borderTopRightRadius", "property": "border-top-right-radius", "type": "LengthSize", "initial": "LengthSize{Length::fixed(0), Length::fixed(0)}", "converter": "lengthSize", "diff": "paint"},
+    {"name": "borderBottomRightRadius", "property": "border-bottom-right-radius", "type": "LengthSize", "initial": "LengthSize{Length::fixed(0), Length::fixed(0)}", "converter": "lengthSize", "diff": "paint"},
+    {"name": "borderBottomLeftRadius", "property": "border-bottom-left-radius", "type": "LengthSize", "initial": "LengthSize{Length::fixed(0), Length::fixed(0)}", "converter": "lengthSize", "diff": "paint"},
+    {"name": "borderImageSource", "property": "border-image-source", "type": "RefPtr<StyleImage>", "initial": "nullptr", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "borderImageSlice", "property": "border-image-slice", "type": "ImageSlice", "initial": "ImageSlice()", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "borderImageWidth", "property": "border-image-width", "type": "ImageEdges", "initial": "ImageEdges()", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "borderImageOutset", "property": "border-image-outset", "type": "ImageEdges", "initial": "ImageEdges::numbers(0)", "converter": "custom", "diff": "overflow", "computed": "custom"},
+    {"name": "borderImageRepeat", "property": "border-image-repeat", "type": "ImageRepeatXY", "initial": "ImageRepeatXY()", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "webkitMaskBoxImageSource", "property": "-webkit-mask-box-image-source", "type": "RefPtr<StyleImage>", "initial": "nullptr", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "webkitMaskBoxImageSlice", "property": "-webkit-mask-box-image-slice", "type": "ImageSlice", "initial": "ImageSlice::zeroFill()", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "webkitMaskBoxImageWidth", "property": "-webkit-mask-box-image-width", "type": "ImageEdges", "initial": "ImageEdges::autos()", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "webkitMaskBoxImageOutset", "property": "-webkit-mask-box-image-outset", "type": "ImageEdges", "initial": "ImageEdges::numbers(0)", "converter": "custom", "diff": "overflow", "computed": "custom"},
+    {"name": "webkitMaskBoxImageRepeat", "property": "-webkit-mask-box-image-repeat", "type": "ImageRepeatXY", "initial": "ImageRepeatXY()", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "boxShadow", "property": "box-shadow", "type": "ShadowList", "initial": "ShadowList()", "converter": "custom", "diff": "overflow", "computed": "custom"},
+    {"name": "outlineColor", "property": "outline-color", "type": "StyleColor", "initial": "StyleColor::currentColor()", "converter": "color", "diff": "paint"},
+    {"name": "outlineStyle", "property": "outline-style", "type": "EOutlineStyle", "initial": "EOutlineStyle::None", "converter": "keyword", "diff": "overflow"},
+    {"name": "outlineWidth", "property": "outline-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "overflow"},
+    {"name": "outlineOffset", "property": "outline-offset", "type": "float", "initial": "0", "converter": "custom", "diff": "overflow", "computed": "custom"},
+    {"name": "objectFit", "property": "object-fit", "type": "EObjectFit", "initial": "EObjectFit::Fill", "converter": "keyword", "diff": "paint"},
+    {"name": "objectPosition", "property": "object-position", "type": "LengthPoint", "initial": "LengthPoint{Length::percent(50), Length::percent(50)}", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "cornerTopLeftShape", "property": "corner-top-left-shape", "type": "float", "initial": "kCornerRound", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "cornerTopRightShape", "property": "corner-top-right-shape", "type": "float", "initial": "kCornerRound", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "cornerBottomRightShape", "property": "corner-bottom-right-shape", "type": "float", "initial": "kCornerRound", "converter": "custom", "diff": "paint", "computed": "custom"},
+    {"name": "cornerBottomLeftShape", "property": "corner-bottom-left-shape", "type": "float", "initial": "kCornerRound", "converter": "custom", "diff": "paint", "computed": "custom"}
+  ]}
+]}
