@@ -146,7 +146,10 @@ bool StyleSheetCollection::update(const css::MediaEnvironment& env) {
   std::vector<RefPtr<css::CSSStyleSheet>> active;
   auto consider = [&](const RefPtr<css::CSSStyleSheet>& sheet, bool titled) {
     if (!sheet || sheet->disabled()) return;
-    if (std::find(inactiveAlternates.begin(), inactiveAlternates.end(), sheet.get()) != inactiveAlternates.end()) return;
+    // HTML §4.6.7: an alternate sheet is inactive unless it belongs to the preferred style sheet set.
+    if (std::find(inactiveAlternates.begin(), inactiveAlternates.end(), sheet.get()) != inactiveAlternates.end() &&
+        (sheet->title().isEmpty() || !(sheet->title() == preferred)))
+      return;
     if (titled && !sheet->title().isEmpty() && !(sheet->title() == preferred)) return;
     css::MediaQueryResultFlags f;
     bool matches = sheet->mediaQueries().empty() || sheet->mediaQueries().evaluate(env, &f);

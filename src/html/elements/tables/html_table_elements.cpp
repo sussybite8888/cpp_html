@@ -80,9 +80,22 @@ int leadingInt(StringView v) {
   long long n = 0;
   for (; i < v.length() && v[i] >= '0' && v[i] <= '9'; ++i) {
     n = n * 10 + (v[i] - '0');
-    if (n > 1000000) n = 1000000;
+    if (n > 0x80000000LL) return 0;  // Blink's ToInt reports overflow as 0
   }
+  if (neg ? n > 0x80000000LL : n > 0x7fffffffLL) return 0;
   return static_cast<int>(neg ? -n : n);
+}
+
+enum class Rules { Unset, None, Groups, All, Cols, Rows };
+
+// The recognized values of table[rules] (HTML §15.3.8); anything else counts as unset.
+Rules parseRules(const AtomicString& v) {
+  if (v.equalsIgnoringASCIICase(u"none")) return Rules::None;
+  if (v.equalsIgnoringASCIICase(u"groups")) return Rules::Groups;
+  if (v.equalsIgnoringASCIICase(u"all")) return Rules::All;
+  if (v.equalsIgnoringASCIICase(u"cols")) return Rules::Cols;
+  if (v.equalsIgnoringASCIICase(u"rows")) return Rules::Rows;
+  return Rules::Unset;
 }
 
 }  // namespace
@@ -274,10 +287,20 @@ void HTMLTableElement::collectPresentationalHints(dom::PresentationalHintCollect
   }
   unsigned border = tableBorderWidth(*this);
   const AtomicString& frame = getAttribute(CORE_ATTR("frame"));
+  const bool hasBorderColor = !getAttribute(CORE_ATTR("bordercolor")).isEmpty();
+  if (border == 0 && frame.isNull()) {
+    // Blink AdditionalPresentationAttributeStyle: without border or frame, a bordercolor makes the table border solid and a
+    // recognized rules value makes it hidden so that it wins border-conflict resolution over the cells.
+    if (hasBorderColor) out.add("border-style", "solid");
+    else if (parseRules(getAttribute(CORE_ATTR("rules"))) != Rules::Unset) out.add("border-style", "hidden");
+    return;
+  }
   if (border > 0 || !frame.isNull()) {
     // HTML §15.3.8: border width from the border attribute (1 when only frame is given); frame picks the sides.
     out.add("border-width", String::number(border > 0 ? border : 1) + "px");
-    String sides[4] = {"outset", "outset", "outset", "outset"};  // top right bottom left
+    // Blink: bordercolor makes the border solid, otherwise outset.
+    String sides[4] = {hasBorderColor ? "solid" : "outset", hasBorderColor ? "solid" : "outset", hasBorderColor ? "solid" : "outset",
+                       hasBorderColor ? "solid" : "outset"};  // top right bottom left
     if (!frame.isNull()) {
       auto only = [&](bool t, bool r, bool b, bool l) {
         sides[0] = t ? "solid" : "none";
@@ -492,29 +515,29 @@ void HTMLTableCellElement::collectPresentationalHints(dom::PresentationalHintCol
   const AtomicString& padding = table->getAttribute(CORE_ATTR("cellpadding"));
   int padPx = padding.isNull() || padding.isEmpty() ? 1 : std::max(0, leadingInt(padding.view()));
   out.add("padding", String::number(padPx) + "px");
-  const AtomicString& rules = table->getAttribute(CORE_ATTR("rules"));
+  // Blink HTMLTableElement::CreateSharedCellStyle / GetCellBorders: rules decides, else the table border (solid with
+  // bordercolor, inset otherwise); the cell border color is inherited from the table.
+  Rules rules = parseRules(table->getAttribute(CORE_ATTR("rules")));
   bool border = tableBorderWidth(*table) > 0;
-  bool rulesSolid = rules.equalsIgnoringASCIICase(u"all") || rules.equalsIgnoringASCIICase(u"rows") || rules.equalsIgnoringASCIICase(u"cols");
-  bool rulesNone = rules.equalsIgnoringASCIICase(u"none") || rules.equalsIgnoringASCIICase(u"groups");
-  // An unknown rules value is the same as none given: only a table border produces (inset) cell borders.
-  if (rulesSolid || (!rulesNone && border)) {
-    out.add("border-width", "1px");
-    String style = rulesSolid ? "solid" : "inset";
-    if (rules.equalsIgnoringASCIICase(u"rows")) {
-      out.add("border-left-style", "none");
-      out.add("border-right-style", "none");
-      out.add("border-top-style", style);
-      out.add("border-bottom-style", style);
-    } else if (rules.equalsIgnoringASCIICase(u"cols")) {
-      out.add("border-top-style", "none");
-      out.add("border-bottom-style", "none");
-      out.add("border-left-style", style);
-      out.add("border-right-style", style);
-    } else {
-      out.add("border-style", style);
-    }
-    out.add("border-color", "gray");
+  bool solid = rules == Rules::All || rules == Rules::Cols || rules == Rules::Rows;
+  bool tableBorder = rules == Rules::Unset && border;
+  if (!solid && !tableBorder) return;
+  out.add("border-width", "1px");
+  String style = (solid || !table->getAttribute(CORE_ATTR("bordercolor")).isEmpty()) ? "solid" : "inset";
+  if (rules == Rules::Rows) {
+    out.add("border-left-style", "none");
+    out.add("border-right-style", "none");
+    out.add("border-top-style", style);
+    out.add("border-bottom-style", style);
+  } else if (rules == Rules::Cols) {
+    out.add("border-top-style", "none");
+    out.add("border-bottom-style", "none");
+    out.add("border-left-style", style);
+    out.add("border-right-style", style);
+  } else {
+    out.add("border-style", style);
   }
+  out.add("border-color", "inherit");
 }
 
 }  // namespace web::html

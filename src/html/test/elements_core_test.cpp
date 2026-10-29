@@ -9,6 +9,8 @@
 #include "dom/event.h"
 #include "dom/shadow_root.h"
 #include "framework/test.h"
+#include "style/computed/computed_style_declaration.h"
+#include "style/style_engine.h"
 #include "html/elements/metadata/document_glue.h"
 #include "html/elements/metadata/html_link_element.h"
 #include "html/elements/metadata/html_metadata_elements.h"
@@ -1389,4 +1391,88 @@ TEST(CoreRobustness, RemovingOwnersWhileSheetsLoad) {
   EXPECT_EQ(f.doc->loadEventDelayCount(), 0);
   EXPECT_EQ(f.doc->scriptBlockingStyleSheetCount(), 0);
   EXPECT_EQ(f.doc->renderBlockingResourceCount(), 0);
+}
+
+// --- computed style through the style engine (no hint-collector shortcut between the test and the cascade) ----------------
+
+namespace {
+
+struct StyledPage {
+  explicit StyledPage(Fixture& fixture) : f(fixture), engine(*fixture.doc) {
+    f.doc->setRenderingHost(&engine);
+    f.doc->setSelectorEngine(&engine);
+    engine.recalcStyle();
+  }
+  ~StyledPage() {
+    f.doc->setRenderingHost(nullptr);
+    f.doc->setSelectorEngine(nullptr);
+  }
+  std::string value(const char* id, const char* property) {
+    dom::Element* e = f.doc->getElementById(AtomicString(id));
+    if (!e) return "<missing element>";
+    return style::getComputedStyle(*e, String(""))->getPropertyValue(String(property)).toUtf8();
+  }
+  Fixture& f;
+  style::StyleEngine engine;
+};
+
+}  // namespace
+
+TEST(CoreStyle, AttributeLessTableCellsAndTagHints) {
+  Fixture f;
+  f.markup(u"<table id=t1 border=1 cellpadding=4><tr><td id=a>x</td><td id=b class=c>y</td></tr></table>"
+           u"<table id=t2><tr><td id=n>z</td></tr></table>"
+           u"<table id=t3 border=1><tr><td id=nested><table><tr><td id=inner>q</td></tr></table></td></tr></table>"
+           u"<bdi id=bd>\u05e9\u05dc\u05d5\u05dd</bdi><marquee id=m>x</marquee>");
+  StyledPage p(f);
+  // A cell without attributes still gets the table's padding and borders (Blink's shared cell style).
+  EXPECT_EQ(p.value("a", "padding-top"), "4px");
+  EXPECT_EQ(p.value("a", "border-top-style"), "inset");
+  EXPECT_EQ(p.value("a", "border-top-width"), "1px");
+  EXPECT_EQ(p.value("b", "padding-top"), "4px");
+  EXPECT_EQ(p.value("n", "padding-top"), "1px");
+  EXPECT_EQ(p.value("n", "border-top-style"), "none");
+  EXPECT_EQ(p.value("nested", "border-top-style"), "inset");
+  EXPECT_EQ(p.value("inner", "border-top-style"), "none");  // the inner table has no border of its own
+  EXPECT_EQ(p.value("inner", "padding-top"), "1px");
+  EXPECT_EQ(p.value("bd", "direction"), "rtl");
+  EXPECT_EQ(p.value("m", "white-space-collapse"), "collapse");
+  EXPECT_EQ(p.value("m", "text-wrap-mode"), "nowrap");
+  // The cell border color is inherited from the table (Blink border-color: inherit).
+  EXPECT_EQ(p.value("a", "border-top-color"), "rgb(0, 0, 0)");
+}
+
+TEST(CoreStyle, TableBorderColorRulesAndPaddingOverflowMatchBlink) {
+  Fixture f;
+  f.markup(u"<table id=t1 border=1 bordercolor=red><tr><td id=a>x</td></tr></table>"
+           u"<table id=t2 rules=all><tr><td id=b>x</td></tr></table>"
+           u"<table id=t3 border=1 rules=none><tr><td id=c>x</td></tr></table>"
+           u"<table id=t4 cellpadding=99999999999><tr><td id=d>x</td></tr></table>"
+           u"<table id=t5 bordercolor=red frame=void><tr><td id=e>x</td></tr></table>");
+  StyledPage p(f);
+  EXPECT_EQ(p.value("t1", "border-top-style"), "solid");
+  EXPECT_EQ(p.value("t1", "border-top-color"), "rgb(255, 0, 0)");
+  EXPECT_EQ(p.value("a", "border-top-style"), "solid");
+  EXPECT_EQ(p.value("a", "border-top-color"), "rgb(255, 0, 0)");
+  EXPECT_EQ(p.value("t2", "border-top-style"), "hidden");
+  EXPECT_EQ(p.value("b", "border-top-style"), "solid");
+  EXPECT_EQ(p.value("c", "border-top-style"), "none");
+  EXPECT_EQ(p.value("d", "padding-top"), "0px");
+  EXPECT_EQ(p.value("t5", "border-top-style"), "none");  // frame decides the sides
+}
+
+// HTML §4.6.7: an alternate sheet whose title is the preferred set named by the default-style pragma applies.
+TEST(CoreStyle, AlternateSheetInThePreferredSetApplies) {
+  Fixture f;
+  ExceptionState es;
+  setInnerHTML(*f.head,
+               String("<meta http-equiv=default-style content=Alt><link rel='alternate stylesheet' title=Alt href='") +
+                   cssURL("#x{margin-left:7px}").c_str() + "'><link rel='alternate stylesheet' title=Other href='" +
+                   cssURL("#x{margin-right:9px}").c_str() + "'>",
+               es);
+  f.host.runAll();
+  f.markup(u"<div id=x>x</div>");
+  StyledPage p(f);
+  EXPECT_EQ(p.value("x", "margin-left"), "7px");
+  EXPECT_EQ(p.value("x", "margin-right"), "0px");
 }
