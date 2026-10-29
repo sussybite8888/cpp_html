@@ -14,6 +14,7 @@
 #include "html/elements/metadata/html_metadata_elements.h"
 #include "html/elements/metadata/html_style_element.h"
 #include "html/elements/obsolete/html_obsolete_elements.h"
+#include "html/elements/sections/aria_reflection.h"
 #include "html/elements/sections/core_support.h"
 #include "html/elements/sections/html_sections.h"
 #include "html/elements/tables/html_table_elements.h"
@@ -1074,6 +1075,40 @@ TEST(CoreMicrosyntax, LegacyColorParsing) {
   EXPECT_FALSE(core::dimensionToCSS(u"abc").has_value());
 }
 
+// --- ARIA element references ------------------------------------------------------------------------------------------------
+
+TEST(CoreAria, ElementReferencesPreferTheExplicitElements) {
+  Fixture f;
+  f.markup(u"<div id=host aria-controls='a b missing a' aria-activedescendant=a><i id=a></i><i id=b></i></div><i id=outside></i>");
+  dom::Element* host = f.doc->getElementById(AtomicString("host"));
+  dom::Element* a = f.doc->getElementById(AtomicString("a"));
+  dom::Element* b = f.doc->getElementById(AtomicString("b"));
+  EXPECT_TRUE(ariaActiveDescendantElement(*host) == a);
+  auto controls = ariaControlsElements(*host);
+  ASSERT_TRUE(controls.has_value());
+  ASSERT_EQ(controls->size(), 2u);  // missing IDs and duplicates are dropped
+  EXPECT_TRUE((*controls)[1].get() == b);
+  EXPECT_FALSE(ariaOwnsElements(*host).has_value());
+  // Setting an element stores it and empties the content attribute.
+  setAriaActiveDescendantElement(*host, b);
+  EXPECT_EQ(host->getAttribute(qn("aria-activedescendant")).string(), String(""));
+  EXPECT_TRUE(ariaActiveDescendantElement(*host) == b);
+  // An explicit element outside the host's tree is not reachable and reads as null.
+  auto stray = f.doc->createElement(AtomicString("i"), f.es);
+  setAriaActiveDescendantElement(*host, stray.get());
+  EXPECT_TRUE(ariaActiveDescendantElement(*host) == nullptr);
+  // Changing the content attribute forgets the explicit element.
+  setAriaActiveDescendantElement(*host, b);
+  host->setAttribute(qn("aria-activedescendant"), attr("a"));
+  EXPECT_TRUE(ariaActiveDescendantElement(*host) == a);
+  setAriaControlsElements(*host, std::vector<RefPtr<dom::Element>>{RefPtr<dom::Element>(b)});
+  ASSERT_TRUE(ariaControlsElements(*host).has_value());
+  EXPECT_EQ(ariaControlsElements(*host)->size(), 1u);
+  setAriaControlsElements(*host, std::nullopt);
+  EXPECT_FALSE(host->hasAttribute(qn("aria-controls")));
+  EXPECT_FALSE(ariaControlsElements(*host).has_value());
+}
+
 // --- Document members -------------------------------------------------------------------------------------------------------------
 
 TEST(CoreDocument, LegacyColorsDomainAndHandlers) {
@@ -1099,4 +1134,27 @@ TEST(CoreDocument, LegacyColorsDomainAndHandlers) {
   EXPECT_EQ(f.events, (std::vector<std::string>{"rs"}));
   EXPECT_TRUE(onreadystatechange(*f.doc) != nullptr);
   EXPECT_TRUE(visibilityState(*f.doc) == DocumentVisibilityState::Visible);
+}
+
+TEST(CoreDocument, CookieUsesTheJarExceptForOpaqueOrigins) {
+  Fixture f;
+  ExceptionState es;
+  setCookie(*f.doc, "a=1; path=/", es);
+  setCookie(*f.doc, "b=2", es);
+  EXPECT_FALSE(es.hadException());
+  EXPECT_EQ(cookie(*f.doc, es), String("b=2; a=1"));  // the longer path (/dir) first, RFC 6265 §5.4
+  // A document with an opaque origin (a file: page) may neither read nor write cookies.
+  dom::Document::Init init;
+  init.url = url::URL::parse(std::string_view("file:///tmp/page.html"));
+  init.host = &f.host;
+  RefPtr<dom::Document> file = dom::Document::create(init);
+  ExceptionState read, write;
+  cookie(*file, read);
+  setCookie(*file, "x=1", write);
+  EXPECT_TRUE(read.hadException());
+  EXPECT_TRUE(write.hadException());
+  // Without a browsing context there are no cookies.
+  RefPtr<dom::Document> inert = dom::Document::createHTML();
+  ExceptionState quiet;
+  EXPECT_EQ(cookie(*inert, quiet), String(""));
 }

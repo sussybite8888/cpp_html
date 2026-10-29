@@ -103,7 +103,7 @@ void SheetLoader::startImports(css::CSSStyleSheet& sheet, bool originClean, int 
     auto fetch = makeRef<Fetch>(*this, [this, ruleRef, parent, url, originClean, depth, chain](loader::Resource& r, bool ok) mutable {
       if (cancelled_) return;
       if (ok) {
-        bool clean = originClean && (r.response().url.origin() == document_->origin() || r.response().corsAllowed);
+        bool clean = originClean && ((document_->origin() != "null" && r.response().url.origin() == document_->origin()) || r.response().corsAllowed);
         RefPtr<css::CSSStyleSheet> imported =
             css::CSSStyleSheet::createImported(*ruleRef, r.response().url.isValid() ? r.response().url : url, decodeStyleSheetText(r, *document_), clean);
         ruleRef->setStyleSheet(imported);

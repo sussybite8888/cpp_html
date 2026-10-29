@@ -63,7 +63,7 @@ void HTMLMarqueeElement::setLoop(int value, ExceptionState& es) {
 unsigned HTMLMarqueeElement::scrollAmount() const { return core::reflectedUnsigned(*this, CORE_ATTR("scrollamount"), 6, 0, 2147483647u); }
 unsigned HTMLMarqueeElement::scrollDelay() const { return core::reflectedUnsigned(*this, CORE_ATTR("scrolldelay"), 85, 0, 2147483647u); }
 const AtomicString& HTMLMarqueeElement::getAttribute(const AtomicString& name) const {
-  if ((name == "scrollamount" && !hasAttribute(CORE_ATTR("scrollamount"))) || (name == "scrolldelay" && !hasAttribute(CORE_ATTR("scrolldelay")))) {
+  if (name == "scrollamount" || name == "scrolldelay") {
     static thread_local AtomicString value;
     value = AtomicString(String::number(name == "scrollamount" ? scrollAmount() : scrollDelay()));
     return value;

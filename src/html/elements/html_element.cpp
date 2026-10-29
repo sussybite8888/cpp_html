@@ -10,6 +10,7 @@
 #include "dom/events/ui_events.h"
 #include "generated/dom/attribute_names.h"
 #include "generated/dom/element_names.h"
+#include "html/elements/sections/aria_reflection.h"
 #include "html/elements/sections/core_support.h"
 #include "html/mathml/mathml_element.h"
 #include "unicode/bidi.h"
@@ -597,6 +598,7 @@ void HTMLElement::attributeChanged(const dom::AttributeModification& mod) {
     setAttributeEventHandler(type, std::move(value));
   });
   const AtomicString& local = mod.name.localName();
+  if (mod.name.namespaceURI().isNull()) clearAriaReferences(*this, mod.name);
   if (mod.name.namespaceURI().isNull() &&
       (local == attr_names::kHidden || local == attr_names::kDir || local == attr_names::kLang || local == attr_names::kContenteditable ||
        local == attr_names::kInert))

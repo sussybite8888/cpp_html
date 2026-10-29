@@ -62,6 +62,24 @@ void setDomain(dom::Document& document, const String& value, ExceptionState& es)
   s.domainSet = true;
 }
 
+String cookie(dom::Document& document, ExceptionState& es) {
+  if (!document.host()) return String::emptyString();  // cookie-averse: no browsing context
+  if (document.origin() == "null") {
+    es.throwDOMException(DOMExceptionCode::SecurityError, "Access is denied for this document.");
+    return String();
+  }
+  String value = document.cookie(es);
+  return value.isNull() ? String::emptyString() : value;
+}
+void setCookie(dom::Document& document, const String& value, ExceptionState& es) {
+  if (!document.host()) return;
+  if (document.origin() == "null") {
+    es.throwDOMException(DOMExceptionCode::SecurityError, "Access is denied for this document.");
+    return;
+  }
+  document.setCookie(value, es);
+}
+
 String fgColor(dom::Document& d) { return bodyAttribute(d, "text"); }
 void setFgColor(dom::Document& d, const String& v) { setBodyAttribute(d, "text", v); }
 String linkColor(dom::Document& d) { return bodyAttribute(d, "link"); }

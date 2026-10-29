@@ -265,7 +265,7 @@ void HTMLLinkElement::didFetchSheet(loader::Resource& resource) {
   bool ok = resource.status() == loader::Resource::Status::Finished && (response.status == 0 || (response.status >= 200 && response.status < 300));
   // HTML §4.6.7.? "process the linked resource": the type must be text/css, except for a same-origin sheet in quirks mode.
   if (ok && response.mimeType != "text/css") {
-    bool sameOrigin = response.url.isValid() && response.url.origin() == doc.origin();
+    bool sameOrigin = response.url.isValid() && doc.origin() != "null" && response.url.origin() == doc.origin();  // opaque origins are never same-origin
     ok = doc.inQuirksMode() && sameOrigin;
   }
   if (!ok) {
@@ -275,7 +275,7 @@ void HTMLLinkElement::didFetchSheet(loader::Resource& resource) {
   css::ParserContext ctx;
   ctx.mode = doc.inQuirksMode() ? css::ParserMode::Quirks : css::ParserMode::Standards;
   ctx.baseURL = response.url;
-  originClean_ = response.corsAllowed && (resource.request().mode == loader::RequestMode::Cors || response.url.origin() == doc.origin());
+  originClean_ = response.corsAllowed && (resource.request().mode == loader::RequestMode::Cors || (doc.origin() != "null" && response.url.origin() == doc.origin()));
   sheet_ = css::CSSStyleSheet::createLinked(*this, response.url.isValid() ? response.url : resource.request().url,
                                             decodeStyleSheetText(resource, doc), ctx, originClean_);
   applySheetProperties();

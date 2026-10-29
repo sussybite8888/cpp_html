@@ -119,10 +119,12 @@ int HTMLOListElement::start() const {
 }
 void HTMLOListElement::setStart(int value) { setAttribute(CORE_ATTR("start"), AtomicString(String::number(value))); }
 const AtomicString& HTMLOListElement::getAttribute(const AtomicString& name) const {
-  // [Reflect, ReflectDefault=1] long start: an absent attribute reads as 1, which the generic reflection (0) cannot say.
-  if (name == "start" && !hasAttribute(CORE_ATTR("start"))) {
-    static const AtomicString one("1");
-    return one;
+  // [Reflect, ReflectDefault=1] long start: an absent or unparsable value reads as 1, which the generic reflection (0)
+  // cannot say.
+  if (name == "start") {
+    static thread_local AtomicString value;
+    value = AtomicString(String::number(start()));
+    return value;
   }
   return Element::getAttribute(name);
 }

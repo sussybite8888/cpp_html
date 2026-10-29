@@ -14,6 +14,12 @@ namespace web::html {
 String domain(dom::Document& document);
 void setDomain(dom::Document& document, const String& value, ExceptionState& es);
 
+// document.cookie (HTML §3.1.? "cookie" getter and setter): a document with an opaque origin (file:, data:, sandboxed)
+// throws SecurityError, as Chrome does; a document without a browsing context has no cookies; everything else reads and
+// writes the loader::CookieJar through dom::Document::cookie / setCookie.
+String cookie(dom::Document& document, ExceptionState& es);
+void setCookie(dom::Document& document, const String& value, ExceptionState& es);
+
 // fgColor / linkColor / vlinkColor / alinkColor / bgColor (HTML §15.? "Obsolete features" of Document): the body's
 // text, link, vlink, alink and bgcolor content attributes.
 String fgColor(dom::Document& document);
