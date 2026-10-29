@@ -1,0 +1,8 @@
+# Attribute names used by the forms package (globbed by gen_element_tables.py).
+alpha
+colorspace
+command
+commandfor
+pseudo
+closedby
+popovertarget
