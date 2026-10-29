@@ -173,6 +173,9 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   void invalidateForSelectorChange(dom::Element&);
   std::shared_ptr<const ComputedStyle> highlightStyle(dom::Element&, const dom::PseudoKey&,
                                                       const std::shared_ptr<const ComputedStyle>& elementStyle);
+  // CSS Pseudo 4 §2.3: the ::first-line style of a block container (its own rules, else those of the ancestor whose
+  // first formatted line it continues), null when none applies.
+  std::shared_ptr<const ComputedStyle> firstLineStyle(dom::Element&, const std::shared_ptr<const ComputedStyle>&);
   std::shared_ptr<const ComputedStyle> parentStyleForPseudo(dom::Element&, const dom::PseudoKey&,
                                                             const std::shared_ptr<const ComputedStyle>& elementStyle);
 

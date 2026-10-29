@@ -521,10 +521,98 @@ std::shared_ptr<const ComputedStyle> StyleEngine::ensureComputedStyle(dom::Eleme
   if (key.isNone()) return style;
   if (const auto& stored = element.pseudoElementStyle(key)) return stored;
   if (isHighlightPseudo(key.id) && (!key.parent || key.parent->isNone())) return highlightStyle(element, key, style);
+  if ((key.id == dom::PseudoId::FirstLine || key.id == dom::PseudoId::FirstLetter) && (!key.parent || key.parent->isNone())) {
+    std::shared_ptr<const ComputedStyle> firstLine = firstLineStyle(element, style);
+    if (key.id == dom::PseudoId::FirstLine && firstLine) return firstLine;
+    // CSS Pseudo 4 §2.4: ::first-letter inherits from ::first-line (Chrome 156: when ::first-letter rules match).
+    if (key.id == dom::PseudoId::FirstLetter && firstLine) {
+      StyleRecalcContext ctx;
+      if (auto letter = resolver_->resolvePseudoStyle(element, key, *firstLine, *style, ctx, true)) return letter;
+    }
+  }
   // CSSOM §9: a pseudo-element without a box (or matching rules) still has the style its rules would give it.
   std::shared_ptr<const ComputedStyle> parentStyle = parentStyleForPseudo(element, key, style);
   StyleRecalcContext ctx;
   return resolver_->resolvePseudoStyle(element, key, *parentStyle, *style, ctx, false);
+}
+
+namespace {
+
+bool isBlockContainerDisplay(EDisplay d) {
+  return d == EDisplay::Block || d == EDisplay::ListItem || d == EDisplay::FlowRoot || d == EDisplay::InlineBlock ||
+         d == EDisplay::TableCell || d == EDisplay::TableCaption;
+}
+
+bool isAtomicInlineDisplay(EDisplay d) {
+  return d == EDisplay::InlineBlock || d == EDisplay::InlineTable || d == EDisplay::InlineFlex ||
+         d == EDisplay::InlineGrid || d == EDisplay::WebkitInlineBox || d == EDisplay::Math;
+}
+
+bool isWhitespaceOnly(const dom::Node& n) {
+  const String& data = static_cast<const dom::CharacterData&>(n).data();
+  for (size_t i = 0; i < data.length(); ++i) {
+    char16_t c = data[i];
+    if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f') return false;
+  }
+  return true;
+}
+
+bool outOfFlowOrFloat(const ComputedStyle& s) { return s.isFloating() || s.hasOutOfFlowPosition(); }
+
+// A block container whose in-flow content is inline-level: its first formatted line is its own (Chrome 156 reports
+// an inherited ::first-line only for these).
+bool holdsLines(dom::Element& element, const ComputedStyle& style) {
+  if (!isBlockContainerDisplay(style.display())) return false;
+  for (dom::Node* c = dom::FlatTreeTraversal::firstChild(element); c; c = dom::FlatTreeTraversal::nextSibling(*c)) {
+    if (!c->isElementNode()) continue;
+    const auto& child = static_cast<dom::Element&>(*c);
+    const ComputedStyle* s = child.computedStyle().get();
+    if (!s || s->isDisplayNone() || s->isDisplayContents() || outOfFlowOrFloat(*s)) continue;
+    if (!s->isInlineLevel()) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+// Blink LayoutBlock::FirstLineStyleParentBlock / EnclosingFirstLineStyleBlock over the DOM: a block-level box that is
+// the first in-flow box of a block container continues that container's first formatted line (comments, collapsible
+// white space, display: none and out-of-flow siblings generate no box before it; a ::before box does).
+std::shared_ptr<const ComputedStyle> StyleEngine::firstLineStyle(dom::Element& element,
+                                                                 const std::shared_ptr<const ComputedStyle>& style) {
+  StyleRecalcContext ctx;
+  const dom::PseudoKey key(dom::PseudoId::FirstLine);
+  if (!style || !isBlockContainerDisplay(style->display())) return nullptr;
+  if (auto own = resolver_->resolvePseudoStyle(element, key, *style, *style, ctx, true)) return own;
+  if (!holdsLines(element, *style)) return nullptr;
+  dom::Element* e = &element;
+  std::shared_ptr<const ComputedStyle> eStyle = style;
+  for (size_t depth = 0; depth < 100000; ++depth) {
+    if (outOfFlowOrFloat(*eStyle) || isAtomicInlineDisplay(eStyle->display()) || eStyle->isInlineLevel()) return nullptr;
+    dom::Element* parent = dom::FlatTreeTraversal::parentElement(*e);
+    if (!parent) return nullptr;
+    std::shared_ptr<const ComputedStyle> parentStyle = ensureComputedStyle(*parent);
+    if (!parentStyle || !isBlockContainerDisplay(parentStyle->display())) return nullptr;
+    if (const auto& before = parent->pseudoElementStyle(dom::PseudoKey(dom::PseudoId::Before));
+        before && !outOfFlowOrFloat(*before)) {
+      return nullptr;
+    }
+    for (dom::Node* c = dom::FlatTreeTraversal::firstChild(*parent); c != e; c = dom::FlatTreeTraversal::nextSibling(*c)) {
+      if (!c) return nullptr;
+      if (c->isTextNode()) {
+        if (!isWhitespaceOnly(*c)) return nullptr;
+        continue;
+      }
+      if (!c->isElementNode()) continue;
+      std::shared_ptr<const ComputedStyle> s = ensureComputedStyle(static_cast<dom::Element&>(*c));
+      if (!s || s->isDisplayNone() || outOfFlowOrFloat(*s)) continue;
+      return nullptr;  // a box (display: contents conservatively included) precedes e
+    }
+    if (auto inherited = resolver_->resolvePseudoStyle(*parent, key, *style, *parentStyle, ctx, true)) return inherited;
+    e = parent;
+    eStyle = parentStyle;
+  }
+  return nullptr;
 }
 
 // Nested pseudos (::after::marker) inherit from the outer pseudo-element; the others from the originating element.

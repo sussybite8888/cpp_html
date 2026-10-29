@@ -1389,3 +1389,44 @@ TEST(StyleAdjuster, ElementSpecificAdjustmentsAsInChrome) {
     EXPECT_EQ(p.value(id, property), value) << id << " " << property;
   }
 }
+
+TEST(PseudoElements, FirstLineAndFirstLetterInheritance) {
+  // CSS Pseudo 4 §2.3-§2.4 with Chrome 156's getComputedStyle values: ::first-letter (when its rules match) inherits
+  // from ::first-line; a block container that continues an ancestor's first formatted line (the ancestor's first
+  // in-flow block-level box, through block containers) has that ancestor's ::first-line rules over its own style.
+  Page p(u"<!DOCTYPE html><style>"
+         u"#p::first-line { color: rgb(255, 0, 0); letter-spacing: 3px; background-color: rgb(0, 255, 0) }"
+         u"#p::first-letter { font-size: 30px } #y2::first-letter { font-size: 20px } #own::first-line { letter-spacing: 4px }"
+         u".fl::first-line { color: rgb(0, 0, 255); background-color: rgb(1, 1, 1) } #c3 { color: rgb(0, 128, 0); letter-spacing: 2px }"
+         u"</style><p id=p style='color: rgb(0, 0, 0)'>Hello world</p>"
+         u"<div class=fl><span>inline first</span><p id=p2>x</p></div>"
+         u"<div class=fl><p id=p3 style='float:left'>f</p><p id=p3b>x</p></div>"
+         u"<div class=fl>text<p id=p4>x</p></div><div class=fl><!-- c --> <p id=p5>x</p></div>"
+         u"<div class=fl><p id=p6 style='display:inline-block'>x</p></div>"
+         u"<div class=fl><div id=b><p id=c>x</p></div></div><div class=fl><div id=b2 style='display:flex'><p id=c2>x</p></div></div>"
+         u"<div class=fl><p id=y2>x</p></div><div class=fl><p id=own>x</p></div>"
+         u"<div class=fl><p style='display:none'></p><p id=after>x</p></div>"
+         u"<span class=fl><p id=inspan>x</p></span><div class=fl style='display: flex'><p id=flexitem>x</p></div>"
+         u"<ul class=fl><li id=li>x</li></ul><div class=fl><p id=pempty></p><p id=p7>x</p></div>"
+         u"<div class=fl><p id=c3>x</p></div>");
+  const std::tuple<const char*, const char*, const char*, const char*> expected[] = {
+      {"p", "::first-letter", "color", "rgb(255, 0, 0)"}, {"p", "::first-letter", "letter-spacing", "3px"},
+      {"p", "::first-letter", "background-color", "rgba(0, 0, 0, 0)"}, {"p", "::first-letter", "font-size", "30px"},
+      {"p2", "::first-line", "color", "rgb(0, 0, 0)"}, {"p3", "::first-line", "color", "rgb(0, 0, 0)"},
+      {"p3b", "::first-line", "color", "rgb(0, 0, 255)"}, {"p4", "::first-line", "color", "rgb(0, 0, 0)"},
+      {"p5", "::first-line", "color", "rgb(0, 0, 255)"}, {"p6", "::first-line", "color", "rgb(0, 0, 0)"},
+      {"b", "::first-line", "color", "rgb(0, 0, 0)"}, {"c", "::first-line", "color", "rgb(0, 0, 255)"},
+      {"c2", "::first-line", "color", "rgb(0, 0, 0)"}, {"y2", "::first-line", "color", "rgb(0, 0, 255)"},
+      {"y2", "::first-letter", "color", "rgb(0, 0, 255)"}, {"own", "::first-line", "color", "rgb(0, 0, 0)"},
+      {"own", "::first-line", "letter-spacing", "4px"}, {"own", "::first-letter", "letter-spacing", "normal"},
+      {"after", "::first-line", "color", "rgb(0, 0, 255)"}, {"inspan", "::first-line", "color", "rgb(0, 0, 0)"},
+      {"flexitem", "::first-line", "color", "rgb(0, 0, 0)"}, {"li", "::first-line", "color", "rgb(0, 0, 255)"},
+      {"pempty", "::first-line", "color", "rgb(0, 0, 255)"}, {"p7", "::first-line", "color", "rgb(0, 0, 0)"},
+      {"p5", "::first-letter", "color", "rgb(0, 0, 0)"},
+      // The ancestor's rules win over the element's own declarations; its other inherited values stay.
+      {"c3", "::first-line", "color", "rgb(0, 0, 255)"}, {"c3", "::first-line", "letter-spacing", "2px"},
+      {"c3", "::first-line", "background-color", "rgb(1, 1, 1)"}};
+  for (const auto& [id, pseudo, property, value] : expected) {
+    EXPECT_EQ(p.value(id, property, pseudo), value) << id << pseudo << " " << property;
+  }
+}
