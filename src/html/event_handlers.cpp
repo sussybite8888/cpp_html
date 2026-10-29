@@ -86,7 +86,10 @@ void EventHandlerMap::set(dom::EventTarget* target, const AtomicString& type, Re
 }
 
 void EventHandlerMap::trace(JSTracer& tracer) const {
-  for (const auto& [type, slot] : slots_) slot->traceJS(tracer);
+  // A slot registered on a target is traced by that target's listener list (EventTarget::traceJS); reporting it here
+  // too would double-count the JS value and corrupt the collector's trial deletion.
+  for (const auto& [type, slot] : slots_)
+    if (!slot->target_) slot->traceJS(tracer);
 }
 
 namespace {

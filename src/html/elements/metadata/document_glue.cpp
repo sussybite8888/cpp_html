@@ -64,6 +64,9 @@ void setDomain(dom::Document& document, const String& value, ExceptionState& es)
 
 String cookie(dom::Document& document, ExceptionState& es) {
   if (!document.host()) return String::emptyString();  // cookie-averse: no browsing context
+  // Chrome: a file: page reads no cookies and ignores writes (the network service keeps none for file:); only the
+  // other opaque origins (sandboxed documents, data:, about:blank) throw.
+  if (document.url().isFileURL()) return String::emptyString();
   if (document.origin() == "null") {
     es.throwDOMException(DOMExceptionCode::SecurityError, "Access is denied for this document.");
     return String();
@@ -73,6 +76,7 @@ String cookie(dom::Document& document, ExceptionState& es) {
 }
 void setCookie(dom::Document& document, const String& value, ExceptionState& es) {
   if (!document.host()) return;
+  if (document.url().isFileURL()) return;
   if (document.origin() == "null") {
     es.throwDOMException(DOMExceptionCode::SecurityError, "Access is denied for this document.");
     return;

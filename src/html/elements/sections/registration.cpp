@@ -15,7 +15,6 @@ void registerSectioningAndGroupingElements(ElementClassRegistry& registry) {
   registry.add<HTMLQuoteElement>(AtomicString("blockquote"));
   registry.add<HTMLOListElement>(AtomicString("ol"));
   registry.add<HTMLUListElement>(AtomicString("ul"));
-  registry.add<HTMLMenuElement>(AtomicString("menu"));
   registry.add<HTMLLIElement>(AtomicString("li"));
   registry.add<HTMLDListElement>(AtomicString("dl"));
   registry.add<HTMLDivElement>(AtomicString("div"));

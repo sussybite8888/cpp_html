@@ -226,10 +226,16 @@ test(function() {
 }, 'document members');
 
 test(function() {
-  // file: and data: pages have opaque origins: cookies are denied as in Chrome.
+  // file: pages: cookies read as "" and writes are ignored, as in Chrome; data:/about:blank would throw.
   if (document.URL.indexOf('http') === 0) return;
-  assert_throws_dom('SecurityError', function() { return document.cookie; });
-  assert_throws_dom('SecurityError', function() { document.cookie = 'a=1'; });
+  if (document.URL.indexOf('file:') === 0) {
+    assert_equals(document.cookie, '');
+    document.cookie = 'a=1';
+    assert_equals(document.cookie, '');
+  } else {
+    assert_throws_dom('SecurityError', function() { return document.cookie; });
+    assert_throws_dom('SecurityError', function() { document.cookie = 'a=1'; });
+  }
   assert_equals(document.domain, '');
 }, 'document.cookie and domain for an opaque origin');
 
@@ -305,3 +311,36 @@ test_skip_until('bindings-generator', function() {
   var a = document.createElement('a'); a.relList.add('noopener'); assert_equals(a.rel, 'noopener');
   assert_true(document.createElement('style').blocking.supports('render'));
 }, 'relList, sizes and blocking');
+
+// Event handlers held by connected, unreachable elements must be traced once only (the slot is a listener of the element);
+// a double report corrupts the collector and aborts the runtime at shutdown.
+test(function() {
+  var d = document.createElement('div');
+  d.setAttribute('onclick', 'this.x = 1');
+  document.body.appendChild(d);
+  d.click();
+  assert_equals(d.x, 1);
+  (function() {
+    var e = document.createElement('div');
+    e.onclick = function() { this.y = 2; };
+    document.body.appendChild(e);
+  })();
+  for (var i = 0; i < 3; i++) { var j = []; for (var k = 0; k < 20000; k++) j.push({a: k}); }
+  document.body.lastChild.click();
+  assert_equals(document.body.lastChild.y, 2);
+  d.remove(); document.body.lastChild.remove();
+}, 'event handlers survive garbage collection without double tracing');
+
+// innerText brings style and layout up to date first, so nodes inserted by script are seen. (Replacing the text of an
+// element that is already laid out, and toggling hidden, are not reflected by the incremental layout update yet:
+// style-cascade / layout-tree-builder.)
+test(function() {
+  var d = document.createElement('div');
+  d.innerHTML = '<p>static one</p><p>static two</p>';
+  document.body.appendChild(d);
+  assert_equals(d.innerText, 'static one\n\nstatic two');
+  var p = document.createElement('p'); p.textContent = 'added';
+  d.appendChild(p);
+  assert_equals(d.innerText, 'static one\n\nstatic two\n\nadded', 'inserted nodes are laid out before reading');
+  d.remove();
+}, 'innerText sees script edits');

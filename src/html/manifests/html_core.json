@@ -17,7 +17,6 @@
     "HTMLQuoteElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLQuoteElement"},
     "HTMLOListElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLOListElement"},
     "HTMLUListElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLUListElement"},
-    "HTMLMenuElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLMenuElement"},
     "HTMLLIElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLLIElement"},
     "HTMLDListElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLDListElement"},
     "HTMLDivElement": {"idl": ["html.idl"], "header": "html/elements/sections/html_sections.h", "class": "web::html::HTMLDivElement"},

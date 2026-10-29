@@ -251,6 +251,8 @@ void collectRenderedText(const dom::Node& node, bool preserve, std::vector<TextI
 void HTMLElement::setInnerTextProvider(InnerTextProvider provider) { innerTextProvider() = std::move(provider); }
 
 String HTMLElement::innerText() const {
+  // Blink's HTMLElement::innerText brings style and layout up to date first, so edits made by script are seen.
+  if (isConnected()) const_cast<dom::Document&>(document()).updateStyleAndLayoutIfNeeded();
   // Step 1: not rendered (no layout object) -> the descendant text content.
   if (!layoutObject()) return textContent();
   if (innerTextProvider()) {
@@ -645,8 +647,9 @@ bool HTMLElement::isPresentationAttribute(const dom::QualifiedName& name) const 
 }
 
 void HTMLElement::traceJS(JSTracer& tracer) const {
+  // The event handler slots are listeners on this element, so EventTarget::traceJS (via Element) already reports them.
   Element::traceJS(tracer);
-  handlers_.trace(tracer);
+  handlers_.trace(tracer);  // only slots stored without a target
 }
 
 // --- registration ------------------------------------------------------------------------

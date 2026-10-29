@@ -30,7 +30,7 @@ using namespace web::html;
   do {                                    \
     const char* wt_k_ = (actual);         \
     EXPECT_TRUE(wt_k_ != nullptr);        \
-    if (wt_k_) EXPECT_EQ(std::string(wt_k_), std::string(expected)); \
+    if (wt_k_) { EXPECT_EQ(std::string(wt_k_), std::string(expected)); } \
   } while (0)
 
 namespace {
@@ -1175,7 +1175,7 @@ TEST(CoreDocument, CookieUsesTheJarExceptForOpaqueOrigins) {
   setCookie(*f.doc, "b=2", es);
   EXPECT_FALSE(es.hadException());
   EXPECT_EQ(cookie(*f.doc, es), String("b=2; a=1"));  // the longer path (/dir) first, RFC 6265 §5.4
-  // A document with an opaque origin (a file: page) may neither read nor write cookies.
+  // A file: page reads no cookies and ignores writes (as Chrome); other opaque origins throw.
   dom::Document::Init init;
   init.url = url::URL::parse(std::string_view("file:///tmp/page.html"));
   init.host = &f.host;
@@ -1183,8 +1183,18 @@ TEST(CoreDocument, CookieUsesTheJarExceptForOpaqueOrigins) {
   ExceptionState read, write;
   cookie(*file, read);
   setCookie(*file, "x=1", write);
-  EXPECT_TRUE(read.hadException());
-  EXPECT_TRUE(write.hadException());
+  EXPECT_FALSE(read.hadException());
+  EXPECT_FALSE(write.hadException());
+  EXPECT_EQ(cookie(*file, read), String(""));
+  dom::Document::Init dinit;
+  dinit.url = url::URL::parse(std::string_view("data:text/html,x"));
+  dinit.host = &f.host;
+  RefPtr<dom::Document> data = dom::Document::create(dinit);
+  ExceptionState dread, dwrite;
+  cookie(*data, dread);
+  setCookie(*data, "x=1", dwrite);
+  EXPECT_TRUE(dread.hadException());
+  EXPECT_TRUE(dwrite.hadException());
   // Without a browsing context there are no cookies.
   RefPtr<dom::Document> inert = dom::Document::createHTML();
   ExceptionState quiet;

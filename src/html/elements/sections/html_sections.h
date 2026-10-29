@@ -16,7 +16,6 @@ namespace web::html {
     ClassName(dom::Document& document, const dom::QualifiedName& name) : HTMLElement(document, name) {} \
   }
 
-HTML_SIMPLE_ELEMENT(HTMLMenuElement);
 HTML_SIMPLE_ELEMENT(HTMLDListElement);
 
 // h1-h6, p and div map the legacy `align` attribute onto text-align (HTML "Flow content", Blink -webkit-* values).
