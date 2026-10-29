@@ -229,20 +229,25 @@ class GenericValueMap {
   std::map<css::PropertyId, RefPtr<const css::CSSValue>> entries_;
 };
 
-// Computed --* values, inherited and non-inherited (registered with inherits: false), copy-on-write through the
-// generic group (style.md §13).
+// Computed --* values, inherited and non-inherited (registered with inherits: false) (style.md §13). A persistent
+// (path-copying) treap: copying is O(1) and a child that sets a few properties shares the rest with its parent (as
+// Blink's StyleInheritedVariables share the root's), so pages with hundreds of :root variables and script-built trees
+// of nested declarations stay linear.
 class CustomPropertyMap {
  public:
   const css::CSSValue* get(const AtomicString& name) const;
   void set(const AtomicString& name, RefPtr<const css::CSSValue> value) { set(name, std::move(value), true); }
   void set(const AtomicString& name, RefPtr<const css::CSSValue> value, bool inherited);  // null removes
-  std::vector<AtomicString> names() const;  // enumeration order = Chrome's (sorted by name)
+  std::vector<AtomicString> names() const;  // sorted by name (Chrome's own order is its hash-map order)
+  size_t size() const;
   void removeNonInherited();
   bool hasNonInherited() const;
   bool operator==(const CustomPropertyMap& other) const;
 
+  struct Node;  // style_types.cpp
+
  private:
-  std::map<AtomicString, std::pair<RefPtr<const css::CSSValue>, bool /* inherited */>> entries_;
+  std::shared_ptr<const Node> root_;
 };
 
 // CSS Text Decoration 3 §2.1 propagation (Blink AppliedTextDecoration): a decoration a decorating box applies to all

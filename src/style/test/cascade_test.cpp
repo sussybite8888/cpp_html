@@ -1449,3 +1449,52 @@ TEST(Robustness, NestedDecorationsStayBounded) {
   EXPECT_EQ(cur->computedStyle()->appliedTextDecorations().linesInEffect(),
             AppliedTextDecoration::kUnderline | AppliedTextDecoration::kOverline);
 }
+
+TEST(Robustness, NestedCustomPropertiesShareStorage) {
+  // 20000 nested elements each declaring one more custom property: copied maps would hold 2 * 10^8 entries.
+  Page p(u"<!DOCTYPE html><div id=top style='--root: r'></div>");
+  ExceptionState es;
+  RefPtr<dom::Element> cur(p.el("top"));
+  for (int i = 0; i < 20000; ++i) {
+    RefPtr<dom::Element> next = p.doc->createElement(AtomicString("span"), es);
+    next->setAttribute(dom::QualifiedName::attribute("style"),
+                       AtomicString(String::fromUtf8("--v" + std::to_string(i) + ": " + std::to_string(i))));
+    cur->appendChild(*next, es);
+    cur = next;
+  }
+  cur->setAttribute(dom::QualifiedName::attribute("id"), AtomicString("deep"));
+  p.update();
+  const CustomPropertyMap& map = cur->computedStyle()->customProperties();
+  EXPECT_EQ(map.size(), 20001u);
+  EXPECT_EQ(p.value("deep", "--v0"), "0");
+  EXPECT_EQ(p.value("deep", "--v19999"), "19999");
+  EXPECT_EQ(p.value("deep", "--root"), "r");
+}
+
+TEST(ComputedValues, CustomPropertyMapIsAPersistentSortedMap) {
+  auto value = [](const char* text) { return css::CSSCustomIdentValue::create(AtomicString(text)); };
+  CustomPropertyMap a;
+  for (const char* name : {"--m", "--b", "--z", "--a", "--k"}) a.set(AtomicString(name), value(name));
+  CustomPropertyMap b = a;  // shares every node
+  EXPECT_TRUE(a == b);
+  b.set(AtomicString("--b"), value("other"));
+  b.set(AtomicString("--q"), value("q"), false);
+  b.set(AtomicString("--z"), nullptr);
+  EXPECT_EQ(a.size(), 5u);  // the copy's changes do not reach the original
+  EXPECT_EQ(a.get(AtomicString("--b"))->cssText().toUtf8(), "--b");
+  EXPECT_TRUE(a.get(AtomicString("--z")));
+  EXPECT_EQ(b.get(AtomicString("--b"))->cssText().toUtf8(), "other");
+  EXPECT_FALSE(b.get(AtomicString("--z")));
+  EXPECT_FALSE(a == b);
+  std::vector<std::string> names;
+  for (const AtomicString& n : b.names()) names.push_back(n.string().toUtf8());
+  EXPECT_TRUE((names == std::vector<std::string>{"--a", "--b", "--k", "--m", "--q"}));
+  EXPECT_TRUE(b.hasNonInherited());
+  b.removeNonInherited();
+  EXPECT_FALSE(b.hasNonInherited());
+  EXPECT_EQ(b.size(), 4u);
+  CustomPropertyMap c;
+  for (const char* name : {"--k", "--a", "--m", "--b"}) c.set(AtomicString(name), value(name));
+  c.set(AtomicString("--b"), value("other"));
+  EXPECT_TRUE(b == c);  // equal contents, different shapes
+}

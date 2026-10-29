@@ -2,7 +2,9 @@
 #include "style/style_types.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <random>
 
 #include "css/properties/property_registry.h"
 #include "css/values/calc.h"
@@ -298,34 +300,187 @@ bool GenericValueMap::operator==(const GenericValueMap& o) const {
                     [](const auto& a, const auto& b) { return a.first == b.first && sameValue(a.second, b.second); });
 }
 
+// --- custom property map (persistent treap) ---------------------------------------------
+
+struct CustomPropertyMap::Node {
+  AtomicString name;
+  RefPtr<const css::CSSValue> value;
+  bool inherited = true;
+  uint64_t priority = 0;
+  uint32_t size = 1;          // entries in this subtree
+  uint32_t nonInherited = 0;  // entries in this subtree with inherited == false
+  std::shared_ptr<const Node> left, right;
+};
+
+namespace {
+
+using MapNode = CustomPropertyMap::Node;
+using NodePtr = std::shared_ptr<const MapNode>;
+
+uint64_t mix64(uint64_t z) {  // splitmix64's finalizer
+  z += 0x9E3779B97F4A7C15ull;
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+  return z ^ (z >> 31);
+}
+
+// Heap priorities: a hash of the name's code units keyed by a per-process random seed, so a page cannot choose names
+// that degenerate the treap (its expected depth is O(log n), and so is the recursion of split/merge/insert).
+uint64_t treapPriority(const AtomicString& name) {
+  static const uint64_t seed = [] {
+    std::random_device device;
+    return (static_cast<uint64_t>(device()) << 32) ^ device() ^
+           static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+  }();
+  uint64_t h = seed;
+  StringView v = name.view();
+  for (size_t i = 0; i < v.size(); ++i) h = mix64(h ^ v[i]);
+  return mix64(h ^ v.size());
+}
+
+uint32_t sizeOf(const NodePtr& n) { return n ? n->size : 0; }
+uint32_t nonInheritedOf(const NodePtr& n) { return n ? n->nonInherited : 0; }
+
+// A copy of `n`'s entry over new children (the path copy).
+NodePtr with(const MapNode& n, NodePtr left, NodePtr right) {
+  auto out = std::make_shared<MapNode>();
+  out->name = n.name;
+  out->value = n.value;
+  out->inherited = n.inherited;
+  out->priority = n.priority;
+  out->size = 1 + sizeOf(left) + sizeOf(right);
+  out->nonInherited = (n.inherited ? 0 : 1) + nonInheritedOf(left) + nonInheritedOf(right);
+  out->left = std::move(left);
+  out->right = std::move(right);
+  return out;
+}
+
+// Splits `t` into the entries before and after `name` (an entry named `name` is dropped).
+void split(const NodePtr& t, const AtomicString& name, NodePtr& before, NodePtr& after) {
+  if (!t) {
+    before = after = nullptr;
+    return;
+  }
+  if (t->name < name) {
+    NodePtr rightBefore;
+    split(t->right, name, rightBefore, after);
+    before = with(*t, t->left, rightBefore);
+  } else if (name < t->name) {
+    NodePtr leftAfter;
+    split(t->left, name, before, leftAfter);
+    after = with(*t, leftAfter, t->right);
+  } else {
+    before = t->left;
+    after = t->right;
+  }
+}
+
+NodePtr merge(const NodePtr& a, const NodePtr& b) {  // every entry of a sorts before every entry of b
+  if (!a) return b;
+  if (!b) return a;
+  if (a->priority >= b->priority) return with(*a, a->left, merge(a->right, b));
+  return with(*b, merge(a, b->left), b->right);
+}
+
+NodePtr insert(const NodePtr& t, const MapNode& entry) {
+  if (!t) return with(entry, nullptr, nullptr);
+  if (entry.priority > t->priority) {
+    NodePtr before, after;
+    split(t, entry.name, before, after);
+    return with(entry, before, after);
+  }
+  if (entry.name < t->name) return with(*t, insert(t->left, entry), t->right);
+  if (t->name < entry.name) return with(*t, t->left, insert(t->right, entry));
+  return with(entry, t->left, t->right);  // same name, hence same priority: replace in place
+}
+
+NodePtr erase(const NodePtr& t, const AtomicString& name) {
+  if (!t) return t;
+  if (name < t->name) {
+    NodePtr left = erase(t->left, name);
+    return left == t->left ? t : with(*t, left, t->right);
+  }
+  if (t->name < name) {
+    NodePtr right = erase(t->right, name);
+    return right == t->right ? t : with(*t, t->left, right);
+  }
+  return merge(t->left, t->right);
+}
+
+// In-order visit without recursion.
+template <class F>
+void forEachEntry(const NodePtr& root, F&& f) {
+  std::vector<const MapNode*> stack;
+  const MapNode* n = root.get();
+  while (n || !stack.empty()) {
+    while (n) {
+      stack.push_back(n);
+      n = n->left.get();
+    }
+    n = stack.back();
+    stack.pop_back();
+    f(*n);
+    n = n->right.get();
+  }
+}
+
+}  // namespace
+
 const css::CSSValue* CustomPropertyMap::get(const AtomicString& name) const {
-  auto it = entries_.find(name);
-  return it == entries_.end() ? nullptr : it->second.first.get();
+  for (const Node* n = root_.get(); n;) {
+    if (name == n->name) return n->value.get();
+    n = name < n->name ? n->left.get() : n->right.get();
+  }
+  return nullptr;
 }
 
 void CustomPropertyMap::set(const AtomicString& name, RefPtr<const css::CSSValue> value, bool inherited) {
-  if (value) entries_[name] = {std::move(value), inherited};
-  else entries_.erase(name);
+  if (!value) {
+    root_ = erase(root_, name);
+    return;
+  }
+  Node entry;
+  entry.name = name;
+  entry.value = std::move(value);
+  entry.inherited = inherited;
+  entry.priority = treapPriority(name);
+  root_ = insert(root_, entry);
 }
 
 std::vector<AtomicString> CustomPropertyMap::names() const {
   std::vector<AtomicString> out;
-  for (const auto& e : entries_) out.push_back(e.first);
+  out.reserve(size());
+  forEachEntry(root_, [&](const Node& n) { out.push_back(n.name); });
   return out;
 }
 
-bool CustomPropertyMap::hasNonInherited() const {
-  return std::any_of(entries_.begin(), entries_.end(), [](const auto& e) { return !e.second.second; });
-}
+size_t CustomPropertyMap::size() const { return sizeOf(root_); }
+
+bool CustomPropertyMap::hasNonInherited() const { return nonInheritedOf(root_) != 0; }
 
 void CustomPropertyMap::removeNonInherited() {
-  std::erase_if(entries_, [](const auto& e) { return !e.second.second; });
+  if (!hasNonInherited()) return;
+  NodePtr kept;
+  forEachEntry(root_, [&](const Node& n) {
+    if (n.inherited) kept = insert(kept, n);
+  });
+  root_ = std::move(kept);
 }
 
 bool CustomPropertyMap::operator==(const CustomPropertyMap& o) const {
-  return std::equal(entries_.begin(), entries_.end(), o.entries_.begin(), o.entries_.end(), [](const auto& a, const auto& b) {
-    return a.first == b.first && a.second.second == b.second.second && sameValue(a.second.first, b.second.first);
-  });
+  if (root_ == o.root_) return true;
+  if (size() != o.size()) return false;
+  std::vector<const Node*> a, b;
+  a.reserve(size());
+  b.reserve(size());
+  forEachEntry(root_, [&](const Node& n) { a.push_back(&n); });
+  forEachEntry(o.root_, [&](const Node& n) { b.push_back(&n); });
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (!(a[i]->name == b[i]->name) || a[i]->inherited != b[i]->inherited || !sameValue(a[i]->value, b[i]->value)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void StyleDifference::merge(const StyleDifference& o) {
