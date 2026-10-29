@@ -633,6 +633,18 @@ RefPtr<const CSSValue> parseContentItem(TokenRange& r, const ParserContext& ctx,
 
 // content: normal | none | [ <content-replacement> | <content-list> ] [ / <alt-text> ]? .
 RefPtr<const CSSValue> parseContent(TokenRange& r, const ParserContext& ctx) {
+  r.consumeWhitespace();
+  if (ctx.isUA() && !r.atEnd() && r.peek().type == TokenType::Function && identEquals(r.peek().value, "-internal-auto-base")) {
+    // UA sheets: -internal-auto-base(<base-appearance value>, <auto-appearance value>) (css.md §6).
+    TokenRange args = r.consumeBlock();
+    std::vector<TokenRange> parts = splitComma(args);
+    if (parts.size() != 2) return nullptr;
+    RefPtr<const CSSValue> a = parseLonghandValue(PropertyId::Content, parts[0], ctx);   // CSS-wide keywords allowed
+    RefPtr<const CSSValue> b = parseLonghandValue(PropertyId::Content, parts[1], ctx);
+    if (!a || !b) return nullptr;
+    r = TokenRange(r.base(), r.end(), r.end());
+    return CSSFunctionValue::create(FunctionName::InternalAutoBase, {a, b});
+  }
   if (auto n = consume::ident(r, {Keyword::Normal, Keyword::None})) return n;
   CSSValueVector items, alt;
   while (!atEnd(r) && !peekDelim(r, '/')) {
@@ -659,8 +671,6 @@ RefPtr<const CSSValue> parseContent(TokenRange& r, const ParserContext& ctx) {
 // Grid (CSS Grid 2 §7-§8)
 // ---------------------------------------------------------------------------------------------------------------
 
-enum class SizeClass { Invalid, Fixed, Intrinsic, Flexible };
-
 bool isLengthPercentage(const CSSValue& v) {
   if (v.is<CSSCalcValue>()) return true;
   if (!v.is<CSSNumericValue>()) return false;
@@ -668,9 +678,6 @@ bool isLengthPercentage(const CSSValue& v) {
   return u != Unit::Fr && u != Unit::Number && u != Unit::Integer;
 }
 bool isFlex(const CSSValue& v) { return v.is<CSSNumericValue>() && v.to<CSSNumericValue>().unit() == Unit::Fr; }
-bool isIntrinsicKeyword(const CSSValue& v) {
-  return v.isKeyword(Keyword::Auto) || v.isKeyword(Keyword::MinContent) || v.isKeyword(Keyword::MaxContent);
-}
 
 // <track-breadth> (or <inflexible-breadth> without <flex>).
 RefPtr<const CSSValue> parseBreadth(TokenRange& r, const ParserContext& ctx, bool allowFlex) {
@@ -1329,6 +1336,24 @@ bool parseGrid(TokenRange& r, const ParserContext& ctx, bool important, std::vec
       return true;
     }
   }
+  if (parts.size() == 6) {
+    // The six longhand values joined by ` / `: what getComputedStyle prints for `grid`. Chrome cannot parse it back;
+    // accepting it lets any serialization round-trip (css-values ShorthandSerializationRoundTrips). Deliberate deviation.
+    RefPtr<const CSSValue> v[6];
+    v[0] = parseTrackList(parts[0], ctx, false, false);
+    v[1] = parseTrackList(parts[1], ctx, false, false);
+    v[2] = parseGridTemplateAreas(parts[2], ctx);
+    v[3] = parseGridAutoFlow(parts[3], ctx);
+    v[4] = parseGridAutoTracks(parts[4], ctx);
+    v[5] = parseGridAutoTracks(parts[5], ctx);
+    for (int i = 0; i < 6; ++i)
+      if (!v[i] || !atEnd(parts[i])) return false;
+    r = TokenRange(r.base(), r.end(), r.end());
+    emit(out, PropertyId::Grid, important,
+         {{PropertyId::GridTemplateRows, v[0]}, {PropertyId::GridTemplateColumns, v[1]}, {PropertyId::GridTemplateAreas, v[2]},
+          {PropertyId::GridAutoFlow, v[3]}, {PropertyId::GridAutoRows, v[4]}, {PropertyId::GridAutoColumns, v[5]}});
+    return true;
+  }
   RefPtr<const CSSValue> rows, cols, areas;
   if (!parseGridTemplateInto(r, ctx, rows, cols, areas) || !atEnd(r)) return false;
   emit(out, PropertyId::Grid, important,
@@ -1400,7 +1425,7 @@ RefPtr<const CSSValue> parseAnchorScope(TokenRange& r, const ParserContext&) {
 }
 
 // The classes of position-area keywords (Anchor 1 §3.2).
-enum class AreaAxis { Horizontal, Vertical, Block, Inline, Logical /* start end span-start span-end */, Self, Center, SpanAll, None };
+enum class AreaAxis { Horizontal, Vertical, Block, Inline, SelfBlock, SelfInline, Logical /* start end span-start span-end */, Self, Center, SpanAll, None };
 AreaAxis areaAxis(Keyword k) {
   switch (k) {
     case Keyword::Left: case Keyword::Right: case Keyword::XStart: case Keyword::XEnd: case Keyword::SpanLeft:
@@ -1411,6 +1436,10 @@ AreaAxis areaAxis(Keyword k) {
       return AreaAxis::Block;
     case Keyword::InlineStart: case Keyword::InlineEnd: case Keyword::SpanInlineStart: case Keyword::SpanInlineEnd:
       return AreaAxis::Inline;
+    case Keyword::SelfBlockStart: case Keyword::SelfBlockEnd: case Keyword::SpanSelfBlockStart: case Keyword::SpanSelfBlockEnd:
+      return AreaAxis::SelfBlock;
+    case Keyword::SelfInlineStart: case Keyword::SelfInlineEnd: case Keyword::SpanSelfInlineStart: case Keyword::SpanSelfInlineEnd:
+      return AreaAxis::SelfInline;
     case Keyword::Start: case Keyword::End: case Keyword::SpanStart: case Keyword::SpanEnd: return AreaAxis::Logical;
     case Keyword::SelfStart: case Keyword::SelfEnd: case Keyword::SpanSelfStart: case Keyword::SpanSelfEnd:
       return AreaAxis::Self;
@@ -1454,18 +1483,27 @@ RefPtr<const CSSValue> parsePositionArea(TokenRange& r, const ParserContext&) {
     if (s2Span) return kw(s1);
     return spaceList({kw(s1), kw(s2)});
   };
+  auto isSB = [](AreaAxis x) { return x == AreaAxis::SelfBlock; };
+  auto isSI = [](AreaAxis x) { return x == AreaAxis::SelfInline; };
+  auto isSelfAxis = [&](AreaAxis x) { return isSB(x) || isSI(x); };
   if (isH(a) || isH(b) || isV(a) || isV(b)) {
-    if ((isB(a) || isI(a) || isB(b) || isI(b) || a == AreaAxis::Logical || b == AreaAxis::Logical ||
-         a == AreaAxis::Self || b == AreaAxis::Self) ||
+    if ((isB(a) || isI(a) || isB(b) || isI(b) || isSelfAxis(a) || isSelfAxis(b) || a == AreaAxis::Logical ||
+         b == AreaAxis::Logical || a == AreaAxis::Self || b == AreaAxis::Self) ||
         (isH(a) && isH(b)) || (isV(a) && isV(b)))
       return nullptr;
     return pair(isH, isV);
   }
   if (isB(a) || isI(a) || isB(b) || isI(b)) {
     if (a == AreaAxis::Logical || b == AreaAxis::Logical || a == AreaAxis::Self || b == AreaAxis::Self ||
-        (isB(a) && isB(b)) || (isI(a) && isI(b)))
+        isSelfAxis(a) || isSelfAxis(b) || (isB(a) && isB(b)) || (isI(a) && isI(b)))
       return nullptr;
     return pair(isB, isI);
+  }
+  if (isSelfAxis(a) || isSelfAxis(b)) {   // self-block-* / self-inline-* with each other or center / span-all
+    if (a == AreaAxis::Logical || b == AreaAxis::Logical || a == AreaAxis::Self || b == AreaAxis::Self ||
+        (isSB(a) && isSB(b)) || (isSI(a) && isSI(b)))
+      return nullptr;
+    return pair(isSB, isSI);
   }
   // start/end forms ([start|end|span-start|span-end]{1,2} or the self- forms) with center / span-all.
   if ((a == AreaAxis::Logical || neutral(a)) && (b == AreaAxis::Logical || neutral(b)))

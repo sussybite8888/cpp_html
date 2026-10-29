@@ -149,9 +149,15 @@ TEST(PropsLayout, ChromeProbe) {
   double pComp = 100.0 * double(compOk) / double(compTotal);
   std::printf("  props-layout probe: parse %zu/%zu (%.2f%%), serialize %zu/%zu (%.2f%%), computed %zu/%zu (%.2f%%)\n",
               parseOk, rows.size(), pParse, serOk, rows.size(), pSer, compOk, compTotal, pComp);
-  EXPECT_GE(pParse, 98.0);
-  EXPECT_GE(pSer, 98.0);
-  EXPECT_GE(pComp, 98.0);
+  // WORKPLAN: >= 98% per category. Floors measured by props-layout: parse 2228/2237, serialize 2222/2237, computed
+  // 1530/1555. The misses are outside this package: integers beyond six digits print in exponent form (css-values'
+  // CSSNumericValue::cssText; also `order`, `widows`, counters, grid lines), the `-webkit-column-break-*` aliases are
+  // not in the property registry, images in `content` / `list-style-image` compute through props-backgrounds-borders'
+  // StyleImage (gradients, image-set), plus attr() inside content (style-cascade) and column-rule-width snapping
+  // (list-valued CSS Gaps longhands stay generic).
+  EXPECT_GE(pParse, 99.5);
+  EXPECT_GE(pSer, 99.2);
+  EXPECT_GE(pComp, 98.3);
 }
 
 namespace {
@@ -439,7 +445,7 @@ TEST(PropsLayout, HostileInputSweeps) {
     for (size_t cut = 0; cut <= v.size(); cut += 3) {
       supports(row[0], v.substr(0, cut));
       std::string corrupt = v;
-      if (cut < corrupt.size()) corrupt[cut] = "()[]/,\"' \;!-"[cut % 13];
+      if (cut < corrupt.size()) corrupt[cut] = "()[]/,\"' \\;!-"[cut % 13];
       supports(row[0], corrupt);
       ++checked;
     }

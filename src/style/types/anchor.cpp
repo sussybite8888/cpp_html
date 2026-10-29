@@ -26,8 +26,10 @@ Axis axisOf(Keyword k) {
     case Keyword::Top: case Keyword::Bottom: case Keyword::YStart: case Keyword::YEnd: case Keyword::SpanTop:
     case Keyword::SpanBottom: case Keyword::SpanYStart: case Keyword::SpanYEnd: return Axis::Vertical;
     case Keyword::BlockStart: case Keyword::BlockEnd: case Keyword::SpanBlockStart: case Keyword::SpanBlockEnd:
+    case Keyword::SelfBlockStart: case Keyword::SelfBlockEnd: case Keyword::SpanSelfBlockStart: case Keyword::SpanSelfBlockEnd:
       return Axis::Block;
     case Keyword::InlineStart: case Keyword::InlineEnd: case Keyword::SpanInlineStart: case Keyword::SpanInlineEnd:
+    case Keyword::SelfInlineStart: case Keyword::SelfInlineEnd: case Keyword::SpanSelfInlineStart: case Keyword::SpanSelfInlineEnd:
       return Axis::Inline;
     default: return Axis::None;
   }
@@ -40,6 +42,10 @@ Keyword neutralOf(Keyword k) {
     case Keyword::BlockEnd: case Keyword::InlineEnd: return Keyword::End;
     case Keyword::SpanBlockStart: case Keyword::SpanInlineStart: return Keyword::SpanStart;
     case Keyword::SpanBlockEnd: case Keyword::SpanInlineEnd: return Keyword::SpanEnd;
+    case Keyword::SelfBlockStart: case Keyword::SelfInlineStart: return Keyword::SelfStart;
+    case Keyword::SelfBlockEnd: case Keyword::SelfInlineEnd: return Keyword::SelfEnd;
+    case Keyword::SpanSelfBlockStart: case Keyword::SpanSelfInlineStart: return Keyword::SpanSelfStart;
+    case Keyword::SpanSelfBlockEnd: case Keyword::SpanSelfInlineEnd: return Keyword::SpanSelfEnd;
     default: return k;
   }
 }
@@ -69,23 +75,31 @@ PositionArea::AxisRange rangeOf(Side s, bool mirrored) {
 bool sideOf(Keyword k, Side* side) {
   switch (k) {
     case Keyword::Left: case Keyword::Top: case Keyword::Start: case Keyword::SelfStart: case Keyword::XStart:
-    case Keyword::YStart: case Keyword::BlockStart: case Keyword::InlineStart: *side = Side::Start; return true;
+    case Keyword::YStart: case Keyword::BlockStart: case Keyword::InlineStart: case Keyword::SelfBlockStart:
+    case Keyword::SelfInlineStart: *side = Side::Start; return true;
     case Keyword::Right: case Keyword::Bottom: case Keyword::End: case Keyword::SelfEnd: case Keyword::XEnd:
-    case Keyword::YEnd: case Keyword::BlockEnd: case Keyword::InlineEnd: *side = Side::End; return true;
+    case Keyword::YEnd: case Keyword::BlockEnd: case Keyword::InlineEnd: case Keyword::SelfBlockEnd:
+    case Keyword::SelfInlineEnd: *side = Side::End; return true;
     case Keyword::Center: *side = Side::Center; return true;
     case Keyword::SpanLeft: case Keyword::SpanTop: case Keyword::SpanStart: case Keyword::SpanSelfStart:
     case Keyword::SpanXStart: case Keyword::SpanYStart: case Keyword::SpanBlockStart: case Keyword::SpanInlineStart:
-      *side = Side::SpanStart; return true;
+    case Keyword::SpanSelfBlockStart: case Keyword::SpanSelfInlineStart: *side = Side::SpanStart; return true;
     case Keyword::SpanRight: case Keyword::SpanBottom: case Keyword::SpanEnd: case Keyword::SpanSelfEnd:
     case Keyword::SpanXEnd: case Keyword::SpanYEnd: case Keyword::SpanBlockEnd: case Keyword::SpanInlineEnd:
-      *side = Side::SpanEnd; return true;
+    case Keyword::SpanSelfBlockEnd: case Keyword::SpanSelfInlineEnd: *side = Side::SpanEnd; return true;
     case Keyword::SpanAll: *side = Side::SpanAll; return true;
     default: return false;
   }
 }
 
 bool isSelfKeyword(Keyword k) {
-  return k == Keyword::SelfStart || k == Keyword::SelfEnd || k == Keyword::SpanSelfStart || k == Keyword::SpanSelfEnd;
+  switch (k) {
+    case Keyword::SelfStart: case Keyword::SelfEnd: case Keyword::SpanSelfStart: case Keyword::SpanSelfEnd:
+    case Keyword::SelfBlockStart: case Keyword::SelfBlockEnd: case Keyword::SpanSelfBlockStart: case Keyword::SpanSelfBlockEnd:
+    case Keyword::SelfInlineStart: case Keyword::SelfInlineEnd: case Keyword::SpanSelfInlineStart: case Keyword::SpanSelfInlineEnd:
+      return true;
+    default: return false;
+  }
 }
 
 // §3.2: whether start / end of an axis run against the physical direction (right-to-left, bottom-to-top) in `wm`.
