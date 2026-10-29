@@ -1,50 +1,1008 @@
-{"groups": [
- {
+{
+ "groups": [
+  {
    "group": "font",
    "inherited": true,
    "rare": false,
-   "includes": ["fonts/font.h", "fonts/font_database.h", "style/types/font.h"],
+   "includes": [
+    "fonts/font.h",
+    "fonts/font_database.h",
+    "style/types/font.h",
+    "style/types/fonts.h"
+   ],
    "fields": [
-     {"name": "fontDescription", "type": "fonts::FontDescription", "initial": "initialFontDescription()", "internal": true, "diff": "layout"},
-     {"name": "fontGeneration", "type": "uint32_t", "initial": "0", "internal": true, "diff": "layout"},
-     {"name": "fontListCache", "type": "RefPtr<fonts::FontList>", "initial": "nullptr", "internal": true, "equality": false, "diff": "none"},
-     {"name": "webFontProvider", "type": "fonts::WebFontProvider*", "initial": "nullptr", "internal": true, "equality": false, "diff": "none"},
-     {"name": "fontFamily", "property": "font-family", "virtual": true, "customInherit": true, "computed": "custom"},
-     {"name": "fontSize", "property": "font-size", "virtual": true, "customInherit": true, "computed": "custom"},
-     {"name": "fontWeight", "property": "font-weight", "virtual": true, "customInherit": true, "computed": "custom"},
-     {"name": "fontStyle", "property": "font-style", "virtual": true, "customInherit": true, "computed": "custom"},
-     {"name": "fontWidth", "property": "font-width", "virtual": true, "customInherit": true, "computed": "custom"}
+    {
+     "name": "fontDescription",
+     "type": "fonts::FontDescription",
+     "initial": "initialFontDescription()",
+     "diff": "layout",
+     "internal": true
+    },
+    {
+     "name": "fontGeneration",
+     "type": "uint32_t",
+     "initial": "0",
+     "diff": "layout",
+     "internal": true
+    },
+    {
+     "name": "fontListCache",
+     "type": "RefPtr<fonts::FontList>",
+     "initial": "nullptr",
+     "diff": "none",
+     "internal": true,
+     "equality": false
+    },
+    {
+     "name": "webFontProvider",
+     "type": "fonts::WebFontProvider*",
+     "initial": "nullptr",
+     "diff": "none",
+     "internal": true,
+     "equality": false
+    },
+    {
+     "name": "fontSizeInfo",
+     "type": "FontSizeInfo",
+     "initial": "FontSizeInfo{}",
+     "diff": "layout",
+     "internal": true
+    },
+    {
+     "name": "fontFamilyList",
+     "type": "FontFamilyList",
+     "initial": "initialFontFamilyList()",
+     "diff": "layout",
+     "internal": true
+    },
+    {
+     "name": "fontLanguageOverride",
+     "type": "String",
+     "initial": "String()",
+     "diff": "layout",
+     "internal": true
+    },
+    {
+     "name": "fontAlternatesSpec",
+     "type": "StyleValueRef",
+     "initial": "StyleValueRef()",
+     "diff": "layout",
+     "internal": true
+    },
+    {
+     "name": "fontPaletteSpec",
+     "type": "StyleValueRef",
+     "initial": "StyleValueRef()",
+     "diff": "layout",
+     "internal": true
+    },
+    {
+     "name": "webkitLocale",
+     "type": "String",
+     "initial": "String()",
+     "diff": "layout",
+     "internal": true
+    },
+    {
+     "name": "fontFamily",
+     "property": "font-family",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontSize",
+     "property": "font-size",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontWeight",
+     "property": "font-weight",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontStyle",
+     "property": "font-style",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontWidth",
+     "property": "font-width",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontVariantLigatures",
+     "property": "font-variant-ligatures",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontVariantCaps",
+     "property": "font-variant-caps",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontVariantNumeric",
+     "property": "font-variant-numeric",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontVariantEastAsian",
+     "property": "font-variant-east-asian",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontVariantAlternates",
+     "property": "font-variant-alternates",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontVariantPosition",
+     "property": "font-variant-position",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontVariantEmoji",
+     "property": "font-variant-emoji",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontFeatureSettings",
+     "property": "font-feature-settings",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontVariationSettings",
+     "property": "font-variation-settings",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontKerning",
+     "property": "font-kerning",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontOpticalSizing",
+     "property": "font-optical-sizing",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontPalette",
+     "property": "font-palette",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontSizeAdjust",
+     "property": "font-size-adjust",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontSynthesisWeight",
+     "property": "font-synthesis-weight",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontSynthesisStyle",
+     "property": "font-synthesis-style",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontSynthesisSmallCaps",
+     "property": "font-synthesis-small-caps",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontSynthesisPosition",
+     "property": "font-synthesis-position",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontLanguageOverrideProperty",
+     "property": "font-language-override",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "textRendering",
+     "property": "text-rendering",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "webkitLocaleProperty",
+     "property": "-webkit-locale",
+     "virtual": true,
+     "customInherit": true,
+     "computed": "custom",
+     "diff": "layout"
+    },
+    {
+     "name": "fontWeightValue",
+     "type": "float",
+     "initial": "400",
+     "internal": true,
+     "diff": "layout"
+    },
+    {
+     "name": "obliqueAngleExplicit",
+     "type": "bool",
+     "initial": "false",
+     "internal": true,
+     "diff": "layout"
+    },
+    {
+     "name": "fontSizeAdjustSpec",
+     "type": "StyleValueRef",
+     "initial": "StyleValueRef()",
+     "internal": true,
+     "diff": "layout"
+    }
    ]
- },
- {
+  },
+  {
    "group": "inheritedText",
    "inherited": true,
    "rare": false,
-   "includes": ["style/style_types.h"],
+   "includes": [
+    "style/style_types.h",
+    "style/types/text.h"
+   ],
    "enums": {
-     "EWhiteSpaceCollapse": ["collapse", "discard", "preserve", "preserve-breaks", "preserve-spaces", "break-spaces"],
-     "ETextWrapMode": ["wrap", "nowrap"],
-     "ETextAlign": ["start", "end", "left", "right", "center", "justify", "match-parent", "-webkit-left", "-webkit-right", "-webkit-center"]
+    "EWhiteSpaceCollapse": [
+     "collapse",
+     "discard",
+     "preserve",
+     "preserve-breaks",
+     "preserve-spaces",
+     "break-spaces"
+    ],
+    "ETextWrapMode": [
+     "wrap",
+     "nowrap"
+    ],
+    "ETextWrapStyle": [
+     "auto",
+     "balance",
+     "stable",
+     "pretty"
+    ],
+    "ETextAlign": [
+     "start",
+     "end",
+     "left",
+     "right",
+     "center",
+     "justify",
+     "match-parent",
+     "-webkit-left",
+     "-webkit-right",
+     "-webkit-center",
+     "-internal-center"
+    ],
+    "ETextAlignLast": [
+     "auto",
+     "start",
+     "end",
+     "left",
+     "right",
+     "center",
+     "justify",
+     "match-parent"
+    ],
+    "ETextJustify": [
+     "auto",
+     "none",
+     "inter-word",
+     "inter-character"
+    ],
+    "ETextTransform": [
+     "none",
+     "capitalize",
+     "uppercase",
+     "lowercase",
+     "math-auto"
+    ],
+    "EWordBreak": [
+     "normal",
+     "break-all",
+     "keep-all",
+     "break-word",
+     "auto-phrase"
+    ],
+    "EOverflowWrap": [
+     "normal",
+     "break-word",
+     "anywhere"
+    ],
+    "ELineBreak": [
+     "auto",
+     "loose",
+     "normal",
+     "strict",
+     "anywhere"
+    ],
+    "EHyphens": [
+     "manual",
+     "none",
+     "auto"
+    ],
+    "ETextAutospace": [
+     "normal",
+     "no-autospace"
+    ],
+    "ETextSpacingTrim": [
+     "normal",
+     "space-all",
+     "space-first",
+     "trim-start"
+    ],
+    "ETextDecorationSkipInk": [
+     "auto",
+     "none",
+     "all"
+    ],
+    "ETextSecurity": [
+     "none",
+     "disc",
+     "circle",
+     "square"
+    ],
+    "EFontSmoothing": [
+     "auto",
+     "none",
+     "antialiased",
+     "subpixel-antialiased"
+    ],
+    "ERubyPosition": [
+     "over",
+     "under"
+    ],
+    "EWebkitRubyPosition": [
+     "before",
+     "after"
+    ],
+    "ERubyAlign": [
+     "space-around",
+     "start",
+     "center",
+     "space-between"
+    ],
+    "ERubyOverhang": [
+     "auto",
+     "spaces"
+    ],
+    "ETextCombineUpright": [
+     "none",
+     "all"
+    ],
+    "EWebkitTextCombine": [
+     "none",
+     "horizontal"
+    ],
+    "EDominantBaseline": [
+     "auto",
+     "alphabetic",
+     "middle",
+     "central",
+     "mathematical",
+     "ideographic",
+     "hanging",
+     "text-before-edge",
+     "text-after-edge"
+    ],
+    "EMathStyle": [
+     "normal",
+     "compact"
+    ],
+    "EMathShift": [
+     "normal",
+     "compact"
+    ]
    },
    "fields": [
-     {"name": "color", "property": "color", "type": "StyleColor", "initial": "StyleColor::absolute(gfx::Color::black())", "converter": "custom", "computed": "custom", "diff": "text"},
-     {"name": "lineHeight", "property": "line-height", "type": "Length", "initial": "Length::keyword(Length::Type::Normal)", "converter": "custom", "computed": "custom", "diff": "layout"},
-     {"name": "whiteSpaceCollapse", "property": "white-space-collapse", "type": "EWhiteSpaceCollapse", "initial": "EWhiteSpaceCollapse::Collapse", "converter": "keyword", "diff": "layout"},
-     {"name": "textWrapMode", "property": "text-wrap-mode", "type": "ETextWrapMode", "initial": "ETextWrapMode::Wrap", "converter": "keyword", "diff": "layout"},
-     {"name": "textAlign", "property": "text-align-all", "type": "ETextAlign", "initial": "ETextAlign::Start", "converter": "keyword", "diff": "layout"}
+    {
+     "name": "color",
+     "property": "color",
+     "type": "StyleColor",
+     "initial": "StyleColor::absolute(gfx::Color::black())",
+     "converter": "custom",
+     "diff": "text",
+     "computed": "custom"
+    },
+    {
+     "name": "lineHeight",
+     "property": "line-height",
+     "type": "Length",
+     "initial": "Length::keyword(Length::Type::Normal)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "whiteSpaceCollapse",
+     "property": "white-space-collapse",
+     "type": "EWhiteSpaceCollapse",
+     "initial": "EWhiteSpaceCollapse::Collapse",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textWrapMode",
+     "property": "text-wrap-mode",
+     "type": "ETextWrapMode",
+     "initial": "ETextWrapMode::Wrap",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textWrapStyle",
+     "property": "text-wrap-style",
+     "type": "ETextWrapStyle",
+     "initial": "ETextWrapStyle::Auto",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textAlign",
+     "property": "text-align-all",
+     "type": "ETextAlign",
+     "initial": "ETextAlign::Start",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textAlignLast",
+     "property": "text-align-last",
+     "type": "ETextAlignLast",
+     "initial": "ETextAlignLast::Auto",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textJustify",
+     "property": "text-justify",
+     "type": "ETextJustify",
+     "initial": "ETextJustify::Auto",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textIndent",
+     "property": "text-indent",
+     "type": "TextIndent",
+     "initial": "TextIndent()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textTransform",
+     "property": "text-transform",
+     "type": "ETextTransform",
+     "initial": "ETextTransform::None",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "letterSpacing",
+     "property": "letter-spacing",
+     "type": "Length",
+     "initial": "Length::fixed(0)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "wordSpacing",
+     "property": "word-spacing",
+     "type": "Length",
+     "initial": "Length::fixed(0)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "tabSize",
+     "property": "tab-size",
+     "type": "TabSize",
+     "initial": "TabSize()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "wordBreak",
+     "property": "word-break",
+     "type": "EWordBreak",
+     "initial": "EWordBreak::Normal",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "overflowWrap",
+     "property": "overflow-wrap",
+     "type": "EOverflowWrap",
+     "initial": "EOverflowWrap::Normal",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "lineBreak",
+     "property": "line-break",
+     "type": "ELineBreak",
+     "initial": "ELineBreak::Auto",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "hyphens",
+     "property": "hyphens",
+     "type": "EHyphens",
+     "initial": "EHyphens::Manual",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "hyphenateCharacter",
+     "property": "hyphenate-character",
+     "type": "AtomicString",
+     "initial": "AtomicString()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "hyphenateLimitChars",
+     "property": "hyphenate-limit-chars",
+     "type": "HyphenateLimitChars",
+     "initial": "HyphenateLimitChars()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textAutospace",
+     "property": "text-autospace",
+     "type": "ETextAutospace",
+     "initial": "ETextAutospace::Normal",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textSpacingTrim",
+     "property": "text-spacing-trim",
+     "type": "ETextSpacingTrim",
+     "initial": "ETextSpacingTrim::Normal",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textSizeAdjust",
+     "property": "text-size-adjust",
+     "type": "Length",
+     "initial": "Length::autoLength()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textShadow",
+     "property": "text-shadow",
+     "type": "TextShadowList",
+     "initial": "TextShadowList()",
+     "converter": "custom",
+     "diff": "text",
+     "computed": "custom"
+    },
+    {
+     "name": "textEmphasisStyle",
+     "property": "text-emphasis-style",
+     "type": "TextEmphasisStyle",
+     "initial": "TextEmphasisStyle()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textEmphasisColor",
+     "property": "text-emphasis-color",
+     "type": "StyleColor",
+     "initial": "StyleColor::currentColor()",
+     "converter": "color",
+     "diff": "text"
+    },
+    {
+     "name": "textEmphasisPosition",
+     "property": "text-emphasis-position",
+     "type": "TextEmphasisPosition",
+     "initial": "TextEmphasisPosition()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textUnderlinePosition",
+     "property": "text-underline-position",
+     "type": "TextUnderlinePosition",
+     "initial": "TextUnderlinePosition()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textUnderlineOffset",
+     "property": "text-underline-offset",
+     "type": "Length",
+     "initial": "Length::autoLength()",
+     "converter": "length",
+     "diff": "paint"
+    },
+    {
+     "name": "textDecorationSkipInk",
+     "property": "text-decoration-skip-ink",
+     "type": "ETextDecorationSkipInk",
+     "initial": "ETextDecorationSkipInk::Auto",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "webkitTextFillColor",
+     "property": "-webkit-text-fill-color",
+     "type": "StyleColor",
+     "initial": "StyleColor::currentColor()",
+     "converter": "color",
+     "diff": "text"
+    },
+    {
+     "name": "webkitTextStrokeColor",
+     "property": "-webkit-text-stroke-color",
+     "type": "StyleColor",
+     "initial": "StyleColor::currentColor()",
+     "converter": "color",
+     "diff": "text"
+    },
+    {
+     "name": "webkitTextStrokeWidth",
+     "property": "-webkit-text-stroke-width",
+     "type": "float",
+     "initial": "0",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "webkitTextSecurity",
+     "property": "-webkit-text-security",
+     "type": "ETextSecurity",
+     "initial": "ETextSecurity::None",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "webkitFontSmoothing",
+     "property": "-webkit-font-smoothing",
+     "type": "EFontSmoothing",
+     "initial": "EFontSmoothing::Auto",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "rubyPosition",
+     "property": "ruby-position",
+     "type": "ERubyPosition",
+     "initial": "ERubyPosition::Over",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "webkitRubyPosition",
+     "property": "-webkit-ruby-position",
+     "type": "EWebkitRubyPosition",
+     "initial": "EWebkitRubyPosition::Before",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "rubyAlign",
+     "property": "ruby-align",
+     "type": "ERubyAlign",
+     "initial": "ERubyAlign::SpaceAround",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "rubyOverhang",
+     "property": "ruby-overhang",
+     "type": "ERubyOverhang",
+     "initial": "ERubyOverhang::Auto",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textCombineUpright",
+     "property": "text-combine-upright",
+     "type": "ETextCombineUpright",
+     "initial": "ETextCombineUpright::None",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "webkitTextCombine",
+     "property": "-webkit-text-combine",
+     "type": "EWebkitTextCombine",
+     "initial": "EWebkitTextCombine::None",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "dominantBaseline",
+     "property": "dominant-baseline",
+     "type": "EDominantBaseline",
+     "initial": "EDominantBaseline::Auto",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "mathDepth",
+     "property": "math-depth",
+     "type": "int",
+     "initial": "0",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "mathStyle",
+     "property": "math-style",
+     "type": "EMathStyle",
+     "initial": "EMathStyle::Normal",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "mathShift",
+     "property": "math-shift",
+     "type": "EMathShift",
+     "initial": "EMathShift::Normal",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textBoxEdge",
+     "property": "text-box-edge",
+     "type": "TextBoxEdge",
+     "initial": "TextBoxEdge()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textFit",
+     "property": "text-fit",
+     "type": "ETextFit",
+     "initial": "ETextFit::None",
+     "converter": "keyword",
+     "diff": "layout"
+    }
    ]
- },
- {
+  },
+  {
    "group": "text",
    "inherited": false,
    "rare": false,
-   "includes": ["style/style_types.h"],
+   "includes": [
+    "style/style_types.h",
+    "style/types/text.h"
+   ],
    "enums": {
-     "EAlignmentBaseline": ["baseline", "text-bottom", "alphabetic", "ideographic", "middle", "central", "mathematical", "text-top"]
+    "EAlignmentBaseline": [
+     "auto",
+     "baseline",
+     "alphabetic",
+     "ideographic",
+     "middle",
+     "central",
+     "mathematical",
+     "hanging",
+     "text-top",
+     "text-bottom",
+     "before-edge",
+     "after-edge",
+     "text-before-edge",
+     "text-after-edge",
+     "-webkit-baseline-middle"
+    ],
+    "ETextDecorationStyle": [
+     "solid",
+     "double",
+     "dotted",
+     "dashed",
+     "wavy"
+    ],
+    "ETextOverflow": [
+     "clip",
+     "ellipsis"
+    ],
+    "ETextBoxTrim": [
+     "none",
+     "trim-start",
+     "trim-end",
+     "trim-both"
+    ],
+    "ETextFit": [
+     "none",
+     "grow",
+     "shrink"
+    ],
+    "EBaselineSource": [
+     "auto",
+     "first",
+     "last"
+    ]
    },
    "fields": [
-     {"name": "alignmentBaseline", "property": "alignment-baseline", "type": "EAlignmentBaseline", "initial": "EAlignmentBaseline::Baseline", "converter": "keyword", "diff": "layout"},
-     {"name": "baselineShift", "property": "baseline-shift", "type": "StyleValueRef", "initial": "StyleValueRef::px(0)", "converter": "value", "diff": "layout"}
+    {
+     "name": "alignmentBaseline",
+     "property": "alignment-baseline",
+     "type": "EAlignmentBaseline",
+     "initial": "EAlignmentBaseline::Auto",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "baselineShift",
+     "property": "baseline-shift",
+     "type": "StyleValueRef",
+     "initial": "StyleValueRef::px(0)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "baselineSource",
+     "property": "baseline-source",
+     "type": "EBaselineSource",
+     "initial": "EBaselineSource::Auto",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textDecorationLine",
+     "property": "text-decoration-line",
+     "type": "uint8_t",
+     "initial": "0",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "textDecorationStyle",
+     "property": "text-decoration-style",
+     "type": "ETextDecorationStyle",
+     "initial": "ETextDecorationStyle::Solid",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "textDecorationColor",
+     "property": "text-decoration-color",
+     "type": "StyleColor",
+     "initial": "StyleColor::currentColor()",
+     "converter": "color",
+     "diff": "paint"
+    },
+    {
+     "name": "textDecorationThickness",
+     "property": "text-decoration-thickness",
+     "type": "TextDecorationThickness",
+     "initial": "TextDecorationThickness()",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "textOverflow",
+     "property": "text-overflow",
+     "type": "ETextOverflow",
+     "initial": "ETextOverflow::Clip",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "textBoxTrim",
+     "property": "text-box-trim",
+     "type": "ETextBoxTrim",
+     "initial": "ETextBoxTrim::None",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "lineClamp",
+     "property": "-webkit-line-clamp",
+     "type": "int",
+     "initial": "0",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "initialLetter",
+     "property": "initial-letter",
+     "type": "InitialLetter",
+     "initial": "InitialLetter()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    }
    ]
- }
-]}
+  }
+ ]
+}
