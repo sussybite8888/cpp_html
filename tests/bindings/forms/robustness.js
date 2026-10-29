@@ -71,3 +71,25 @@ test(function() {
   var o = s.options.item(1); o.selected = true;
   f.remove();
 }, 'listeners that mutate the form during events');
+
+test(function() {
+  // An invalid listener that empties the form during checkValidity() must not use freed controls.
+  var f = el('form'); ROOT.appendChild(f);
+  f.innerHTML = '<input required=""/><input required=""/><select required=""><option value=""></option></select><textarea required=""></textarea>';
+  var fired = 0;
+  f.firstChild.addEventListener('invalid', function() { fired++; f.textContent = ''; });
+  assert_false(f.checkValidity());
+  assert_equals(fired, 1);
+  assert_equals(f.length, 0);
+  f.remove();
+}, 'checkValidity survives a listener that empties the form');
+
+test(function() {
+  var p = new Array(34).join('(') + '.' + new Array(34).join(')') + '*';
+  var i = el('input', {pattern: p}); i.value = new Array(5001).join('x');
+  i.validity.patternMismatch;
+  var j = el('input', {pattern: '((((.))))*'}); j.value = new Array(40001).join('x');
+  j.validity.patternMismatch;
+  var k = el('input', {pattern: new Array(5000).join('(') + 'a' + new Array(5000).join(')')}); k.value = 'a';
+  assert_false(k.validity.patternMismatch, 'a pattern nested too deeply is treated as uncompilable');
+}, 'pattern matching with deep nesting and long values stays within the stack');

@@ -119,9 +119,10 @@ std::optional<FormSubmission> HTMLFormElement::planSubmission(dom::Element* subm
   const std::string& scheme = action.scheme();
   if (scheme == "mailto") {
     // §4.10.21.3 "mail with headers" (get) / "mail with body" (post): spaces are %20 in a mailto URL.
+    // "mail with body": the encoded entry list becomes the percent-encoded value of a body= pair.
     std::string query = sub.method == FormSubmission::Method::Post
-                            ? (sub.enctype == "text/plain" ? "body=" + url::percentEncode(encodeTextPlain(entries, id), url::EncodeSet::Component)
-                                                           : encodeUrlEncoded(entries, id))
+                            ? "body=" + url::percentEncode(sub.enctype == "text/plain" ? encodeTextPlain(entries, id) : encodeUrlEncoded(entries, id),
+                                                           url::EncodeSet::Component)
                             : encodeUrlEncoded(entries, id);
     if (sub.method == FormSubmission::Method::Get || sub.enctype != "text/plain") {
       std::string fixed;

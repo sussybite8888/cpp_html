@@ -41,7 +41,13 @@ class Parser {
  private:
   bool more() const { return i_ < s_.size(); }
   NodeP alt() {
+    if (++depth_ > 200) failed_ = true;  // nesting this deep is hostile: the pattern is treated as uncompilable
+    struct Leave {
+      int& d;
+      ~Leave() { --d; }
+    } leave{depth_};
     NodeP a = std::make_unique<Node>();
+    if (failed_) return a;
     a->kind = Node::Alt;
     a->kids.push_back(seq());
     while (more() && s_[i_] == '|') {
@@ -225,6 +231,7 @@ class Parser {
   StringView s_;
   size_t i_ = 0;
   bool failed_ = false;
+  int depth_ = 0;
 };
 
 class Matcher {
@@ -246,7 +253,7 @@ class Matcher {
     return m(*n.kids[idx], p, [&, idx](size_t q) { return seq(n, idx + 1, q, k); });
   }
   bool rep(const Node& n, int count, size_t p, const Cont& k) {
-    if (++steps_ > 400000) return true;
+    if (++steps_ > kMaxSteps) return true;
     const Node& body = *n.kids[0];
     auto more = [&] { return (n.max < 0 || count < n.max) && m(body, p, [&](size_t q) { return q != p && rep(n, count + 1, q, k); }); };
     if (count < n.min) return more();
@@ -254,7 +261,14 @@ class Matcher {
     return more() || k(p);
   }
   bool m(const Node& n, size_t p, const Cont& k) {
-    if (++steps_ > 400000) return true;  // budget spent: give up as "matches"
+    if (++steps_ > kMaxSteps) return true;  // budget spent: give up as "matches"
+    // The continuations recurse once per consumed character; bound the depth so a hostile value cannot exhaust the stack.
+    if (depth_ >= kMaxDepth) return steps_ = kMaxSteps + 1, true;
+    struct Depth {
+      size_t& d;
+      explicit Depth(size_t& x) : d(x) { ++d; }
+      ~Depth() { --d; }
+    } depthGuard(depth_);
     switch (n.kind) {
       case Node::Char: return p < t_.size() && t_[p] == n.ch && k(p + 1);
       case Node::Any: {
@@ -304,6 +318,8 @@ class Matcher {
   StringView t_;
   std::vector<std::pair<long, long>> caps_;
   size_t steps_ = 0;
+  size_t depth_ = 0;
+  static constexpr size_t kMaxDepth = 12000, kMaxSteps = 400000;
 };
 
 PatternMatcher& hook() {

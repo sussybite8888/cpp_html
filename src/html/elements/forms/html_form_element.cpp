@@ -7,6 +7,7 @@
 #include "dom/events/ui_events.h"
 #include "dom/node_traversal.h"
 #include "html/elements/forms/html_input_element.h"
+#include "html/forms/form_submission.h"
 #include "html/forms/form_support.h"
 
 namespace web::html {
@@ -340,15 +341,17 @@ void HTMLFormElement::retargetElements() {
 }
 
 bool HTMLFormElement::checkValidity() {
-  // §4.10.21.3 "statically validate the constraints": every candidate is checked (invalid events fire for each).
-  bool valid = true;
-  for (HTMLFormControlElement* c : controls())
-    if (!c->checkValidity()) valid = false;
-  for (dom::Element* e = firstWithin(treeRootOf(*this)); e; e = next(*e)) {
-    if (isBuiltInControl(*e)) continue;
-    if (ListedElement* l = listedElementOf(*e); l && l->formOwner() == this && !l->checkValidity()) valid = false;
+  // §4.10.21.3 "statically validate the constraints": first collect every candidate that fails its constraints (no
+  // script runs during the walk), then fire a cancelable `invalid` event at each one.
+  RefPtr<HTMLFormElement> keep(this);
+  std::vector<RefPtr<dom::Element>> invalid;
+  dom::ContainerNode& root = treeRootOf(*this);
+  for (dom::Element* e = firstWithin(root); e; e = next(*e, &root)) {
+    ListedElement* l = listedElementOf(*e);
+    if (l && l->formOwner() == this && !l->isBarredFromConstraintValidation() && l->validityBits() != 0) invalid.push_back(e);
   }
-  return valid;
+  for (auto& e : invalid) fireEvent(*e, "invalid", false, true);
+  return invalid.empty();
 }
 
 bool HTMLFormElement::interactivelyValidate() {
@@ -440,8 +443,9 @@ void HTMLFormElement::implicitSubmission(dom::Element& control) {
 
 void HTMLFormElement::submitForm(dom::Element* submitter, bool fromSubmitMethod) {
   RefPtr<HTMLFormElement> keep(this);
-  if (!canNavigate() || firingSubmissionEvents_) return;
+  if (!canNavigate() || constructingEntryList_) return;
   if (!fromSubmitMethod) {
+    if (firingSubmissionEvents_) return;
     firingSubmissionEvents_ = true;
     bool novalidate = hasAttr(*this, attr_names::kNovalidate) || (submitter && hasAttr(*submitter, attr_names::kFormnovalidate));
     bool ok = novalidate || interactivelyValidate();
@@ -455,7 +459,7 @@ void HTMLFormElement::submitForm(dom::Element* submitter, bool fromSubmitMethod)
     firingSubmissionEvents_ = false;
     if (!ok || !canNavigate()) return;
   }
-  String charset = "UTF-8";
+  String charset = encoding::encodingName(forms::submissionEncoding(*this));
   ExceptionState es;
   std::optional<std::vector<FormDataEntry>> entries = constructEntryList(*this, submitter, es, charset);
   if (!entries) return;

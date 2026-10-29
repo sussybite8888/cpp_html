@@ -323,7 +323,9 @@ line2</textarea>
   EXPECT_EQ(f.entries(*form, defaultButton), "text=a b&checked=on&radio=r2&_charset_=UTF-8&s1=One&sel=1&sel=fallback&ta=line1\nline2&dir=x&dir.dir=ltr&file=FILE:");
   // A submit button without a value sends Blink's default label.
   for (HTMLFormControlElement* c : form->controls())
-    if (c->nameAttribute() == "s2") EXPECT_EQ(f.entries(*form, c).find("s2=Submit") != std::string::npos, true);
+    if (c->nameAttribute() == "s2") {
+      EXPECT_TRUE(f.entries(*form, c).find("s2=Submit") != std::string::npos);
+    }
   // An image button adds its click coordinates.
   for (HTMLFormControlElement* c : form->controls())
     if (c->nameAttribute() == "img") {
@@ -441,6 +443,34 @@ TEST(FormsSubmission, SchemesAndDialog) {
   EXPECT_EQ(dialog->method, FormSubmission::Method::Dialog);
   EXPECT_EQ(u8(dialog->dialogResult), "done");
   EXPECT_FALSE(plan("bad").has_value()) << "an action that does not parse cancels the submission";
+}
+
+TEST(FormsSubmission, SubmitFromASubmitListenerNavigatesOnce) {
+  Fixture f;
+  f.parse(uR"(<form id=f action="/go"><input name=a value=1></form>)");
+  HTMLFormElement* form = f.form("f");
+  form->addEventListener(AtomicString("submit"), makeRef<dom::NativeEventListener>([&](dom::Event& e) {
+    e.preventDefault();
+    form->submit(f.es);
+  }));
+  form->requestSubmit(nullptr, f.es);
+  ASSERT_EQ(f.catcher.submissions.size(), 1u) << "submit() from a submit listener is not blocked by firing-submission-events";
+  EXPECT_EQ(f.catcher.submissions[0].action.serialize(), "http://example.test/go?a=1");
+}
+
+TEST(FormsSubmission, CharsetEntryUsesTheSubmissionEncodingAndMailtoPostHasABody) {
+  Fixture f;
+  f.parse(uR"(<form id=f accept-charset="windows-1252" action="/go"><input type=hidden name=_charset_></form>
+    <form id=m method=post action="mailto:a@b.test"><input name=x value="a b"></form>
+    <form id=t method=post enctype="text/plain" action="mailto:a@b.test"><input name=x value="a b"></form>)");
+  f.form("f")->requestSubmit(nullptr, f.es);
+  ASSERT_EQ(f.catcher.submissions.size(), 1u);
+  EXPECT_EQ(f.catcher.submissions[0].action.serialize(), "http://example.test/go?_charset_=windows-1252");
+  ExceptionState es;
+  auto entriesM = *constructEntryList(*f.form("m"), nullptr, es);
+  EXPECT_EQ(f.form("m")->planSubmission(nullptr, entriesM)->action.serialize(), "mailto:a@b.test?body=x%3Da%2Bb");
+  auto entriesT = *constructEntryList(*f.form("t"), nullptr, es);
+  EXPECT_EQ(f.form("t")->planSubmission(nullptr, entriesT)->action.serialize(), "mailto:a@b.test?body=x%3Da%20b%0D%0A");
 }
 
 TEST(FormsSubmission, SubmitEventsAndValidation) {
@@ -649,7 +679,7 @@ TEST(FormsValidity, LengthConstraintsNeedUserEdits) {
   EXPECT_TRUE(i->validityBits() & kTooShort);
   EXPECT_EQ(u8(i->validationMessage()), "Please lengthen this text to 2 characters or more (you are currently using 1 characters).");
   i->setValueFromUserEdit("");
-  EXPECT_EQ(i->validityBits() & kTooShort, 0u) << "an empty value is never too short";
+  EXPECT_EQ(static_cast<unsigned>(i->validityBits() & kTooShort), 0u) << "an empty value is never too short";
   i->setValueFromUserEdit("abc");
   i->commitValueChange();
   i->commitValueChange();
