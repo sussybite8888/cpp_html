@@ -289,10 +289,9 @@ void HTMLTableElement::collectPresentationalHints(dom::PresentationalHintCollect
   const AtomicString& frame = getAttribute(CORE_ATTR("frame"));
   const bool hasBorderColor = !getAttribute(CORE_ATTR("bordercolor")).isEmpty();
   if (border == 0 && frame.isNull()) {
-    // Blink AdditionalPresentationAttributeStyle: without border or frame, a bordercolor makes the table border solid and a
-    // recognized rules value makes it hidden so that it wins border-conflict resolution over the cells.
-    if (hasBorderColor) out.add("border-style", "solid");
-    else if (parseRules(getAttribute(CORE_ATTR("rules"))) != Rules::Unset) out.add("border-style", "hidden");
+    // Blink AdditionalPresentationAttributeStyle: without border or frame the table has no border (bordercolor alone draws
+    // none, as Chrome shows); a recognized rules value makes it hidden so that it wins border-conflict resolution over the cells.
+    if (parseRules(getAttribute(CORE_ATTR("rules"))) != Rules::Unset) out.add("border-style", "hidden");
     return;
   }
   if (border > 0 || !frame.isNull()) {
@@ -302,11 +301,11 @@ void HTMLTableElement::collectPresentationalHints(dom::PresentationalHintCollect
     String sides[4] = {hasBorderColor ? "solid" : "outset", hasBorderColor ? "solid" : "outset", hasBorderColor ? "solid" : "outset",
                        hasBorderColor ? "solid" : "outset"};  // top right bottom left
     if (!frame.isNull()) {
-      auto only = [&](bool t, bool r, bool b, bool l) {
-        sides[0] = t ? "solid" : "none";
-        sides[1] = r ? "solid" : "none";
-        sides[2] = b ? "solid" : "none";
-        sides[3] = l ? "solid" : "none";
+      auto only = [&](bool t, bool r, bool b, bool l) {  // Blink: excluded sides are hidden, not none
+        sides[0] = t ? "solid" : "hidden";
+        sides[1] = r ? "solid" : "hidden";
+        sides[2] = b ? "solid" : "hidden";
+        sides[3] = l ? "solid" : "hidden";
       };
       if (frame.equalsIgnoringASCIICase(u"void")) only(0, 0, 0, 0);
       else if (frame.equalsIgnoringASCIICase(u"above")) only(1, 0, 0, 0);

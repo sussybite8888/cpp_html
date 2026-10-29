@@ -1448,7 +1448,13 @@ TEST(CoreStyle, TableBorderColorRulesAndPaddingOverflowMatchBlink) {
            u"<table id=t2 rules=all><tr><td id=b>x</td></tr></table>"
            u"<table id=t3 border=1 rules=none><tr><td id=c>x</td></tr></table>"
            u"<table id=t4 cellpadding=99999999999><tr><td id=d>x</td></tr></table>"
-           u"<table id=t5 bordercolor=red frame=void><tr><td id=e>x</td></tr></table>");
+           u"<table id=t5 bordercolor=red frame=void><tr><td id=e>x</td></tr></table>"
+           u"<table id=t6 border=\"0\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\" "
+           u"bordercolor=\"#111111\"><tr><td>x</td></tr></table>"
+           u"<table id=t7 bordercolor=red><tr><td>x</td></tr></table>"
+           u"<table id=t8 bordercolor=red rules=all><tr><td>x</td></tr></table>"
+           u"<table id=t9 border=0 bordercolor=red rules=rows><tr><td>x</td></tr></table>"
+           u"<table id=t10 border=3 frame=above><tr><td>x</td></tr></table>");
   StyledPage p(f);
   EXPECT_EQ(p.value("t1", "border-top-style"), "solid");
   EXPECT_EQ(p.value("t1", "border-top-color"), "rgb(255, 0, 0)");
@@ -1458,7 +1464,17 @@ TEST(CoreStyle, TableBorderColorRulesAndPaddingOverflowMatchBlink) {
   EXPECT_EQ(p.value("b", "border-top-style"), "solid");
   EXPECT_EQ(p.value("c", "border-top-style"), "none");
   EXPECT_EQ(p.value("d", "padding-top"), "0px");
-  EXPECT_EQ(p.value("t5", "border-top-style"), "none");  // frame decides the sides
+  EXPECT_EQ(p.value("t5", "border-top-style"), "hidden");  // frame decides the sides; excluded sides are hidden
+  // Chrome 156: bordercolor without border or frame draws no table border; a recognized rules value makes it hidden.
+  const char* noBorder[][2] = {{"t6", "none"}, {"t7", "none"}, {"t8", "hidden"}, {"t9", "hidden"}};
+  for (const auto& c : noBorder) {
+    EXPECT_EQ(p.value(c[0], "border-top-width"), "0px") << c[0];
+    EXPECT_EQ(p.value(c[0], "border-top-style"), c[1]) << c[0];
+  }
+  EXPECT_EQ(p.value("t10", "border-top-style"), "solid");
+  EXPECT_EQ(p.value("t10", "border-top-width"), "3px");
+  EXPECT_EQ(p.value("t10", "border-bottom-style"), "hidden");
+  EXPECT_EQ(p.value("t10", "border-left-style"), "hidden");
 }
 
 // HTML §4.6.7: an alternate sheet whose title is the preferred set named by the default-style pragma applies.
