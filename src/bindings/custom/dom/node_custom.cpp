@@ -80,7 +80,7 @@ JSValue DOMImplementation_createDocument(JSContext* ctx, JSValueConst thisVal, i
   js::BindingCallScope scope(ctx);
   ExceptionState es;
   const char* prefix = "Failed to execute 'createDocument' on 'DOMImplementation': ";
-  auto* impl = self<dom::DOMImplementation>(ctx, thisVal, &kDOMImplementationWrapperTypeInfo, es);
+  auto* impl = self<domglue::DOMImplementationHandle>(ctx, thisVal, &kDOMImplementationWrapperTypeInfo, es);
   if (!impl) return js::throwException(ctx, es);
   if (argc < 2) return support::throwNotEnoughArguments(ctx, prefix, 2, argc);
   AtomicString ns = JS_IsNull(argv[0]) ? AtomicString() : js::toAtomicString(ctx, argv[0], es);
@@ -91,7 +91,7 @@ JSValue DOMImplementation_createDocument(JSContext* ctx, JSValueConst thisVal, i
     if (!doctype) es.throwTypeError("Parameter 3 is not of type 'DocumentType'.");
   }
   RefPtr<dom::Document> document;
-  if (!es.hadException()) document = impl->createDocument(ns, qualifiedName, doctype, es);
+  if (!es.hadException()) document = impl->implementation().createDocument(ns, qualifiedName, doctype, es);
   if (es.hadException()) return fail(ctx, es, prefix);
   return js::toJS(support::relevantRealm(ctx, thisVal), document.get());
 }

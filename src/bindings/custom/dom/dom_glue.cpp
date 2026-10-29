@@ -1,5 +1,6 @@
 #include "bindings/custom/dom/dom_glue.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace web::bindings::domglue {
@@ -85,9 +86,21 @@ RefPtr<dom::Document> createDocument(dom::ExecutionContext& context) {
   return document;
 }
 
+const char kImplementationKey = 0;
+RefPtr<DOMImplementationHandle> DOMImplementationHandle::forDocument(dom::Document& document) {
+  if (RefCountedBase* existing = document.supplement(&kImplementationKey))
+    return static_cast<DOMImplementationHandle*>(existing);
+  RefPtr<DOMImplementationHandle> handle = adoptRef(new DOMImplementationHandle(document));
+  document.setSupplement(&kImplementationKey, handle);
+  return handle;
+}
+RefPtr<DOMImplementationHandle> documentImplementation(dom::Document& document) {
+  return DOMImplementationHandle::forDocument(document);
+}
+
 // DOM section 4.5.1 createHTMLDocument(title): `title` is optional, and an absent one creates no <title>.
-RefPtr<dom::Document> createHTMLDocument(dom::DOMImplementation& implementation, const std::optional<String>& title) {
-  return implementation.createHTMLDocument(title ? *title : String());
+RefPtr<dom::Document> DOMImplementationHandle::createHTMLDocument(const std::optional<String>& title) const {
+  return implementation().createHTMLDocument(title ? *title : String());
 }
 
 // `(DOMString or ElementCreationOptions)`: a string is the legacy `is` value (DOM section 4.5.1 createElement).
@@ -152,6 +165,51 @@ RefPtr<dom::Text> createText(dom::ExecutionContext& context, const String& data)
 }
 RefPtr<dom::Comment> createComment(dom::ExecutionContext& context, const String& data) {
   return dom::Comment::create(*context.responsibleDocument(), data);
+}
+
+// DOM section 7.1 DOMTokenList.replace(token, newToken): after the SyntaxError and InvalidCharacterError checks the first
+// instance of either token is replaced by newToken in the ordered set (ordered set "replace", DOM section 2.1 / Infra
+// 5.1.3) and every other instance is dropped. dom::DOMTokenList::replace keeps the later instance instead.
+bool tokenListReplace(dom::DOMTokenList& list, const String& token, const String& newToken, ExceptionState& es) {
+  if (token.isEmpty() || newToken.isEmpty()) {
+    es.throwDOMException(DOMExceptionCode::SyntaxError, "The token provided must not be empty.");
+    return false;
+  }
+  for (const String* t : {&token, &newToken}) {
+    for (size_t i = 0; i < t->length(); ++i) {
+      char16_t c = (*t)[i];
+      if (c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r') {
+        es.throwDOMException(DOMExceptionCode::InvalidCharacterError,
+                             String("The token provided ('") + *t + "') contains HTML space characters, which are not valid in tokens.");
+        return false;
+      }
+    }
+  }
+  std::vector<String> tokens = list.tokens();
+  if (std::find(tokens.begin(), tokens.end(), token) == tokens.end()) return false;
+  String joined;
+  bool placed = false, first = true;
+  for (const String& t : tokens) {
+    if (t == token || t == newToken) {
+      if (placed) continue;
+      placed = true;
+    }
+    if (!first) joined = joined + " ";
+    joined = joined + ((t == token || t == newToken) ? newToken : t);
+    first = false;
+  }
+  list.setValue(joined);
+  return true;
+}
+
+// DOM section 4.2.8 ChildNode.replaceWith(...nodes): with no arguments "converting nodes into a node" yields an empty
+// DocumentFragment and the node is replaced by it, i.e. removed (dom::Node::replaceWith returns early for that case).
+void replaceWith(dom::Node& self, std::vector<dom::NodeOrString> nodes, ExceptionState& es) {
+  if (!nodes.empty()) {
+    self.replaceWith(std::move(nodes), es);
+    return;
+  }
+  if (RefPtr<dom::ContainerNode> parent = self.parentNode()) parent->removeChild(self, es);
 }
 
 // DOM section 4.2.8 NonDocumentTypeChildNode on CharacterData: the nearest Element sibling.

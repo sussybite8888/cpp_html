@@ -133,11 +133,34 @@ RefPtr<dom::ProcessingInstruction> createProcessingInstruction(dom::ExecutionCon
                                                                const String& data, ExceptionState& es);
 RefPtr<dom::Text> createText(dom::ExecutionContext& context, const String& data);
 RefPtr<dom::Comment> createComment(dom::ExecutionContext& context, const String& data);
+bool tokenListReplace(dom::DOMTokenList& list, const String& token, const String& newToken, ExceptionState& es);
+void replaceWith(dom::Node& self, std::vector<dom::NodeOrString> nodes, ExceptionState& es);
 dom::Element* previousElementSibling(const dom::Node& node);
 dom::Element* nextElementSibling(const dom::Node& node);
 bool hasAttributeNS(const dom::Element& element, const AtomicString& namespaceURI, const AtomicString& localName);
 RefPtr<dom::CustomElementRegistry> createCustomElementRegistry();
-RefPtr<dom::Document> createHTMLDocument(dom::DOMImplementation& implementation, const std::optional<String>& title);
+// document.implementation: dom::DOMImplementation is a plain member of its Document (not reference counted, which
+// every wrapped object must be), so the bindings expose this reference-counted handle instead. One per document
+// ([SameObject]); the wrapper keeps the document alive through wrapperOwner().
+class DOMImplementationHandle final : public RefCounted<DOMImplementationHandle>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  static RefPtr<DOMImplementationHandle> forDocument(dom::Document& document);
+  dom::DOMImplementation& implementation() const { return document_->implementation(); }
+  RefPtr<dom::DocumentType> createDocumentType(const String& qualifiedName, const String& publicId, const String& systemId,
+                                               ExceptionState& es) const {
+    return implementation().createDocumentType(qualifiedName, publicId, systemId, es);
+  }
+  RefPtr<dom::Document> createHTMLDocument(const std::optional<String>& title) const;
+  bool hasFeature() const { return true; }
+  const ScriptWrappable* wrapperOwner() const override { return document_; }
+
+ private:
+  explicit DOMImplementationHandle(dom::Document& document) : document_(&document) {}
+  dom::Document* document_;
+};
+RefPtr<DOMImplementationHandle> documentImplementation(dom::Document& document);
 
 // --- ranges, selection, observers, geometry -------------------------------------------------------------------------
 struct StaticRangeInit {

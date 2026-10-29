@@ -39,6 +39,9 @@
     },
     "customElementRegistry": {
      "impl": "web::bindings::domglue::documentRegistry"
+    },
+    "implementation": {
+     "impl": "web::bindings::domglue::documentImplementation"
     }
    }
   },
@@ -73,21 +76,26 @@
    "idl": [
     "dom.idl"
    ],
-   "header": "dom/document_type.h",
-   "class": "web::dom::DocumentType"
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::DocumentType",
+   "members": {
+    "replaceWith": {
+     "impl": "web::bindings::domglue::replaceWith"
+    }
+   }
   },
   "DOMImplementation": {
    "idl": [
     "dom.idl"
    ],
    "header": "bindings/custom/dom/dom_glue.h",
-   "class": "web::dom::DOMImplementation",
+   "class": "web::bindings::domglue::DOMImplementationHandle",
    "members": {
     "createDocument": {
      "custom": true
     },
     "createHTMLDocument": {
-     "impl": "web::bindings::domglue::createHTMLDocument"
+     "impl": "createHTMLDocument"
     }
    }
   },
@@ -118,6 +126,9 @@
     },
     "setAttributeNS": {
      "custom": true
+    },
+    "replaceWith": {
+     "impl": "web::bindings::domglue::replaceWith"
     }
    }
   },
@@ -147,6 +158,9 @@
     },
     "nextElementSibling": {
      "impl": "web::bindings::domglue::nextElementSibling"
+    },
+    "replaceWith": {
+     "impl": "web::bindings::domglue::replaceWith"
     }
    }
   },
@@ -235,8 +249,13 @@
    "idl": [
     "dom.idl"
    ],
-   "header": "dom/collections.h",
-   "class": "web::dom::DOMTokenList"
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::DOMTokenList",
+   "members": {
+    "replace": {
+     "impl": "web::bindings::domglue::tokenListReplace"
+    }
+   }
   }
  },
  "dictionaries": {

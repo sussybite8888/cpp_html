@@ -44,22 +44,24 @@ void releaseSlotNow(JSValueSlot& slot) {
   if (slot.isEmpty()) return;
   Runtime* rt = slotRuntime(slot);
   JSValue v = raw(slot);
-  if (usable(rt)) {
-    rt->unlinkSlot(slot);
-    JS_FreeValueRT(rt->rawRuntime(), v);
-  }
+  // Empty the slot before freeing its value: the free can run the finalizer of the wrapper that owns this very
+  // slot (a listener closure that refers back to its own target), whose traceJS releases the slot again.
+  if (usable(rt)) rt->unlinkSlot(slot);
   emptySlot(slot);
+  if (usable(rt)) JS_FreeValueRT(rt->rawRuntime(), v);
 }
 
 void releaseWrapperRefNow(WrapperRefBase& ref) {
   if (!ref.heldWrapper()) return;
   auto* rt = static_cast<Runtime*>(ref.runtime());
-  if (usable(rt)) {
-    rt->state().heldWrapperRefs.erase(&ref);
-    JS_FreeValueRT(rt->rawRuntime(), JS_MKPTR(JS_TAG_OBJECT, ref.heldWrapper()));
-  }
+  void* wrapper = ref.heldWrapper();
+  // Clear the reference before freeing the wrapper (re-entrant finalizers, see releaseSlotNow).
   ref.setHeldWrapper(nullptr);
   ref.setRuntime(nullptr);
+  if (usable(rt)) {
+    rt->state().heldWrapperRefs.erase(&ref);
+    JS_FreeValueRT(rt->rawRuntime(), JS_MKPTR(JS_TAG_OBJECT, wrapper));
+  }
 }
 
 // --- tracers ---------------------------------------------------------------------------
