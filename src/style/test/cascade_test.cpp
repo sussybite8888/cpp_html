@@ -1348,3 +1348,44 @@ TEST(StyleAdjuster, TextDecorationsPropagateAsInChrome) {
   ASSERT_EQ(quirky.size(), 1u);
   EXPECT_EQ(quirky[0].color.toRGBA32(), 0xFF0000FFu);
 }
+
+TEST(StyleAdjuster, ElementSpecificAdjustmentsAsInChrome) {
+  // Blink's AdjustStyleForHTMLElement / AdjustStyleForSvgElement / AdjustStyleForDisplay / LayoutTheme::AdjustStyle;
+  // every expected value is Chrome 156's getComputedStyle.
+  Page p(u"<!DOCTYPE html><style>.d { text-decoration-skip-ink: all; text-underline-offset: 3px;"
+         u" text-emphasis-style: dot; column-count: 2; column-width: 10px; column-gap: 5px }</style>"
+         u"<textarea id=ta1></textarea><textarea id=ta3 style='overflow-x: visible; overflow-y: hidden'></textarea>"
+         u"<marquee id=mq style='overflow: visible'>m</marquee>"
+         u"<center><table id=t1><tr><td id=td1>x</td></tr></table></center>"
+         u"<div style='text-align: right'><table id=t3></table></div>"
+         u"<span id=wm style='writing-mode: vertical-rl'>v</span><div style='writing-mode: vertical-rl'><span id=wm2>v</span></div>"
+         u"<table><tbody id=tb style='writing-mode: vertical-rl'><tr id=tr style='writing-mode: vertical-lr'>"
+         u"<td id=td2 style='writing-mode: vertical-lr'>c</td></tr></tbody><colgroup id=cg style='writing-mode: vertical-rl'>"
+         u"<col id=col style='writing-mode: vertical-rl'></colgroup></table>"
+         u"<svg class=d id=svg><g class=d id=g></g><text class=d id=t style='display: inline'>t</text>"
+         u"<foreignObject id=sfo style='display: inline'></foreignObject></svg><span class=d id=span>s</span>"
+         u"<span id=m1 style='display: math'></span><div style='display: flex'><span id=fi style='float: left'>x</span></div>"
+         u"<input id=in1 style='display: inline'><input id=in2 style='display: table'><input id=in3 style='display: list-item'>"
+         u"<input id=in4 style='display: inline; appearance: none'><input id=in7 type=checkbox style='display: table-cell'>"
+         u"<input id=in10 style='display: inline-flex'><select id=sel style='display: inline'></select>"
+         u"<button id=btn2 style='display: inline; appearance: none'>x</button><meter id=met style='display: inline'></meter>");
+  const std::tuple<const char*, const char*, const char*> expected[] = {
+      {"ta1", "overflow-x", "auto"}, {"ta1", "overflow-y", "auto"}, {"ta3", "overflow-x", "auto"},
+      {"ta3", "overflow-y", "hidden"}, {"mq", "overflow-x", "hidden"}, {"mq", "overflow-y", "hidden"},
+      {"t1", "text-align", "start"}, {"td1", "text-align", "start"}, {"t3", "text-align", "right"},
+      {"wm", "display", "inline-block"}, {"wm2", "display", "inline"}, {"tb", "writing-mode", "horizontal-tb"},
+      {"tr", "writing-mode", "horizontal-tb"}, {"td2", "writing-mode", "vertical-lr"},
+      {"cg", "writing-mode", "horizontal-tb"}, {"col", "writing-mode", "horizontal-tb"},
+      {"svg", "text-decoration-skip-ink", "auto"}, {"svg", "text-underline-offset", "auto"},
+      {"svg", "text-emphasis-style", "none"}, {"svg", "column-count", "2"}, {"g", "text-decoration-skip-ink", "auto"},
+      {"t", "display", "block"}, {"t", "column-count", "auto"}, {"t", "column-width", "auto"},
+      {"t", "column-gap", "normal"}, {"sfo", "display", "block"}, {"span", "text-decoration-skip-ink", "all"},
+      {"span", "text-underline-offset", "3px"}, {"span", "text-emphasis-style", "dot"}, {"m1", "display", "inline"},
+      {"fi", "float", "left"}, {"fi", "display", "block"}, {"in1", "display", "inline-block"},
+      {"in2", "display", "block"}, {"in3", "display", "block"}, {"in4", "display", "inline"},
+      {"in7", "display", "inline-block"}, {"in10", "display", "inline-flex"}, {"sel", "display", "inline-block"},
+      {"btn2", "display", "inline"}, {"met", "display", "inline-block"}};
+  for (const auto& [id, property, value] : expected) {
+    EXPECT_EQ(p.value(id, property), value) << id << " " << property;
+  }
+}

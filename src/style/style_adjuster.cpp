@@ -4,6 +4,7 @@
 
 #include "dom/document.h"
 #include "style/builder/converters.h"
+#include "style/builder/style_builder.h"
 #include "style/computed/computed_value.h"
 #include "style/style_resolver.h"
 
@@ -150,6 +151,89 @@ void applyTextDecorations(StyleResolverState& state, const dom::Element& element
   if (!(applied == b.appliedTextDecorations())) b.setAppliedTextDecorations(std::move(applied));
 }
 
+bool isHTML(const dom::Element& e, const char* name) { return e.isHTMLElement() && e.localName() == name; }
+
+void applyInitial(StyleResolverState& state, css::PropertyId id) {
+  builder::applyProperty(id, state, css::CSSWideKeywordValue::get(css::CSSWideKeyword::Initial));
+}
+
+// The keyword a property computes to, Invalid when it is not a keyword.
+css::Keyword computedKeyword(const ComputedStyleBuilder& b, css::PropertyId id) {
+  RefPtr<const css::CSSValue> v = computedValueForProperty(id, b.style(), {});
+  return v ? builder::keywordOf(*v) : css::Keyword::Invalid;
+}
+
+bool isInlineDisplayType(EDisplay d) {
+  return d == EDisplay::Inline || d == EDisplay::InlineBlock || d == EDisplay::InlineTable ||
+         d == EDisplay::InlineFlex || d == EDisplay::InlineGrid || d == EDisplay::WebkitInlineBox || d == EDisplay::Math;
+}
+
+// Blink StyleAdjuster::AdjustStyleForHTMLElement (values from Chrome 156): a textarea's visible overflow is auto, a
+// marquee clips; frames and framesets are static, unfloated blocks; a table resets the legacy -webkit-left/center/
+// right alignment it inherits (from <center>, align=) to start.
+void adjustForHTMLElement(StyleResolverState& state, const dom::Element& e) {
+  ComputedStyleBuilder& b = state.style();
+  if (isHTML(e, "textarea")) {
+    if (b.overflowX() == EOverflow::Visible) b.setOverflowX(EOverflow::Auto);
+    if (b.overflowY() == EOverflow::Visible) b.setOverflowY(EOverflow::Auto);
+  } else if (isHTML(e, "marquee")) {
+    b.setOverflowX(EOverflow::Hidden);
+    b.setOverflowY(EOverflow::Hidden);
+  } else if (isHTML(e, "frame") || isHTML(e, "frameset")) {
+    b.setPosition(EPosition::Static);
+    b.setDisplay(EDisplay::Block);
+    b.setFloating(EFloat::None);
+  } else if (isHTML(e, "table")) {
+    css::Keyword align = computedKeyword(b, css::PropertyId::TextAlignAll);
+    if (align == css::Keyword::WebkitLeft || align == css::Keyword::WebkitCenter || align == css::Keyword::WebkitRight) {
+      builder::applyProperty(css::PropertyId::TextAlignAll, state, *css::CSSKeywordValue::get(css::Keyword::Start));
+    }
+  }
+}
+
+// Blink AdjustStyleForSvgElement / AdjustForSVGTextElement (Chrome 156): SVG has no skip-ink, underline offset or
+// position, or emphasis marks; <text> and <foreignObject> are block-level; columns do not apply to <text>.
+void adjustForSVGElement(StyleResolverState& state, const dom::Element& e) {
+  for (css::PropertyId id : {css::PropertyId::TextDecorationSkipInk, css::PropertyId::TextUnderlineOffset,
+                             css::PropertyId::TextUnderlinePosition, css::PropertyId::TextEmphasisStyle}) {
+    applyInitial(state, id);
+  }
+  const AtomicString& name = e.localName();
+  const bool text = name == "text";
+  if ((text || name == "foreignObject") && isInlineDisplayType(state.style().display())) {
+    state.style().setDisplay(EDisplay::Block);
+  }
+  if (text) {
+    for (css::PropertyId id : {css::PropertyId::ColumnCount, css::PropertyId::ColumnWidth, css::PropertyId::ColumnGap,
+                               css::PropertyId::ColumnRuleStyle, css::PropertyId::ColumnRuleWidth,
+                               css::PropertyId::ColumnRuleColor, css::PropertyId::ColumnSpan,
+                               css::PropertyId::ColumnFill}) {
+      applyInitial(state, id);
+    }
+  }
+}
+
+// Blink LayoutTheme::AdjustStyle: a form control drawn with a native appearance is atomic, so inline and table
+// display types become inline-block and list-item/table block (Chrome 156; appearance: none keeps the display).
+void adjustForTheme(StyleResolverState& state, const dom::Element& e) {
+  if (!e.isHTMLElement()) return;
+  static const char* const kControls[] = {"input", "textarea", "select", "button", "meter", "progress"};
+  bool control = false;
+  for (const char* n : kControls) control = control || e.localName() == n;
+  if (!control) return;
+  ComputedStyleBuilder& b = state.style();
+  if (computedKeyword(b, css::PropertyId::Appearance) == css::Keyword::None) return;
+  switch (b.display()) {
+    case EDisplay::Inline: case EDisplay::InlineTable: case EDisplay::TableRowGroup: case EDisplay::TableHeaderGroup:
+    case EDisplay::TableFooterGroup: case EDisplay::TableRow: case EDisplay::TableColumnGroup:
+    case EDisplay::TableColumn: case EDisplay::TableCell: case EDisplay::TableCaption:
+      b.setDisplay(EDisplay::InlineBlock);
+      break;
+    case EDisplay::ListItem: case EDisplay::Table: b.setDisplay(EDisplay::Block); break;
+    default: break;
+  }
+}
+
 }  // namespace
 
 EDisplay blockifiedDisplay(EDisplay d) {
@@ -185,6 +269,14 @@ void adjustComputedStyle(StyleResolverState& state) {
       b.setDisplay(display);
     }
   } else if (display != EDisplay::None) {
+    if (pseudo.isNone() && element.isHTMLElement()) adjustForHTMLElement(state, element);
+    if (pseudo.isNone() && element.namespaceURI() == svgNamespace()) adjustForSVGElement(state, element);
+    display = b.display();
+    // Blink: math display types on elements other than MathML compute to flow ones (Chrome 156: display: math on a
+    // span is inline).
+    if (display == EDisplay::Math && !(pseudo.isNone() && element.namespaceURI() == mathMLNamespace())) {
+      display = EDisplay::Inline;
+    }
     if (display == EDisplay::Contents) {
       // CSS Display 3 §2.8: the root cannot be display: contents; Appendix B unusual elements become none.
       if (isRoot) display = EDisplay::Block;
@@ -209,6 +301,25 @@ void adjustComputedStyle(StyleResolverState& state) {
          (pseudo.isNone() && isRenderedLegend(element, b)))) {
       display = blockifiedDisplay(display);
     }
+    if (layoutParent && !isRoot) {
+      // Blink AdjustStyleForDisplay (Chrome 156): an inline box in another writing mode than its parent is an
+      // inline-block (CSS Writing Modes 4 §3.1: an orthogonal inline is a new formatting context) ...
+      if (display == EDisplay::Inline && pseudo.isNone() && b.writingMode() != layoutParent->writingMode()) {
+        display = EDisplay::InlineBlock;
+      }
+      // ... and writing-mode does not apply to table row groups, rows, column groups and columns (§2.1): they take
+      // their table's.
+      switch (display) {
+        case EDisplay::TableRowGroup: case EDisplay::TableHeaderGroup: case EDisplay::TableFooterGroup:
+        case EDisplay::TableRow: case EDisplay::TableColumnGroup: case EDisplay::TableColumn:
+          if (b.writingMode() != layoutParent->writingMode()) b.setWritingMode(layoutParent->writingMode());
+          if (auto orientation = computedValueForProperty(css::PropertyId::TextOrientation, *layoutParent, {})) {
+            builder::applyProperty(css::PropertyId::TextOrientation, state, *orientation);
+          }
+          break;
+        default: break;
+      }
+    }
     // ARCHITECTURE.md §10: a flex or grid item with a z-index other than auto is a stacking context.
     if (flexOrGridItem && b.zIndex().has_value()) forcesStacking = true;
     b.setDisplay(display);
@@ -216,6 +327,7 @@ void adjustComputedStyle(StyleResolverState& state) {
   b.setForcesStackingContext(forcesStacking);
   b.setIsDocumentElement(isRoot);
   applyTextDecorations(state, element, pseudo);
+  if (pseudo.isNone() && b.display() != EDisplay::None) adjustForTheme(state, element);
 
   // CSS Overflow 3 §3.1: visible/clip become auto/hidden when the other axis scrolls.
   auto scrolls = [](EOverflow o) { return o != EOverflow::Visible && o != EOverflow::Clip; };
