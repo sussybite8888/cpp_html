@@ -1,0 +1,11 @@
+<!doctype html>
+<script>
+window.__errors = [];
+if (typeof window.addEventListener === "function")
+  window.addEventListener("error", e => window.__errors.push([e.message, e.lineno]));
+</script>
+<form id="f"><button id="b" onclick="submit(); window.__clicked = this.id; return false">x</button></form>
+<script>
+undefinedFunctionOnLine11();
+</script>
+<script>window.__afterError = true;</script>

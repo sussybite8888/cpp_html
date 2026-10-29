@@ -214,7 +214,6 @@ TEST(JsCallbacks, ReportedExceptionReachesTheGlobalsErrorEvent) {
 // The ErrorEvent's error is the thrown value (null for muted errors), read
 // by ScriptHostImpl::reportException from js::reportedExceptionValue().
 TEST(JsCallbacks, ReportedExceptionCarriesTheThrownValue) {
-  TEST_SKIP_UNTIL("js-script-execution");
   runOnEngineThread([] {
     DomEnv env;
     define(env);
