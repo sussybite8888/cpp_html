@@ -1073,3 +1073,19 @@ TEST(InteractiveScripting, PopoverReentrancy) {
   EXPECT_EQ(showing, showingAutoPopovers(*f.doc).size() + showingHintPopovers(*f.doc).size());
   EXPECT_EQ(showing, f.doc->topLayerElements().size());
 }
+
+// Truncations of a document mixing every script kind with dialogs, details and popovers, parsed by the network
+// parser with scripting on: no crash, and every parse ends (no script left blocking the parser).
+TEST(InteractiveScripting, ParserTruncationSweep) {
+  const std::u16string page =
+      u"<!doctype html><script>a</script><script src='data:text/javascript,b'></script><script defer src='data:,c'>"
+      u"</script><script type=module>m</script><script async src='data:,d'></script><script type=importmap>{}</script>"
+      u"<details name=n open><summary>s</summary>x</details><details name=n open></details><dialog open>d</dialog>"
+      u"<div popover>p</div><template><script>t</script></template><noscript><p>n</p></noscript><script>e</script>";
+  for (size_t cut = 0; cut <= page.size(); cut += 7) {
+    Fixture f;
+    f.parse(std::u16string(page.substr(0, cut)).c_str());
+    EXPECT_EQ(ScriptRunner::of(*f.doc).pendingParsingBlockingScript(), nullptr);
+    EXPECT_FALSE(ScriptRunner::of(*f.doc).hasPendingAsapScripts());
+  }
+}
