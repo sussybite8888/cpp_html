@@ -14,11 +14,13 @@ it measured, the cpp_canvas HEAD and diff hash, and the installed Chrome version
 
 - cpp_canvas: HEAD `d7c75eb83e50e8ace29f600d5963a8b797ba894f`, `git diff | shasum` =
   `177855ac447514a99b7a2c8a436c2f2608028028`. Both are unchanged since step 0.
-- Chrome: installed `Google Chrome 156.0.8078.48`. **The references were captured with `chrome 155.0.8059.80`**
-  (the `generator` field of every `*.ref.json`), so Chrome auto-updated one major version since w1-gate (R12 is real:
-  it is still enabled, and disabling it needs the user's consent). `tools/run_pages.py` prints its version-mismatch
-  warning. The `reference_pages` scores below still meet every threshold, but refresh the references (and re-measure)
-  before a fidelity wave relies on them; do it for all 687 pages at once so they do not mix versions.
+- Chrome: installed `Google Chrome 156.0.8078.48`. The references were captured with `chrome 155.0.8059.80`, so
+  Chrome auto-updated one major version since w1-gate (R12: auto-update is still enabled; disabling it needs the
+  user's consent). status-w3 regenerated **only `tests/pages/basic`** with 156 (`node tools/chrome/chrome_ref.mjs
+  --batch tests/pages/basic`): only the `generator` field changed, the PNGs are byte-identical, and the area scores
+  are unchanged. The other 13 areas (683 pages) still carry 155 references, so `tools/run_pages.py` warns about the
+  mismatch; their scores below were measured against 155. Regenerating them is a corpus-wide job for one package, done
+  all at once so the corpus never mixes versions.
 - Toolchain (unchanged from w1-gate): CMake 3.31.1, Ninja 1.12.1, Apple clang 17.0.0, Python 3.11.9, Node 26.8.1,
   SDL2 2.32.4, libcurl found (`CPP_HTML_ENABLE_CURL=ON`).
 
@@ -48,7 +50,9 @@ requests of the wave-2 reports (`_tools/wave2_all_ccrs.json`). Status as measure
 2. `tests/pages/basic/threshold.txt` and `image_threshold.txt` raised from 0 to the achieved floors (below).
 3. The WORKPLAN note for w0-css "60% overall" is obsolete: the css-parsing syntax aggregate is 305/305 and the overall
    score is 99.80%.
-4. All queued wave-0 rows that the conformance runs prove done are marked **done** below.
+4. ARCHITECTURE.md section 3.6: `jpeg.h`, `gif.h`, `webp.h` and `bmp.h` are no longer described as stubs (codec-webp
+   correction).
+5. All queued wave-0 rows that the conformance runs prove done are marked **done** below.
 
 **Resolved on `main` (verified by the numbers in "Conformance and fidelity"):**
 
@@ -69,7 +73,11 @@ requests of the wave-2 reports (`_tools/wave2_all_ccrs.json`). Status as measure
 | status-w3 (infra), **not applied** | `cmake/RunScriptTests.cmake` line 19 still matches `"^${TEST_DIR}/"` as a regex (breaks for a checkout path containing `+()[]`; use `string(FIND)`), and `tools/fetch_test_data.py` fetches UCD `latest`. Both files are outside status-w3's owned paths. `JsonValue::asInt` (frozen base) has no range check; an engine change. Request for the next gate that owns `cmake/` and `src/base/`. |
 | status-w3 (docs), **not applied** | The wave-0 design-doc alignments listed under "Contract changes" (dom.md, js.md section 7, browser.md section 2, ...) edit files that status-w3 does not own (docs/design/**); each doc's owner or the next docs pass applies them. |
 | tools/loc.py | `--projection` without `--merged` counts merged packages twice; `--diff` cannot tell moved code from new code. Use `--merged` (see "Line counts"). |
-| w2-followups | The 62 wave-2 requests: colour emoji glyphs, the Apple-format positioning step, small DOM bugs (`createEvent` table, inert-document event loop, `AnchorQuery`-style comments), the stale skips above, `Range` skips, `HtmlContracts.XMLParserStubReportsAnError` renamed by xml-parser (the wave-0 `contracts_test.cpp` has no listed owner), and the flex/grid/table `reference_pages` re-measure (done here: see Reference pages, every threshold is met). |
+| w2-followups | The 62 wave-2 requests: colour emoji glyphs, the Apple-format positioning step, small DOM bugs (`createEvent` table, inert-document event loop, `AnchorQuery`-style comments), the stale skips above, `Range` skips, `HtmlContracts.XMLParserStubReportsAnError` renamed by xml-parser (the wave-0 `contracts_test.cpp` has no listed owner), and the flex/grid/table `reference_pages` floors. Those were re-baselined by the orchestrator (`c01ff4e`): the floors set
+at corpus merge relied on wave-0 stub font metrics that happened to give Chrome's 16 px line box for 14 px Arial;
+with fonts-database's real metrics, the CSS `font` shorthand turned out not to be parsed yet, so those pages render in
+Times 16 px (longhand font-size/font-family already match Chrome exactly). props-fonts-text (3a) lands the `font`
+shorthand and must raise those floors again. Re-measured here: every threshold is met. |
 | gfx-raster-core / canvas2d / svg-dom / paint | `Path::parseSvgPathData` skips, `ExtCanvas::writePixels` clip, `createImageBitmap` size cap, svg `rotate()` invalidation, top-layer double paint, hit-test top layer first. |
 | layout-* (wave 4) | Ceil for line widths, calc() in transform arguments, deep-tree recursion, `AnchorQuery::merge` comment. |
 | style-cascade / style-selectors-invalidation | `getComputedStyle(el, ':garbage')` returns an empty declaration; `establishesStackingContext()` triggers from ARCHITECTURE.md section 10. |

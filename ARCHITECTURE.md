@@ -297,8 +297,8 @@ Backdrop write-back is replace = `clearRect` (no clip active) + `putImageData`
 
 `image_decoder.h` (`sniffImageFormat`, `readImageHeader`, `decodeImage(ByteSpan, densityHint) ->
 RefPtr<gfx::BitmapImage>`), `inflate.h` (raw/zlib/gzip inflate and deflate, streaming `Inflater`), `png.h` (decode
-and encode; real), `brotli.h` (wrapper over vendored decoder; real), `jpeg.h`, `gif.h`, `webp.h`, `bmp.h` (stubs
-returning null). Decoders output straight-alpha RGBA8 in sRGB; embedded color profiles are ignored except that
+and encode; real), `brotli.h` (wrapper over vendored decoder; real), `jpeg.h`, `gif.h`, `webp.h`, `bmp.h` (real decoders since wave 2:
+codec-jpeg, codec-webp, codec-gif-bmp-png). Decoders output straight-alpha RGBA8 in sRGB; embedded color profiles are ignored except that
 EXIF orientation is applied (CSS `image-orientation: from-image` default).
 
 ### 3.7 fonts (`src/fonts/`)
