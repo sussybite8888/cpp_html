@@ -127,7 +127,7 @@ class Node : public EventTarget {
   NodeList* childNodes();  // live
   bool contains(const Node* other) const;  // inclusive descendant
   bool isDescendantOf(const Node* ancestor) const;
-  bool isInclusiveAncestorOf(const Node& other) const { return other.contains(this) || this == &other; }
+  bool isInclusiveAncestorOf(const Node& other) const { return contains(&other); }  // DOM §4.2: this is other or one of its ancestors
   Node* getRootNode(const GetRootNodeOptions& options = {}) const;
   // getRootNode() through the tree scope: O(1) in a document or shadow tree;
   // only a detached subtree outside any shadow tree walks to its root.

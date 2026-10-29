@@ -25,11 +25,52 @@ bool TreeScope::containsMultipleElementsWithId(const AtomicString& id) const {
   return it != idMap_.end() && it->second.size() > 1;
 }
 
+namespace {
+// Tree order (DOM §4.2 "preceding"): true when `a` comes before `b`. Unlike NodeTraversal::precedes, which scans one
+// sibling list from one end, this walks outward from both nodes at once, so the cost is the distance between the two
+// children of the common ancestor instead of the sibling count (the parser adds elements in tree order, next to the
+// previous one with the same id).
+bool inTreeOrderBefore(const Node& a, const Node& b) {
+  if (&a == &b) return false;
+  size_t depthA = 0, depthB = 0;
+  for (const Node* n = &a; n; n = n->parentNode()) ++depthA;
+  for (const Node* n = &b; n; n = n->parentNode()) ++depthB;
+  const Node *x = &a, *y = &b;
+  for (; depthA > depthB; --depthA) x = x->parentNode();
+  for (; depthB > depthA; --depthB) y = y->parentNode();
+  if (x == y) return &a == x;  // one is an ancestor of the other: the ancestor comes first
+  while (x->parentNode() != y->parentNode()) {
+    x = x->parentNode();
+    y = y->parentNode();
+    if (!x || !y) return false;  // different trees: no order
+  }
+  if (!x->parentNode()) return false;
+  for (const Node *f = x, *g = y; f || g;) {  // x before y iff y is reached by walking forward from x
+    if (f) {
+      if ((f = f->nextSibling()) == y) return true;
+    }
+    if (g) {
+      if ((g = g->nextSibling()) == x) return false;
+    }
+  }
+  return false;
+}
+}  // namespace
+
 void TreeScope::addElementById(const AtomicString& id, Element& element) {
   auto& list = idMap_[id];
-  if (std::find(list.begin(), list.end(), &element) != list.end()) return;
-  // Keep tree order so getElementById returns the first in the document.
-  auto pos = std::find_if(list.begin(), list.end(), [&](Element* e) { return NodeTraversal::precedes(element, *e); });
+  // The list is kept in tree order so getElementById returns the first element in the document. Appending is the
+  // common case (parsing, cloning): one comparison with the last entry. Otherwise binary search for the position.
+  if (list.empty() || list.back() == &element) {
+    if (list.empty()) list.push_back(&element);
+    return;
+  }
+  if (inTreeOrderBefore(*list.back(), element)) {
+    list.push_back(&element);
+    return;
+  }
+  auto pos = std::lower_bound(list.begin(), list.end(), &element, [](Element* e, Element* added) { return inTreeOrderBefore(*e, *added); });
+  if (pos != list.end() && *pos == &element) return;  // already registered
   list.insert(pos, &element);
 }
 

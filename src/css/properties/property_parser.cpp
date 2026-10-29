@@ -188,12 +188,11 @@ RefPtr<const CSSValue> parseLonghandValue(PropertyId id, TokenRange value, const
     if (auto wide = cssWideKeywordFromName(r.peek().value)) return RefPtr<const CSSValue>(&CSSWideKeywordValue::get(*wide));
   }
   if (containsSubstitutionFunction(r)) return unparsed(r, ctx, true);
-  // Deliberate, temporary deviation: Chrome rejects the UA-only `__qem` unit in author style; the wave-0 test
-  // CSSProperties.RegistryAndLonghandStub (src/css/test/parser_test.cpp, css-cssom-conditional's) still expects an
-  // unparsed value, so it stays one (invalid at computed-value time) until that test is updated (contract request).
+  // `__qem` (the quirky em of UA sheets' `0__qem` margins) is rejected outside UA mode, as Chrome does
+  // (CSSParserContext::IsUASheetBehavior gate in the CSS parser), so CSS.supports('margin-left', '1__qem') is false.
   if (!ctx.isUA()) {
     for (const Token* t = r.begin(); t < r.end(); ++t)
-      if (t->type == TokenType::Dimension && identEquals(t->unit, "__qem")) return unparsed(r, ctx, false);
+      if (t->type == TokenType::Dimension && identEquals(t->unit, "__qem")) return nullptr;
   }
   if (LonghandParser p = PropertyParserRegistry::instance().longhand(id)) {
     TokenRange c = r;

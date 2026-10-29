@@ -1187,10 +1187,9 @@ TEST(Layers, PorterDuffLayerRespectsCurvedClip) {
 }
 
 // Corner shapes (CSS Borders 4 corner-shape): the shadow shape keeps the box's cornerShape and only its extent and radii
-// follow the spread, so a bevelled box casts a bevelled shadow. This needs RoundedRect::toPath to honour cornerShape, which
-// the wave-0 stub does not (gfx-raster-core); until then the bevel and round shadows are identical and the test is skipped.
+// follow the spread, so a bevelled box casts a bevelled shadow. RoundedRect::toPath honours cornerShape
+// (gfx-raster-core), so the bevel and round shadows differ.
 TEST(Effects, BoxShadowKeepsCornerShape) {
-  TEST_SKIP_UNTIL("gfx-raster-core");
   Shadow s = shadowFor(0);
   s.offset = Point(-30, -30);  // the shadow's top-left corner leaves the box so the corner is visible
   RoundedRect round = box(24), bevel = box(24);

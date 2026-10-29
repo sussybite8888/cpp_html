@@ -20,6 +20,7 @@
 #include "base/file.h"
 #include "base/json.h"
 #include "fonts/font_data.h"
+#include "fonts/opentype/woff2.h"
 #include "fonts/opentype/cff.h"
 #include "fonts/opentype/cmap.h"
 #include "fonts/opentype/metrics.h"
@@ -837,7 +838,7 @@ TEST(Outlines, CmapFormats) {
     EXPECT_EQ(static_cast<int>(c->lookupVariation(0x4E10, 0xFE01, g)), static_cast<int>(Cmap::VariationResult::NotInSequence));
   }
   {  // through FontData: variant glyph for the non-default sequence, nominal glyph otherwise
-    Bytes cm = cmapTable({{3, 1, cmapFormat4({{0x4E00, 0x4E10, 1, {}}})}, {0, 5, cmapFormat14()}});
+    Bytes cm = cmapTable({{3, 10, cmapFormat12(12, {{0x4E00, 0x4E01, 3}, {0x4E10, 0x4E10, 6}})}, {0, 5, cmapFormat14()}});
     GlyphSet gs;
     for (int i = 0; i < 8; ++i) { gs.glyphs.push_back(simpleGlyph({kSquare})); gs.metrics.push_back({500, 0}); }
     std::vector<Table> t;
@@ -845,12 +846,18 @@ TEST(Outlines, CmapFormats) {
     t.push_back({"cmap", cm});
     auto f = load(buildSfnt(0x00010000, t));
     ASSERT_OR_RETURN(f);
-    EXPECT_EQ(f->glyphForCodePoint(0x4E10), 0);  // mapped to glyph 0x4E11, beyond the glyph count
+    EXPECT_EQ(f->glyphForCodePoint(0x4E10), 6);
     GlyphId v;
     EXPECT_EQ(static_cast<int>(f->variationSequence(0x4E10, 0xFE00, v)), static_cast<int>(FontData::VariationSequence::VariantGlyph));
     EXPECT_EQ(v, 5);
     EXPECT_EQ(f->glyphForCodePointWithVariation(0x4E10, 0xFE00), 5);
-    EXPECT_EQ(f->glyphForCodePointWithVariation(0x4E10, 0xFE01), f->glyphForCodePoint(0x4E10));
+    // HarfBuzz hb_ot_cmap get_variation_glyph: format 14 decides. A default UVS is the nominal glyph; a sequence the
+    // font does not list has no glyph (the shaper then keeps the selector as its own zero-width glyph).
+    EXPECT_EQ(f->glyphForCodePointWithVariation(0x4E00, 0xFE00), 3);
+    EXPECT_EQ(f->glyphForCodePointWithVariation(0x4E10, 0xFE01), kMissingGlyph);
+    EXPECT_EQ(f->glyphForCodePointWithVariation(0x4E00, 0xFE01), kMissingGlyph);
+    EXPECT_EQ(f->glyphForCodePointWithVariation(0x4E10, 0xFE00 + 2), kMissingGlyph);
+    EXPECT_EQ(f->glyphForCodePointWithVariation(0x41, 0xFE00), kMissingGlyph);
   }
   // Hostile tables: every prefix parses without crashing.
   Bytes whole = cmapTable({{3, 1, cmapFormat4({{0x41, 0x43, 1, {}}, {0x61, 0x63, 0, {7, 0, 9}}})}, {0, 5, cmapFormat14()}, {3, 10, cmapFormat12(12, {{0, 0x10FFFF, 1}})},
@@ -1297,7 +1304,7 @@ TEST(Outlines, ContainerDecoderHook) {
   wrapped.tag("wOFF").u32(0).bytes(inner);
   auto buf = SharedBuffer::create(wrapped.b);
   EXPECT_TRUE(FontData::sniff(buf->span()));
-  EXPECT_FALSE(FontData::loadFromMemory(buf));  // no decoder installed yet
+  EXPECT_FALSE(FontData::loadFromMemory(buf));  // the built-in WOFF decoder rejects this fake container
   FontData::setContainerDecoders(
       [](ByteSpan in, Bytes& out) {
         if (in.size() < 8) return false;
@@ -1314,6 +1321,7 @@ TEST(Outlines, ContainerDecoderHook) {
   EXPECT_FALSE(FontData::loadFromMemory(SharedBuffer::create(nested.b)));
   FontData::setContainerDecoders(nullptr, nullptr);
   EXPECT_FALSE(FontData::loadFromMemory(buf));
+  opentype::installContainerDecoders();  // later tests in this binary load real WOFF files
 }
 
 // --- system fonts ------------------------------------------------------------------------------------------------------------------------

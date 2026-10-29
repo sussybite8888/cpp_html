@@ -2,7 +2,8 @@
 //
 // A live Range registers with the Document that owns its boundary nodes (Document::attachRange). Node and
 // CharacterData call the hooks nodeWillBeRemoved / didInsertNode / didReplaceData / didSplitText / didMergeText on
-// every Range in Document::liveRanges(), which implement the live-range steps of the DOM insert, remove, replace
+// every Range in Range::allLiveRanges() whose boundary nodes belong to the mutated document (a range stays in the
+// registry of the document it was set in after its nodes are adopted elsewhere), which implement the live-range steps of the DOM insert, remove, replace
 // data, split and normalize algorithms. Selection holds one live Range (or none) and a direction; the browser's
 // editing code manipulates it and layout paints it. selectionchange is scheduled by Selection::didChange().
 #pragma once

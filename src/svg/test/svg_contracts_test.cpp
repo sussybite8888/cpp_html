@@ -198,7 +198,6 @@ TEST(SvgParsing, Grammars) {
 }
 
 TEST(SvgParsing, PathData) {
-  TEST_SKIP_UNTIL("gfx-raster-core");  // gfx::Path::parseSvgPathData is a wave-0 stub
   gfx::Path path;
   EXPECT_TRUE(parsePathData(u"M0 0 L10 0 L10 10 Z", path));
   EXPECT_FALSE(path.isEmpty());

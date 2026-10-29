@@ -369,10 +369,18 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
     }
     if (form != needed) forms.push_back(std::move(form));
   }
+  // HarfBuzz's fallbacks count as coverage (hb-ot-shape-normalize.cc decompose_current_character): a Zs character the
+  // font lacks is shaped with its U+0020 glyph (U+1680 has no space type) and U+2011 with its U+2010 glyph. Blink
+  // keeps such characters in the primary font because only .notdef glyphs trigger fallback.
+  auto coversWithShaperFallback = [](uint32_t cp, auto&& has) {
+    if (has(cp)) return true;
+    if (cp == 0x2011) return has(0x2010);
+    return cp != 0x20 && cp != 0x1680 && unicode::generalCategory(cp) == unicode::GeneralCategory::Zs && has(0x20);
+  };
   auto faceCoversCluster = [&](const FaceRecord& f) {
     auto all = [&](const std::vector<uint32_t>& cps) {
       for (uint32_t cp : cps)
-        if (!db.covers(f, cp)) return false;
+        if (!coversWithShaperFallback(cp, [&](uint32_t c) { return db.covers(f, c); })) return false;
       return true;
     };
     if (all(needed)) return true;
@@ -394,7 +402,7 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
     if (e.face) return faceCoversCluster(*e.face);
     if (!e.font) return false;
     for (uint32_t cp : needed)
-      if (!e.font->data().hasGlyphFor(cp)) return false;
+      if (!coversWithShaperFallback(cp, [&](uint32_t c) { return e.font->data().hasGlyphFor(c); })) return false;
     return true;
   };
   auto entryIsColor = [&](const Entry& e) { return e.face ? e.face->isColor : (e.font && e.font->data().styleInfo().isColor); };

@@ -188,7 +188,6 @@ TEST(Canvas2D, PathsAndClip) {
 }
 
 TEST(Canvas2D, Path2DFromSvgPathData) {
-  TEST_SKIP_UNTIL("gfx-raster-core");  // gfx::Path::parseSvgPathData is a wave-0 stub
   EXPECT_FALSE(canvas2d::Path2D::create("M0 0 L10 0 L10 10 Z")->path().isEmpty());
 }
 

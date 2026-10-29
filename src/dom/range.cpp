@@ -4,7 +4,8 @@
 // Section numbers cite https://dom.spec.whatwg.org/ (live standard): §5.1 boundary points, §5.2 AbstractRange,
 // §5.3 StaticRange, §5.4 Range. The live-range update rules of §4.2.3 (insert, remove), §4.10 (replace data) and
 // §4.11 (split a Text node, normalize) are the didInsertNode/nodeWillBeRemoved/didReplaceData/didSplitText/
-// didMergeText hooks at the end; Node and CharacterData call them for every Range in Document::liveRanges().
+// didMergeText hooks at the end; Node and CharacterData call them for every Range in Range::allLiveRanges() whose
+// boundary nodes belong to the mutated document.
 #include <algorithm>
 #include <functional>
 
@@ -607,6 +608,9 @@ void Range::nodeWillBeRemoved(Node& node) {
   // in the parent after the node shifts down.
   ContainerNode* parent = node.parentNode();
   if (!parent) return;
+  // Most ranges are unaffected: find out before computing the node's index (O(preceding siblings)).
+  auto affected = [&](const BoundaryPoint& bp) { return bp.node == parent || node.contains(bp.node.get()); };
+  if (!affected(start_) && !affected(end_)) return;
   unsigned index = nodeIndex(node);
   bool moved = false;
   for (BoundaryPoint* bp : {&start_, &end_}) {

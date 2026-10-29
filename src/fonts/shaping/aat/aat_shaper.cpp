@@ -14,6 +14,8 @@
 #include "fonts/font.h"
 #include "fonts/shaping/aat/aat_internal.h"
 #include "fonts/shaping/aat/aat_shaper.h"
+#include "fonts/shaping/ot_layout.h"
+#include "fonts/shaping/ot_shape.h"
 #include "unicode/normalize.h"
 #include "unicode/properties.h"
 
@@ -561,20 +563,21 @@ uint32_t featureValue(const std::vector<Feature>& f, uint32_t tag, uint32_t fall
 struct ShapingRun {
   Buffer b;
   aat::Plan plan;
+  const ShapeOptions* options = nullptr;
   bool targetBackward = false;
   bool horizontalRun = true;
 };
 
-// Default advances (hb_ot_position_default) and space fallback widths.
+// Default advances (hb_ot_position_default) and space fallback widths. Synthetic bold adds nothing to the advances:
+// Chrome measures Impact at weight 700 (synthesized) exactly like weight 400 (tests/probes/shaping-ot/widths).
 void positionDefault(ShapingRun& r, const FontAccess& f) {
   Buffer& b = r.b;
   b.clearPositions();
-  float boldExtra = f.font.syntheticBold() && f.font.scale() > 0 ? 1.f / f.font.scale() : 0;  // +1px, as fonts::shape
   int upem = f.data.metrics().unitsPerEm;
   for (unsigned i = 0; i < b.len(); ++i) {
     uint32_t g = b.info[i].codepoint;
     bool valid = g < static_cast<uint32_t>(std::max(f.numGlyphs, 1u)) && g != kDeletedGlyph;
-    if (r.horizontalRun) b.pos[i].xAdvance = valid ? static_cast<float>(f.data.advance(static_cast<GlyphId>(g))) + boldExtra : 0;
+    if (r.horizontalRun) b.pos[i].xAdvance = valid ? static_cast<float>(f.data.advance(static_cast<GlyphId>(g))) : 0;
     else b.pos[i].yAdvance = valid ? -static_cast<float>(f.data.verticalAdvance(static_cast<GlyphId>(g))) : 0;
     uint8_t type = b.info[i].spaceType;
     if (static_cast<GeneralCategory>(b.info[i].generalCategory) != GeneralCategory::Zs || type == kNotSpace || type == kSpace)
@@ -805,12 +808,78 @@ void fallbackMarkPosition(const FontAccess& f, Buffer& b) {
   positionCluster(f, b, start, count);
 }
 
+// GPOS on morx output (hb_ot_position: map.position after the default advances; Apple Color Emoji's `mark` feature,
+// AquaKana, Athelas, Cochin, Kailasa, Brush Script). The OpenType engine (ot::applyLayout) runs on an ot::Buffer built
+// from the AAT buffer: glyph ids, clusters and positions (font units -> 16.16 px at the font scale), GDEF glyph
+// classes of the glyphs morx produced (hb_aat_apply_context_t::replace_glyph refreshes them), and the global
+// feature mask of the plan compiled for the run's script, language and features. Positions come back as the
+// OpenType engine's delta in font units, so untouched glyphs stay exact integers.
+void applyGposOnAat(ShapingRun& r, const FontAccess& f) {
+  Buffer& b = r.b;
+  if (!r.options || b.len() == 0 || Blob(f.data.gpos()).u16(0) != 1) return;
+  ShapeOptions opts = *r.options;
+  opts.direction = b.backward && r.horizontalRun ? gfx::TextDirection::Rtl : gfx::TextDirection::Ltr;
+  std::shared_ptr<const ot::Plan> plan = ot::planFor(f.font, opts);
+  const ot::Face& face = *plan->face;
+  if (!face.gpos.valid()) return;
+  ot::FontScale fs;
+  fs.init(face, f.font);
+  if (fs.xScale <= 0 || face.upem <= 0) return;
+  const double fromUnits = static_cast<double>(fs.xScale) / face.upem, toUnits = 1 / fromUnits;
+  ot::Buffer ob;
+  ob.direction = !r.horizontalRun ? ot::Direction::Ttb : b.backward ? ot::Direction::Rtl : ot::Direction::Ltr;
+  ob.script = opts.script;
+  for (unsigned i = 0; i < b.len(); ++i) {
+    const GlyphInfo& g = b.info[i];
+    ot::GlyphInfo o;
+    o.codepoint = g.codepoint;
+    o.cluster = g.cluster;
+    o.mask = plan->map.globalMask | (g.mask & kGlyphFlagsDefined);
+    o.generalCategory = g.generalCategory;
+    o.combiningClass = g.combiningClass;
+    o.spaceType = g.spaceType;
+    if (g.flags & kIgnorable) o.uflags |= ot::kIgnorable;
+    if (g.flags & kHidden) o.uflags |= ot::kHidden;
+    if (g.flags & kContinuation) o.uflags |= ot::kContinuation;
+    if (g.flags & kZwj) o.uflags |= ot::kZwj;
+    if (g.flags & kZwnj) o.uflags |= ot::kZwnj;
+    o.glyphProps = face.gdef.hasGlyphClasses() ? face.gdef.glyphProps(g.codepoint)
+                                               : static_cast<uint16_t>((g.flags & kIsMark) ? ot::kPropsMark : ot::kPropsBaseGlyph);
+    ob.info.push_back(o);
+    const GlyphPos& p = b.pos[i];
+    ot::GlyphPos q;
+    q.xAdvance = std::llround(p.xAdvance * fromUnits);
+    q.yAdvance = std::llround(p.yAdvance * fromUnits);
+    q.xOffset = std::llround(p.xOffset * fromUnits);
+    q.yOffset = std::llround(p.yOffset * fromUnits);
+    ob.pos.push_back(q);
+  }
+  ob.enter();
+  const std::vector<ot::GlyphPos> before = ob.pos;
+  ot::applyLayout(1, *plan, fs, ob);
+  if (ob.len() != b.len() || ob.pos.size() != b.pos.size()) return;  // GPOS never changes the glyph count
+  auto delta = [&](int64_t now, int64_t was) { return static_cast<float>(static_cast<double>(now - was) * toUnits); };
+  for (unsigned i = 0; i < b.len(); ++i) {
+    GlyphPos& p = b.pos[i];
+    const ot::GlyphPos& q = ob.pos[i];
+    p.xAdvance += delta(q.xAdvance, before[i].xAdvance);
+    p.yAdvance += delta(q.yAdvance, before[i].yAdvance);
+    p.xOffset += delta(q.xOffset, before[i].xOffset);
+    p.yOffset += delta(q.yOffset, before[i].yOffset);
+    p.attachChain = q.attachChain;
+    p.attachType = q.attachType;
+    b.info[i].mask |= ob.info[i].mask & kGlyphFlagsDefined;
+  }
+  if (ob.hasGposAttachment) b.hasAttachment = true;
+}
+
 // hb_ot_position: advances, AAT positioning, mark zeroing, attachments.
 void position(ShapingRun& r, const FontAccess& f, const KernParams& kp) {
   Buffer& b = r.b;
   const aat::Plan& plan = r.plan;
   positionDefault(r, f);
   for (GlyphPos& p : b.pos) p.attachChain = 0, p.attachType = kAttachNone;
+  if (plan.applyGpos && plan.applyMorx) applyGposOnAat(r, f);
   if (plan.applyKerx) applyKerx(Blob(f.data.kerx()), Blob(f.data.table(tagOf("ankr"))), b, kp);
   if (plan.applyKern) applyKern(Blob(f.data.kern()), b, kp);
   if (plan.applyTrak) applyTracking(Blob(f.data.table(tagOf("trak"))), f.font.size(), b);
@@ -991,6 +1060,7 @@ bool shapeWithAAT(const Font& font, StringView text, size_t start, size_t end, c
   const FontData& data = font.data();
   ShapingRun r;
   r.plan = aat::planFor(data, options);
+  r.options = &options;
   bool hasGsub = Blob(data.gsub()).u16(0) == 1;
   bool aatPositioningOnly = !hasGsub && !r.plan.applyGpos && r.plan.defaultShaper && (r.plan.applyKerx || r.plan.applyTrak);
   if (!r.plan.applyMorx && !aatPositioningOnly) return false;

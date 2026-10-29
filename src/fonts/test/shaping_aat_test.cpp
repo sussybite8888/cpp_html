@@ -868,6 +868,15 @@ TEST(ShapingAAT, ScriptCorpusMatchesHbShape) {
       {"/System/Library/Fonts/Times.ttc", 0, {"A\u030A\u0301", "o\u0328\u0304", "\u2003\u2009x\u202F"}},
       {"/System/Library/Fonts/Supplemental/Zapfino.ttf", 0, {"TheQuickBrownFoxJumps", "Hamburgefonstiv", "AAAA", "zz"}},
       {"/System/Library/Fonts/Menlo.ttc", 0, {"->=!==<=>", "fi\u200Bfl"}},
+      // morx + GPOS without kerx: the GPOS `mark` feature attaches the right half of a two-person emoji (a zero-width
+      // mark glyph) to the left half, which only works when GPOS runs on the morx output.
+      {"/System/Library/Fonts/Apple Color Emoji.ttc", 0,
+       {"🫱🏻‍🫲🏿", "👩🏻‍❤️‍👨🏿",
+        "👨🏻‍❤️‍👨🏽", "a👍🏽 b"}},
+      {"/System/Library/Fonts/Supplemental/Athelas.ttc", 3, {"Café fi", "e\u0301\u0323"}},
+      {"/System/Library/Fonts/Supplemental/Brush Script.ttf", 0, {"Hello fi", "e\u0301"}},
+      {"/System/Library/Fonts/Supplemental/Papyrus.ttc", 0, {"Papyrus Café", "e\u0301\u0323"}},
+      {"/System/Library/Fonts/Supplemental/Futura.ttc", 0, {"Futura Ç", "e\u0301"}},
   };
   int runs = 0, mismatches = 0, skipped = 0;
   for (const Corpus& c : corpus) {
@@ -895,7 +904,6 @@ TEST(ShapingAAT, ScriptCorpusMatchesHbShape) {
     std::vector<std::string> expected = hbShapeLines(hb, path.c_str(), c.index, data->metrics().unitsPerEm, lines);
     for (size_t k = 0; k < lines.size() && k < expected.size(); ++k) {
       String text = String::fromUtf8(lines[k]);
-      if (aat::planFor(*data, optionsFor(text, true)).applyGpos) continue;  // GPOS belongs to the OpenType shaper
       std::string ours;
       ++runs;
       if (!sameAsHarfBuzz(data, lines[k], expected[k], &ours) && ++mismatches <= 16)
@@ -1029,9 +1037,7 @@ TEST(ShapingAAT, SfTrackingMatchesChrome) {
 }
 
 TEST(ShapingAAT, SfProbeWidthsThroughShape) {
-  // The full SF path needs GSUB/GPOS, the opsz instance (HVAR) and the
-  // OpenType shaper calling applyAATPositioning for `trak`.
-  TEST_SKIP_UNTIL("shaping-ot");
+  // The full SF path: GSUB/GPOS, the opsz instance (HVAR) and `trak` through the OpenType shaper.
   const Face* face = faceFor("system-ui", 400);
   RefPtr<FontData> base = loadFace(*face);
   ASSERT_OR_RETURN(base);
@@ -1046,6 +1052,46 @@ TEST(ShapingAAT, SfProbeWidthsThroughShape) {
     if (std::fabs(r.width - std::stod(row[5])) > 0.01) ++failures;
   }
   EXPECT_EQ(failures, 0);
+}
+
+TEST(ShapingAAT, SyntheticBoldAddsNoAdvance) {
+  // Chrome adds nothing to the advances of synthesized bold (Impact at weight 700 measures like 400); the OpenType
+  // path follows it and so does the AAT path.
+  RefPtr<FontData> helvetica = loadFace(*faceFor("Helvetica", 400));
+  if (!helvetica) return;
+  String text(u"Hello, world AV");
+  ShapeOptions o = optionsFor(text, true);
+  FontSynthesis bold;
+  bold.bold = true;
+  RefPtr<Font> regularFont = FontCache::instance().font(helvetica, 16, FontSynthesis());
+  RefPtr<Font> boldFont = FontCache::instance().font(helvetica, 16, bold);
+  ShapeResult regular, synthetic;
+  ASSERT_TRUE(shapeWithAAT(*regularFont, text.view(), 0, text.length(), o, regular));
+  ASSERT_TRUE(shapeWithAAT(*boldFont, text.view(), 0, text.length(), o, synthetic));
+  ASSERT_EQ(regular.glyphs.size(), synthetic.glyphs.size());
+  EXPECT_NEAR(synthetic.width, regular.width, 1e-4);
+  for (size_t i = 0; i < regular.glyphs.size(); ++i) EXPECT_NEAR(synthetic.glyphs[i].advance, regular.glyphs[i].advance, 1e-4);
+}
+
+TEST(ShapingAAT, GposRunsOnMorxOutput) {
+  // Apple Color Emoji has morx and GPOS but no kerx: the right half of a skin-toned couple is a zero-width mark glyph
+  // that GPOS attaches to the left half (hb-shape: advance 1000 then -1000 offset with advance 0).
+  const char* path = "/System/Library/Fonts/Apple Color Emoji.ttc";
+  RefPtr<FontData> data = FontData::loadFromFile(path, 0);
+  if (!data) return;
+  String couple = String::fromUtf8("\xF0\x9F\x91\xA9\xF0\x9F\x8F\xBB\xE2\x80\x8D\xE2\x9D\xA4\xEF\xB8\x8F\xE2\x80\x8D\xF0\x9F\x91\xA8\xF0\x9F\x8F\xBF");
+  ShapeOptions o = optionsFor(couple, true);
+  aat::Plan plan = aat::planFor(*data, o);
+  EXPECT_TRUE(plan.applyMorx);
+  EXPECT_TRUE(plan.applyGpos);
+  EXPECT_FALSE(plan.applyKerx);
+  ShapeResult r;
+  ASSERT_TRUE(shapeAAT(data, 100, couple, o, r));
+  ASSERT_EQ(r.glyphs.size(), 2u);
+  EXPECT_NEAR(r.glyphs[0].advance, 100.f, 1e-3);
+  EXPECT_NEAR(r.glyphs[1].advance, 0.f, 1e-3);
+  EXPECT_NEAR(r.glyphs[1].offset.x, -100.f, 1e-3);
+  EXPECT_NEAR(r.glyphs[1].offset.y, 0.f, 1e-3);
 }
 
 TEST(ShapingAAT, PlannerFollowsHarfBuzz) {
@@ -1139,9 +1185,13 @@ TEST(ShapingAAT, CorruptedTablesNeverCrash) {
       {"/System/Library/Fonts/HelveticaNeue.ttc", 1, u"AVATAR office"},
       {"/System/Library/Fonts/ArialHB.ttc", 0, u"שָׁלוֹם"},
       {"/System/Library/Fonts/Supplemental/Apple Chancery.ttf", 0, u"Chancery"},
+      // morx + GPOS (the GPOS bridge). Apple Color Emoji is not swept: the shaping caches keep every mutated copy of its
+      // 190 MB file alive.
+      {"/System/Library/Fonts/Supplemental/Futura.ttc", 0, u"Futura \u00C7a\u0301"},
   };
   const uint32_t tags[] = {makeTag('m', 'o', 'r', 'x'), makeTag('k', 'e', 'r', 'x'), makeTag('k', 'e', 'r', 'n'),
-                           makeTag('a', 'n', 'k', 'r'), makeTag('t', 'r', 'a', 'k'), makeTag('f', 'e', 'a', 't')};
+                           makeTag('a', 'n', 'k', 'r'), makeTag('t', 'r', 'a', 'k'), makeTag('f', 'e', 'a', 't'),
+                           makeTag('G', 'P', 'O', 'S'), makeTag('G', 'D', 'E', 'F')};
   uint32_t seed = 0x9E3779B9u;
   int runs = 0;
   for (const Case& c : cases) {

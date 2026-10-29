@@ -1673,9 +1673,8 @@ TEST(RangeWpt, MutationsNormalize) {
 }
 
 // === dom/ranges/Range-adopt-test.html [wpt 3d98b9b]
-// Expected failures: the live-range update hooks in Node::removeChildInternal iterate Document::liveRanges() of the
-// node's current document, so a Range registered with the old document misses mutations of a parentless subtree that was
-// adopted elsewhere (cases 3 and 4). The spec updates "each live range"; fix = iterate Range::allLiveRanges() in node.cpp.
+// Cases 3 and 4: a Range registered with the old document must still see mutations of a parentless subtree adopted
+// elsewhere (the spec updates "each live range"; node.cpp iterates Range::allLiveRanges()).
 namespace {
 RefPtr<Range> rangeWithUnparentedContainer(Env& e) {
   ExceptionState es;
@@ -1707,7 +1706,6 @@ TEST(RangeWpt, Adopt) {
   ++gCases;
 }
 TEST(RangeWpt, AdoptParentlessContainer) {
-  TEST_SKIP_UNTIL("dom-core-shadow-custom");
   ExceptionState es;
   {  // parentless range container moved to another document, then its only element removed
     Env e;
@@ -2305,11 +2303,9 @@ TEST(SelectionWpt, DirectionComposedRangesAndModify) {
 }
 
 
-// Moving a node inside the document (insertBefore of an attached node) must apply DOM "remove" before "insert" (the
-// adopt step of pre-insert). Node::insertBeforeInternal runs the range insert fix-up first, which mis-places boundary
-// points between the new and the old position. dom-core-shadow-custom owns node.cpp.
+// Moving a node inside the document (insertBefore of an attached node) applies DOM "remove" before "insert" (the
+// adopt step of pre-insert), so boundary points between the new and the old position come out right.
 TEST(RangeWpt, MoveWithinParentAdjustsRanges) {
-  TEST_SKIP_UNTIL("dom-core-shadow-custom");
   Env e;
   ExceptionState es;
   RefPtr<Element> p = e.doc->createElement(AtomicString("div"), es);

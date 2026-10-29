@@ -34,6 +34,10 @@
 namespace web::gfx {
 class ExtCanvas;
 }
+namespace web::fonts::opentype {
+class ColorGlyphs;
+class BitmapGlyphs;
+}
 
 namespace web::fonts {
 
@@ -116,9 +120,9 @@ class FontData : public RefCounted<FontData> {
   // Is this bytes blob a font we can parse (sfnt/ttcf/WOFF/WOFF2)?
   static bool sniff(ByteSpan bytes);
 
-  // WOFF 1.0 / WOFF 2.0 files are unwrapped to sfnt bytes (or a TrueType Collection) by decoders that
-  // fonts-containers-color installs; until then loadFromMemory returns nullptr for them. A decoder returns false
-  // on malformed input.
+  // WOFF 1.0 / WOFF 2.0 files are unwrapped to sfnt bytes (or a TrueType Collection) by decoders. The ones in
+  // fonts/opentype/woff*.cpp are installed on first use unless this was called first; a decoder returns false on
+  // malformed input.
   using ContainerDecoder = bool (*)(ByteSpan input, Bytes& sfntOut);
   static void setContainerDecoders(ContainerDecoder woff1, ContainerDecoder woff2);
 
@@ -168,6 +172,11 @@ class FontData : public RefCounted<FontData> {
   std::vector<ColorGlyphLayer> colorLayers(GlyphId g) const;
   gfx::Color paletteColor(int palette, int index) const;
   bool paintColorGlyph(GlyphId g, gfx::ExtCanvas& canvas, float pixelSize, gfx::Color foreground) const;
+  // The color sources behind the four calls above, built on first use from this face's tables (COLR/CPAL; sbix or
+  // CBDT/CBLC); nullptr when the face has none. font-palette overrides call ColorGlyphs::paint with ColorPaintOptions
+  // through colorGlyphs() (paintColorGlyph always paints palette 0).
+  const opentype::ColorGlyphs* colorGlyphs() const;
+  const opentype::BitmapGlyphs* bitmapGlyphs() const;
 
   // Variable fonts.
   const std::vector<VariationAxis>& variationAxes() const { return axes_; }

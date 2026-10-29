@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -14,11 +16,14 @@
 #include "base/log.h"
 #include "fonts/opentype/cff.h"
 #include "fonts/opentype/cff2.h"
+#include "fonts/opentype/bitmap_glyphs.h"
 #include "fonts/opentype/cmap.h"
+#include "fonts/opentype/color.h"
 #include "fonts/opentype/glyf.h"
 #include "fonts/opentype/metrics.h"
 #include "fonts/opentype/sfnt.h"
 #include "fonts/opentype/variations.h"
+#include "fonts/opentype/woff2.h"
 #include "gfx/canvas_ext.h"
 
 namespace web::fonts {
@@ -28,6 +33,17 @@ using namespace opentype;
 namespace {
 FontData::ContainerDecoder gWoff1Decoder = nullptr;
 FontData::ContainerDecoder gWoff2Decoder = nullptr;
+std::atomic<bool> gDecodersConfigured{false};
+
+// The WOFF/WOFF2 decoders live in opentype/woff*.cpp; a static library links them only when something references
+// them, so FontData installs them on first use unless the embedder already chose decoders with setContainerDecoders
+// (the decoders' own startup registrar does not survive static linking).
+void ensureContainerDecoders() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    if (!gDecodersConfigured.load()) opentype::installContainerDecoders();
+  });
+}
 
 uint64_t fnv(uint64_t h, const uint8_t* p, size_t n) {
   for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 1099511628211ULL;
@@ -96,6 +112,12 @@ struct FontData::Impl {
   mutable std::mutex mutex;
   mutable std::unordered_map<GlyphId, gfx::Path> outlines;
   mutable std::unordered_map<GlyphId, std::array<int, 2>> phantomAdvances;  // gvar-derived (horizontal, vertical)
+  // Color glyph sources, built on first use (they borrow this font's outlines, so they live and die with it).
+  mutable std::once_flag colorOnce, bitmapOnce;
+  mutable std::unique_ptr<ColorGlyphs> colorGlyphs;
+  mutable std::unique_ptr<BitmapGlyphs> bitmapGlyphs;
+  // Decoded bitmaps by (glyph, pixel size): BitmapGlyphs decodes on every call.
+  mutable std::map<std::pair<GlyphId, uint32_t>, std::optional<BitmapGlyphs::Glyph>> bitmaps;
 
   bool varying() const { return !coords.empty() && !allZero(coords); }
   GlyfContext glyfContext(const FontMetrics& m) const {
@@ -114,6 +136,7 @@ FontData::~FontData() = default;
 void FontData::setContainerDecoders(ContainerDecoder woff1, ContainerDecoder woff2) {
   gWoff1Decoder = woff1;
   gWoff2Decoder = woff2;
+  gDecodersConfigured = true;
 }
 
 bool FontData::sniff(ByteSpan b) {
@@ -124,7 +147,11 @@ bool FontData::sniff(ByteSpan b) {
 }
 
 int FontData::faceCount(ByteSpan b) {
-  if (b.size() >= 4) {  // WOFF/WOFF2 containers (including WOFF2 collections): count the faces of the decoded sfnt/ttc
+  if (b.size() >= 4) {
+    ensureContainerDecoders();
+    // WOFF2 collections: the CollectionDirectory count, without decompressing anything.
+    if (ByteReader(b).u32be() == makeTag('w', 'O', 'F', '2') && gWoff2Decoder == &opentype::woff2ContainerDecoder)
+      return opentype::woff2FaceCount(b);  // WOFF/WOFF2 containers (including WOFF2 collections): count the faces of the decoded sfnt/ttc
     uint32_t tag = ByteReader(b).u32be();
     if (tag == makeTag('w', 'O', 'F', 'F') || tag == makeTag('w', 'O', 'F', '2')) {
       ContainerDecoder decode = tag == makeTag('w', 'O', 'F', 'F') ? gWoff1Decoder : gWoff2Decoder;
@@ -144,6 +171,7 @@ RefPtr<FontData> FontData::loadFromMemory(RefPtr<SharedBuffer> bytes, int faceIn
   if (!bytes || !sniff(bytes->span())) return nullptr;
   uint32_t tag = ByteReader(bytes->span()).u32be();
   if (tag == makeTag('w', 'O', 'F', 'F') || tag == makeTag('w', 'O', 'F', '2')) {
+    ensureContainerDecoders();
     ContainerDecoder decode = tag == makeTag('w', 'O', 'F', 'F') ? gWoff1Decoder : gWoff2Decoder;
     Bytes sfnt;
     if (!decode || !decode(bytes->span(), sfnt) || sfnt.size() < 12) return nullptr;
@@ -289,8 +317,15 @@ FontData::VariationSequence FontData::variationSequence(uint32_t cp, uint32_t se
 }
 
 GlyphId FontData::glyphForCodePointWithVariation(uint32_t cp, uint32_t selector) const {
+  // hb-ot-cmap-table.hh get_variation_glyph: format 14 decides. A default UVS uses the nominal glyph; a sequence the font
+  // does not list has no glyph, so the shaper keeps the selector as its own zero-width glyph.
   GlyphId g;
-  return variationSequence(cp, selector, g) == VariationSequence::VariantGlyph ? g : glyphForCodePoint(cp);
+  switch (variationSequence(cp, selector, g)) {
+    case VariationSequence::VariantGlyph: return g;
+    case VariationSequence::DefaultGlyph: return glyphForCodePoint(cp);
+    case VariationSequence::NotListed: break;
+  }
+  return kMissingGlyph;
 }
 
 std::vector<std::pair<uint32_t, uint32_t>> FontData::codePointRanges() const {
@@ -374,12 +409,76 @@ const gfx::Path& FontData::outline(GlyphId g) const {
 
 gfx::Rect FontData::glyphBounds(GlyphId g) const { return outline(g).bounds(); }
 
-// Color glyph support belongs to fonts-containers-color; these stay inert until its decoders are wired in.
-bool FontData::hasColorGlyph(GlyphId) const { return false; }
-RefPtr<gfx::Bitmap> FontData::colorBitmap(GlyphId, float, float*, gfx::Point*) const { return nullptr; }
-std::vector<ColorGlyphLayer> FontData::colorLayers(GlyphId) const { return {}; }
-gfx::Color FontData::paletteColor(int, int) const { return gfx::Color::black(); }
-bool FontData::paintColorGlyph(GlyphId, gfx::ExtCanvas&, float, gfx::Color) const { return false; }
+// --- color glyphs ----------------------------------------------------------------------------------------------------
+// COLRv0/v1 + CPAL (opentype/color.h) and sbix / CBDT+CBLC bitmaps (opentype/bitmap_glyphs.h) are built on first use
+// from this face's tables. SVG-in-OpenType glyphs are rendered by the svg module (opentype/svg_glyphs.h), not here.
+
+const ColorGlyphs* FontData::colorGlyphs() const {
+  if (!impl_) return nullptr;
+  std::call_once(impl_->colorOnce, [&] {
+    if (!hasTable(makeTag('C', 'O', 'L', 'R'))) return;
+    ColorGlyphs::Source src;
+    src.colr = table(makeTag('C', 'O', 'L', 'R'));
+    src.cpal = table(makeTag('C', 'P', 'A', 'L'));
+    src.glyphCount = glyphCount_;
+    src.unitsPerEm = unitsPerEm();
+    src.outline = [this](GlyphId g) -> const gfx::Path& { return outline(g); };
+    src.normalizedCoords = normalizedCoordinates();
+    impl_->colorGlyphs = ColorGlyphs::create(std::move(src));
+  });
+  return impl_->colorGlyphs.get();
+}
+
+const BitmapGlyphs* FontData::bitmapGlyphs() const {
+  if (!impl_) return nullptr;
+  std::call_once(impl_->bitmapOnce, [&] {
+    bool sbix = hasTable(makeTag('s', 'b', 'i', 'x')), cbdt = hasTable(makeTag('C', 'B', 'D', 'T')) && hasTable(makeTag('C', 'B', 'L', 'C'));
+    if (sbix || cbdt)
+      impl_->bitmapGlyphs = BitmapGlyphs::create(table(makeTag('s', 'b', 'i', 'x')), glyphCount_, table(makeTag('C', 'B', 'L', 'C')), table(makeTag('C', 'B', 'D', 'T')));
+  });
+  return impl_->bitmapGlyphs.get();
+}
+
+bool FontData::hasColorGlyph(GlyphId g) const {
+  if (const ColorGlyphs* c = colorGlyphs()) {
+    if (c->hasGlyph(g)) return true;
+  }
+  const BitmapGlyphs* b = bitmapGlyphs();
+  return b && b->hasGlyph(g);
+}
+
+RefPtr<gfx::Bitmap> FontData::colorBitmap(GlyphId g, float pixelSize, float* scaleOut, gfx::Point* offsetOut) const {
+  const BitmapGlyphs* b = bitmapGlyphs();
+  if (!b || !(pixelSize > 0) || !std::isfinite(pixelSize)) return nullptr;
+  uint32_t sizeKey;
+  std::memcpy(&sizeKey, &pixelSize, sizeof sizeKey);
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  auto key = std::make_pair(g, sizeKey);
+  auto it = impl_->bitmaps.find(key);
+  if (it == impl_->bitmaps.end()) {
+    if (impl_->bitmaps.size() >= 512) impl_->bitmaps.clear();  // bounded: decoded emoji are tens of KB each
+    it = impl_->bitmaps.emplace(key, b->glyph(g, pixelSize)).first;
+  }
+  if (!it->second || !it->second->bitmap) return nullptr;
+  if (scaleOut) *scaleOut = it->second->scale;
+  if (offsetOut) *offsetOut = it->second->offset;
+  return it->second->bitmap;
+}
+
+std::vector<ColorGlyphLayer> FontData::colorLayers(GlyphId g) const {
+  const ColorGlyphs* c = colorGlyphs();
+  return c ? c->layersV0(g) : std::vector<ColorGlyphLayer>();
+}
+
+gfx::Color FontData::paletteColor(int palette, int index) const {
+  const ColorGlyphs* c = colorGlyphs();
+  return c ? c->paletteColor(palette, index) : gfx::Color::black();
+}
+
+bool FontData::paintColorGlyph(GlyphId g, gfx::ExtCanvas& canvas, float pixelSize, gfx::Color foreground) const {
+  const ColorGlyphs* c = colorGlyphs();
+  return c && c->paint(g, canvas, pixelSize, foreground);
+}
 
 // --- variable-font instances ------------------------------------------------------------------------------------------
 

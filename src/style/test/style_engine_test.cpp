@@ -143,8 +143,6 @@ TEST(StyleEngine, InheritanceAndGetComputedStyle) {
 }
 
 TEST(StyleEngine, OpacityAndColorFunctions) {
-  // The wave-0 css value step keeps `<opacity-value>` and multi-token color functions unparsed.
-  TEST_SKIP_UNTIL("css-values");
   EngineFixture f(u"<!DOCTYPE html><div id=a style=\"opacity: 0.5; color: rgb(0, 128, 0)\"><span id=b></span></div>");
   EXPECT_EQ(f.style("b").opacity(), 1.0f);  // not inherited
   EXPECT_TRUE(f.style("a").color().resolve(gfx::Color::black()) == gfx::Color::fromRGBA8(0, 128, 0));

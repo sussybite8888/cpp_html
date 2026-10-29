@@ -144,7 +144,7 @@ TEST(CSSProperties, RegistryAndLonghandStub) {
   EXPECT_EQ(parse(PropertyId::Width, u"12.5px")->cssText(), String("12.5px"));
   EXPECT_EQ(parse(PropertyId::Color, u"#0f08")->cssText(), String("rgba(0, 255, 0, 0.533)"));
   EXPECT_TRUE(parse(PropertyId::Width, u"calc(1px + var(--x))")->to<CSSUnparsedValue>().hasReferences());
-  EXPECT_TRUE(parse(PropertyId::MarginTop, u"1__qem") ->kind() == CSSValue::Kind::Unparsed);
+  EXPECT_TRUE(parse(PropertyId::MarginTop, u"1__qem") == nullptr);  // UA-only unit: invalid in author style
   EXPECT_TRUE(parse(PropertyId::MarginTop, u"1__qem", ParserMode::UserAgent)->to<CSSNumericValue>().unit() == Unit::QuirkyEm);
   auto autoBase = parse(PropertyId::Color, u"-internal-auto-base(red, blue)", ParserMode::UserAgent);
   ASSERT_TRUE(autoBase && autoBase->kind() == CSSValue::Kind::Function);

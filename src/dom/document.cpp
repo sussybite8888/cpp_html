@@ -12,6 +12,7 @@
 #include "dom/custom_elements.h"
 #include "dom/document_type.h"
 #include "dom/event.h"
+#include "dom/events/create_event.h"
 #include "dom/events/ui_events.h"
 #include "dom/mutation_observer.h"
 #include "dom/node_traversal.h"
@@ -44,8 +45,6 @@ class GenericElement final : public Element {
 };
 }  // namespace
 
-// Implemented by dom-event-interfaces in events/create_event.cpp.
-RefPtr<Event> createEventForInterface(StringView interfaceName);
 
 // --- ExecutionContext -----------------------------------------------------------------------
 
@@ -124,6 +123,7 @@ void Document::tearDown() {
   tornDown_ = true;
   if (first) notifyContextDestroyed();
   nodeIterators_.clear();
+  selection_ = nullptr;  // its range holds this document (a cycle while the selection is non-empty)
   if (customElements_) customElements_->setAssociatedDocument(nullptr);
   focusedElement_ = hoverElement_ = activeElement_ = cssTarget_ = fullscreenElement_ = currentScript_ = nullptr;
   topLayer_.clear();
@@ -176,7 +176,17 @@ RefPtr<Node> Document::cloneNodeSelf(Document&) const {
 void Document::setHost(DocumentHost* host) {
   DocumentHost* old = host_;
   host_ = host;
-  if (old && !host) notifyContextDestroyed();  // detached from its frame (ARCHITECTURE.md §6.10)
+  if (old && !host) {
+    notifyContextDestroyed();  // detached from its frame (ARCHITECTURE.md §6.10)
+    selection_ = nullptr;      // the selection's range holds this document: release the cycle
+  }
+}
+
+RefPtr<Selection> Document::getSelection() {
+  // Selection API: one Selection per document, created on first use. Document -> Selection -> Range -> Document is a
+  // reference cycle while the selection has a range; tearDown() and detaching from the frame break it.
+  if (!selection_ && !tornDown_) selection_ = adoptRef(new Selection(*this));
+  return selection_;
 }
 
 const url::URL& Document::baseURL() const {

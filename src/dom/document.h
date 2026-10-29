@@ -382,6 +382,11 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   void attachRange(Range& range);
   void detachRange(Range& range);
   const std::set<Range*>& liveRanges() const { return ranges_; }
+  // The document's Selection (Selection API document.getSelection()), created on first use; null once the document
+  // is torn down. Window::getSelection forwards here.
+  RefPtr<Selection> getSelection();
+  // The Selection when one exists, without creating it.
+  Selection* selectionIfCreated() const { return selection_.get(); }
   // Node accounting (see header comment): the live nodes other than the document.
   void nodeCreated() { ++nodeCount_; }
   void nodeDestroyed() {
@@ -518,6 +523,7 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   std::vector<RefPtr<Element>> topLayer_;
   std::set<Range*> ranges_;
   std::vector<RefPtr<NodeIterator>> nodeIterators_;
+  RefPtr<Selection> selection_;
   RefPtr<RefCountedBase> styleSheetList_;
   std::function<void()> fireLoad_;
   void* parser_ = nullptr;
