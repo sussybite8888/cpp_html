@@ -443,6 +443,8 @@ String serializeImageShorthand(PropertyId shorthand, const CSSPropertyValueSet& 
     else sourceInitial = initial;
   }
   if (restInitial && sourceInitial) return String("none");
+  // The mask shorthand implies `fill`: a slice without it has no shorthand spelling (Chrome serializes it as empty).
+  if (shorthand == PropertyId::WebkitMaskBoxImage && !v[1]->implicit && !t[1].contains(u"fill")) return String();
   if (restInitial && anyImplicit) return t[0].isEmpty() ? String("none") : t[0];
   return t[0] + " " + t[1] + " / " + t[2] + " / " + t[3] + " " + t[4];
 }
