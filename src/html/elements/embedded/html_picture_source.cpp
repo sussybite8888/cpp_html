@@ -15,7 +15,7 @@ bool isTag(const dom::Node* n, const char* local) {
 }
 }  // namespace
 
-// HTML §4.8.4.3.? "relevant mutations": a source element was inserted into or removed from the picture.
+// HTML §4.8.4.3 "relevant mutations": a source element was inserted into or removed from the picture.
 void HTMLPictureElement::childrenChanged(const ChildrenChange& change) {
   HTMLElement::childrenChanged(change);
   if (change.type == ChildrenChange::Type::TextChanged) return;

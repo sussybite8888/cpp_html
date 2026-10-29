@@ -30,7 +30,7 @@ CanvasOptionsParser& optionsParser() {
   return *f;
 }
 
-// HTML §2.3.4.? "rules for parsing non-negative integers" with the default for out-of-range or invalid values.
+// HTML §2.3.4 "rules for parsing non-negative integers" with the default for out-of-range or invalid values.
 uint32_t dimensionAttribute(const AtomicString& value, uint32_t fallback) {
   if (value.isNull()) return fallback;
   auto parsed = parseHTMLNonNegativeInteger(value.view());
@@ -113,7 +113,7 @@ RefPtr<CanvasRenderingContext> HTMLCanvasElement::getContextWithAttributes(const
 }
 
 // Serialises the canvas bitmap ("a serialization of the bitmap as a file"). Types other than PNG and JPEG fall back to
-// PNG (HTML §4.12.5.? step "if the user agent doesn't support the type, use image/png").
+// PNG (HTML §4.12.5 step "if the user agent doesn't support the type, use image/png").
 String HTMLCanvasElement::encode(const String& typeArgument, std::optional<double> quality, Bytes* data, String* mimeType) const {
   const uint64_t w = width(), h = height();
   if (w == 0 || h == 0 || w * h > kMaxEncodePixels) return String();
@@ -146,7 +146,7 @@ String HTMLCanvasElement::toDataURLWithQuality(const String& type, std::optional
   return "data:" + mime + ";base64," + String::fromLatin1(base64Encode(ByteSpan(data.data(), data.size())));
 }
 
-// HTML §4.12.5.? toBlob: throws SecurityError for a tainted canvas; the callback runs from a task with the Blob (or
+// HTML §4.12.5 toBlob: throws SecurityError for a tainted canvas; the callback runs from a task with the Blob (or
 // null when the bitmap is empty or cannot be encoded).
 void HTMLCanvasElement::toBlobWithQuality(RefPtr<BlobCallback> callback, const String& type, std::optional<double> quality, ExceptionState& es) {
   if (!originClean_) {
@@ -168,7 +168,7 @@ void HTMLCanvasElement::toBlobWithQuality(RefPtr<BlobCallback> callback, const S
       &document().taskGroup());
 }
 
-// HTML §4.12.5.? transferControlToOffscreen: throws InvalidStateError when a context already exists; afterwards the
+// HTML §4.12.5 transferControlToOffscreen: throws InvalidStateError when a context already exists; afterwards the
 // canvas is a placeholder whose context and size are controlled by the OffscreenCanvas.
 ScriptWrappable* HTMLCanvasElement::transferControlToOffscreen(ExceptionState& es) {
   if (placeholder_ || context_) {

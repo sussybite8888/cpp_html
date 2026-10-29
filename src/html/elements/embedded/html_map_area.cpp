@@ -20,7 +20,7 @@ bool isTag(const dom::Node* n, const char* local) {
 }
 }  // namespace
 
-// HTML §2.3.4.? "rules for parsing a list of floating-point numbers" (separators: whitespace, comma, semicolon),
+// HTML §2.3.4 "rules for parsing a list of floating-point numbers" (separators: whitespace, comma, semicolon),
 // plus the percentage suffix Blink accepts for area coordinates.
 std::vector<AreaCoordinate> parseAreaCoordinates(StringView text) {
   std::vector<AreaCoordinate> out;
@@ -59,7 +59,7 @@ dom::HTMLCollection* HTMLMapElement::areas() {
   return areas_.get();
 }
 
-// HTML §4.8.14.? "find a map": usemap is a hash-name reference; the map is the first map element in the tree whose
+// HTML §4.8.14 "find a map": usemap is a hash-name reference; the map is the first map element in the tree whose
 // name matches (case-sensitively; ASCII case-insensitively in quirks mode, as Blink).
 HTMLMapElement* HTMLMapElement::findByUseMap(dom::Document& document, const String& useMap) {
   String value = useMap.stripWhitespace();
@@ -128,7 +128,7 @@ HTMLMapElement* HTMLAreaElement::map() const {
   return nullptr;
 }
 
-// HTML §4.8.14.? "image map processing model" with Blink's validity rules for each shape.
+// HTML §4.8.14 "image map processing model" with Blink's validity rules for each shape.
 bool HTMLAreaElement::containsPoint(double x, double y, double width, double height) const {
   if (!std::isfinite(x) || !std::isfinite(y)) return false;
   std::vector<AreaCoordinate> coords = parseAreaCoordinates(getAttribute(coordsAttr()).view());
@@ -273,7 +273,7 @@ String HTMLAreaElement::hash() const {
 }
 void HTMLAreaElement::setHash(const String& value) { setURLComponent(&url::URL::setHash, value); }
 
-// HTML §4.6.? "follow the hyperlink": the activation behaviour of an area with an href.
+// HTML §4.6 "follow the hyperlink": the activation behaviour of an area with an href.
 void HTMLAreaElement::activationBehavior(dom::Event&) {
   url::URL u = parsedHref();
   if (!u.isValid() || !document().host()) return;

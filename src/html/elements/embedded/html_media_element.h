@@ -24,7 +24,7 @@ class HTMLSourceElement;
 class HTMLTrackElement;
 class LoadDelay;
 
-// HTML §4.8.12.? CanPlayTypeResult.
+// HTML §4.8.12 CanPlayTypeResult.
 enum class CanPlayTypeResult : uint8_t { Empty, Maybe, Probably };
 
 class HTMLMediaElement : public HTMLElement {
@@ -148,7 +148,7 @@ class HTMLAudioElement final : public HTMLMediaElement {
 
  public:
   HTMLAudioElement(dom::Document& document, const dom::QualifiedName& name) : HTMLMediaElement(document, name) {}
-  // Legacy factory function `Audio(src)` (HTML §4.8.12.? "new Audio()").
+  // Legacy factory function `Audio(src)` (HTML §4.8.12 "new Audio()").
   static RefPtr<HTMLAudioElement> createAudio(dom::ExecutionContext& context, const String& src, ExceptionState& es);
   bool isReplacedElement() const override { return hasAttribute(dom::QualifiedName::attribute(AtomicString("controls"))); }
 };

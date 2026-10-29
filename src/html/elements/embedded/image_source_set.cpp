@@ -19,7 +19,7 @@ bool allDigits(StringView s) {
   return true;
 }
 
-// HTML §2.3.4.? "valid floating-point number": optional '-', digits and/or '.' digits, optional exponent.
+// HTML §2.3.4 "valid floating-point number": optional '-', digits and/or '.' digits, optional exponent.
 bool isValidFloatingPoint(StringView s) {
   size_t i = 0;
   if (i < s.size() && s[i] == u'-') ++i;
@@ -45,7 +45,7 @@ bool isValidFloatingPoint(StringView s) {
 
 }  // namespace
 
-// HTML §4.8.4.3.? "Parsing a srcset attribute".
+// HTML §4.8.4.3 "Parsing a srcset attribute".
 std::vector<ImageCandidate> parseSrcsetAttribute(StringView input) {
   std::vector<ImageCandidate> candidates;
   size_t pos = 0;
@@ -357,7 +357,7 @@ std::optional<double> resolveSourceSizeLength(StringView text, const css::MediaE
   return v->value;
 }
 
-// HTML §4.8.4.3.? "Parsing a sizes attribute" (comma-separated <source-size>s; each is [<media-condition>] <length>).
+// HTML §4.8.4.3 "Parsing a sizes attribute" (comma-separated <source-size>s; each is [<media-condition>] <length>).
 double parseSizesAttribute(StringView sizes, const css::MediaEnvironment& environment) {
   size_t start = 0;
   int depth = 0;

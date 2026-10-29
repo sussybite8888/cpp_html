@@ -24,7 +24,7 @@ struct ImageCandidate {
   std::optional<uint32_t> width;   // w descriptor (CSS px of the source image)
 };
 
-// HTML "parse a srcset attribute" (§4.8.4.3.? step-by-step tokenizer and descriptor parser). Invalid candidates are
+// HTML "parse a srcset attribute" (§4.8.4.3 step-by-step tokenizer and descriptor parser). Invalid candidates are
 // dropped; never fails.
 std::vector<ImageCandidate> parseSrcsetAttribute(StringView input);
 

@@ -13,7 +13,7 @@ namespace web::html {
 
 class HTMLFrameOwnerElement;
 
-// HTML §7.? sandboxing flag set: a set bit means the feature is blocked ("sandboxed ... browsing context flag").
+// HTML §7 sandboxing flag set: a set bit means the feature is blocked ("sandboxed ... browsing context flag").
 // Computed from an iframe's sandbox attribute (parse a sandboxing directive); the host applies it to the child.
 enum SandboxFlag : uint32_t {
   kSandboxNavigation = 1u << 0,
@@ -35,7 +35,7 @@ enum SandboxFlag : uint32_t {
   kSandboxCustomProtocolsNavigation = 1u << 16,
   kSandboxAll = (1u << 17) - 1,
 };
-// HTML §7.6.? "parse a sandboxing directive": all flags, minus those unset by the recognised allow-* tokens.
+// HTML §7.6 "parse a sandboxing directive": all flags, minus those unset by the recognised allow-* tokens.
 uint32_t parseSandboxingDirective(const String& value);
 
 // One navigation of a child navigable (HTML §4.8.5 "process the iframe
@@ -100,6 +100,10 @@ class HTMLFrameOwnerElement : public HTMLElement {
   // unparsable). `initialInsertion` is true for the first run after insertion, where about:blank is not navigated to
   // and `load` is fired directly. Returns false when nothing was navigated.
   bool processFrameAttributes(bool initialInsertion, const String* srcdoc, const AtomicString& src, bool lazy);
+  // Blink's frame-nesting guards shared by every frame owner (kMaxFrameDepth of 10, and HTML §4.8.5 shared step 3: no
+  // inclusive ancestor navigable already shows `url`, fragment excluded). about:blank and about:srcdoc skip the
+  // ancestor check. Returns false when the navigation must be refused.
+  bool frameNavigationAllowed(const url::URL& url) const;
   // True once the owner's content navigable was created (the first insertion) and while it is connected.
   bool hasContentNavigable() const { return hasContentNavigable_; }
   FrameNavigation lastNavigation_;

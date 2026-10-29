@@ -84,7 +84,7 @@ void queueTrackEvent(HTMLMediaElement& owner, TextTrackList& list, const char* t
 }
 }  // namespace
 
-// HTML §4.8.11.? "Text track model": adding a track queues `addtrack`.
+// HTML §4.8.11 "Text track model": adding a track queues `addtrack`.
 void TextTrackList::add(const RefPtr<TextTrack>& track) {
   for (const auto& t : tracks_)
     if (t == track) return;

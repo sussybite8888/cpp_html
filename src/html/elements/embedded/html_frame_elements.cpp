@@ -70,7 +70,7 @@ bool HTMLIFrameElement::isPresentationAttribute(const QualifiedName& name) const
   return n == "width" || n == "height" || n == "frameborder" || n == "align";
 }
 
-// HTML §15.4.? "Frames and framesets": width/height are dimension hints; frameborder=0 removes the border.
+// HTML §15.4 "Frames and framesets": width/height are dimension hints; frameborder=0 removes the border.
 void HTMLIFrameElement::collectPresentationalHints(dom::PresentationalHintCollector& out) const {
   HTMLFrameOwnerElement::collectPresentationalHints(out);
   const AtomicString& width = getAttribute(widthAttr());

@@ -28,7 +28,7 @@ class HTMLImageElement final : public HTMLElement, private loader::ImageResource
   HTMLImageElement(dom::Document& document, const dom::QualifiedName& name);
   ~HTMLImageElement() override;
 
-  // Legacy factory function `Image(width, height)` (HTML §4.8.4.3.? "new Image()").
+  // Legacy factory function `Image(width, height)` (HTML §4.8.4.3 "new Image()").
   static RefPtr<HTMLImageElement> createImage(dom::ExecutionContext& context, std::optional<uint32_t> width,
                                               std::optional<uint32_t> height, ExceptionState& es);
 
@@ -87,7 +87,7 @@ class HTMLImageElement final : public HTMLElement, private loader::ImageResource
   bool mayHavePendingActivity() const override { return true; }
   bool hasPendingActivity() const override;
 
-  // <picture>/<source> mutations that can change the selected source ("relevant mutations", HTML §4.8.4.3.?).
+  // <picture>/<source> mutations that can change the selected source ("relevant mutations", HTML §4.8.4.3).
   void sourceSetChanged();
   // Lazy loading: starts the deferred fetch (called when the window `load` event has fired).
   void resumeLazyLoad();
@@ -138,7 +138,7 @@ class HTMLImageElement final : public HTMLElement, private loader::ImageResource
   uint32_t pendingEventTasks_ = 0;
 };
 
-// Bounded per-document "list of available images" (HTML §4.8.4.3.?): successfully decoded image data keyed by URL
+// Bounded per-document "list of available images" (HTML §4.8.4.3): successfully decoded image data keyed by URL
 // and CORS mode. Exposed for canvas, tests and CSS images that want to share decodes.
 RefPtr<loader::ImageResource> availableImage(const dom::Document& document, const std::string& key);
 

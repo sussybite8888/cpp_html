@@ -133,6 +133,11 @@ void HTMLEmbeddedObjectBase::responseReceived(loader::Resource&, const loader::R
   if (!host) return;
   decidedFrame_ = true;
   RefPtr<HTMLEmbeddedObjectBase> keepAlive(this);
+  // The same nesting guards as iframe: depth limit and ancestor URL. A refused nested document takes the failure path.
+  if (!frameNavigationAllowed(url_)) {
+    fail(true);
+    return;
+  }
   stopLoading();
   content_ = EmbeddedContent::Frame;
   useFallback_ = false;
@@ -203,7 +208,7 @@ bool HTMLEmbeddedObjectBase::isDimensionAttribute(const QualifiedName& name) {
   return n == "width" || n == "height" || n == "hspace" || n == "vspace" || n == "align";
 }
 
-// HTML §15.4.? "Embedded content": width/height are dimension hints; hspace/vspace set margins; align floats.
+// HTML §15.4 "Embedded content": width/height are dimension hints; hspace/vspace set margins; align floats.
 void HTMLEmbeddedObjectBase::collectDimensionHints(dom::PresentationalHintCollector& out) const {
   const AtomicString& width = getAttribute(widthAttr());
   const AtomicString& height = getAttribute(heightAttr());

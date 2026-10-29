@@ -694,6 +694,47 @@ TEST(EmbeddedObject, ImagesFramesAndFallback) {
   EXPECT_EQ(badType->contentType(), EmbeddedContent::None);
 }
 
+TEST(EmbeddedObject, NestedDocumentsHonourFrameGuards) {
+  Fixture f;
+  const size_t before = f.frames.navigations.size();
+  // At the maximum frame depth an object/embed document is refused: fallback plus error, no navigation.
+  f.frames.depth = 10;
+  auto deep = f.make<HTMLObjectElement>("object");
+  f.record(*deep, "error", "deep.error");
+  deep->setAttribute(qn("data"), attr("data:text/html,<p>nested"));
+  f.body->appendChild(deep, f.es);
+  f.host.runAll();
+  EXPECT_EQ(f.frames.navigations.size(), before);
+  EXPECT_EQ(deep->contentType(), EmbeddedContent::None);
+  EXPECT_TRUE(deep->useFallbackContent());
+  EXPECT_EQ(f.events.back(), "deep.error");
+  auto deepEmbed = f.make<HTMLEmbedElement>("embed");
+  deepEmbed->setAttribute(qn("type"), attr("text/html"));
+  deepEmbed->setAttribute(qn("src"), attr("data:text/html,<p>nested"));
+  f.body->appendChild(deepEmbed, f.es);
+  f.host.runAll();
+  EXPECT_EQ(f.frames.navigations.size(), before);
+  EXPECT_EQ(deepEmbed->contentType(), EmbeddedContent::None);
+  // An ancestor already showing the URL (the page embedding itself) is refused too.
+  f.frames.depth = 0;
+  auto url = url::URL::parse(std::string_view("data:text/html,<p>nested"));
+  f.frames.ancestorURL = url.serialize();
+  auto loop = f.make<HTMLObjectElement>("object");
+  f.record(*loop, "error", "loop.error");
+  loop->setAttribute(qn("data"), attr("data:text/html,<p>nested"));
+  f.body->appendChild(loop, f.es);
+  f.host.runAll();
+  EXPECT_EQ(f.frames.navigations.size(), before);
+  EXPECT_EQ(loop->contentType(), EmbeddedContent::None);
+  EXPECT_EQ(f.events.back(), "loop.error");
+  // A srcdoc iframe also stops at the maximum depth.
+  f.frames.depth = 10;
+  auto srcdoc = f.make<HTMLIFrameElement>("iframe");
+  srcdoc->setAttribute(qn("srcdoc"), attr("<p>x</p>"));
+  f.body->appendChild(srcdoc, f.es);
+  EXPECT_EQ(f.frames.navigations.size(), before);
+}
+
 // --- media ------------------------------------------------------------------------------------------------------------------------
 
 TEST(EmbeddedMedia, DefaultsAndUnsupportedSource) {

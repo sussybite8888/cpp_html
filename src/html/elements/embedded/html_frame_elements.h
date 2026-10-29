@@ -1,4 +1,4 @@
-// HTMLIFrameElement (HTML §4.8.5) and HTMLFrameElement (HTML §15.? obsolete frame): nested browsing contexts created
+// HTMLIFrameElement (HTML §4.8.5) and HTMLFrameElement (HTML §15 obsolete frame): nested browsing contexts created
 // through the FrameOwnerHost the browser installs (html/frame_owner.h).
 #pragma once
 

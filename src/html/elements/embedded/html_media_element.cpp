@@ -36,7 +36,7 @@ void HTMLMediaElement::setCrossOrigin(const String& value) {
   else setAttribute(crossoriginAttr(), AtomicString(value));
 }
 
-// HTML §4.8.11.? preload: none | metadata | auto; the empty string is auto; Chrome's missing/invalid default is metadata.
+// HTML §4.8.11 preload: none | metadata | auto; the empty string is auto; Chrome's missing/invalid default is metadata.
 String HTMLMediaElement::preload() const {
   const AtomicString& v = getAttribute(preloadAttr());
   if (v.isNull()) return "metadata";
@@ -48,7 +48,7 @@ void HTMLMediaElement::setPreload(const String& value) { setAttribute(preloadAtt
 String HTMLMediaElement::loading() const { return enumeratedValue(getAttribute(loadingAttr()), {"eager", "lazy"}, "eager", "eager"); }
 void HTMLMediaElement::setLoading(const String& value) { setAttribute(loadingAttr(), AtomicString(value)); }
 
-// HTML §4.8.11.? "canPlayType": every type is unknown to this engine, so the answer is always "".
+// HTML §4.8.11 "canPlayType": every type is unknown to this engine, so the answer is always "".
 CanPlayTypeResult HTMLMediaElement::canPlayType(const String&) const { return CanPlayTypeResult::Empty; }
 
 // "official playback position": the default playback start position while readyState is HAVE_NOTHING.
@@ -65,7 +65,7 @@ void HTMLMediaElement::setPlaybackRate(double value) {
   queueMediaEvent(instance_, "ratechange");
 }
 
-// HTML §4.8.11.? volume: a value outside [0, 1] throws IndexSizeError; a change queues `volumechange`.
+// HTML §4.8.11 volume: a value outside [0, 1] throws IndexSizeError; a change queues `volumechange`.
 void HTMLMediaElement::setVolume(double value, ExceptionState& es) {
   if (!(value >= 0 && value <= 1)) {
     es.throwDOMException(DOMExceptionCode::IndexSizeError, "The volume provided (" + String::number(value) + ") is outside the range [0, 1].");
@@ -94,7 +94,7 @@ TextTrackList* HTMLMediaElement::textTracks() {
   return textTracks_.get();
 }
 
-// HTML §4.8.11.? addTextTrack(): a new "disabled"-mode track that scripts own; Chrome starts it "hidden".
+// HTML §4.8.11 addTextTrack(): a new "disabled"-mode track that scripts own; Chrome starts it "hidden".
 RefPtr<TextTrack> HTMLMediaElement::addTextTrack(TextTrackKind kind, const String& label, const String& language) {
   RefPtr<TextTrack> track = TextTrack::create(kind, label, language);
   track->setMode(TextTrackMode::Hidden);
@@ -130,7 +130,7 @@ void HTMLMediaElement::rejectPendingPlayPromises(const String& message) {
   for (auto& p : promises) p->rejectWithDOMException(DOMExceptionCode::NotSupportedError, message);
 }
 
-// --- play()/pause() (HTML §4.8.12.? "play()") -----------------------------------------------------------------------
+// --- play()/pause() (HTML §4.8.12 "play()") -----------------------------------------------------------------------
 
 RefPtr<Promise> HTMLMediaElement::play() {
   RefPtr<Promise> promise = Promise::create();
@@ -182,7 +182,7 @@ void HTMLMediaElement::loadAlgorithm() {
   queueMediaTask(instance, [self, instance]() { self->resourceSelection(instance); });
 }
 
-// HTML §4.8.12.? "resource selection algorithm", with every fetch failing as an unsupported resource. The algorithm
+// HTML §4.8.12 "resource selection algorithm", with every fetch failing as an unsupported resource. The algorithm
 // settles networkState and error synchronously and queues the events behind it (Blink schedules them), so a handler
 // always observes the final state.
 void HTMLMediaElement::resourceSelection(uint64_t instance) {
@@ -243,7 +243,7 @@ void HTMLMediaElement::failedWithAttribute(uint64_t instance, bool safetyCheck) 
 void HTMLMediaElement::attributeChanged(const dom::AttributeModification& mod) {
   HTMLElement::attributeChanged(mod);
   if (!mod.name.namespaceURI().isNull()) return;
-  // HTML §4.8.12.? "If a src attribute of a media element is set or changed, the user agent must invoke the media
+  // HTML §4.8.12 "If a src attribute of a media element is set or changed, the user agent must invoke the media
   // element load algorithm" (removal does not).
   if (mod.name.localName() == "src" && !mod.newValue.isNull() && canLoad()) loadAlgorithm();
 }
@@ -260,7 +260,7 @@ void HTMLMediaElement::insertedInto(dom::ContainerNode& insertionPoint) {
 
 void HTMLMediaElement::removedFrom(dom::ContainerNode& insertionPoint) { HTMLElement::removedFrom(insertionPoint); }
 
-// HTML §4.8.12.? "If a source element is inserted as a child of a media element that has no src attribute and
+// HTML §4.8.12 "If a source element is inserted as a child of a media element that has no src attribute and
 // whose networkState has the value NETWORK_EMPTY, the user agent must invoke the media element's resource
 // selection algorithm"; a waiting algorithm processes the new candidate.
 void HTMLMediaElement::sourceChildInserted(HTMLSourceElement& source) {
@@ -299,7 +299,7 @@ RefPtr<gfx::Image> HTMLVideoElement::posterImage() const {
   return posterResource_ && posterResource_->isLoaded() ? posterResource_->image() : nullptr;
 }
 
-// HTML §4.8.12.? "poster frame": fetched when the poster attribute is set to a non-empty URL.
+// HTML §4.8.12 "poster frame": fetched when the poster attribute is set to a non-empty URL.
 void HTMLVideoElement::updatePoster() {
   if (posterResource_) {
     posterResource_->removeObserver(this);
@@ -359,7 +359,7 @@ void HTMLVideoElement::imageLoadFailed(loader::ImageResource&) { posterDelay_ = 
 
 // --- HTMLAudioElement -------------------------------------------------------------------------------------------------------
 
-// HTML §4.8.12.? "new Audio(src)": an audio element with preload=auto and the src attribute when given.
+// HTML §4.8.12 "new Audio(src)": an audio element with preload=auto and the src attribute when given.
 RefPtr<HTMLAudioElement> HTMLAudioElement::createAudio(dom::ExecutionContext& context, const String& src, ExceptionState& es) {
   dom::Document* document = context.responsibleDocument();
   if (!document) {
@@ -375,7 +375,7 @@ RefPtr<HTMLAudioElement> HTMLAudioElement::createAudio(dom::ExecutionContext& co
 
 // --- HTMLTrackElement ---------------------------------------------------------------------------------------------------------
 
-// HTML §4.8.11.? kind: subtitles (missing default), captions, descriptions, chapters, metadata (invalid default).
+// HTML §4.8.11 kind: subtitles (missing default), captions, descriptions, chapters, metadata (invalid default).
 String HTMLTrackElement::kind() const { return enumeratedValue(getAttribute(kindAttr()), {"subtitles", "captions", "descriptions", "chapters", "metadata"}, "subtitles", "metadata"); }
 void HTMLTrackElement::setKind(const String& value) { setAttribute(kindAttr(), AtomicString(value)); }
 String HTMLTrackElement::src() const { return reflectedURL(*this, srcAttr()); }

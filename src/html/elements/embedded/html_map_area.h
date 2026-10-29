@@ -18,7 +18,7 @@ struct AreaCoordinate {
   double value = 0;
   bool isPercent = false;
 };
-// HTML §4.8.14.? "rules for parsing a list of floating-point numbers", extended with percentages (Blink).
+// HTML §4.8.14 "rules for parsing a list of floating-point numbers", extended with percentages (Blink).
 std::vector<AreaCoordinate> parseAreaCoordinates(StringView text);
 
 class HTMLMapElement final : public HTMLElement {
@@ -50,7 +50,7 @@ class HTMLAreaElement final : public HTMLElement {
   dom::DOMTokenList* relList();
   String referrerPolicy() const;
   void setReferrerPolicy(const String& value);
-  // HTMLHyperlinkElementUtils / HyperlinkElementUtils (HTML §4.6.? "Hyperlink URL decomposition attributes").
+  // HTMLHyperlinkElementUtils / HyperlinkElementUtils (HTML §4.6 "Hyperlink URL decomposition attributes").
   String href() const;
   void setHref(const String& value);
   String origin() const;
@@ -76,7 +76,7 @@ class HTMLAreaElement final : public HTMLElement {
 
   // --- image map --------------------------------------------------------------------------------------------------------
   Shape shape() const;
-  // Whether (x, y) lies in the area's region (HTML §4.8.14.? "processing model"); the circle and polygon tests are
+  // Whether (x, y) lies in the area's region (HTML §4.8.14 "processing model"); the circle and polygon tests are
   // inclusive of the boundary, rectangles are half-open at the far edges.
   bool containsPoint(double x, double y, double width, double height) const;
   // The enclosing map, if any.
@@ -95,7 +95,7 @@ class HTMLAreaElement final : public HTMLElement {
   RefPtr<dom::DOMTokenList> relList_;
 };
 
-// The map an img or object element's usemap attribute refers to (HTML §4.8.14.? "image map"), or null.
+// The map an img or object element's usemap attribute refers to (HTML §4.8.14 "image map"), or null.
 HTMLMapElement* imageMapFor(const dom::Element& imageOrObject);
 
 }  // namespace web::html

@@ -13,7 +13,7 @@ namespace web::html {
 
 class HTMLMediaElement;
 
-// HTML §4.8.11.? MediaError.
+// HTML §4.8.11 MediaError.
 class MediaError final : public RefCounted<MediaError>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
@@ -28,7 +28,7 @@ class MediaError final : public RefCounted<MediaError>, public ScriptWrappable {
   String message_;
 };
 
-// HTML §4.8.11.? TimeRanges (normalized ranges; empty for every attribute of this engine's media elements).
+// HTML §4.8.11 TimeRanges (normalized ranges; empty for every attribute of this engine's media elements).
 class TimeRanges final : public RefCounted<TimeRanges>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
@@ -56,7 +56,7 @@ class MediaEventTarget : public dom::EventTarget {
 
 class TextTrack;
 
-// HTML §4.8.11.? TextTrackCue / TextTrackCueList. Cues are created by VTTCue (WebVTT), which this engine does not
+// HTML §4.8.11 TextTrackCue / TextTrackCueList. Cues are created by VTTCue (WebVTT), which this engine does not
 // have, so no cue ever exists and every list is empty.
 class TextTrackCue : public MediaEventTarget {
   DEFINE_WRAPPERTYPEINFO();
@@ -90,7 +90,7 @@ enum class TextTrackKind : uint8_t { Subtitles, Captions, Descriptions, Chapters
 enum class TextTrackMode : uint8_t { Disabled, Hidden, Showing };
 const char* textTrackKindName(TextTrackKind kind);
 
-// HTML §4.8.11.? TextTrack.
+// HTML §4.8.11 TextTrack.
 class TextTrack final : public MediaEventTarget {
   DEFINE_WRAPPERTYPEINFO();
 
@@ -127,7 +127,7 @@ class TextTrack final : public MediaEventTarget {
   RefPtr<TextTrackCueList> cues_;
 };
 
-// HTML §4.8.11.? TextTrackList.
+// HTML §4.8.11 TextTrackList.
 class TextTrackList final : public MediaEventTarget {
   DEFINE_WRAPPERTYPEINFO();
 

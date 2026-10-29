@@ -54,13 +54,13 @@ class HTMLCanvasElement final : public HTMLElement {
   RefPtr<CanvasRenderingContext> getContext(const String& contextId, ExceptionState& es) {
     return getContextWithAttributes(contextId, CanvasContextAttributes(), es);
   }
-  // HTML §4.12.5.? toDataURL(type, quality). `quality` is the JS argument when it is a number.
+  // HTML §4.12.5 toDataURL(type, quality). `quality` is the JS argument when it is a number.
   String toDataURLWithQuality(const String& type, std::optional<double> quality, ExceptionState& es);
   String toDataURL(ExceptionState& es) { return toDataURLWithQuality("image/png", std::nullopt, es); }
   String toDataURL(const String& type, ExceptionState& es) { return toDataURLWithQuality(type, std::nullopt, es); }
   template <class Quality>
   String toDataURL(const String& type, const Quality& quality, ExceptionState& es);
-  // HTML §4.12.5.? toBlob(callback, type, quality).
+  // HTML §4.12.5 toBlob(callback, type, quality).
   void toBlobWithQuality(RefPtr<BlobCallback> callback, const String& type, std::optional<double> quality, ExceptionState& es);
   void toBlob(RefPtr<BlobCallback> callback, ExceptionState& es) { toBlobWithQuality(std::move(callback), "image/png", std::nullopt, es); }
   void toBlob(RefPtr<BlobCallback> callback, const String& type, ExceptionState& es) {
@@ -68,7 +68,7 @@ class HTMLCanvasElement final : public HTMLElement {
   }
   template <class Quality>
   void toBlob(RefPtr<BlobCallback> callback, const String& type, const Quality& quality, ExceptionState& es);
-  // HTML §4.12.5.? transferControlToOffscreen(): the OffscreenCanvas wrapper object.
+  // HTML §4.12.5 transferControlToOffscreen(): the OffscreenCanvas wrapper object.
   ScriptWrappable* transferControlToOffscreen(ExceptionState& es);
 
   // --- for canvas2d, paint and layout ---------------------------------------------------------------------------------

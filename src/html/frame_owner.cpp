@@ -81,6 +81,18 @@ void HTMLFrameOwnerElement::removedFrom(dom::ContainerNode& insertionPoint) {
   if (FrameOwnerHost* host = frameOwnerHost(document())) host->frameOwnerRemoved(*this);
 }
 
+bool HTMLFrameOwnerElement::frameNavigationAllowed(const url::URL& url) const {
+  FrameOwnerHost* host = frameOwnerHost(document());
+  if (!host) return false;
+  // Blink refuses to create frames nested deeper than 10 levels (kMaxFrameDepth).
+  if (host->frameDepth(*this) >= 10) return false;
+  const std::string serialized = url.serialize();
+  const bool isBlank = serialized == "about:blank" || serialized == "about:srcdoc";
+  // A navigation to an ancestor's URL would recurse forever.
+  if (!isBlank && host->ancestorHasURL(*this, url.withoutFragment())) return false;
+  return true;
+}
+
 // HTML §4.8.5 "process the iframe attributes" with the "shared attribute processing steps for iframe and frame
 // elements".
 bool HTMLFrameOwnerElement::processFrameAttributes(bool initialInsertion, const String* srcdoc, const AtomicString& src, bool lazy) {
@@ -93,6 +105,9 @@ bool HTMLFrameOwnerElement::processFrameAttributes(bool initialInsertion, const 
     navigation.isSrcdoc = true;
     navigation.srcdoc = *srcdoc;
     navigation.url = url::URL::parse(std::string_view("about:srcdoc"));
+    // The depth limit applies to srcdoc frames too; Chrome does not defer srcdoc documents for loading=lazy
+    // (the content is an in-memory string, there is nothing to fetch).
+    if (!frameNavigationAllowed(navigation.url)) return false;
     navigateContentFrame(navigation);
     return true;
   }
@@ -103,10 +118,8 @@ bool HTMLFrameOwnerElement::processFrameAttributes(bool initialInsertion, const 
     if (parsed.isValid()) url = parsed;
   }
   const bool isBlank = url.serialize() == "about:blank";
-  // Blink refuses to create frames nested deeper than 10 levels (kMaxFrameDepth).
-  if (host->frameDepth(*this) >= 10) return false;
-  // Shared step 3: a navigation to an ancestor's URL would recurse forever.
-  if (!isBlank && host->ancestorHasURL(*this, url.withoutFragment())) return false;
+  // Depth limit and shared step 3 (ancestor URL).
+  if (!frameNavigationAllowed(url)) return false;
   // Shared step 4: the initial about:blank is not navigated to; the iframe load event steps run.
   if (isBlank && initialInsertion) {
     navigation.url = url;
@@ -129,7 +142,7 @@ bool HTMLFrameOwnerElement::processFrameAttributes(bool initialInsertion, const 
   return true;
 }
 
-// HTML §7.6.? "parse a sandboxing directive" (the allow-* keywords are ASCII case-insensitive).
+// HTML §7.6 "parse a sandboxing directive" (the allow-* keywords are ASCII case-insensitive).
 uint32_t parseSandboxingDirective(const String& value) {
   uint32_t flags = kSandboxAll;
   for (const String& token : value.splitOnWhitespace()) {

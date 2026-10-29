@@ -15,7 +15,7 @@ using dom::QualifiedName;
 
 namespace {
 
-// --- list of available images (HTML §4.8.4.3.? "list of available images") ----------------------------------------
+// --- list of available images (HTML §4.8.4.3 "list of available images") ----------------------------------------
 
 class AvailableImages final : public RefCounted<AvailableImages> {
  public:
@@ -103,7 +103,7 @@ HTMLImageElement::~HTMLImageElement() {
     if (r->resource) r->resource->removeObserver(this);
 }
 
-// HTML §4.8.4.3.? "Image(width, height)": a new img element in the associated document with the dimensions set.
+// HTML §4.8.4.3 "Image(width, height)": a new img element in the associated document with the dimensions set.
 RefPtr<HTMLImageElement> HTMLImageElement::createImage(dom::ExecutionContext& context, std::optional<uint32_t> width,
                                                        std::optional<uint32_t> height, ExceptionState& es) {
   dom::Document* document = context.responsibleDocument();
@@ -127,7 +127,7 @@ void HTMLImageElement::setLowsrc(const String& value) { setAttribute(QualifiedNa
 String HTMLImageElement::longDesc() const { return reflectedURL(*this, QualifiedName::attribute(AtomicString("longdesc"))); }
 void HTMLImageElement::setLongDesc(const String& value) { setAttribute(QualifiedName::attribute(AtomicString("longdesc")), AtomicString(value)); }
 
-// HTML §2.6.? crossOrigin: a limited-to-known-values attribute with missing default null and invalid default anonymous.
+// HTML §2.6 crossOrigin: a limited-to-known-values attribute with missing default null and invalid default anonymous.
 String HTMLImageElement::crossOrigin() const {
   const AtomicString& v = getAttribute(crossoriginAttr());
   if (v.isNull()) return String();
@@ -158,7 +158,7 @@ void HTMLImageElement::setHeight(uint32_t value) {
   setAttribute(heightAttr(), AtomicString(String::number(value > 2147483647u ? 0u : value)));
 }
 
-// HTML §4.8.4.3.? width/height getters: the rendered size when the element is being rendered; otherwise the
+// HTML §4.8.4.3 width/height getters: the rendered size when the element is being rendered; otherwise the
 // attribute's value when it is a valid non-negative integer, otherwise the natural size (Blink HTMLImageElement::width).
 uint32_t HTMLImageElement::width() const {
   if (renderedSizeProvider()) {
@@ -175,7 +175,7 @@ uint32_t HTMLImageElement::height() const {
   return naturalHeight();
 }
 
-// HTML §4.8.4.3.? naturalWidth: "the density-corrected natural width of the image, in CSS pixels, if the image has
+// HTML §4.8.4.3 naturalWidth: "the density-corrected natural width of the image, in CSS pixels, if the image has
 // associated data and ... 0 otherwise"; Chrome truncates the fractional part (probed: 30px at 2.34x is 12).
 uint32_t HTMLImageElement::naturalWidth() const {
   if (current_.state != RequestState::PartiallyAvailable && current_.state != RequestState::CompletelyAvailable) return 0;
@@ -188,7 +188,7 @@ uint32_t HTMLImageElement::naturalHeight() const {
   return size.height ? static_cast<uint32_t>(std::max(0.0f, std::floor(*size.height + 0.001f))) : 0;
 }
 
-// HTML §4.8.4.3.? "complete".
+// HTML §4.8.4.3 "complete".
 bool HTMLImageElement::complete() const {
   const bool hasSrc = hasAttribute(srcAttr()), hasSrcset = hasAttribute(srcsetAttr());
   if (!hasSrc && !hasSrcset) return true;
@@ -278,7 +278,7 @@ void HTMLImageElement::collectPresentationalHints(dom::PresentationalHintCollect
   }
   const AtomicString& align = getAttribute(QualifiedName::attribute(AtomicString("align")));
   if (!align.isNull()) {
-    // HTML §15.3.? "align" on images maps to float or vertical-align (Blink ApplyAlignmentAttributeToStyle).
+    // HTML §15.3 "align" on images maps to float or vertical-align (Blink ApplyAlignmentAttributeToStyle).
     if (align.equalsIgnoringASCIICase(u"left")) out.add("float", "left");
     else if (align.equalsIgnoringASCIICase(u"right")) out.add("float", "right");
     else if (align.equalsIgnoringASCIICase(u"absmiddle") || align.equalsIgnoringASCIICase(u"abscenter")) out.add("vertical-align", "middle");
@@ -300,7 +300,7 @@ bool HTMLImageElement::inPictureParent() const {
 bool HTMLImageElement::usesSrcsetOrPicture() const { return hasAttribute(srcsetAttr()) || inPictureParent(); }
 
 bool HTMLImageElement::usesLazyLoading() const {
-  // HTML §2.? "lazy loading attribute": loading=lazy, and scripting is enabled (the lazy-load steps need it).
+  // HTML §2 "lazy loading attribute": loading=lazy, and scripting is enabled (the lazy-load steps need it).
   if (!getAttribute(loadingAttr()).equalsIgnoringASCIICase(u"lazy")) return false;
   return document().scriptingEnabled();
 }
@@ -309,7 +309,7 @@ void HTMLImageElement::attributeChanged(const dom::AttributeModification& mod) {
   HTMLElement::attributeChanged(mod);
   const AtomicString& n = mod.name.localName();
   if (!mod.name.namespaceURI().isNull()) return;
-  // HTML §4.8.4.3.? relevant mutations: src, srcset, sizes, crossorigin and referrerpolicy changes (src set to the
+  // HTML §4.8.4.3 relevant mutations: src, srcset, sizes, crossorigin and referrerpolicy changes (src set to the
   // same value included: the algorithm runs for every set).
   if (n == "src" || n == "srcset" || n == "sizes" || n == "crossorigin" || n == "referrerpolicy") {
     // Attributes appended by the parser or by cloning are processed once, when the element is inserted (parser) or
@@ -416,7 +416,7 @@ std::optional<SelectedImageSource> HTMLImageElement::selectSource(String* sizesV
   return selectImageSource(std::move(candidates), src.isNull() ? String() : src.string(), sourceSize, dpr);
 }
 
-// --- update the image data (HTML §4.8.4.3.? "Updating the image data") ---------------------------------------------------
+// --- update the image data (HTML §4.8.4.3 "Updating the image data") ---------------------------------------------------
 
 void HTMLImageElement::updateTheImageData() {
   dom::Document& doc = document();
@@ -511,7 +511,7 @@ void HTMLImageElement::startFetch(uint64_t, const url::URL& url, const String& u
     target = &pending_;
   }
   if (usesLazyLoading()) {
-    // Lazy loading (HTML §2.? "lazy loading attributes"): the fetch starts later, from the lazy-load resumption steps.
+    // Lazy loading (HTML §2 "lazy loading attributes"): the fetch starts later, from the lazy-load resumption steps.
     lazyDeferred_ = true;
     RefPtr<HTMLImageElement> self(this);
     deferUntilWindowLoadFinished(*this, [self]() { self->resumeLazyLoad(); });
@@ -683,7 +683,7 @@ void HTMLImageElement::invalidateRendering(bool sizeChanged) {
   if (dom::DocumentHost* host = document().host()) host->scheduleRenderingUpdate();
 }
 
-// --- decode() (HTML §4.8.4.3.? "decode()") ------------------------------------------------------------------------
+// --- decode() (HTML §4.8.4.3 "decode()") ------------------------------------------------------------------------
 
 RefPtr<Promise> HTMLImageElement::decode() {
   RefPtr<Promise> promise = Promise::create();
