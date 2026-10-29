@@ -394,8 +394,34 @@ String serializeColumns(PropertyId shorthand, const CSSPropertyValueSet& set) {
   return parts.empty() ? String("auto") : joinParts(parts);
 }
 
-// column-rule: <'column-rule-width'> || <'column-rule-style'> || <'column-rule-color'>; Blink serializes in that order
-// and omits initial values (`none` alone is `medium`).
+// column-rule: <'column-rule-width'> || <'column-rule-style'> || <'column-rule-color'> (Multicol 1 §5.4). The longhands
+// are list-valued in Chrome 156 (CSS Gaps), so the generic expansion cannot place the components; this keeps the
+// single-value forms.
+bool parseColumnRule(TokenRange& r, const ParserContext& ctx, bool important, std::vector<CSSPropertyValue>& out) {
+  RefPtr<const CSSValue> width, style, color;
+  for (int i = 0; i < 3 && !atEnd(r); ++i) {
+    TokenRange save = r;
+    if (!width) {
+      if ((width = consume::ident(r, {Keyword::Thin, Keyword::Medium, Keyword::Thick}))) continue;
+      if ((width = consume::length(r, ctx, ValueRange{0, INFINITY, false}))) continue;
+      r = save;
+    }
+    if (!style && (style = consume::ident(r, {Keyword::None, Keyword::Hidden, Keyword::Dotted, Keyword::Dashed,
+                                              Keyword::Solid, Keyword::Double, Keyword::Groove, Keyword::Ridge,
+                                              Keyword::Inset, Keyword::Outset})))
+      continue;
+    if (!color && (color = consume::color(r, ctx, ctx.quirks()))) continue;
+    return false;
+  }
+  if (!atEnd(r) || (!width && !style && !color)) return false;
+  emit(out, PropertyId::ColumnRule, important,
+       {{PropertyId::ColumnRuleWidth, width, !width}, {PropertyId::ColumnRuleStyle, style, !style},
+        {PropertyId::ColumnRuleColor, color, !color}});
+  return true;
+}
+
+// Blink serializes the column-rule shorthand in width, style, color order and omits initial values (`none` alone is
+// `medium`).
 String serializeColumnRule(PropertyId shorthand, const CSSPropertyValueSet& set) {
   Longhands l;
   String result;
@@ -1583,7 +1609,7 @@ void registerLayoutParsers(PropertyParserRegistry& reg) {
   reg.setLonghand(PropertyId::ColumnSpan, keywordOnly<Keyword::None, Keyword::All>);
   reg.setLonghand(PropertyId::ColumnFill, keywordOnly<Keyword::Balance, Keyword::Auto>);
   reg.setShorthand(PropertyId::Columns, parseColumns, serializeColumns);
-  reg.setShorthand(PropertyId::ColumnRule, nullptr, serializeColumnRule);
+  reg.setShorthand(PropertyId::ColumnRule, parseColumnRule, serializeColumnRule);
   reg.setLonghand(PropertyId::BreakBefore, keywordOnly<Keyword::Auto, Keyword::Avoid, Keyword::AvoidPage, Keyword::Page, Keyword::Left,
                                                        Keyword::Right, Keyword::Recto, Keyword::Verso, Keyword::AvoidColumn, Keyword::Column>);
   reg.setLonghand(PropertyId::BreakAfter, keywordOnly<Keyword::Auto, Keyword::Avoid, Keyword::AvoidPage, Keyword::Page, Keyword::Left,
