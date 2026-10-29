@@ -1,44 +1,103 @@
 {
-  "interfaces": {
-    "Event": {
-      "idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::Event",
-      "members": {
-        "constructor": {"impl": "web::bindings::domglue::createEvent"},
-        "cancelBubble": {"get": "cancelBubble", "set": "setCancelBubble"},
-        "returnValue": {"get": "returnValue", "set": "setReturnValue"}
-      }
+ "interfaces": {
+  "Event": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::Event",
+   "members": {
+    "constructor": {
+     "impl": "web::bindings::domglue::createEvent"
     },
-    "CustomEvent": {
-      "idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::CustomEvent",
-      "members": {
-        "constructor": {"impl": "web::bindings::domglue::createCustomEvent"},
-        "detail": {"impl": "web::bindings::domglue::customEventDetail"},
-        "initCustomEvent": {"impl": "web::bindings::domglue::initCustomEvent"}
-      }
+    "cancelBubble": {
+     "get": "cancelBubble",
+     "set": "setCancelBubble"
     },
-    "EventTarget": {
-      "idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::EventTarget",
-      "members": {
-        "constructor": {"impl": "web::bindings::domglue::createEventTarget"},
-        "addEventListener": {"custom": true},
-        "removeEventListener": {"custom": true}
-      }
-    },
-    "AbortController": {
-      "idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::AbortController",
-      "members": {"abort": {"impl": "web::bindings::domglue::abortController"}}
-    },
-    "AbortSignal": {
-      "idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::AbortSignal",
-      "members": {
-        "abort": {"impl": "web::bindings::domglue::abortSignalAbort"},
-        "reason": {"impl": "web::bindings::domglue::abortSignalReason"},
-        "onabort": {"custom": true}
-      }
+    "returnValue": {
+     "get": "returnValue",
+     "set": "setReturnValue"
     }
+   }
   },
-  "dictionaries": {
-    "EventInit": {"header": "dom/event.h", "struct": "web::dom::EventInit"},
-    "CustomEventInit": {"header": "bindings/custom/dom/dom_glue.h", "struct": "web::bindings::domglue::CustomEventInit"}
+  "CustomEvent": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::CustomEvent",
+   "members": {
+    "constructor": {
+     "impl": "web::bindings::domglue::createCustomEvent"
+    },
+    "detail": {
+     "impl": "web::bindings::domglue::customEventDetail"
+    },
+    "initCustomEvent": {
+     "impl": "web::bindings::domglue::initCustomEvent"
+    }
+   }
+  },
+  "EventTarget": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::EventTarget",
+   "members": {
+    "constructor": {
+     "impl": "web::bindings::domglue::createEventTarget"
+    },
+    "addEventListener": {
+     "custom": true
+    },
+    "removeEventListener": {
+     "custom": true
+    }
+   }
+  },
+  "AbortController": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::AbortController",
+   "members": {
+    "abort": {
+     "impl": "web::bindings::domglue::abortController"
+    }
+   }
+  },
+  "AbortSignal": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::AbortSignal",
+   "members": {
+    "abort": {
+     "impl": "web::bindings::domglue::abortSignalAbort"
+    },
+    "reason": {
+     "impl": "web::bindings::domglue::abortSignalReason"
+    },
+    "onabort": {
+     "custom": true
+    },
+    "throwIfAborted": {
+     "impl": "web::bindings::domglue::abortSignalThrowIfAborted"
+    }
+   }
   }
+ },
+ "dictionaries": {
+  "EventInit": {
+   "header": "dom/event.h",
+   "struct": "web::dom::EventInit"
+  },
+  "CustomEventInit": {
+   "header": "bindings/custom/dom/dom_glue.h",
+   "struct": "web::bindings::domglue::CustomEventInit"
+  }
+ }
 }

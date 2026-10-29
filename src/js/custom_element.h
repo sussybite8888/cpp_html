@@ -54,6 +54,8 @@ class JSCustomElementConstructor final : public dom::CustomElementConstructor {
   void invokeCallback(const char* name, dom::Element& element, const std::vector<String>& args) override;
   bool hasCallback(const char* name) const override;
   bool isSameConstructor(const dom::CustomElementConstructor& other) const override;
+  // The constructor function (customElements.get() and whenDefined() resolve with it).
+  JSValueSlot value() const override { return constructor_; }
   void traceJS(JSTracer& tracer) const override;
 
   Realm* realm() const;  // null once the realm is gone

@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <cstring>
 
+#include "js/callback.h"
+#include "js/exceptions.h"
+#include "js/quickjs_interop.h"
+
 namespace web::bindings::domglue {
 
 namespace {
@@ -50,17 +54,48 @@ void initCustomEvent(dom::CustomEvent& event, const AtomicString& type, bool bub
 
 RefPtr<dom::EventTarget> createEventTarget() { return makeRef<PlainEventTarget>(); }
 
-// DOM section 3.1 AbortController.abort(reason): an undefined reason becomes a new AbortError DOMException,
-// which AbortSignal::signalAbort creates for an empty slot.
+namespace {
+// DOM section 3.2 "signal abort" step 2: without a reason the signal's reason is a new DOMException (AbortError, or
+// TimeoutError for AbortSignal.timeout()). dom keeps an empty slot plus defaultReasonCode(); the bindings create the
+// object when the value is first needed.
+JSValueSlot defaultReason(DOMExceptionCode code) {
+  JSContext* ctx = js::BindingCallScope::currentContext();
+  if (!ctx) return JSValueSlot();
+  const char* message = code == DOMExceptionCode::TimeoutError ? "signal timed out" : "signal is aborted without reason";
+  return js::adopt(ctx, js::createDOMException(ctx, code, message)).slot();
+}
+JSValueSlot reasonOrDefault(const std::optional<js::ScriptValue>& reason) {
+  if (reason && !reason->slot().isEmpty() && !reason->isUndefined()) return reason->slot();
+  return defaultReason(DOMExceptionCode::AbortError);
+}
+}  // namespace
+
 void abortController(dom::AbortController& controller, const std::optional<js::ScriptValue>& reason) {
-  controller.abort(slotOf(reason));
+  controller.abort(reasonOrDefault(reason));
 }
 
 RefPtr<dom::AbortSignal> abortSignalAbort(dom::ExecutionContext& context, const std::optional<js::ScriptValue>& reason) {
-  return dom::AbortSignal::abort(context, slotOf(reason));
+  return dom::AbortSignal::abort(context, reasonOrDefault(reason));
 }
 
-js::ScriptValue abortSignalReason(const dom::AbortSignal& signal) { return valueOf(signal.reason(), false); }
+js::ScriptValue abortSignalReason(const dom::AbortSignal& signal) {
+  if (!signal.aborted()) return js::ScriptValue::undefined();
+  if (signal.reason().isEmpty()) {
+    // A timeout signal (or a dependent of one): create the DOMException once and store it in the signal.
+    const_cast<JSValueSlot&>(signal.reason()) = defaultReason(signal.defaultReasonCode());
+  }
+  return valueOf(signal.reason(), false);
+}
+
+// DOM section 3.2 throwIfAborted(): throws the signal's reason itself (any JS value), not a wrapper of it.
+void abortSignalThrowIfAborted(const dom::AbortSignal& signal, ExceptionState& es) {
+  if (!signal.aborted()) return;
+  JSContext* ctx = js::BindingCallScope::currentContext();
+  js::ScriptValue reason = abortSignalReason(signal);
+  if (!ctx) return;
+  JS_Throw(ctx, JS_DupValue(ctx, js::raw(reason)));
+  es.rethrowJSException();
+}
 
 js::ScriptValue errorEventError(const dom::ErrorEvent& event) { return valueOf(event.error(), false); }
 js::ScriptValue popStateEventState(const dom::PopStateEvent& event) { return valueOf(event.state(), true); }
@@ -263,8 +298,40 @@ void selectionModify(dom::Selection& selection, const std::optional<String>& alt
                    granularity ? *granularity : String("undefined"));
 }
 
+namespace {
+// DOM section 4.3.3 "notify mutation observers" step 5.4: the callback runs with "callback this value" set to the
+// observer. The generated callback invoker of a callback function uses an undefined `this`, so a JS-backed callback is
+// re-invoked here with the observer as `this`.
+class ObserverThisCallback final : public dom::MutationCallback {
+ public:
+  explicit ObserverThisCallback(RefPtr<dom::MutationCallback> inner)
+      : inner_(std::move(inner)), base_(dynamic_cast<js::CallbackBase*>(inner_.get())) {}
+  void call(const std::vector<RefPtr<dom::MutationRecord>>& records, dom::MutationObserver& observer) override {
+    js::Realm* realm = base_ ? base_->callbackRealm() : nullptr;
+    if (!base_) {
+      inner_->call(records, observer);
+      return;
+    }
+    if (!realm) return;
+    JSContext* ctx = js::context(*realm);
+    JSValue argv[2] = {
+        support::sequenceToJS(ctx, records, [&](const auto& e) -> JSValue { return support::wrappableToJS(*realm, e); }, false),
+        support::wrappableToJS(*realm, observer)};
+    ExceptionState es;
+    JS_FreeValue(ctx, base_->invoke(argv[1], 2, argv, nullptr, es, js::CallbackBase::OnException::Report));
+    JS_FreeValue(ctx, argv[0]);
+    JS_FreeValue(ctx, argv[1]);
+  }
+  void traceJS(JSTracer& tracer) const override { inner_->traceJS(tracer); }
+
+ private:
+  RefPtr<dom::MutationCallback> inner_;
+  js::CallbackBase* base_;
+};
+}  // namespace
+
 RefPtr<dom::MutationObserver> createMutationObserver(RefPtr<dom::MutationCallback> callback) {
-  return makeRef<dom::MutationObserver>(std::move(callback));
+  return makeRef<dom::MutationObserver>(makeRef<ObserverThisCallback>(std::move(callback)));
 }
 
 RefPtr<dom::Node> recordTarget(const dom::MutationRecord& r) { return r.target; }

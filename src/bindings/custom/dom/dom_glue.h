@@ -72,6 +72,7 @@ RefPtr<dom::EventTarget> createEventTarget();
 void abortController(dom::AbortController& controller, const std::optional<js::ScriptValue>& reason);
 RefPtr<dom::AbortSignal> abortSignalAbort(dom::ExecutionContext& context, const std::optional<js::ScriptValue>& reason);
 js::ScriptValue abortSignalReason(const dom::AbortSignal& signal);
+void abortSignalThrowIfAborted(const dom::AbortSignal& signal, ExceptionState& es);
 
 // DOM section 2.2 / UI Events: events made by `new X(type, init)` are untrusted (isTrusted false until dispatched).
 template <class E>

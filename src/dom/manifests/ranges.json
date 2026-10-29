@@ -80,7 +80,8 @@
     "constructor": {
      "impl": "web::bindings::domglue::createMutationObserver"
     }
-   }
+   },
+   "active": true
   },
   "MutationRecord": {
    "idl": [
