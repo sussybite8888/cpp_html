@@ -6,8 +6,7 @@
    "includes": ["style/types/layout.h", "style/types/flex.h", "style/types/grid.h", "style/types/content.h", "style/types/counters.h", "style/types/anchor.h"],
    "enums": {
      "ETableLayout": ["auto", "fixed"],
-     "EBreak": ["auto", "avoid", "avoid-page", "page", "left", "right", "recto", "verso", "avoid-column", "column", "always", "all", "avoid-region", "region"],
-     "EBoxDecorationBreak": ["slice", "clone"]
+     "EBreak": ["auto", "avoid", "avoid-page", "page", "left", "right", "recto", "verso", "avoid-column", "column", "always", "all", "avoid-region", "region"]
    },
    "fields": [
      {"name": "content", "property": "content", "type": "StyleValueRef", "initial": "StyleValueRef::keyword(css::Keyword::Normal)", "converter": "custom", "diff": "reattach", "computed": "custom"},
@@ -19,7 +18,6 @@
      {"name": "breakBefore", "property": "break-before", "type": "EBreak", "initial": "EBreak::Auto", "converter": "keyword", "diff": "layout"},
      {"name": "breakAfter", "property": "break-after", "type": "EBreak", "initial": "EBreak::Auto", "converter": "keyword", "diff": "layout"},
      {"name": "breakInside", "property": "break-inside", "type": "EBreak", "initial": "EBreak::Auto", "converter": "keyword", "diff": "layout"},
-     {"name": "boxDecorationBreak", "property": "box-decoration-break", "type": "EBoxDecorationBreak", "initial": "EBoxDecorationBreak::Slice", "converter": "keyword", "diff": "paint"},
      {"name": "page", "property": "page", "type": "AtomicString", "initial": "AtomicString()", "converter": "custom", "diff": "layout", "computed": "custom"}
    ]
  },
