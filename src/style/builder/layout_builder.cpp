@@ -12,6 +12,7 @@
 #include "style/types/counters.h"
 #include "style/types/flex.h"
 #include "style/types/grid.h"
+#include "style/types/image.h"
 
 namespace web::style::builder {
 
@@ -67,7 +68,7 @@ void applyValueListStyleImage(StyleResolverState& s, const css::CSSValue& v) {
     s.style().setListStyleImageValue(StyleValueRef());
     return;
   }
-  s.style().setListStyleImage(convertImage(s, v));
+  s.style().setListStyleImage(styleImageFor(s, v));
   s.style().setListStyleImageValue(StyleValueRef(computeGenericValue(s, v)));
 }
 
@@ -148,7 +149,7 @@ void convertContentList(StyleResolverState& s, const CSSValue& v, std::vector<Co
       }
     } else {
       it.kind = K::Image;
-      it.image = convertImage(s, *item);
+      it.image = styleImageFor(s, *item);
       it.imageValue = computeGenericValue(s, *item);
     }
     if (mergeText) appendContentItem(list, std::move(it));
