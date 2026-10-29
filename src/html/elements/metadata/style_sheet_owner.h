@@ -13,7 +13,7 @@
 namespace web::html {
 
 // What style's sheet collection reads for a `<link>` or `<style>` element: the sheet (null while loading, after a
-// failure, or when the element does not contribute one) and the flags HTML §4.6.7.? "alternate style sheets" needs.
+// failure, or when the element does not contribute one) and the flags HTML "alternate style sheets" needs.
 struct SheetOwnerState {
   css::CSSStyleSheet* sheet = nullptr;
   bool alternate = false;         // rel contains alternate (and stylesheet): applies only when selected by its title
@@ -30,7 +30,7 @@ struct SheetFetchOptions {
 };
 
 // Fetches a document's style sheets: the main resource of a link, then every @import of the resulting sheet, recursively
-// (CSS Cascade 5 §2.? "@import": the imported sheet is fetched with the importing sheet's origin-clean flag and cycles
+// (CSS Cascade 5 "@import": the imported sheet is fetched with the importing sheet's origin-clean flag and cycles
 // and runaway nesting are cut). One loader per owner element; cancel() drops everything in flight.
 class SheetLoader final : public RefCounted<SheetLoader> {
  public:

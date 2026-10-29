@@ -47,7 +47,7 @@ std::optional<String> dimensionToCSS(StringView input);
 void addDimensionHint(dom::PresentationalHintCollector& out, const char* property, const AtomicString& value);
 // Adds `property: <legacy colour>` when the value parses.
 void addColorHint(dom::PresentationalHintCollector& out, const char* property, const AtomicString& value);
-// HTML §15.3.? "rules for parsing a non-negative integer" mapped to pixels (hspace, vspace, border, cellpadding...).
+// HTML "rules for parsing a non-negative integer" mapped to pixels (hspace, vspace, border, cellpadding...).
 void addPixelHint(dom::PresentationalHintCollector& out, const char* property, const AtomicString& value);
 // `background-image: url(...)` from a `background` attribute, resolved against the document base URL.
 void addBackgroundHint(dom::PresentationalHintCollector& out, const dom::Element& element, const AtomicString& value);

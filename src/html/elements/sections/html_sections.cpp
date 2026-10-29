@@ -14,7 +14,7 @@ bool nameIn(const dom::QualifiedName& name, std::initializer_list<const char*> n
   return false;
 }
 
-// HTML §15.3.? / Blink ListTypeAttributeToStyle: the list `type` attribute as list-style-type. The letters are case
+// HTML / Blink ListTypeAttributeToStyle: the list `type` attribute as list-style-type. The letters are case
 // sensitive (they name different numbering systems); the bullet keywords are not.
 void addListTypeHint(dom::PresentationalHintCollector& out, const AtomicString& value, bool allowLetters) {
   if (value.isNull()) return;

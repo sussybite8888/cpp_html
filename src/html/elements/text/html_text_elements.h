@@ -67,7 +67,7 @@ class HTMLAnchorElement final : public HTMLElement {
   RefPtr<dom::DOMTokenList> relList_;
 };
 
-// HTML §4.6.? "get an element's target": the target attribute, else the target of the document's first base element.
+// HTML "get an element's target": the target attribute, else the target of the document's first base element.
 String hyperlinkTarget(const dom::Element& element);
 
 class HTMLBRElement final : public HTMLElement {

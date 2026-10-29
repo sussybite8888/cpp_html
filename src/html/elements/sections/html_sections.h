@@ -19,7 +19,7 @@ namespace web::html {
 HTML_SIMPLE_ELEMENT(HTMLMenuElement);
 HTML_SIMPLE_ELEMENT(HTMLDListElement);
 
-// h1-h6, p and div map the legacy `align` attribute onto text-align (HTML §15.3.? "Flow content", Blink -webkit-* values).
+// h1-h6, p and div map the legacy `align` attribute onto text-align (HTML "Flow content", Blink -webkit-* values).
 class HTMLHeadingElement final : public HTMLElement {
   DEFINE_WRAPPERTYPEINFO();
 
@@ -120,7 +120,7 @@ class HTMLWindowReflectingElement : public HTMLElement {
   void setAttributeEventHandler(const AtomicString& type, RefPtr<dom::EventListener> listener) override;
 };
 
-// HTML §15.3.? body: bgcolor, background, text, margins; link/vlink/alink colour the document's links.
+// HTML body: bgcolor, background, text, margins; link/vlink/alink colour the document's links.
 class HTMLBodyElement final : public HTMLWindowReflectingElement {
   DEFINE_WRAPPERTYPEINFO();
 

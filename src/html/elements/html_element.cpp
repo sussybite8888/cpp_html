@@ -29,7 +29,7 @@ HTMLElement::~HTMLElement() = default;
 String HTMLElement::title() const { return getAttribute(qn(attr_names::kTitle)).string(); }
 String HTMLElement::lang() const { return getAttribute(qn(attr_names::kLang)).string(); }
 bool HTMLElement::translate() const {
-  // HTML §3.2.? translate: the nearest ancestor with a translate attribute in the yes/no states decides.
+  // HTML translate: the nearest ancestor with a translate attribute in the yes/no states decides.
   for (const dom::Element* e = this; e; e = e->parentElement()) {
     const AtomicString& v = e->getAttribute(qn(attr_names::kTranslate));
     if (v.equalsIgnoringASCIICase(u"no")) return false;
@@ -41,14 +41,14 @@ void HTMLElement::setTranslate(bool v) { setAttribute(qn(attr_names::kTranslate)
 String HTMLElement::dir() const { return core::enumerated(*this, qn(attr_names::kDir), {"ltr", "rtl", "auto"}, nullptr, nullptr); }
 void HTMLElement::setDir(const String& v) { setAttribute(qn(attr_names::kDir), AtomicString(v)); }
 
-// HTML §6.1.? the hidden attribute: the "until-found" keyword is its own state; any other present value is "hidden".
+// HTML the hidden attribute: the "until-found" keyword is its own state; any other present value is "hidden".
 HiddenValue HTMLElement::hidden() const {
   const AtomicString& v = getAttribute(qn(attr_names::kHidden));
   if (v.equalsIgnoringASCIICase(u"until-found")) return std::variant<bool, double, String>(String("until-found"));
   return std::variant<bool, double, String>(!v.isNull());
 }
 void HTMLElement::setHidden(const HiddenValue& value) {
-  // The IDL setter (HTML §6.1.? "hidden" attribute setter steps).
+  // The IDL setter (HTML "hidden" attribute setter steps).
   bool remove = !value;
   bool untilFound = false;
   if (value) {
@@ -88,7 +88,7 @@ bool HTMLElement::spellcheck() const {
 }
 void HTMLElement::setSpellcheck(bool v) { setAttribute(qn(attr_names::kSpellcheck), AtomicString(v ? "true" : "false")); }
 String HTMLElement::autocapitalize() const {
-  // HTML §6.? autocapitalization hint: "off" is the none state, "on" is sentences; a missing attribute is "" and, as Chrome
+  // HTML autocapitalization hint: "off" is the none state, "on" is sentences; a missing attribute is "" and, as Chrome
   // does, an invalid value is the sentences state.
   String v = core::enumerated(*this, qn(attr_names::kAutocapitalize), {"", "none", "off", "on", "sentences", "words", "characters"}, "", "sentences");
   return v == "off" ? String("none") : v == "on" ? String("sentences") : v;
@@ -361,7 +361,7 @@ dom::DOMStringMap* HTMLElement::dataset() {
 }
 
 void HTMLElement::click() {
-  // HTML §6.? click(): disabled form controls do nothing, and a click already in progress does not nest.
+  // HTML click(): disabled form controls do nothing, and a click already in progress does not nest.
   static thread_local std::vector<const HTMLElement*> inProgress;
   if (isDisabledFormControl()) return;
   for (const HTMLElement* e : inProgress)
@@ -549,7 +549,7 @@ void HTMLElement::setAttributeEventHandler(const AtomicString& type, RefPtr<dom:
   handlers_.set(this, type, std::move(listener));
 }
 
-// --- autofocus (HTML §6.6.? "autofocus processing model") --------------------------------------------------------------
+// --- autofocus (HTML "autofocus processing model") --------------------------------------------------------------
 
 namespace {
 // The document's autofocus candidates and "autofocus processed flag".

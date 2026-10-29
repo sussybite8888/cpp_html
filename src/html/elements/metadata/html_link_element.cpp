@@ -198,7 +198,7 @@ void HTMLLinkElement::stopLoading() {
   releaseBlocking();
 }
 
-// HTML §4.6.7.? "fetch and process the linked resource" for the stylesheet link type, with Blink's refinements.
+// HTML "fetch and process the linked resource" for the stylesheet link type, with Blink's refinements.
 void HTMLLinkElement::processStyleSheet() {
   dom::Document& doc = document();
   const AtomicString& hrefAttr = getAttribute(CORE_ATTR("href"));
@@ -263,7 +263,7 @@ void HTMLLinkElement::didFetchSheet(loader::Resource& resource) {
   dom::Document& doc = document();
   const loader::ResourceResponse& response = resource.response();
   bool ok = resource.status() == loader::Resource::Status::Finished && (response.status == 0 || (response.status >= 200 && response.status < 300));
-  // HTML §4.6.7.? "process the linked resource": the type must be text/css, except for a same-origin sheet in quirks mode.
+  // HTML "process the linked resource": the type must be text/css, except for a same-origin sheet in quirks mode.
   if (ok && response.mimeType != "text/css") {
     bool sameOrigin = response.url.isValid() && doc.origin() != "null" && response.url.origin() == doc.origin();  // opaque origins are never same-origin
     ok = doc.inQuirksMode() && sameOrigin;
@@ -310,7 +310,7 @@ void HTMLLinkElement::processPreload(bool module) {
   String as = module ? String("script") : this->as();
   bool prefetch = false;
   for (const String& k : relKeywords()) prefetch |= k == "prefetch";
-  // HTML §4.6.7.? preload: "as" selects the request destination; an unknown or missing one is an error.
+  // HTML preload: "as" selects the request destination; an unknown or missing one is an error.
   loader::ResourceType type = as == "style"     ? loader::ResourceType::Stylesheet
                               : as == "script"  ? loader::ResourceType::Script
                               : as == "image"   ? loader::ResourceType::Image

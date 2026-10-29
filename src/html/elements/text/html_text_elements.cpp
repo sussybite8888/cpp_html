@@ -137,7 +137,7 @@ String hyperlinkTarget(const dom::Element& element) {
   return String();
 }
 
-// HTML §4.6.? "follow the hyperlink". A `download` attribute makes the activation a download, which this engine does not
+// HTML "follow the hyperlink". A `download` attribute makes the activation a download, which this engine does not
 // perform (it has no download manager): the activation does nothing then, as a headless Chrome with downloads denied.
 void HTMLAnchorElement::activationBehavior(dom::Event&) {
   url::URL u = parsedHref();
@@ -156,7 +156,7 @@ void HTMLAnchorElement::attributeChanged(const dom::AttributeModification& mod) 
 
 void HTMLAnchorElement::collectPresentationalHints(dom::PresentationalHintCollector& out) const {
   HTMLElement::collectPresentationalHints(out);
-  // HTML §15.3.? "body link, vlink, alink": the body's `link` colours unvisited links. (There is no visited history,
+  // HTML "body link, vlink, alink": the body's `link` colours unvisited links. (There is no visited history,
   // and alink applies while active, which hints cannot express.)
   if (!isLink()) return;
   if (dom::Element* body = document().body()) core::addColorHint(out, "color", body->getAttribute(CORE_ATTR("link")));

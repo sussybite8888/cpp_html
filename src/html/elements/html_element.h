@@ -33,7 +33,7 @@ struct FocusOptions {
   std::optional<bool> focusVisible;
 };
 class HTMLElement;
-// ShowPopoverOptions / TogglePopoverOptions (HTML §6.12.? popover API).
+// ShowPopoverOptions / TogglePopoverOptions (HTML popover API).
 struct ShowPopoverOptions {
   RefPtr<HTMLElement> source;
   ShowPopoverOptions();

@@ -79,7 +79,7 @@ void SheetLoader::startImports(css::CSSStyleSheet& sheet, bool originClean, int 
   if (depth >= kMaxImportDepth) return;
   for (css::CSSImportRule* rule : sheet.pendingImports()) {
     if (cancelled_ || started_ >= kMaxImports) return;
-    // The import's URL is resolved against the importing sheet's base URL (CSS Cascade 5 §2.? @import).
+    // The import's URL is resolved against the importing sheet's base URL (CSS Cascade 5 @import).
     url::URL url = url::URL::parse(rule->href().stripWhitespace().view(), sheet.baseURL().isValid() ? &sheet.baseURL() : nullptr);
     if (!url.isValid()) continue;
     String href = url.toString();

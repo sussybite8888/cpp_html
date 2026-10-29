@@ -15,7 +15,7 @@ bool nameIn(const dom::QualifiedName& name, std::initializer_list<const char*> n
 }  // namespace
 
 const char* legacyFontSizeKeyword(StringView input) {
-  // HTML §15.5.? "rules for parsing a legacy font size".
+  // HTML "rules for parsing a legacy font size".
   size_t pos = 0, end = input.size();
   while (pos < end && isASCIIWhitespace(input[pos])) ++pos;
   if (pos == end) return nullptr;

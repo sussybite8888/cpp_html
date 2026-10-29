@@ -7,7 +7,7 @@
 
 namespace web::html {
 
-// HTML §15.5.? font: color, face and the legacy size keywords become presentational hints.
+// HTML font: color, face and the legacy size keywords become presentational hints.
 class HTMLFontElement final : public HTMLElement {
   DEFINE_WRAPPERTYPEINFO();
 
@@ -17,7 +17,7 @@ class HTMLFontElement final : public HTMLElement {
   void collectPresentationalHints(dom::PresentationalHintCollector& out) const override;
 };
 
-// HTML §15.5.? "rules for parsing a legacy font size": the CSS font-size keyword, or null when the value is invalid.
+// HTML "rules for parsing a legacy font size": the CSS font-size keyword, or null when the value is invalid.
 const char* legacyFontSizeKeyword(StringView value);
 
 // marquee: the DOM and its UA-style rendering; the scrolling animation is not run (documented gap).
