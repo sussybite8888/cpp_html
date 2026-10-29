@@ -233,6 +233,31 @@ add('corner-shape', ['round', 'bevel', 'bevel scoop', 'bevel scoop notch', 'beve
 for (const c of ['top', 'right', 'bottom', 'left', 'block-start', 'block-end', 'inline-start', 'inline-end']) add(`corner-${c}-shape`, ['bevel', 'bevel scoop', 'scoop notch squircle', 'round']);
 // --- border-shape ---
 add('border-shape', ['none', 'circle(50%)', 'inset(10px)', 'circle(50%) circle(40%)', 'inset(10px) border-box', 'polygon(0 0, 100% 0, 100% 100%)', 'foo', 'inherit', `url(${U}a.png)`, 'circle(10px) circle(5px) circle(1px)', 'ellipse(10px 20px at 5px 5px) padding-box']);
+// --- real-world declarations ---
+add('background', [`url(${U}sprite.png) no-repeat 0 -20px`, `#fff url(${U}bg.png) repeat-x left top`, `transparent url(${U}a.png) no-repeat center center / 100% 100%`,
+  `url(${U}a.png) no-repeat right 8px center / 16px 16px, linear-gradient(#fff, #eee) repeat-x`, `linear-gradient(to bottom, #fff 0%, #eee 100%)`,
+  `rgba(0,0,0,.5) url(${U}a.png) fixed`, `#333 none`, `url(${U}a.png) center/cover`, `0 0 / 50px 50px`, `radial-gradient(circle at 50% 50%, rgba(255,255,255,.8), transparent 70%) no-repeat`,
+  `url("${U}a.png") 50% 50% no-repeat padding-box border-box`, `no-repeat url(${U}a.png) 10% 10%`, `url(${U}a.png), url(${U}b.png), url(${U}c.png) repeat-y #eee`,
+  `#fff linear-gradient(135deg, #f00 0%, #00f 100%) no-repeat`, `url(${U}a.png) 0 0 / contain`, `url(${U}a.png) -10px -10px / 2em 2em no-repeat`]);
+add('background-image', ['linear-gradient(to bottom right, rgba(0,0,0,.1) 0 50%, transparent 50%)', 'linear-gradient(90deg, #000 1px, transparent 1px), linear-gradient(#000 1px, transparent 1px)',
+  'repeating-linear-gradient(45deg, #fff, #fff 10px, #000 10px, #000 20px)', 'radial-gradient(ellipse at top, #e66465, transparent)', 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)',
+  'linear-gradient(to right, red 0 20%, blue 20% 80%, green 80%)', 'linear-gradient(red, blue 50%, green)', 'linear-gradient(45deg, hsl(0 100% 50% / .5), hsla(120, 100%, 50%, .5))',
+  'radial-gradient(circle farthest-side at 100% 0, red, blue)', 'linear-gradient(to left top, red, blue)', 'linear-gradient(red calc(10% + 5px), blue)', 'linear-gradient(0deg, red, blue)',
+  'linear-gradient(200deg, red, blue)', 'linear-gradient(-45deg, red, blue)', 'linear-gradient(red, blue 0%)', 'radial-gradient(100px at center, red, blue)', 'radial-gradient(at 20px 30px, red, blue)',
+  'radial-gradient(farthest-side circle at left, red, blue)', 'radial-gradient(circle at top left, red, blue)', 'conic-gradient(at 50% 50%, red, blue)', 'conic-gradient(from 45deg, red 25%, blue 75%)']);
+add('box-shadow', ['0 1px 2px rgba(0,0,0,.2)', '0 1px 3px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.24)', '0 0 0 1px #ccc inset', 'inset 0 1px 0 rgba(255,255,255,.5), 0 1px 2px #000', '0 0 0 3px rgba(0,123,255,.25)',
+  '0 10px 20px -5px rgba(0,0,0,.3)', '2px 2px 0 #000', '0 0 10px #fff, 0 0 20px #fff, 0 0 30px #fff', '0 .5em 1em -.125em rgba(10,10,10,.1), 0 0 0 1px rgba(10,10,10,.02)', 'inset 0 0 0 1px currentColor']);
+add('border', ['1px solid rgba(0,0,0,.1)', '0', '0 none', '2px dashed currentColor', 'medium none', '.5em solid #ccc', '1px solid #DDD', '1px solid transparent', 'thin dotted', '5px double rgb(1 2 3 / .5)']);
+add('border-radius', ['50%', '4px', '.25rem', '4px 4px 0 0', '0 0 4px 4px', '999px', '50% / 10%', '10px 5px', '100% 0 0 100%', 'inherit', '0 0 0 0', '2px 2px 2px 2px / 2px 2px 2px 2px']);
+add('outline', ['0', 'none', '1px dotted #000', '2px solid -webkit-focus-ring-color', 'auto 5px -webkit-focus-ring-color', '2px solid Highlight', '1px solid rgba(0,0,0,.5)', 'thin dashed red']);
+add('border-bottom', ['1px solid #ddd', 'none', '0', '2px solid transparent', '1px dotted']);
+add('border-color', ['#ccc #ddd', 'transparent', 'red transparent', 'currentColor']);
+add('border-width', ['0 0 1px', '1px 0', '0 1px 0 0', '2px 2px 2px 2px', 'thin thick']);
+add('object-fit', ['cover', 'contain', 'none', 'scale-down']);
+add('object-position', ['center top', '50% 0', 'left bottom', '10% 20%', 'center', '0 0']);
+add('background-position', ['0 0', '0 -20px', 'center top', '50% 50%', 'right 8px center', 'left 0 top 0', '100% 0', 'bottom', '10% bottom', 'center bottom 10px', '-10px 0', 'left 10px top 20px, right bottom']);
+add('background-size', ['100%', '100% 100%', 'auto 100%', '50px', 'cover', '.5em', '16px 16px', '100% auto', '50%, 25%']);
+add('background-repeat', ['no-repeat no-repeat', 'repeat-x', 'repeat no-repeat', 'space space', 'round', 'no-repeat, repeat-y']);
 // --- wide keywords for shorthands ---
 for (const s of ['background', 'border', 'border-radius', 'border-image', 'outline', 'border-width', 'border-style', 'border-color', 'border-top', 'border-block', 'corner-shape'])
   add(s, ['inherit', 'initial', 'unset', 'revert', 'revert-layer', 'var(--x)', 'var(--x, red)']);
@@ -258,7 +283,6 @@ for (const [p, v] of expandCases) {
   el.style.cssText = '';
   el.style.setProperty(p, v);
   const longhands = [];
-  const probe = document.createElement('div');
   for (let i = 0; i < el.style.length; i++) { const name = el.style.item(i); longhands.push(name + '=' + el.style.getPropertyValue(name)); }
   out0.push(['@expand:' + p, v, '', String(CSS.supports(p, v)), longhands.join(';'), longhands.join(';')].join('\t'));
 }
