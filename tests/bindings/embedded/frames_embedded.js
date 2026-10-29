@@ -1,8 +1,8 @@
-// iframe / frame / embed / object (HTML §4.8.5-§4.8.7). Needs a connected tree: skipped until html-elements-core's wrappers expose <body>.
+// iframe / frame / embed / object (HTML §4.8.5-§4.8.7). Needs a connected tree: the page's <body>.
 var ROOT = document.body || document.documentElement;
 var PNG4 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNgYPiPhIjiAACOsw/xs6MvMwAAAABJRU5ErkJggg==';
-function connected(name, fn) { if (ROOT) test(fn, name); else test_skip_until('html-elements-core', name, fn); }
-function connected_async(name, fn) { if (ROOT) async_test(fn, name); else test_skip_until('html-elements-core', name, function() {}); }
+function connected(name, fn) { test(fn, name); }
+function connected_async(name, fn) { async_test(fn, name); }
 
 test(function() {
   var f = document.createElement('iframe');

@@ -6,9 +6,9 @@ var BLUE4 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpA
 var YELLOW8x6 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAEklEQVR4nGP4/58BK8IuSicJADXqX6HSQH1fAAAAAElFTkSuQmCC';
 var CYAN30x20 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAUCAIAAAAVyRqTAAAAHklEQVR4nGNg+P+fVmjU6FGjR40eNXrU6FGjh6LRAKCtq42m0kBuAAAAAElFTkSuQmCC';
 var BROKEN = 'data:image/png;base64,AAAA';
-// Tests that need a connected tree use the page's <body>, which JS can reach once html-elements-core's wrappers are installed.
+// Tests that need a connected tree use the page's <body>.
 var ROOT = document.body || document.documentElement;
-function connected(name, fn) { if (ROOT) test(fn, name); else test_skip_until('html-elements-core', name, fn); }
+function connected(name, fn) { test(fn, name); }
 
 function tick() { return Promise.resolve(); }
 

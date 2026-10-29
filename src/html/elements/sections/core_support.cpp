@@ -9,7 +9,8 @@ namespace web::html::core {
 
 String enumerated(const dom::Element& element, const dom::QualifiedName& name, std::initializer_list<const char*> keywords,
                   const char* missing, const char* invalid) {
-  return embedded::enumeratedValue(element.getAttribute(name), keywords, missing, invalid);
+  String v = embedded::enumeratedValue(element.getAttribute(name), keywords, missing, invalid);
+  return v.isNull() ? String::emptyString() : v;  // a DOMString attribute reads as "", never as null
 }
 
 unsigned reflectedUnsigned(const dom::Element& element, const dom::QualifiedName& name, unsigned fallback, unsigned min, unsigned max) {
@@ -101,7 +102,8 @@ void addBackgroundHint(dom::PresentationalHintCollector& out, const dom::Element
   // A CSS <string>: escape the quote, the backslash and line breaks.
   StringBuilder b;
   b.append(StringView(u"url(\""));
-  for (char16_t c : u.toString().view()) {
+  String serialized = u.toString();
+  for (char16_t c : serialized.view()) {
     if (c == '"' || c == '\\') b.append(u'\\');
     if (c == '\n') b.append(StringView(u"\\a "));
     else b.append(c);

@@ -26,7 +26,9 @@ DocumentHTMLState& state(dom::Document& document) {
 
 String bodyAttribute(dom::Document& document, const char* name) {
   dom::Element* body = document.body();
-  return body && body->isHTMLElement() ? body->getAttribute(AtomicString(name)).string() : String::emptyString();
+  if (!body || !body->isHTMLElement()) return String::emptyString();
+  String value = body->getAttribute(AtomicString(name)).string();
+  return value.isNull() ? String::emptyString() : value;
 }
 void setBodyAttribute(dom::Document& document, const char* name, const String& value) {
   dom::Element* body = document.body();

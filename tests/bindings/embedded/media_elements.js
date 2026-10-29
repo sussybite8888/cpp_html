@@ -1,7 +1,7 @@
 // HTMLMediaElement DOM without decoders: Chrome's behaviour for unsupported sources (HTML §4.8.11-§4.8.12).
 var ROOT = document.body || document.documentElement;
-function connected(name, fn) { if (ROOT) test(fn, name); else test_skip_until('html-elements-core', name, fn); }
-function connected_async(name, fn) { if (ROOT) async_test(fn, name); else test_skip_until('html-elements-core', name, function() {}); }
+function connected(name, fn) { test(fn, name); }
+function connected_async(name, fn) { async_test(fn, name); }
 
 test(function() {
   assert_equals(HTMLMediaElement.NETWORK_EMPTY, 0); assert_equals(HTMLMediaElement.NETWORK_NO_SOURCE, 3);

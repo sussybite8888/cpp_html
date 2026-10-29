@@ -13,8 +13,7 @@ if (typeof window.addEventListener === "function") {
 
 if (typeof document !== "undefined" && document && typeof document.getElementById === "function" &&
     typeof Event === "function") {
-  // getElementById returns null for <form> and <button> until html-elements-core binds HTML elements.
-  test_skip_until("html-elements-core", () => {
+  test(() => {
     const form = document.getElementById("f");
     let submitted = 0;
     form.submit = () => { submitted++; };
