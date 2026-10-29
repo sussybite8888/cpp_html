@@ -1,6 +1,8 @@
 // html-elements-core: the HTMLTableElement / section / row / cell DOM API (HTML 4.9) and a few element behaviours: results of operation
 // sequences, including the exception names. Captured with:
 //   node tools/chrome/chrome_ref.mjs --probe tests/probes/html-elements-core/tables.js --out tests/probes/html-elements-core/tables.chrome.json
+// html_render matches Chrome on 23 of 25 results. Expected differences: "tabIndex defaults" (button, input, area and iframe are other
+// packages' elements: Chrome gives them 0) and "direction" (:dir(ltr) on an empty dir=auto element is style-selectors' job).
 const out = {};
 const t = (name, fn) => { try { out[name] = JSON.stringify(fn()); } catch (e) { out[name] = 'throws:' + e.name; } };
 const make = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d.firstChild; };

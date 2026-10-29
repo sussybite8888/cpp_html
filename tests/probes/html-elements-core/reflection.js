@@ -2,6 +2,9 @@
 // elements: the default, then for each test value [value, value read back, first content attribute]. One string per property keeps the
 // capture small. Captured with:
 //   node tools/chrome/chrome_ref.mjs --probe tests/probes/html-elements-core/reflection.js --out tests/probes/html-elements-core/reflection.chrome.json
+// html_render matches Chrome on 200 of 209 properties. Expected differences: span.headingOffset, span.headingReset and span.accessKeyLabel
+// (webref's IDL has them, Chrome 156 does not ship them: undefined there); col.span, td/th.colSpan, td.rowSpan and marquee.scrollAmount/
+// scrollDelay store 0 instead of the default for an out-of-range unsigned long (the generated reflectSet ignores [ReflectDefault]).
 const kinds = {
   str: ['', 'x', 'Hello World', null, undefined, 5],
   bool: [true, false, 0, 1, '', 'x'],
