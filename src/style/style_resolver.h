@@ -2,8 +2,10 @@
 // docs/design/style.md §4, §13). Created by w0-style; owned by style-cascade.
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 #include "css/om/property_value_set.h"
@@ -30,6 +32,7 @@ namespace web::style {
 class RuleSet;
 class StyleEngine;
 struct RuleData;
+struct StyleScope;
 
 // Carried down the recalc walk (style.md §13).
 struct StyleRecalcContext {
@@ -143,12 +146,84 @@ class StyleResolverState {
   bool computedValueInvalid_ = false;
 };
 
+// The scoping roots of each @scope (CSS Cascade 6 §2.1) per element, computed once per (StyleScope, sheet scope,
+// element) as Blink's StyleScopeFrame does: an element's activations are its parent's minus the roots it is a scoping
+// limit of (and those found only relative to an enclosing root it is outside of), plus itself when it matches
+// <scope-start> relative to a root of the enclosing @scope. A nested @scope applies only inside its enclosing scope
+// and does not look above the enclosing scope's farthest root. Lists share
+// their tail with the parent's, so nested scopes cost O(nesting) per element. Results are kept for the ancestor
+// chain of the element last asked about (a path, as the recalc walk's frames; empty results are not stored) and only
+// inside a session, during which the DOM and the rule sets do not change: StyleEngine opens one per recalc pass and
+// per on-demand resolution, and every ElementRuleCollector one for its lifetime.
+// Deliberate deviation: Chrome 156 sometimes reuses an ancestor's cached activations that were computed with the
+// ancestor's own enclosing-scope roots instead of the element's, so its result for a nested scope whose enclosing
+// root left its scope above the element depends on unrelated rules (adding `:scope > * {}` to the enclosing @scope
+// can change it). This implements Blink's uncached CalculateActivations, which is deterministic.
+class ScopeActivationCache {
+ public:
+  struct Activation {
+    const dom::Element* root;
+    uint32_t rootDepth;      // an element at depth d is d - rootDepth generations from the root (proximity)
+    const Activation* next;  // the next farther root
+  };
+  struct Entry {
+    const Activation* head = nullptr;  // nearest root first
+    const dom::Element* farthest = nullptr;
+    uint32_t depth = 0;
+    ElementStyleFlags flags;           // recorded while matching <scope-start> and <scope-end>
+    std::vector<Activation> own;       // the nodes this entry added; the rest belong to ancestors' entries
+  };
+  static constexpr uint32_t kMaxDistance = 1024;  // farther roots are not considered (bounds hostile trees)
+
+  const Entry& activations(const StyleScope&, const dom::Element&, const dom::TreeScope* sheetScope);
+  void beginSession() { ++sessions_; }
+  void endSession();
+  void clear();
+  size_t storedEntries() const { return entries_.size(); }
+
+ private:
+  struct Key {
+    const StyleScope* scope;
+    const dom::TreeScope* sheetScope;
+    const dom::Element* element;  // null for the scope's Progress
+    bool operator==(const Key&) const = default;
+  };
+  struct KeyHash {
+    size_t operator()(const Key&) const;
+  };
+  struct Level {
+    const dom::Element* element;
+    uint64_t id;            // increases with the depth along the path
+    std::vector<Key> keys;  // entries stored for this element, erased when it leaves the path
+  };
+  struct Progress {
+    uint32_t levels = 0;  // path levels [0, levels) are computed while the deepest one is the level `id`
+    uint64_t id = 0;
+  };
+  uint32_t align(const dom::Element&);
+  uint32_t computedLevels(const Progress&) const;
+  const Entry& at(const StyleScope&, uint32_t level, const dom::TreeScope*);
+  const Entry& stored(const StyleScope&, uint32_t level, const dom::TreeScope*) const;
+  void compute(const StyleScope&, uint32_t level, const dom::TreeScope*);
+
+  std::vector<Level> path_;  // path_[d] is the ancestor at depth d of the element last asked about
+  std::unordered_map<const dom::Element*, uint32_t> levels_;
+  std::unordered_map<Key, Entry, KeyHash> entries_;
+  std::unordered_map<Key, Progress, KeyHash> progress_;
+  SelectorCaches caches_;
+  uint64_t nextId_ = 1;
+  int sessions_ = 0;
+};
+
 // Collects the rules of a RuleSet that match an element (or one of its pseudo-elements) and hands them to a
 // MatchResult in (specificity, source order) order (CSS Cascade 5 §6.1). The collect* calls name the cascade
 // context of CSS Scoping 1 §3.3 the rules come from.
 class ElementRuleCollector {
  public:
   ElementRuleCollector(const dom::Element&, const dom::PseudoKey&, StyleEngine* = nullptr);
+  ~ElementRuleCollector();
+  ElementRuleCollector(const ElementRuleCollector&) = delete;
+  ElementRuleCollector& operator=(const ElementRuleCollector&) = delete;
   // The element's own tree scope (or the UA / user sheets).
   void collectMatchingRules(const RuleSet&, CascadeOrigin, uint16_t treeContextOrder = 0xFFFF,
                             const dom::TreeScope* sheetScope = nullptr);
@@ -186,6 +261,8 @@ class ElementRuleCollector {
   std::vector<Matched> matched_;
   SelectorCaches caches_;
   ElementStyleFlags flags_;
+  ScopeActivationCache* scopeCache_ = nullptr;           // the resolver's (a session is open while this lives)
+  std::unique_ptr<ScopeActivationCache> ownScopeCache_;  // without an engine
   bool includeStartingStyle_ = false;
 };
 
@@ -220,12 +297,14 @@ class StyleResolver {
   void matchAllRules(dom::Element&, const dom::PseudoKey&, MatchResult&, bool& anyRuleMatched,
                      ElementStyleFlags* flags = nullptr, bool includeStartingStyle = false);
   MatchedPropertiesCache& cache() { return *cache_; }
+  ScopeActivationCache& scopeActivations() { return scopeActivations_; }
 
  private:
   std::shared_ptr<const ComputedStyle> cascadeAndBuild(StyleResolverState&, const MatchResult&,
                                                        const ElementStyleFlags*, bool cacheable);
   StyleEngine& engine_;
   std::unique_ptr<MatchedPropertiesCache> cache_;
+  ScopeActivationCache scopeActivations_;
 };
 
 // Post-cascade fixups (style_adjuster.cpp; CSS Display 3 §2.7 blockification, CSS 2.1 §9.7, CSS Overflow 3 §3,

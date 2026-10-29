@@ -78,21 +78,71 @@ std::vector<SimpleSelector> copyComplex(const css::ComplexSelectorView& v) {
   return std::vector<SimpleSelector>(v.rightmost, v.rightmost + v.length);
 }
 
+// `:where(:scope)`: the scoping root without specificity.
+SimpleSelector whereScope() {
+  SimpleSelector scope;
+  scope.match = SelectorMatch::PseudoClass;
+  scope.pseudoClass = PseudoClass::Scope;
+  SimpleSelector where;
+  where.match = SelectorMatch::PseudoClass;
+  where.pseudoClass = PseudoClass::Where;
+  where.argument = buildList({{scope}});
+  return where;
+}
+
 // CSS Cascade 6 §2.5: a selector in a scoped style rule without `&` or :scope matches only descendants of the
-// scoping root, as if written `:scope <selector>`; the implicit :scope adds no specificity (the caller keeps the
-// original specificity).
+// scoping root, as if written `:scope <selector>`; the implicit :scope adds no specificity, also not through `&` in
+// rules nested in it (Chrome), so it is `:where(:scope)`.
 std::vector<SimpleSelector> withImplicitScope(const css::ComplexSelectorView& v) {
   std::vector<SimpleSelector> c = copyComplex(v);
   if (c.empty()) return c;
   c.back().isLastInComplex = false;
   c.back().relation = Combinator::Descendant;
-  SimpleSelector scope;
-  scope.match = SelectorMatch::PseudoClass;
-  scope.pseudoClass = PseudoClass::Scope;
-  scope.isLastInComplex = true;
-  c.push_back(std::move(scope));
+  c.push_back(whereScope());
+  c.back().isLastInComplex = true;
   return c;
 }
+
+// `list` with the implicit :scope ancestor on every complex selector that has neither `&` nor :scope; null when
+// none needs it.
+RefPtr<const css::SelectorList> withImplicitScopes(const css::SelectorList& list) {
+  std::vector<std::vector<SimpleSelector>> complexes;
+  bool changed = false;
+  for (size_t i = 0; i < list.size(); ++i) {
+    css::ComplexSelectorView v = list.at(i);
+    const bool relative = !selectorContainsScopeOrNesting(v);
+    complexes.push_back(relative ? withImplicitScope(v) : copyComplex(v));
+    changed |= relative;
+  }
+  return changed ? buildList(std::move(complexes)) : nullptr;
+}
+
+// Below a style rule the css parser makes every selector without `&` relative to that rule (`& <selector>`, CSS
+// Nesting 1 §3.1), also inside a nested @scope's body and in its <scope-end>, where Chrome makes it relative to the
+// scoping root (CSS Cascade 6 §2.5) instead. An unexpanded `&` matches like :scope, so `& .x` already means
+// `:scope .x`; only a selector that has its own :scope must lose the prefix (`& :scope` would never match). Null
+// when nothing changes. (A written `& ... :scope`, which never matches in Chrome, is indistinguishable and matches.)
+RefPtr<const css::SelectorList> withoutParserNesting(const css::SelectorList& list) {
+  std::vector<std::vector<SimpleSelector>> complexes;
+  bool changed = false;
+  for (size_t i = 0; i < list.size(); ++i) {
+    std::vector<SimpleSelector> c = copyComplex(list.at(i));
+    bool strip = c.size() >= 2 && c.back().match == SelectorMatch::Nesting &&
+                 c[c.size() - 2].relation == Combinator::Descendant;
+    bool hasScope = false;
+    for (size_t k = 0; strip && k + 1 < c.size(); ++k) hasScope |= simpleHasScopeOrNesting(c[k]);
+    if (strip && hasScope) {
+      c.pop_back();
+      c.back().relation = Combinator::SubSelector;
+      changed = true;
+    }
+    complexes.push_back(std::move(c));
+  }
+  return changed ? buildList(std::move(complexes)) : nullptr;
+}
+
+// Declarations directly in a @scope body apply to the scoping root as `:where(:scope)` (Chrome).
+RefPtr<const css::SelectorList> whereScopeList() { return buildList({{whereScope()}}); }
 
 // The pseudo-element styles (dom::PseudoId) that the css parser treats as shadow-crossing: their rules are also
 // matched as one compound on the originating element when the pseudo style itself is resolved.
@@ -275,6 +325,7 @@ struct RuleSet::Context {
   const css::CSSStyleRule* parentRule = nullptr;
   const dom::Node* ownerNode = nullptr;
   int depth = 0;
+  bool belowStyleRule = false;  // some style rule encloses this one (the parser made the selectors nested)
 };
 
 RuleSet::RuleSet() : features_(std::make_unique<RuleFeatureSet>()) {}
@@ -309,10 +360,15 @@ void RuleSet::addRule(const css::CSSRule& r, const Context& ctx) {
       return;
     case T::NestedDeclarations:
       // CSS Nesting 1 §3.3: declarations after nested rules (or inside a nested group rule) apply with the enclosing
-      // style rule's selectors and specificity, in their own position.
+      // style rule's selectors and specificity, in their own position; directly in a @scope body, to the scoping
+      // root as :where(:scope) (Cascade 6 §2.5).
       if (ctx.parentRule && ctx.parentSelectors) {
-        addDeclarations(*ctx.parentRule, *ctx.parentSelectors,
+        addDeclarations(ctx.parentRule, *ctx.parentSelectors,
                         static_cast<const css::CSSNestedDeclarations&>(r).properties(), ctx, 0, false);
+      } else if (ctx.scope) {
+        if (!whereScope_) whereScope_ = whereScopeList();
+        addDeclarations(nullptr, *whereScope_, static_cast<const css::CSSNestedDeclarations&>(r).properties(), ctx,
+                        0, false);
       }
       return;
     case T::Media: {
@@ -356,22 +412,34 @@ void RuleSet::addRule(const css::CSSRule& r, const Context& ctx) {
       }
       return;
     case T::Scope: {
-      // CSS Cascade 6 §2.1: the scope's selectors are relative to an enclosing style rule (`&` already absolutized
-      // by the parser), so they are nesting-expanded like the rule's own selectors.
+      // CSS Cascade 6 §2.5 / CSS Nesting 1 §3.5 as Chrome 156 resolves the prelude (tests/probes/style-cascade/
+      // scope.html). Inside a style rule the parser made <scope-start> relative (`& .b`) and `&` is the style
+      // rule's list, except when that style rule itself sits in a @scope: Chrome then resolves `&` (written or
+      // implicit) to the enclosing scoping root, a deliberate parity deviation from the spec's style rule. Directly
+      // inside another @scope, <scope-start> is relative to the enclosing root (an implicit :scope ancestor unless it
+      // has `&` or :scope). <scope-end> is relative to the scope's own root the same way, with `&` naming that root.
       const auto& scopeRule = static_cast<const css::CSSScopeRule&>(r);
       auto scope = std::make_unique<StyleScope>();
+      // Relative to the scoping root (or, directly in another @scope, to its root): the parser's nesting prefix
+      // goes where the selector has its own :scope, then the implicit :scope ancestor is added where neither is.
+      auto rootRelative = [&](const css::SelectorList& list) {
+        RefPtr<const css::SelectorList> own = ctx.belowStyleRule ? withoutParserNesting(list) : nullptr;
+        RefPtr<const css::SelectorList> relative = withImplicitScopes(own ? *own : list);
+        return relative ? relative : own ? own : RefPtr<const css::SelectorList>(&list);
+      };
       if (const css::SelectorList* start = scopeRule.start()) {
-        scope->start = ctx.parentSelectors && start->hasNesting()
-                           ? expandNestingSelectors(*start, ctx.parentSelectors)
-                           : RefPtr<const css::SelectorList>(start);
+        if (ctx.parentSelectors && !ctx.scope && start->hasNesting()) {
+          scope->start = expandNestingSelectors(*start, ctx.parentSelectors);
+        } else if (ctx.scope && !ctx.parentSelectors) {
+          scope->start = rootRelative(*start);
+        } else {
+          scope->start = RefPtr<const css::SelectorList>(start);
+        }
         // Chrome 156 gives `&` directly in a scope body (= :scope) no specificity: `@scope (.h) { & .k {} }` loses
-        // to a later `.h .k` (tests/probes/style-cascade/semantics).
+        // to a later `.h .k` (tests/probes/style-cascade/scope.html).
         scope->nestingSpecificity = 0;
       }
-      if (const css::SelectorList* end = scopeRule.end()) {
-        scope->end = ctx.parentSelectors && end->hasNesting() ? expandNestingSelectors(*end, ctx.parentSelectors)
-                                                               : RefPtr<const css::SelectorList>(end);
-      }
+      if (const css::SelectorList* end = scopeRule.end()) scope->end = rootRelative(*end);
       scope->parent = this->scope(ctx.scope);
       scope->ownerNode = ctx.ownerNode;
       scopes_.push_back(std::move(scope));
@@ -486,31 +554,27 @@ void RuleSet::addStyleRule(const css::CSSStyleRule& rule, const Context& ctx) {
   }
   const StyleScope* scope = this->scope(ctx.scope);
   const bool scopedTopLevel = scope && !ctx.parentRule;
-  if (scopedTopLevel) {
-    std::vector<std::vector<SimpleSelector>> complexes;
-    bool changed = false;
-    for (size_t i = 0; i < selectors->size(); ++i) {
-      css::ComplexSelectorView v = selectors->at(i);
-      if (selectorContainsScopeOrNesting(v)) {
-        complexes.push_back(copyComplex(v));
-      } else {
-        complexes.push_back(withImplicitScope(v));
-        changed = true;
-      }
+  if (scopedTopLevel && ctx.belowStyleRule) {
+    if (RefPtr<const css::SelectorList> own = withoutParserNesting(*selectors)) {
+      ownedLists_.push_back(std::move(own));
+      selectors = ownedLists_.back().get();
     }
-    if (changed) {
-      ownedLists_.push_back(buildList(std::move(complexes)));
+  }
+  if (scopedTopLevel) {
+    if (RefPtr<const css::SelectorList> relative = withImplicitScopes(*selectors)) {
+      ownedLists_.push_back(std::move(relative));
       // Specificities come from the selectors as written (the implicit :scope adds none).
       const css::SelectorList* original = selectors;
       selectors = ownedLists_.back().get();
       if (rule.properties().size()) {
         Context own = ctx;
         own.parentSelectors = original;
-        addDeclarations(rule, *selectors, rule.properties(), own, scope->nestingSpecificity, true);
+        addDeclarations(&rule, *selectors, rule.properties(), own, scope->nestingSpecificity, true);
       }
       Context child = ctx;
       child.parentSelectors = selectors;
       child.parentRule = &rule;
+      child.belowStyleRule = true;
       ++child.depth;
       for (const auto& c : rule.childRules()) {
         if (c) addRule(*c, child);
@@ -518,10 +582,11 @@ void RuleSet::addStyleRule(const css::CSSStyleRule& rule, const Context& ctx) {
       return;
     }
   }
-  if (rule.properties().size()) addDeclarations(rule, *selectors, rule.properties(), ctx, scopedTopLevel ? scope->nestingSpecificity : 0, false);
+  if (rule.properties().size()) addDeclarations(&rule, *selectors, rule.properties(), ctx, scopedTopLevel ? scope->nestingSpecificity : 0, false);
   Context child = ctx;
   child.parentSelectors = selectors;
   child.parentRule = &rule;
+  child.belowStyleRule = true;
   ++child.depth;
   for (const auto& c : rule.childRules()) {
     if (c) addRule(*c, child);
@@ -529,15 +594,15 @@ void RuleSet::addStyleRule(const css::CSSStyleRule& rule, const Context& ctx) {
 }
 
 // One RuleData per complex selector of `list`. `implicitScope`: `ctx.parentSelectors` holds the selectors as
-// written, whose specificities are used.
-void RuleSet::addDeclarations(const css::CSSStyleRule& rule, const css::SelectorList& list,
+// written, whose specificities are used. `rule` is null for declarations directly in a @scope body.
+void RuleSet::addDeclarations(const css::CSSStyleRule* rule, const css::SelectorList& list,
                               const css::CSSPropertyValueSet& properties, const Context& ctx,
                               uint32_t nestingSpecificity, bool implicitScope) {
   const css::SelectorList* specSource = implicitScope && ctx.parentSelectors ? ctx.parentSelectors : &list;
   for (size_t i = 0; i < list.size(); ++i) {
     RuleData data;
-    data.rule = &rule;
-    data.list = &list == &rule.selectors() ? nullptr : &list;
+    data.rule = rule;
+    data.list = rule && &list == &rule->selectors() ? nullptr : &list;
     data.selectorIndex = static_cast<uint32_t>(i);
     data.position = nextPosition_++;
     css::ComplexSelectorView spec = i < specSource->size() ? specSource->at(i) : list.at(i);

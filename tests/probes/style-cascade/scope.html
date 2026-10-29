@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<!-- style-cascade @scope probe (CSS Cascade 6 §2): nested @scope preludes, scoping limits relative to their root,
+     proximity across nested scopes and pseudo-elements, as Chrome resolves them. Every element with data-p is read
+     with getComputedStyle (scope.js); margin-left is not inherited, so each value comes from the element's own rules.
+     Class names are unique per case. The C++ test (src/style/test/cascade_test.cpp) styles this page and compares
+     row by row. -->
+<style>
+/* A: @scope directly inside @scope: <scope-start> is relative to the outer root. */
+@scope (.a1) { @scope (.a1) { :scope { margin-left: 1px } } }
+@scope (.a2) { @scope (:scope) { :scope { margin-left: 2px } } }
+@scope (.a3) { @scope (&) { :scope { margin-left: 3px } } }
+@scope (.a4) { @scope (.a4 .a4x) { :scope { margin-left: 4px } } }
+@scope (.a5) { @scope (& .a5r) { :scope { margin-left: 5px } } }
+@scope (.a6) to (.a6l) { @scope (.a6i) { :scope { margin-left: 6px } } }
+@scope (.a7) { @scope (.a7i) to (.a7l) { .a7t { margin-left: 7px } } }
+@scope (.a8) to (:scope > .a8k) { @scope (.a8i) { .a8t { margin-left: 8px } } }
+@scope (.a9) { @scope (.a9i) { .a9t { margin-left: 9px } } .a9t { margin-left: 90px } }
+@scope (.a10) { @scope (.a10i) { .a10t { margin-left: 10px } } } @scope (.a10i) { .a10t { margin-left: 100px } }
+@scope (.a11) to (:scope > * > .a11) { @scope (.a11c) { .a11t { margin-left: 11px } } }
+@scope (.a12) { @scope (.a12r) to (:scope) { :scope { margin-left: 12px } } }
+@scope (.a13) { @scope (.a13r) to (.a13r) { :scope { margin-left: 13px } } }
+@scope (.a14) { @scope (.a14r) to (.a14r) { .a14t { margin-left: 14px } } }
+@scope (.a15) to (:scope > .a15k) { @scope (.a15r) { :scope { margin-left: 15px } } }
+/* B: <scope-end> is relative to its own root; `&` in it is the root. */
+@scope (.b1) to (.b1) { :scope { margin-left: 16px } }
+@scope (.b2) to (:scope) { :scope { margin-left: 17px } }
+@scope (.b3) to (&) { :scope { margin-left: 18px } }
+@scope (.b4) to (.b4m .b4l) { .b4t { margin-left: 19px } }
+@scope (.b5) to (& .b5l) { .b5t { margin-left: 20px } }
+/* C: @scope inside a style rule: <scope-start> is relative to the rule. */
+.c1 { @scope (.c1r) { :scope { margin-left: 21px } } }
+.c2 { @scope (& .c2r) { :scope { margin-left: 22px } } }
+.c3 { .c3q { @scope (.c3r) { :scope { margin-left: 23px } } } }
+.c4 { @scope (:scope .c4r) { :scope { margin-left: 24px } } }
+.c5 { @scope (.c5r) to (.c5l) { .c5t { margin-left: 25px } } }
+.c6 { @scope (.c6r) to (& .c6l) { .c6t { margin-left: 26px } } }
+/* D: @scope inside a style rule inside @scope: Chrome resolves `&` (written or implicit) to the outer root. */
+@scope (.d1) { .d1q { @scope (.d1r) { :scope { margin-left: 27px } } } }
+@scope (.d2) { .d2q { @scope (& .d2r) { :scope { margin-left: 28px } } } }
+@scope (.d3) { .d3q { @scope (:scope .d3r) { :scope { margin-left: 29px } } } }
+@scope (.d4) { & .d4q { @scope (.d4r) { :scope { margin-left: 30px } } } }
+@scope (.d5) { .d5q { @scope (&) { :scope { margin-left: 31px } } } }
+@scope (.d6) { .d6q { @scope (.d6r) { :scope { margin-left: 32px } } } }
+@scope (.d7) { .d7q { @scope (.d7r) to (& .d7l) { .d7t { margin-left: 33px } } } }
+@scope (.d8) { .d8q { .d8z { margin-left: 34px } } }
+/* G: a limit drops a farther root and keeps a nearer one. */
+@scope (.g1) to (:scope > * > .g1l) { :scope > * > * > .g1t { margin-left: 41px } :scope > * > .g1t { margin-right: 42px } }
+/* H: rules and declarations in the body of a @scope nested in a style rule are relative to the scoping root. */
+.h1 { @scope (.h1r) { :scope { margin-left: 1px } } }
+.h2 { @scope (.h2r) { :scope > .h2x { margin-left: 2px } } }
+.h3 { @scope (.h3r) { .h3x { margin-left: 3px } } }
+.h4 { @scope (.h4r) { & .h4x { margin-left: 4px } } }
+.h5 { @scope (.h5r) { margin-left: 5px } }
+.h7 { @scope (.h7r) { & { margin-left: 7px } } }
+.h8 { @scope (.h8r) { > .h8x { margin-left: 8px } } }
+@scope (.h10) { .h10q { @scope (.h10r) { :scope { margin-left: 10px } } } }
+.h11 { @scope (.h11r) { .h11x { margin-left: 11px } .h11x { margin-left: 12px } } }
+.h12 { @scope (.h12r) { :scope.h12r { margin-left: 13px } } }
+.h13 { @scope (.h13r) { :not(:scope) { margin-left: 14px } } }
+.h14 { @scope (.h14r) to (:scope > .h14l) { .h14t { margin-left: 15px } } }
+/* I: an inner root found only relative to an outer root that left its scope drops out; the implicit :scope adds no
+   specificity to nested rules. */
+@scope (.i1x) to (.i1x .i1a) { @scope (.i1c) { @scope (& .i1a) { :scope { margin-left: 41px } } } }
+@scope (.i2b) { .i2l { div { margin-right: 7px } } } @scope (.i2b > .i2l) { & .i2c.i2c { margin-right: 1px } }
+@scope (.i3) { .i3l { .i3t { margin-left: 2px } } } .i3x .i3y .i3t { margin-left: 3px }
+/* J: `&` directly in a scope body is :where(:scope), without specificity. */
+@scope (.j1) { & .j1k { margin-left: 1px } } .j1 .j1k { margin-left: 2px }
+/* E: prelude-less scopes and pseudo-elements. */
+@scope (.e3) { :scope::before { content: "x"; margin-left: 37px } }
+@scope (.e4) { @scope (.e4f) { :scope::after { content: "y"; margin-left: 38px } } }
+</style>
+<div class=a1 id=a1a data-p=margin-left></div>
+<div class=a1 id=a1b data-p=margin-left><div class=a1 id=a1c data-p=margin-left></div></div>
+<div class=a2 id=a2a data-p=margin-left></div>
+<div class=a3 id=a3a data-p=margin-left></div>
+<div class=a4><div class=a4x id=a4a data-p=margin-left></div><div class=a4><div class=a4x id=a4b data-p=margin-left></div></div></div>
+<div class=a5 id=a5a data-p=margin-left><div class=a5r id=a5b data-p=margin-left></div></div>
+<div class=a6><div class=a6l><div class=a6i id=a6a data-p=margin-left></div></div><div class=a6i id=a6b data-p=margin-left></div></div>
+<div class=a7><div class=a7i><div class=a7l><div class=a7t id=a7a data-p=margin-left></div></div><div class=a7t id=a7b data-p=margin-left></div></div></div>
+<div class=a8><div class=a8k><div class=a8i><div class=a8t id=a8a data-p=margin-left></div></div></div><div class=a8i><div class=a8t id=a8b data-p=margin-left></div></div></div>
+<div class=a9i><div class=a9><div class=a9t id=a9a data-p=margin-left></div><div class=a9i><div class=a9t id=a9b data-p=margin-left></div></div></div></div>
+<div class=a10><div class=a10i><div><div class=a10t id=a10a data-p=margin-left></div></div></div></div>
+<div class=a11><div class=a11c><div class=a11><div class=a11t id=a11a data-p=margin-left></div></div><div class=a11t id=a11b data-p=margin-left></div></div></div>
+<div class=a12><div class=a12r id=a12a data-p=margin-left></div></div>
+<div class=a13><div class=a13r id=a13a data-p=margin-left><div class=a13r id=a13b data-p=margin-left></div></div></div>
+<div class=a14><div class=a14r><div class=a14r><div class=a14t id=a14a data-p=margin-left></div></div></div></div>
+<div class=a15><div class="a15k a15r" id=a15a data-p=margin-left></div><div><div class="a15k a15r" id=a15b data-p=margin-left></div></div></div>
+<div class=b1 id=b1a data-p=margin-left><div class=b1 id=b1b data-p=margin-left></div></div>
+<div class=b2 id=b2a data-p=margin-left></div>
+<div class=b3 id=b3a data-p=margin-left></div>
+<div class=b4m><div class=b4><div class=b4l><div class=b4t id=b4a data-p=margin-left></div></div></div></div>
+<div class=b4><div class=b4m><div class=b4l><div class=b4t id=b4b data-p=margin-left></div></div></div></div>
+<div class=b5><div class=b5l><div class=b5t id=b5a data-p=margin-left></div></div></div>
+<div class=b5l><div class=b5><div class=b5t id=b5b data-p=margin-left></div></div></div>
+<div class=c1r id=c1a data-p=margin-left></div>
+<div class=c1><div class=c1r id=c1b data-p=margin-left></div></div>
+<div class=c2r id=c2a data-p=margin-left></div>
+<div class=c2><div class=c2r id=c2b data-p=margin-left></div></div>
+<div class=c3><div class=c3r id=c3a data-p=margin-left></div></div>
+<div class=c3><div class=c3q><div class=c3r id=c3b data-p=margin-left></div></div></div>
+<div class=c3q><div class=c3r id=c3c data-p=margin-left></div></div>
+<div class=c4><div class=c4r id=c4a data-p=margin-left></div></div>
+<div class=c5><div class=c5r><div class=c5l><div class=c5t id=c5a data-p=margin-left></div></div><div class=c5t id=c5b data-p=margin-left></div></div></div>
+<div class=c6><div class=c6r><div class=c6l><div class=c6t id=c6a data-p=margin-left></div></div><div class=c6t id=c6b data-p=margin-left></div></div></div>
+<div class=d1q><div class=d1><div class=d1r id=d1a data-p=margin-left></div></div></div>
+<div class=d1><div class=d1r id=d1b data-p=margin-left></div></div>
+<div class=d1r id=d1c data-p=margin-left></div>
+<div class=d1><div class=d1q><div class=d1r id=d1d data-p=margin-left></div></div></div>
+<div class=d2><div class=d2r id=d2a data-p=margin-left></div><div class=d2q><div class=d2r id=d2b data-p=margin-left></div></div></div>
+<div class=d2q><div class=d2><div class=d2r id=d2c data-p=margin-left></div></div></div>
+<div class=d3><div class=d3r id=d3a data-p=margin-left></div><div class=d3q><div class=d3r id=d3b data-p=margin-left></div></div></div>
+<div class=d4><div class=d4r id=d4a data-p=margin-left></div><div class=d4q><div class=d4r id=d4b data-p=margin-left></div></div></div>
+<div class=d5 id=d5a data-p=margin-left><div class=d5q id=d5b data-p=margin-left></div></div>
+<div class="d6 d6r" id=d6a data-p=margin-left><div class=d6r id=d6b data-p=margin-left></div></div>
+<div class=d7><div class=d7q><div class=d7r><div class=d7l><div class=d7t id=d7a data-p=margin-left></div></div></div></div></div>
+<div class=d7><div class=d7r><div class=d7l><div class=d7t id=d7b data-p=margin-left></div></div><div class=d7t id=d7c data-p=margin-left></div></div></div>
+<div class=d8><div class=d8z id=d8a data-p=margin-left></div><div class=d8q><div class=d8z id=d8b data-p=margin-left></div></div></div>
+<div class=g1><div class=g1><div class=g1l><div class=g1t id=g1a data-p="margin-left margin-right"></div></div></div></div>
+<div class=h1><div class=h1r id=h1a data-p=margin-left></div></div>
+<div class=h2><div class=h2r><div class=h2x id=h2a data-p=margin-left></div><div><div class=h2x id=h2b data-p=margin-left></div></div></div></div>
+<div class=h3><div class=h3r id=h3b data-p=margin-left><div class=h3x id=h3a data-p=margin-left></div></div></div>
+<div class=h4><div class=h4r><div class=h4x id=h4a data-p=margin-left></div></div></div>
+<div class=h5><div class=h5r id=h5a data-p=margin-left><div id=h5b data-p=margin-left></div></div></div>
+<div class=h7><div class=h7r id=h7a data-p=margin-left></div></div>
+<div class=h8><div class=h8r><div class=h8x id=h8a data-p=margin-left></div><div><div class=h8x id=h8b data-p=margin-left></div></div></div></div>
+<div class=h10><div class=h10q><div class=h10r id=h10a data-p=margin-left></div></div></div>
+<div class=h11><div class=h11r><div class=h11x id=h11a data-p=margin-left></div></div></div>
+<div class=h12><div class=h12r id=h12a data-p=margin-left></div></div>
+<div class=h13><div class=h13r id=h13a data-p=margin-left><div id=h13b data-p=margin-left></div></div></div>
+<div class=h14><div class=h14r><div class=h14l><div class=h14t id=h14a data-p=margin-left></div></div><div><div class=h14t id=h14b data-p=margin-left></div></div></div></div>
+<div class=i1x><div class=i1x><div class="i1a i1c"><div class=i1x><div class="i1c i1a" id=i1t data-p=margin-left></div></div></div></div></div>
+<div class=i2l><div class=i2b><div class=i2l><div class=i2b><div><div><div class=i2a><div class=i2c id=i2t data-p=margin-right></div></div></div></div></div></div></div></div>
+<div class=i3x><div class=i3y><div class=i3><div class=i3l><div class=i3t id=i3t data-p=margin-left></div></div></div></div></div>
+<div class=j1><div class=j1k id=j1a data-p=margin-left></div></div>
+<div id=e1a data-p=margin-left><style>@scope { :scope { margin-left: 35px } .e1in { margin-left: 36px } }</style><div class=e1in id=e1b data-p=margin-left></div></div>
+<div class=e1in id=e1c data-p=margin-left></div>
+<div class=e2 id=e2a data-p=margin-left><style>@scope (.e2) { @scope { :scope { margin-left: 39px } } }</style></div>
+<div class=e3 id=e3a data-p=margin-left data-pseudo=::before></div>
+<div class=e4><div class=e4f id=e4a data-p=margin-left data-pseudo=::after></div></div>
+<div class=e4f id=e4b data-p=margin-left data-pseudo=::after></div>

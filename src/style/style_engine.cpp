@@ -27,6 +27,18 @@ namespace {
 
 SelectorInvalidationHandler* gInvalidationHandler = nullptr;
 
+// Keeps the resolver's @scope activations across one pass (style_resolver.h ScopeActivationCache).
+class ScopeActivationSession {
+ public:
+  explicit ScopeActivationSession(ScopeActivationCache& cache) : cache_(cache) { cache_.beginSession(); }
+  ~ScopeActivationSession() { cache_.endSession(); }
+  ScopeActivationSession(const ScopeActivationSession&) = delete;
+  ScopeActivationSession& operator=(const ScopeActivationSession&) = delete;
+
+ private:
+  ScopeActivationCache& cache_;
+};
+
 const AtomicString& svgNamespace() {
   static const AtomicString ns("http://www.w3.org/2000/svg");
   return ns;
@@ -113,6 +125,7 @@ void StyleEngine::collectTreeScopes(std::vector<dom::TreeScope*>& out) {
 }
 
 void StyleEngine::updateActiveStyleSheets() {
+  resolver_->scopeActivations().clear();  // its keys name the StyleScopes of the rule sets rebuilt here
   std::vector<dom::TreeScope*> scopes;
   collectTreeScopes(scopes);
   std::unordered_map<const dom::TreeScope*, std::unique_ptr<ScopedStyle>> next;
@@ -363,7 +376,10 @@ void StyleEngine::recalcStyle() {
   inRecalc_ = true;
   if (gInvalidationHandler) gInvalidationHandler->beforeRecalc(*this);
   if (sheetsDirty_ || document_.styleSheetsDirty()) updateActiveStyleSheets();
-  if (dom::Element* root = document_.documentElement()) recalcElement(*root, nullptr, nullptr, RecalcFlags{});
+  if (dom::Element* root = document_.documentElement()) {
+    ScopeActivationSession session(resolver_->scopeActivations());  // @scope roots shared along the walk
+    recalcElement(*root, nullptr, nullptr, RecalcFlags{});
+  }
   document_.clearNeedsStyleRecalc();
   document_.setChildNeedsStyleRecalc(false);
   inRecalc_ = false;
@@ -494,6 +510,7 @@ std::vector<StyleRecalcChange> StyleEngine::takeRecalcChanges() { return std::mo
 // are computed on demand from their ancestors' and not stored.
 std::shared_ptr<const ComputedStyle> StyleEngine::ensureComputedStyle(dom::Element& element, const dom::PseudoKey& key) {
   if (!inRecalc_ && needsStyleRecalc()) recalcStyle();
+  ScopeActivationSession session(resolver_->scopeActivations());
   std::shared_ptr<const ComputedStyle> style = element.computedStyle();
   if (!style) {
     // The unstyled ancestors (display:none subtrees can be deep): resolved top-down without recursion.
@@ -700,6 +717,7 @@ std::vector<StyleRecalcChange> StyleEngine::recalcStyleForContainer(dom::Element
   const bool wasInRecalc = inRecalc_;
   inRecalc_ = true;
   resolver_->cache().clear();
+  ScopeActivationSession session(resolver_->scopeActivations());
   const ComputedStyle* childLayoutParent = style.get();
   for (dom::Node* child = dom::FlatTreeTraversal::firstChild(container); child;
        child = dom::FlatTreeTraversal::nextSibling(*child)) {

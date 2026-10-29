@@ -37,7 +37,7 @@ struct StyleScope {
 };
 
 struct RuleData {
-  const css::CSSStyleRule* rule = nullptr;  // the style rule (for nested declarations: the enclosing rule)
+  const css::CSSStyleRule* rule = nullptr;  // the style rule (nested declarations: the enclosing one; or none)
   uint32_t selectorIndex = 0;               // complex selector index in selectors()
   uint32_t position = 0;                    // source order across the RuleSet
   uint32_t specificity = 0;
@@ -147,7 +147,7 @@ class RuleSet {
   void addRules(const std::vector<RefPtr<css::CSSRule>>&, const Context&);
   void addRule(const css::CSSRule&, const Context&);
   void addStyleRule(const css::CSSStyleRule&, const Context&);
-  void addDeclarations(const css::CSSStyleRule&, const css::SelectorList&, const css::CSSPropertyValueSet&,
+  void addDeclarations(const css::CSSStyleRule*, const css::SelectorList&, const css::CSSPropertyValueSet&,
                        const Context&, uint32_t nestingSpecificity, bool implicitScope);
   void addRuleData(RuleData);
   void addNamed(std::unordered_map<AtomicString, std::vector<NamedRule>>&, const AtomicString&, const css::CSSRule&,
@@ -161,6 +161,7 @@ class RuleSet {
   std::vector<std::unique_ptr<StyleScope>> scopes_;
   std::vector<std::vector<const css::ContainerQuery*>> containers_;
   std::vector<RefPtr<const css::SelectorList>> ownedLists_;  // expanded selector lists RuleData points into
+  RefPtr<const css::SelectorList> whereScope_;              // :where(:scope), for declarations in a @scope body
   std::vector<const css::CSSFontFaceRule*> fontFaceRules_;
   std::vector<const css::CSSPropertyRule*> propertyRules_;
   std::vector<const css::CSSPageRule*> pageRules_;

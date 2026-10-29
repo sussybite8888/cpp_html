@@ -5,6 +5,7 @@
 // inheritance of every inherited property via the registry, the getComputedStyle Chrome probe
 // (tests/probes/style-cascade) and the enumeration order, and hostile-input sweeps.
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <set>
 #include <string>
@@ -65,9 +66,9 @@ struct Page {
   void update() { engine->recalcStyle(); }
 };
 
-std::vector<std::vector<std::string>> chromeRows() {
+std::vector<std::vector<std::string>> chromeRows(const char* file = "chrome.json") {
   std::vector<std::vector<std::string>> rows;
-  auto text = readTextFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/style-cascade/chrome.json");
+  auto text = readTextFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/style-cascade/" + file);
   if (!text) return rows;
   auto json = JsonValue::parse(*text);
   if (!json || !json->isString()) return rows;
@@ -941,7 +942,117 @@ TEST(CascadeProbe, ComputedDeclarationIsReadOnly) {
   EXPECT_EQ(d->getPropertyValue(String("-internal-forced-color")).toUtf8(), "");
 }
 
+// CSS Cascade 6 §2 as Chrome 156 (tests/probes/style-cascade/scope.html): nested <scope-start> relative to the outer
+// root (inside a style rule: to the rule; inside a style rule in a @scope: to the outer root), <scope-end> relative
+// to its own root (which it can limit), a nested scope kept inside its outer scope, proximity across nesting,
+// prelude-less scopes and pseudo-elements. Every row must match.
+TEST(CascadeProbe, ScopePreludesLimitsAndNestingAsChrome) {
+  auto html = readTextFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/style-cascade/scope.html");
+  ASSERT_TRUE(html.has_value());
+  auto rows = chromeRows("scope.chrome.json");
+  ASSERT_GE(rows.size(), 70u);
+  Page page(String::fromUtf8(*html));
+  for (const auto& r : rows) EXPECT_EQ(page.value(r[0].c_str(), r[2].c_str(), r[1].c_str()), r[3]) << r[0] << r[1];
+}
+
+// The memoized scoping roots live for one pass: a class change that adds a scoping limit (or removes a root) is seen
+// by the next recalc, and display:none subtrees resolved on demand get their own roots.
+TEST(Cascade, ScopeRootsFollowDomChanges) {
+  Page p(u"<!DOCTYPE html><style>@scope (.a) to (.l) { @scope (.b) { .t { margin-left: 1px } } }</style>"
+         u"<div class=a id=a><div class=b><div id=m><div class=t id=t></div></div></div></div>"
+         u"<div class=a><div class=b><div style='display:none'><div class=t id=hidden></div></div></div></div>");
+  EXPECT_EQ(p.value("t", "margin-left"), "1px");
+  EXPECT_EQ(p.value("hidden", "margin-left"), "1px");
+  p.el("m")->setAttribute(dom::QualifiedName::attribute("class"), AtomicString("l"));
+  p.update();
+  EXPECT_EQ(p.value("t", "margin-left"), "0px");  // beyond the outer scope's limit
+  p.el("m")->setAttribute(dom::QualifiedName::attribute("class"), AtomicString("b"));
+  p.el("a")->setAttribute(dom::QualifiedName::attribute("class"), AtomicString("x"));
+  p.update();
+  EXPECT_EQ(p.value("t", "margin-left"), "0px");  // no outer root any more
+  p.el("a")->setAttribute(dom::QualifiedName::attribute("class"), AtomicString("a"));
+  p.update();
+  EXPECT_EQ(p.value("t", "margin-left"), "1px");
+  EXPECT_EQ(p.value("hidden", "margin-left"), "1px");
+}
+
 // --- hostile input ----------------------------------------------------------------------------------------------
+
+// @scope (div) nested 8 deep over a 200-deep div tree (and the same with scoping limits): scoping roots are computed
+// once per (scope, element) from the parent's, so styling is linear in depth x nesting instead of exponential in the
+// nesting (this page took minutes before).
+TEST(Robustness, NestedScopesStayLinear) {
+  const char* const bodies[] = {":scope { margin-left: 1px } span { margin-top: 2px }",
+                                ":scope { margin-left: 1px } span { margin-top: 2px } } } @scope (div) to (:scope > * > div) {"
+                                "@scope (div) to (div) { :scope > * > span { margin-right: 3px }"};
+  for (const char* body : bodies) {
+    std::string markup = "<!DOCTYPE html><style>";
+    for (int i = 0; i < 8; ++i) markup += "@scope (div) {";
+    markup += body;
+    for (int i = 0; i < 8; ++i) markup += "}";
+    markup += "</style>";
+    for (int i = 0; i < 200; ++i) markup += "<div id=d" + std::to_string(i) + ">";
+    markup += "<span id=x></span>";
+    for (int i = 0; i < 200; ++i) markup += "</div>";
+    const auto start = std::chrono::steady_clock::now();
+    Page p(String::fromUtf8(markup));
+    for (int i = 0; i < 200; i += 7) (void)p.value(("d" + std::to_string(i)).c_str(), "margin-left");
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_EQ(p.value("d6", "margin-left"), "0px");  // the first root of the seventh scope only
+    EXPECT_EQ(p.value("d7", "margin-left"), "1px");  // the first root of the eighth (each is inside the previous)
+    EXPECT_EQ(p.value("d199", "margin-left"), "1px");
+    EXPECT_EQ(p.value("x", "margin-top"), "2px");
+    EXPECT_LT(seconds, 1.0);
+  }
+  // Every element is a scoping limit of its parent's root while the top root stays: the nested scopes lose an
+  // enclosing root at every level (values as Chrome 156 gives them for a shorter chain).
+  std::string markup = "<!DOCTYPE html><style>@scope (div) to (:scope > .z) { @scope (div) { :scope > * { margin-right:"
+                       " 1px } @scope (div) { :scope { margin-left: 1px } :scope > * > * { margin-top: 2px } } } }"
+                       "</style><div class=top><div>";
+  for (int i = 0; i < 300; ++i) markup += "<div class=z id=z" + std::to_string(i) + ">";
+  markup += "<span id=x></span>";
+  for (int i = 0; i < 300; ++i) markup += "</div>";
+  markup += "</div></div>";
+  const auto start = std::chrono::steady_clock::now();
+  Page p(String::fromUtf8(markup));
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  EXPECT_EQ(p.value("z0", "margin-left"), "1px");
+  EXPECT_EQ(p.value("z0", "margin-top"), "0px");
+  for (const char* id : {"z5", "z299"}) {
+    EXPECT_EQ(p.value(id, "margin-left"), "1px");
+    EXPECT_EQ(p.value(id, "margin-right"), "1px");
+    EXPECT_EQ(p.value(id, "margin-top"), "2px");
+  }
+  EXPECT_EQ(p.value("x", "margin-left"), "0px");
+  EXPECT_EQ(p.value("x", "margin-top"), "2px");
+  EXPECT_LT(seconds, 1.0);
+}
+
+// Thousands of @scope rules over a deep tree: only non-empty scoping results are stored along the path (not one
+// per scope and ancestor), so memory follows the roots that exist.
+TEST(Robustness, ManyScopesStoreOnlyTheirRoots) {
+  std::string markup = "<!DOCTYPE html><style>";
+  for (int i = 0; i < 3000; ++i) markup += "@scope (.c" + std::to_string(i) + ") { :scope { margin-left: 2px } }";
+  markup += "</style>";
+  for (int i = 0; i < 200; ++i) markup += "<div>";
+  markup += "<span id=x class=c7></span>";
+  for (int i = 0; i < 200; ++i) markup += "</div>";
+  const auto start = std::chrono::steady_clock::now();
+  Page p(String::fromUtf8(markup));
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  ScopeActivationCache& cache = p.engine->resolver().scopeActivations();
+  cache.beginSession();
+  {
+    ElementRuleCollector collector(*p.el("x"), dom::PseudoKey(), p.engine.get());
+    collector.collectMatchingRules(p.engine->authorRules(), CascadeOrigin::Author);
+    EXPECT_TRUE(collector.hasMatches());
+    EXPECT_LE(cache.storedEntries(), 2u);  // (.c7's scope, x); not 3000 scopes x 203 levels
+  }
+  cache.endSession();
+  EXPECT_EQ(cache.storedEntries(), 0u);
+  EXPECT_EQ(p.value("x", "margin-left"), "2px");
+  EXPECT_LT(seconds, 1.0);
+}
 
 TEST(Robustness, HostileSheetsAndValuesDoNotCrash) {
   // Deep nesting of every grouping rule, layer explosions, scope chains, self-referencing functions and attr()

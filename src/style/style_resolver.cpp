@@ -4,6 +4,7 @@
 #include "style/style_resolver.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "dom/document.h"
 #include "dom/node_traversal.h"
@@ -18,8 +19,6 @@
 namespace web::style {
 
 namespace {
-
-constexpr size_t kMaxScopeAncestors = 1024;  // scoping roots searched per scoped rule
 
 ComputedStyleBuilder startingBuilder(StyleEngine& engine, const ComputedStyle* parent) {
   // CSS Cascade 5 §7.2: inherited properties start from the parent, the others from their initial values.
@@ -89,49 +88,20 @@ const dom::Element* implicitScopeRoot(const StyleScope& scope, const dom::Elemen
   return subject.document().documentElement();
 }
 
-// The scoping roots of `scope` that `e` is in scope of, nearest first, with the generational distance (CSS Cascade 6
-// §2.1: an element is in scope when it is an inclusive descendant of the root and not of a scoping limit).
-void scopeRootsFor(const StyleScope& scope, const dom::Element& e, MatchContext base,
-                   std::vector<std::pair<const dom::Element*, uint16_t>>& out, int depth) {
-  if (depth > 8) return;
-  const dom::Element* implicit = scope.start ? nullptr : implicitScopeRoot(scope, e);
-  uint16_t distance = 0;
-  size_t steps = 0;
-  for (const dom::Element* a = &e; a && steps < kMaxScopeAncestors; a = parentForScope(*a), ++distance, ++steps) {
-    bool isRoot = false;
-    if (!scope.start) {
-      isRoot = a == implicit;
-    } else if (scope.parent) {
-      std::vector<std::pair<const dom::Element*, uint16_t>> outer;
-      scopeRootsFor(*scope.parent, *a, base, outer, depth + 1);
-      for (const auto& [root, d] : outer) {
-        MatchContext ctx = base;
-        ctx.scope = root;
-        if (SelectorChecker::matchList(*scope.start, *a, ctx)) {
-          isRoot = true;
-          break;
-        }
-      }
-    } else {
-      MatchContext ctx = base;
-      ctx.scope = nullptr;
-      isRoot = SelectorChecker::matchList(*scope.start, *a, ctx);
-    }
-    if (!isRoot) continue;
-    bool limited = false;
-    if (scope.end) {
-      MatchContext ctx = base;
-      ctx.scope = a;
-      for (const dom::Element* x = &e; x && x != a; x = parentForScope(*x)) {
-        if (SelectorChecker::matchList(*scope.end, *x, ctx)) {
-          limited = true;
-          break;
-        }
-      }
-    }
-    if (!limited) out.push_back({a, distance});
-    if (!scope.start) break;  // one implicit root
-  }
+void mergeFlags(ElementStyleFlags& to, const ElementStyleFlags& from) {
+  to.affectedByHover |= from.affectedByHover;
+  to.affectedByActive |= from.affectedByActive;
+  to.affectedByFocus |= from.affectedByFocus;
+  to.affectedByFocusWithin |= from.affectedByFocusWithin;
+  to.affectedByFocusVisible |= from.affectedByFocusVisible;
+  to.affectedByDrag |= from.affectedByDrag;
+  to.affectedByHas |= from.affectedByHas;
+  to.childrenAffectedByFirstChild |= from.childrenAffectedByFirstChild;
+  to.childrenAffectedByLastChild |= from.childrenAffectedByLastChild;
+  to.childrenAffectedByNth |= from.childrenAffectedByNth;
+  to.affectedByEmpty |= from.affectedByEmpty;
+  to.childrenAffectedByDirectAdjacent |= from.childrenAffectedByDirectAdjacent;
+  to.childrenAffectedByIndirectAdjacent |= from.childrenAffectedByIndirectAdjacent;
 }
 
 // A pseudo-element with an argument (::highlight(x), ::view-transition-group(x), ::picker(select)) matches only
@@ -303,11 +273,180 @@ void StyleResolverState::recordUnitFlags() {
   builder_.setHasContainerUnits(builder_.hasContainerUnits() || conversion_.usedContainerUnits());
 }
 
+// --- ScopeActivationCache (CSS Cascade 6 §2.1, Blink's StyleScopeFrame) -----------------------------------------
+
+size_t ScopeActivationCache::KeyHash::operator()(const Key& k) const {
+  const std::hash<const void*> h;
+  return (h(k.scope) * 31 + h(k.sheetScope)) * 31 + h(k.element);
+}
+
+void ScopeActivationCache::endSession() {
+  if (sessions_ > 0 && --sessions_ == 0) clear();
+}
+
+void ScopeActivationCache::clear() {
+  path_.clear();
+  levels_.clear();
+  entries_.clear();
+  progress_.clear();
+  caches_.clear();
+}
+
+// Makes the path the ancestor chain of `e`, keeping the levels it shares with the current one (in recalc order the
+// parent is usually the last level, so this is O(1)); the entries of the levels that leave the path are dropped.
+uint32_t ScopeActivationCache::align(const dom::Element& e) {
+  if (!path_.empty() && path_.back().element == &e) return static_cast<uint32_t>(path_.size() - 1);
+  std::vector<const dom::Element*> chain;
+  size_t keep = 0;
+  for (const dom::Element* a = &e; a; a = parentForScope(*a)) {
+    if (auto it = levels_.find(a); it != levels_.end()) {
+      keep = it->second + 1;
+      break;
+    }
+    chain.push_back(a);
+  }
+  while (path_.size() > keep) {
+    for (const Key& k : path_.back().keys) entries_.erase(k);
+    levels_.erase(path_.back().element);
+    path_.pop_back();
+  }
+  for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+    levels_.emplace(*it, static_cast<uint32_t>(path_.size()));
+    path_.push_back({*it, nextId_++, {}});
+  }
+  return static_cast<uint32_t>(path_.size() - 1);
+}
+
+// The levels of a scope's computed prefix still on the path: a level that was replaced has a newer id than the
+// deepest computed one had, and ids increase along the path.
+uint32_t ScopeActivationCache::computedLevels(const Progress& p) const {
+  const uint32_t n = std::min<uint32_t>(p.levels, static_cast<uint32_t>(path_.size()));
+  if (n && n == p.levels && path_[n - 1].id == p.id) return n;
+  return static_cast<uint32_t>(std::upper_bound(path_.begin(), path_.begin() + n, p.id,
+                                                [](uint64_t id, const Level& l) { return id < l.id; }) -
+                               path_.begin());
+}
+
+const ScopeActivationCache::Entry& ScopeActivationCache::stored(const StyleScope& scope, uint32_t level,
+                                                                  const dom::TreeScope* sheetScope) const {
+  static const Entry kEmpty;
+  auto it = entries_.find({&scope, sheetScope, path_[level].element});
+  return it == entries_.end() ? kEmpty : it->second;
+}
+
+const ScopeActivationCache::Entry& ScopeActivationCache::activations(const StyleScope& scope, const dom::Element& e,
+                                                                       const dom::TreeScope* sheetScope) {
+  return at(scope, align(e), sheetScope);
+}
+
+// A scope's results are known for a prefix of the path; the missing levels down to `level` are computed top-down.
+const ScopeActivationCache::Entry& ScopeActivationCache::at(const StyleScope& scope, uint32_t level,
+                                                              const dom::TreeScope* sheetScope) {
+  Progress& progress = progress_[{&scope, sheetScope, nullptr}];
+  const uint32_t known = computedLevels(progress);
+  for (uint32_t l = known; l <= level; ++l) compute(scope, l, sheetScope);
+  if (known <= level) progress = {level + 1, path_[level].id};
+  return stored(scope, level, sheetScope);
+}
+
+// Blink's SelectorChecker::CalculateActivations, which walks down from the farthest root of the enclosing scope (from
+// the document for an outermost @scope) to `e` with e's roots of the enclosing scope: each element keeps the roots it
+// is not a scoping limit of (:scope in <scope-end> is the root, which can limit itself) and becomes a root when it
+// matches <scope-start> relative to one of those enclosing roots. The parent's result is that walk's prefix as long
+// as the enclosing roots only grow, so it is extended (sharing its list); an enclosing root that left its scope at
+// `e` takes away the roots found only relative to it (Chrome 156, tests/probes/style-cascade/scope.html), and only
+// roots at or below it can depend on it.
+void ScopeActivationCache::compute(const StyleScope& scope, uint32_t level, const dom::TreeScope* sheetScope) {
+  const dom::Element& e = *path_[level].element;
+  const Entry* parent = level ? &stored(scope, level - 1, sheetScope) : nullptr;
+  const Entry* outer = scope.parent ? &at(*scope.parent, level, sheetScope) : nullptr;
+  Entry entry;
+  entry.depth = level;
+  MatchContext ctx;
+  ctx.sheetScope = sheetScope;
+  ctx.caches = &caches_;
+  ctx.flags = &entry.flags;
+  auto limits = [&](const dom::Element& a, const dom::Element& root) {
+    ctx.scope = &root;
+    return scope.end && SelectorChecker::matchList(*scope.end, a, ctx);
+  };
+  // <scope-start> matches `a` (at depth `d`) relative to an enclosing root at or above it.
+  auto starts = [&](const dom::Element& a, uint32_t d) {
+    if (!scope.start) return &a == implicitScopeRoot(scope, a);
+    if (!outer) {
+      ctx.scope = nullptr;
+      return SelectorChecker::matchList(*scope.start, a, ctx);
+    }
+    for (const Activation* o = outer->head; o && level - o->rootDepth <= kMaxDistance; o = o->next) {
+      ctx.scope = o->root;
+      if (o->rootDepth <= d && SelectorChecker::matchList(*scope.start, a, ctx)) return true;
+    }
+    return false;
+  };
+  if (outer) mergeFlags(entry.flags, outer->flags);
+  if (!outer || outer->head) {
+    // The depth of the farthest enclosing root of the parent that `e` is outside of.
+    uint32_t lostFrom = UINT32_MAX;
+    if (outer && level) {
+      const Activation* o = outer->head;
+      for (const Activation* p = stored(*scope.parent, level - 1, sheetScope).head;
+           p && level - p->rootDepth <= kMaxDistance; p = p->next) {
+        while (o && o->rootDepth > p->rootDepth) o = o->next;
+        if (!o || o->rootDepth != p->rootDepth) lostFrom = p->rootDepth;
+      }
+    }
+    // The parent's roots stay unless `e` limits them or they lost their enclosing root: the ones before the last
+    // dropped root are copied, the list after it is shared.
+    std::vector<const Activation*> kept, pending;
+    const Activation* tail = nullptr;
+    if (parent && (!outer || outer->farthest != &e)) {
+      mergeFlags(entry.flags, parent->flags);
+      tail = parent->head;
+      entry.farthest = parent->farthest;
+      for (const Activation* a = parent->head; a && level - a->rootDepth <= kMaxDistance; a = a->next) {
+        if (!scope.end && a->rootDepth < lostFrom) break;
+        if (limits(e, *a->root) || (a->rootDepth >= lostFrom && !starts(*a->root, a->rootDepth))) {
+          kept.insert(kept.end(), pending.begin(), pending.end());
+          pending.clear();
+          tail = a->next;
+        } else {
+          pending.push_back(a);
+        }
+      }
+      if (!tail) entry.farthest = kept.empty() ? nullptr : kept.back()->root;
+    }
+    const bool root = starts(e, level) && !limits(e, e);
+    entry.own.reserve(kept.size() + (root ? 1 : 0));
+    for (const Activation* a : kept) entry.own.push_back({a->root, a->rootDepth, nullptr});
+    for (size_t i = 0; i < entry.own.size(); ++i) entry.own[i].next = i + 1 < entry.own.size() ? &entry.own[i + 1] : tail;
+    entry.head = entry.own.empty() ? tail : &entry.own[0];
+    if (root) {
+      entry.own.push_back({&e, level, entry.head});
+      entry.head = &entry.own.back();
+      if (!entry.farthest) entry.farthest = &e;
+    }
+  }
+  const ElementStyleFlags none;
+  if (!entry.head && std::memcmp(&entry.flags, &none, sizeof none) == 0) return;  // empty results are implied
+  const Key key{&scope, sheetScope, &e};
+  entries_.emplace(key, std::move(entry));
+  path_[level].keys.push_back(key);
+}
+
 // --- ElementRuleCollector ---------------------------------------------------------------------------------------
 
 ElementRuleCollector::ElementRuleCollector(const dom::Element& element, const dom::PseudoKey& pseudo,
                                            StyleEngine* engine)
-    : element_(element), pseudo_(pseudo), engine_(engine) {}
+    : element_(element), pseudo_(pseudo), engine_(engine) {
+  if (engine_) {
+    scopeCache_ = &engine_->resolver().scopeActivations();
+    scopeCache_->beginSession();
+  }
+}
+
+ElementRuleCollector::~ElementRuleCollector() {
+  if (scopeCache_) scopeCache_->endSession();
+}
 
 MatchContext ElementRuleCollector::baseContext(const dom::TreeScope* sheetScope) {
   MatchContext ctx;
@@ -412,13 +551,17 @@ bool ElementRuleCollector::matchRule(const RuleData& r, const RuleSet& set, Matc
   const css::ComplexSelectorView view = r.selector();
   if (!pseudo_.isNone() && !pseudoArgumentMatches(view, pseudo_)) return false;
   if (const StyleScope* scope = set.scope(r.scopeIndex)) {
-    std::vector<std::pair<const dom::Element*, uint16_t>> roots;
-    scopeRootsFor(*scope, element_, ctx, roots, 0);
-    for (const auto& [root, d] : roots) {
+    // CSS Cascade 6 §2.4: the nearest root the selector matches from gives the proximity.
+    if (!scopeCache_ && !ownScopeCache_) ownScopeCache_ = std::make_unique<ScopeActivationCache>();
+    ScopeActivationCache& cache = scopeCache_ ? *scopeCache_ : *ownScopeCache_;
+    const ScopeActivationCache::Entry& roots = cache.activations(*scope, element_, ctx.sheetScope);
+    mergeFlags(flags_, roots.flags);
+    for (const ScopeActivationCache::Activation* a = roots.head;
+         a && roots.depth - a->rootDepth <= ScopeActivationCache::kMaxDistance; a = a->next) {
       MatchContext scoped = ctx;
-      scoped.scope = root;
+      scoped.scope = a->root;
       if (SelectorChecker::match(view, element_, scoped)) {
-        distance = d;
+        distance = static_cast<uint16_t>(roots.depth - a->rootDepth);
         return true;
       }
     }
@@ -606,20 +749,7 @@ void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& p
   }
   if (flags) {
     *flags = ua.flags();
-    const ElementStyleFlags& a = author.flags();
-    flags->affectedByHover |= a.affectedByHover;
-    flags->affectedByActive |= a.affectedByActive;
-    flags->affectedByFocus |= a.affectedByFocus;
-    flags->affectedByFocusWithin |= a.affectedByFocusWithin;
-    flags->affectedByFocusVisible |= a.affectedByFocusVisible;
-    flags->affectedByDrag |= a.affectedByDrag;
-    flags->affectedByHas |= a.affectedByHas;
-    flags->childrenAffectedByFirstChild |= a.childrenAffectedByFirstChild;
-    flags->childrenAffectedByLastChild |= a.childrenAffectedByLastChild;
-    flags->childrenAffectedByNth |= a.childrenAffectedByNth;
-    flags->affectedByEmpty |= a.affectedByEmpty;
-    flags->childrenAffectedByDirectAdjacent |= a.childrenAffectedByDirectAdjacent;
-    flags->childrenAffectedByIndirectAdjacent |= a.childrenAffectedByIndirectAdjacent;
+    mergeFlags(*flags, author.flags());
   }
 }
 
