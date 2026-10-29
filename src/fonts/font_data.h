@@ -114,6 +114,9 @@ class FontData : public RefCounted<FontData> {
   // Loads face `faceIndex` of a collection (0 for single-face files). Detects
   // sfnt, ttcf, WOFF, WOFF2 by signature. Returns nullptr on failure.
   static RefPtr<FontData> loadFromMemory(RefPtr<SharedBuffer> bytes, int faceIndex = 0);
+  // Plain sfnt/ttcf files are memory-mapped read-only (like Blink/Skia), so only the pages a face touches count
+  // against the process: system CJK and emoji fonts are 20-190 MB each. WOFF/WOFF2 files, and platforms
+  // without mmap, read the file into memory.
   static RefPtr<FontData> loadFromFile(const std::string& path, int faceIndex = 0);
   // Number of faces in a collection file (1 for a plain font), 0 if invalid.
   static int faceCount(ByteSpan bytes);
@@ -207,9 +210,10 @@ class FontData : public RefCounted<FontData> {
  private:
   friend class FontParser;
   FontData() = default;
+  static RefPtr<FontData> loadSpan(ByteSpan data, std::shared_ptr<const void> storage, int faceIndex);
   struct Impl;
   std::unique_ptr<Impl> impl_;
-  RefPtr<SharedBuffer> bytes_;
+  std::shared_ptr<const void> storage_;  // keeps the font bytes alive: a SharedBuffer, or a read-only file mapping
   std::string path_;
   int faceIndex_ = 0;
   int glyphCount_ = 0;

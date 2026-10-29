@@ -4,6 +4,7 @@
 // against HarfBuzz glyph by glyph; corruption sweeps over real AAT tables.
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <string>
@@ -1200,6 +1201,10 @@ TEST(ShapingAAT, CorruptedTablesNeverCrash) {
     RefPtr<FontData> original = FontData::loadFromMemory(SharedBuffer::create(*file), c.index);
     if (!original) continue;
     String text(c.text);
+    if (std::strstr(c.path, "Futura")) {  // the GPOS bridge is part of this sweep
+      aat::Plan plan = aat::planFor(*original, optionsFor(text, true));
+      EXPECT_TRUE(plan.applyMorx && plan.applyGpos);
+    }
     for (uint32_t tag : tags) {
       ByteSpan table = original->table(tag);
       if (table.empty()) continue;

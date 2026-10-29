@@ -12,6 +12,13 @@
 #include <optional>
 #include <unordered_map>
 
+#if defined(__unix__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "base/file.h"
 #include "base/log.h"
 #include "fonts/opentype/cff.h"
@@ -180,6 +187,10 @@ RefPtr<FontData> FontData::loadFromMemory(RefPtr<SharedBuffer> bytes, int faceIn
     return loadFromMemory(SharedBuffer::create(std::move(sfnt)), faceIndex);
   }
   ByteSpan data = bytes->span();
+  return loadSpan(data, std::shared_ptr<const void>(bytes.get(), [keep = bytes](const void*) mutable { keep = nullptr; }), faceIndex);
+}
+
+RefPtr<FontData> FontData::loadSpan(ByteSpan data, std::shared_ptr<const void> storage, int faceIndex) {
   std::optional<SfntDirectory> dir = SfntDirectory::parse(data, faceIndex);
   if (!dir) return nullptr;
 
@@ -221,7 +232,7 @@ RefPtr<FontData> FontData::loadFromMemory(RefPtr<SharedBuffer> bytes, int faceIn
   }
 
   auto font = adoptRef(new FontData());
-  font->bytes_ = bytes;
+  font->storage_ = std::move(storage);
   font->faceIndex_ = faceIndex;
   font->glyphCount_ = glyphCount;
   font->metrics_ = metrics;
@@ -272,7 +283,49 @@ RefPtr<FontData> FontData::loadFromMemory(RefPtr<SharedBuffer> bytes, int faceIn
   return font;
 }
 
+namespace {
+#if defined(__unix__) || defined(__APPLE__)
+// A read-only private mapping of a whole file, unmapped with the last FontData that uses it.
+struct FileMapping {
+  const uint8_t* data = nullptr;
+  size_t size = 0;
+  ~FileMapping() {
+    if (data) munmap(const_cast<uint8_t*>(data), size);
+  }
+};
+
+std::shared_ptr<FileMapping> mapFile(const std::string& path) {
+  int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return nullptr;
+  struct stat st;
+  std::shared_ptr<FileMapping> m;
+  if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 12 && static_cast<uint64_t>(st.st_size) < (1ull << 31)) {
+    void* p = mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
+    if (p != MAP_FAILED) {
+      m = std::make_shared<FileMapping>();
+      m->data = static_cast<const uint8_t*>(p);
+      m->size = static_cast<size_t>(st.st_size);
+    }
+  }
+  close(fd);
+  return m;
+}
+#endif
+}  // namespace
+
 RefPtr<FontData> FontData::loadFromFile(const std::string& path, int faceIndex) {
+#if defined(__unix__) || defined(__APPLE__)
+  if (std::shared_ptr<FileMapping> m = mapFile(path)) {
+    ByteSpan span(m->data, m->size);
+    uint32_t tag = ByteReader(span).u32be();
+    if (tag != makeTag('w', 'O', 'F', 'F') && tag != makeTag('w', 'O', 'F', '2') && sniff(span)) {  // containers need decoding
+      const uint8_t* base = m->data;
+      auto font = loadSpan(span, std::shared_ptr<const void>(base, [m](const void*) mutable { m = nullptr; }), faceIndex);
+      if (font) font->path_ = path;
+      return font;
+    }
+  }
+#endif
   auto bytes = readFile(path);
   if (!bytes) return nullptr;
   auto font = loadFromMemory(SharedBuffer::create(std::move(*bytes)), faceIndex);
@@ -489,7 +542,7 @@ RefPtr<FontData> FontData::instance(const std::vector<std::pair<uint32_t, float>
   if (allZero(nc) && !impl_->varying()) return RefPtr<FontData>(const_cast<FontData*>(this));
 
   auto font = adoptRef(new FontData());
-  font->bytes_ = bytes_;
+  font->storage_ = storage_;
   font->path_ = path_;
   font->faceIndex_ = faceIndex_;
   font->glyphCount_ = glyphCount_;
