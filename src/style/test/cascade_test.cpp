@@ -410,7 +410,9 @@ TEST(Variables, IfAttrEnvAndCustomFunctions) {
          u"  margin-left: 1px if(media(print): 2px); --and: if(media(min-width: 1px) and supports(color: red): both; else: no) }"
          u"#t { --s: attr(data-s); --l: attr(data-l type(<length>)); --u: attr(data-n px); --f: attr(data-missing, fb);"
          u"  --e: attr(data-missing); width: attr(data-l type(<length>)); height: attr(data-s type(<length>), 9px) }"
-         u"#e { --a: env(safe-area-inset-top); --b: env(nope); --c: env(nope, 5px); margin-left: env(safe-area-inset-left, 9px) }"
+         u"#e { --a: env(safe-area-inset-top); --b: env(nope); --c: env(nope, 5px); margin-left: env(safe-area-inset-left, 9px);"
+         u"  --k: env(keyboard-inset-height); --t: env(preferred-text-scale); --w: env(titlebar-area-x, 2px);"
+         u"  --cs: env(SAFE-AREA-INSET-TOP, 3px); --seg: env(viewport-segment-width 0 0, 4px) }"
          u"</style><div id=f></div><div id=i></div><div id=t data-s=hi data-l=12px data-n=7></div><div id=e></div>");
   EXPECT_EQ(p.value("f", "--a"), "10px");
   EXPECT_EQ(p.value("f", "--b"), "4px");   // the default
@@ -438,6 +440,12 @@ TEST(Variables, IfAttrEnvAndCustomFunctions) {
   EXPECT_EQ(p.value("e", "--a"), "0px");
   EXPECT_EQ(p.value("e", "--b"), "");
   EXPECT_EQ(p.value("e", "--c"), "5px");
+  // Chrome 156 (no window-controls overlay, no viewport segments): names are case-sensitive.
+  EXPECT_EQ(p.value("e", "--k"), "0px");
+  EXPECT_EQ(p.value("e", "--t"), "1");
+  EXPECT_EQ(p.value("e", "--w"), "2px");
+  EXPECT_EQ(p.value("e", "--cs"), "3px");
+  EXPECT_EQ(p.value("e", "--seg"), "4px");
   EXPECT_EQ(p.value("e", "margin-left"), "0px");
   // attr() makes the style depend on the attributes: a change restyles the element.
   p.el("t")->setAttribute(dom::QualifiedName::attribute("data-l"), AtomicString("20px"));

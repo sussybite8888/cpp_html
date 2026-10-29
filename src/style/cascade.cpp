@@ -289,17 +289,27 @@ std::vector<TokenRange> splitTopLevel(TokenRange r, TokenType type) {
   return parts;
 }
 
-// Values 5 §7.7: env() names Chrome resolves (safe areas and the virtual keyboard are empty in this engine).
-bool knownEnvironmentVariable(StringView name) {
-  static const char* const kNames[] = {
+// CSS Environment Variables 1 §2: the env() names Chrome 156 defines without a window-controls overlay or viewport
+// segments (names are case-sensitive): the safe areas and the virtual keyboard are empty, the text scale is 1.
+// nullptr for any other name (the fallback applies).
+const char* environmentVariableValue(StringView name) {
+  static const char* const kZeroLengths[] = {
       "safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left",
       "safe-area-max-inset-top", "safe-area-max-inset-right", "safe-area-max-inset-bottom",
       "safe-area-max-inset-left", "keyboard-inset-top", "keyboard-inset-right", "keyboard-inset-bottom",
       "keyboard-inset-left", "keyboard-inset-width", "keyboard-inset-height"};
-  for (const char* n : kNames) {
-    if (css::identEquals(name, n)) return true;
+  auto is = [&name](std::string_view n) {
+    if (name.size() != n.size()) return false;
+    for (size_t i = 0; i < n.size(); ++i) {
+      if (name[i] != static_cast<unsigned char>(n[i])) return false;
+    }
+    return true;
+  };
+  for (const char* n : kZeroLengths) {
+    if (is(n)) return "0px";
   }
-  return false;
+  if (is("preferred-text-scale")) return "1";
+  return nullptr;
 }
 
 bool isFontProperty(css::PropertyId id) {
@@ -1080,8 +1090,8 @@ bool StyleCascade::Impl::substituteVar(TokenRange args, const SubstContext& c, T
   return true;
 }
 
-// CSS Environment Variables 1 §3: env( <custom-ident> <integer>* , <declaration-value>? ). The safe-area and keyboard
-// insets exist and are 0px here (no display cutouts or virtual keyboard); other names use the fallback.
+// CSS Environment Variables 1 §3: env( <custom-ident> <integer>* , <declaration-value>? ): a defined name's value,
+// else the fallback (environmentVariableValue lists the names).
 bool StyleCascade::Impl::substituteEnv(TokenRange args, const SubstContext& c, TokenSeq& out) {
   args.consumeWhitespace();
   if (args.peek().type != TokenType::Ident) return false;
@@ -1096,8 +1106,8 @@ bool StyleCascade::Impl::substituteEnv(TokenRange args, const SubstContext& c, T
     args.consume();
     hasFallback = true;
   }
-  if (knownEnvironmentVariable(name)) {
-    out.appendText(String("0px"));
+  if (const char* value = environmentVariableValue(name)) {
+    out.appendText(String(value));
     return true;
   }
   if (!hasFallback) return false;
