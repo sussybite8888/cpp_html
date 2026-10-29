@@ -51,6 +51,8 @@ dom::EventTarget* openDocument(dom::Document& document, const String& url, const
 
 void setWindowOpenHook(WindowOpenHook hook) { g_windowOpen = hook; }
 
+void closeDocument(dom::Document& document, ExceptionState& es) { documentClose(document, es); }
+
 void writeDocument(dom::Document& document, const std::vector<String>& text, ExceptionState& es) {
   documentWrite(document, text, false, nullptr, es);
 }

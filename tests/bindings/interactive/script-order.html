@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head>
+<script id=i1>var log = []; var events = []; var current = []; log.push('inline1');
+  if ('currentScript' in document) current.push(document.currentScript && document.currentScript.id);</script>
+<script type="importmap">{"imports": {"bare-mapped": "./resources/mapped.mjs"}}</script>
+<script id=d1 defer src="resources/defer1.js" onload="events.push('d1-load')"></script>
+<script id=m1 type=module src="resources/module1.mjs" onload="events.push('m1-load')"></script>
+<script id=a1 async src="resources/async1.js" onload="events.push('a1-load')"></script>
+<script id=b1 src="resources/blocking1.js" onload="events.push('b1-load:' + log.length)"></script>
+<script id=i2>log.push('inline2');</script>
+<script type=module>log.push('inline-module');</script>
+<script id=d2 defer src="resources/defer2.js"></script>
+<script id=nm nomodule src="resources/nomodule.js"></script>
+<script id=b2 src="resources/blocking2.js"></script>
+<script id=missing src="resources/does-not-exist.js" onerror="events.push('missing-error')"></script>
+<script id=i3>
+  document.addEventListener('DOMContentLoaded', function () { log.push('DOMContentLoaded'); });
+  window.addEventListener('load', function () { log.push('load'); });
+  // Plain HTML elements (head, body) have no wrappers until html-elements-core claims HTMLElement: insert next to
+  // this script instead.
+  var anchor = document.getElementById('i3');
+  ['inorder1', 'inorder2', 'inorder3'].forEach(function (name) {
+    var s = document.createElement('script');
+    s.async = false;
+    s.id = name;
+    s.setAttribute('src', 'resources/' + name + '.js');
+    anchor.after(s);
+    anchor = s;
+  });
+  log.push('inline3');
+</script>
+</head>
+<body><p>script ordering</p></body></html>

@@ -11,7 +11,7 @@
   },
   "partials": {
     "Document": {"idl": ["html.idl"], "header": "html/elements/scripting/document_apis.h", "freeFunctions": "web::html",
-      "members": {"open": {"impl": "web::html::openDocument"}, "close": {"impl": "web::html::documentClose"},
+      "members": {"open": {"impl": "web::html::openDocument"}, "close": {"impl": "web::html::closeDocument"},
                   "write": {"unimplemented": true}, "writeln": {"unimplemented": true},
                   "designMode": {}, "execCommand": {}, "queryCommandEnabled": {}, "queryCommandIndeterm": {},
                   "queryCommandState": {}, "queryCommandSupported": {}, "queryCommandValue": {}}},

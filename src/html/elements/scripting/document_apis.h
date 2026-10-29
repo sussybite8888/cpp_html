@@ -20,6 +20,8 @@ dom::EventTarget* openDocument(dom::Document& document, const String& url, const
 using WindowOpenHook = dom::EventTarget* (*)(dom::Document&, const String& url, const String& name, const String& features,
                                             ExceptionState& es);
 void setWindowOpenHook(WindowOpenHook hook);
+// document.close(): HTML §8.4.2.
+void closeDocument(dom::Document& document, ExceptionState& es);
 // document.write(...text) / writeln(...text) (the TrustedHTML union collapses to DOMString).
 void writeDocument(dom::Document& document, const std::vector<String>& text, ExceptionState& es);
 void writelnDocument(dom::Document& document, const std::vector<String>& text, ExceptionState& es);
