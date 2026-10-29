@@ -12,7 +12,8 @@ test(function() {
   assert_true(t instanceof HTMLTextAreaElement); assert_equals(t.type, 'textarea'); assert_equals(t.value, ''); assert_equals(t.defaultValue, '');
   assert_equals(t.cols, 20); assert_equals(t.rows, 2);
   t.cols = 40; t.rows = 5; assert_equals(t.getAttribute('cols'), '40'); assert_equals(t.rows, 5);
-  assert_throws_dom('IndexSizeError', function() { t.cols = 0; }); assert_throws_dom('IndexSizeError', function() { t.rows = 0; });
+  t.cols = 0; assert_equals(t.getAttribute('cols'), '20', 'ReflectPositiveWithFallback stores the default for 0'); t.rows = 0; assert_equals(t.getAttribute('rows'), '2');
+  t.cols = 40; t.rows = 5;
   t.setAttribute('cols', '-3'); assert_equals(t.cols, 20); t.setAttribute('rows', 'x'); assert_equals(t.rows, 2);
   t.textContent = 'one\r\ntwo\rthree\nfour';
   assert_equals(t.defaultValue, 'one\r\ntwo\rthree\nfour', 'defaultValue is the child text content');
@@ -87,9 +88,10 @@ test(function() {
   p.value = 0.5; assert_equals(p.getAttribute('value'), '0.5'); assert_equals(p.position, 0.5); p.max = 4; assert_equals(p.position, 0.125);
   p.value = 9; assert_equals(p.value, 4, 'clamped to max'); assert_equals(p.position, 1);
   p.value = -1; assert_equals(p.getAttribute('value'), '0'); 
-  p.setAttribute('value', 'junk'); assert_equals(p.value, 0); assert_equals(p.position, -1);
+  p.setAttribute('value', 'junk'); assert_equals(p.value, 0); assert_equals(p.position, 0, 'a value attribute that does not parse is still determinate (Chrome)');
+  p.setAttribute('value', ' 1'); assert_equals(p.value, 1, 'leading whitespace is allowed'); p.removeAttribute('value'); assert_equals(p.position, -1);
   p.setAttribute('max', '-5'); assert_equals(p.max, 1); p.setAttribute('max', '0'); assert_equals(p.max, 1);
-  assert_throws_dom('IndexSizeError', function() { p.max = 0; }); assert_throws_dom('IndexSizeError', function() { p.max = -1; });
+  p.max = 7; p.max = 0; p.max = -1; assert_equals(p.getAttribute('max'), '7', 'a non-positive maximum is ignored (Chrome)');
   assert_throws_js(TypeError, function() { p.value = Infinity; }); assert_throws_js(TypeError, function() { p.value = NaN; });
   assert_true(p.labels instanceof NodeList);
 }, 'progress');
@@ -128,7 +130,7 @@ test(function() {
   assert_true(b instanceof HTMLButtonElement); assert_equals(b.type, 'submit'); b.type = 'RESET'; assert_equals(b.type, 'reset'); b.type = 'button'; assert_equals(b.type, 'button');
   b.type = 'menu'; assert_equals(b.type, 'submit', 'unknown types are submit'); b.setAttribute('type', 'bogus'); assert_equals(b.type, 'submit');
   assert_equals(b.value, ''); b.value = 'v'; assert_equals(b.getAttribute('value'), 'v'); b.name = 'n'; b.disabled = true;
-  assert_equals(b.formAction, document.URL); b.formAction = 'http://example.test/a'; assert_equals(b.formAction, 'http://example.test/a');
+  assert_equals(b.formAction, ''); b.formAction = 'http://example.test/a'; assert_equals(b.formAction, 'http://example.test/a');
   assert_equals(b.formEnctype, ''); b.formEnctype = 'text/plain'; assert_equals(b.formEnctype, 'text/plain'); b.formMethod = 'DIALOG'; assert_equals(b.formMethod, 'dialog');
   b.formNoValidate = true; b.formTarget = 't'; assert_true(b.hasAttribute('formnovalidate')); assert_equals(b.getAttribute('formtarget'), 't');
   assert_equals(b.command, ''); b.command = 'show-modal'; assert_equals(b.command, 'show-modal'); b.setAttribute('command', '--custom'); assert_equals(b.command, '--custom');

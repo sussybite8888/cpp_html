@@ -252,12 +252,7 @@ HTMLFormElement::~HTMLFormElement() {
   if (elements_) elements_->formDestroyed();
 }
 
-String HTMLFormElement::action() const {
-  const AtomicString& v = attrOf(*this, attr_names::kAction);
-  if (v.isEmpty()) return document().url().toString();
-  url::URL u = url::URL::parse(stripLeadingAndTrailingWhitespace(v.string()).view(), &document().baseURL());
-  return u.isValid() ? u.toString() : v.string();
-}
+String HTMLFormElement::action() const { return actionURLReflection(*this, attr_names::kAction); }
 void HTMLFormElement::setAction(const String& v) { setAttr(*this, attr_names::kAction, v); }
 String HTMLFormElement::autocomplete() const { return attrOf(*this, attr_names::kAutocomplete).equalsIgnoringASCIICase(u"off") ? "off" : "on"; }
 void HTMLFormElement::setAutocomplete(const String& v) { setAttr(*this, attr_names::kAutocomplete, v); }

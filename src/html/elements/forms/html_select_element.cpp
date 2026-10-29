@@ -118,9 +118,8 @@ String HTMLOptionElement::value() const {
 }
 void HTMLOptionElement::setValue(const String& v) { setAttr(*this, attr_names::kValue, v); }
 String HTMLOptionElement::label() const {
-  // Deviation (Chrome parity, Blink HTMLOptionElement::label): an empty label attribute falls back to the text too.
   const AtomicString& v = attrOf(*this, attr_names::kLabel);
-  return v.isEmpty() ? text() : v.string();
+  return v.isNull() ? text() : v.string();
 }
 void HTMLOptionElement::setLabel(const String& v) { setAttr(*this, attr_names::kLabel, v); }
 
@@ -150,9 +149,9 @@ void HTMLOptionElement::setSelectednessInternal(bool v) {
 }
 
 void HTMLOptionElement::setSelected(bool v) {
-  // §4.10.10: set selectedness and dirtiness, then ask the select to reset.
+  // §4.10.10: set selectedness, then ask the select to reset. Deviation (Blink): this setter leaves the dirtiness alone, so
+  // a later `selected` content attribute change still applies; selectedIndex / value assignments make the option dirty.
   selectedness_ = v;
-  dirtiness_ = true;
   pseudoChanged(*this, dom::PseudoState::Checked);
   if (HTMLSelectElement* s = ownerSelect()) {
     if (v) s->optionSelected(*this);
@@ -338,10 +337,11 @@ void HTMLSelectElement::setSelectednessOf(HTMLOptionElement* only) {
 }
 
 void HTMLSelectElement::setSelectedIndex(int v) {
+  // §4.10.7: deselect everything, then select the option at the index and make it dirty.
   auto list = optionList();
   HTMLOptionElement* target = v >= 0 && static_cast<size_t>(v) < list.size() ? list[v] : nullptr;
-  if (target) target->setSelected(true);
-  else setSelectednessOf(nullptr);
+  setSelectednessOf(target);
+  if (target) target->setDirty();
 }
 
 String HTMLSelectElement::value() {
@@ -350,12 +350,15 @@ String HTMLSelectElement::value() {
   return String::emptyString();
 }
 void HTMLSelectElement::setValue(const String& v) {
+  // §4.10.7: the first option with that value becomes the only selected one; no match deselects everything.
+  HTMLOptionElement* match = nullptr;
   for (HTMLOptionElement* o : optionList())
     if (o->value() == v) {
-      o->setSelected(true);
-      return;
+      match = o;
+      break;
     }
-  setSelectednessOf(nullptr);
+  setSelectednessOf(match);
+  if (match) match->setDirty();
 }
 
 void HTMLSelectElement::showPicker(ExceptionState& es) {
@@ -494,6 +497,13 @@ void HTMLSelectElement::attributeChanged(const dom::AttributeModification& mod) 
   if (!mod.name.namespaceURI().isNull()) return;
   const AtomicString& n = mod.name.localName();
   if (n == attr_names::kMultiple || n == attr_names::kSize) {
+    if (n == attr_names::kMultiple && !isMultiple()) {  // Blink: leaving multiple keeps the first selected option only
+      bool seen = false;
+      for (HTMLOptionElement* o : optionList()) {
+        if (seen) o->setSelectednessInternal(false);
+        seen = seen || o->selected();
+      }
+    }
     optionsChanged();
     if (userAgentShadowRoot()) buildSelectShadow(*this, usesMenuList());
     pseudoChanged(*this, dom::PseudoState::Required);

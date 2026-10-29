@@ -18,14 +18,9 @@ unsigned HTMLTextAreaElement::rows() const {
   auto n = parseInteger(attrString(*this, attr_names::kRows));
   return n && *n > 0 && *n <= 2147483647 ? static_cast<unsigned>(*n) : 2;
 }
-void HTMLTextAreaElement::setCols(unsigned v, ExceptionState& es) {
-  if (v == 0) return es.throwDOMException(DOMExceptionCode::IndexSizeError, "The value provided is 0, which is an invalid size.");
-  setAttr(*this, attr_names::kCols, String::number(v > 2147483647u ? 20u : v));
-}
-void HTMLTextAreaElement::setRows(unsigned v, ExceptionState& es) {
-  if (v == 0) return es.throwDOMException(DOMExceptionCode::IndexSizeError, "The value provided is 0, which is an invalid size.");
-  setAttr(*this, attr_names::kRows, String::number(v > 2147483647u ? 2u : v));
-}
+// [ReflectPositiveWithFallback]: Chrome stores the default for 0 and out-of-range values instead of throwing.
+void HTMLTextAreaElement::setCols(unsigned v, ExceptionState&) { setAttr(*this, attr_names::kCols, String::number(v == 0 || v > 2147483647u ? 20u : v)); }
+void HTMLTextAreaElement::setRows(unsigned v, ExceptionState&) { setAttr(*this, attr_names::kRows, String::number(v == 0 || v > 2147483647u ? 2u : v)); }
 long HTMLTextAreaElement::maxLength() const { return limitedNonNegative(*this, attr_names::kMaxlength, -1); }
 long HTMLTextAreaElement::minLength() const { return limitedNonNegative(*this, attr_names::kMinlength, -1); }
 void HTMLTextAreaElement::setMaxLength(long v, ExceptionState& es) {

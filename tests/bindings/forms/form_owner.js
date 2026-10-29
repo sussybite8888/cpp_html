@@ -103,7 +103,7 @@ test(function() {
 
 test(function() {
   var f = el('form');
-  assert_equals(f.action, document.URL); assert_equals(f.method, 'get'); assert_equals(f.enctype, 'application/x-www-form-urlencoded');
+  assert_equals(f.action, '', 'an about:blank document gives the empty string (Chrome)'); assert_equals(f.method, 'get'); assert_equals(f.enctype, 'application/x-www-form-urlencoded');
   assert_equals(f.encoding, f.enctype); assert_equals(f.target, ''); assert_equals(f.name, ''); assert_equals(f.autocomplete, 'on');
   assert_equals(f.acceptCharset, ''); assert_false(f.noValidate); assert_equals(f.rel, '');
   f.method = 'POST'; assert_equals(f.method, 'post'); assert_equals(f.getAttribute('method'), 'POST');
@@ -116,7 +116,7 @@ test(function() {
   f.noValidate = true; assert_true(f.hasAttribute('novalidate')); f.target = '_blank'; assert_equals(f.getAttribute('target'), '_blank');
   f.name = 'nm'; assert_equals(f.getAttribute('name'), 'nm');
   f.setAttribute('action', 'x/y'); assert_true(f.action.indexOf('x/y') >= 0);
-  f.setAttribute('action', ''); assert_equals(f.action, document.URL);
+  f.setAttribute('action', ''); assert_equals(f.action, '', 'an about:blank document gives the empty string (Chrome)');
   f.action = 'http://example.test/p?q#h'; assert_equals(f.action, 'http://example.test/p?q#h');
   f.rel = 'noopener'; assert_equals(f.getAttribute('rel'), 'noopener');
 }, 'form attributes');

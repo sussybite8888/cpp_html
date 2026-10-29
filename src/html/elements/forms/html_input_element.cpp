@@ -183,16 +183,8 @@ String HTMLInputElement::colorSpace() const {
 }
 void HTMLInputElement::setColorSpace(const String& v) { setAttr(*this, attr_names::kColorspace, v); }
 
-namespace {
-String documentURLIfEmpty(const dom::Element& e, const AtomicString& attr) {
-  const AtomicString& v = e.getAttribute(qa(attr));
-  if (v.isEmpty()) return e.document().url().toString();
-  url::URL u = url::URL::parse(stripLeadingAndTrailingWhitespace(v.string()).view(), &e.document().baseURL());
-  return u.isValid() ? u.toString() : v.string();
-}
-}  // namespace
 
-String HTMLInputElement::formAction() const { return documentURLIfEmpty(*this, attr_names::kFormaction); }
+String HTMLInputElement::formAction() const { return actionURLReflection(*this, attr_names::kFormaction); }
 void HTMLInputElement::setFormAction(const String& v) { setAttr(*this, attr_names::kFormaction, v); }
 String HTMLInputElement::formEnctype() const {
   const AtomicString& a = attrOf(*this, attr_names::kFormenctype);
@@ -430,7 +422,7 @@ void HTMLInputElement::resetControl() {
 bool HTMLInputElement::isMutable() const { return !isActuallyDisabled() && !(readonlyApplies(type_) && hasAttr(*this, attr_names::kReadonly)); }
 
 bool HTMLInputElement::isBarredFromConstraintValidation() const {
-  if (type_ == InputType::Hidden || type_ == InputType::Reset || type_ == InputType::Button) return true;
+  if (type_ == InputType::Hidden || type_ == InputType::Reset || type_ == InputType::Button || type_ == InputType::Image) return true;  // image: Blink bars it too
   if (readonlyApplies(type_) && hasAttr(*this, attr_names::kReadonly)) return true;
   return HTMLFormControlElement::isBarredFromConstraintValidation();
 }
@@ -553,7 +545,7 @@ bool HTMLInputElement::matchesReadWritePseudo() const { return readonlyApplies(t
 // --- activation (§4.10.5.1.x) -----------------------------------------------------------------------------------------
 
 bool HTMLInputElement::hasActivationBehavior() const {
-  if (isActuallyDisabled()) return false;
+  // A script-dispatched click toggles even a disabled checkbox or radio (Blink); buttons check disabled in their steps.
   return type_ != InputType::Hidden && !isTextInputType(type_) && !isDateTimeType(type_) && type_ != InputType::Number && type_ != InputType::Range;
 }
 
@@ -610,10 +602,10 @@ void HTMLInputElement::activationBehavior(dom::Event& event) {
       }
       [[fallthrough]];
     case InputType::Submit:
-      if (HTMLFormElement* f = formOwner(); f && isConnected()) f->submitForm(this, false);
+      if (HTMLFormElement* f = formOwner(); f && isConnected() && !isActuallyDisabled()) f->submitForm(this, false);
       break;
     case InputType::Reset:
-      if (HTMLFormElement* f = formOwner(); f && isConnected()) f->reset();
+      if (HTMLFormElement* f = formOwner(); f && isConnected() && !isActuallyDisabled()) f->reset();
       break;
     default: break;
   }
@@ -628,6 +620,10 @@ void HTMLInputElement::typeChanged(InputType oldType) {
     if (!value_.isEmpty()) setAttr(*this, attr_names::kValue, value_);
     dirtyValue_ = false;
   } else if (oldMode != ValueMode::Value && oldMode != ValueMode::Filename && newMode == ValueMode::Value) {
+    value_ = sanitize(defaultValueString());
+    dirtyValue_ = false;
+  } else if (oldMode == ValueMode::Filename && newMode == ValueMode::Value) {
+    // Chrome parity: leaving the file state restores the value attribute (HTML says the empty string).
     value_ = sanitize(defaultValueString());
     dirtyValue_ = false;
   } else if ((oldMode == ValueMode::Filename) != (newMode == ValueMode::Filename)) {

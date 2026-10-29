@@ -69,6 +69,7 @@ class HTMLOptionElement final : public HTMLElement {
   // Internal selectedness (no select notification).
   void setSelectednessInternal(bool v);
   void clearDirtiness() { dirtiness_ = false; }
+  void setDirty() { dirtiness_ = true; }
   bool dirtiness() const { return dirtiness_; }
 
   bool isFormControl() const override { return true; }

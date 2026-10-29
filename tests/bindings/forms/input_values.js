@@ -130,7 +130,7 @@ test(function() {
   var d = input('text', {value: '2011-11-18'}); d.type = 'date'; assert_equals(d.value, '2011-11-18');
   d.type = 'text'; assert_equals(d.value, '2011-11-18');
   var r = input('text', {value: '500'}); r.type = 'range'; assert_equals(r.value, '100');
-  var f = input('text', {value: 'abc'}); f.type = 'file'; assert_equals(f.value, ''); f.type = 'text'; assert_equals(f.value, '');
+  var f = input('text', {value: 'abc'}); f.type = 'file'; assert_equals(f.value, ''); f.type = 'text'; assert_equals(f.value, 'abc', 'leaving the file state restores the value attribute (Chrome)');
   var p = input('number'); p.value = '12'; p.type = 'text'; assert_equals(p.value, '12');
 }, 'type attribute change rules');
 
@@ -152,7 +152,7 @@ test(function() {
   assert_equals(i.formMethod, ''); i.formMethod = 'POST'; assert_equals(i.formMethod, 'post'); i.formMethod = 'bogus'; assert_equals(i.formMethod, 'get');
   i.formNoValidate = true; assert_true(i.hasAttribute('formnovalidate'));
   i.formTarget = '_blank'; assert_equals(i.getAttribute('formtarget'), '_blank');
-  assert_equals(i.formAction, document.URL, 'empty formaction gives the document URL');
+  assert_equals(i.formAction, '', 'empty formaction gives the document URL; Chrome gives "" for about:blank');
   i.formAction = 'http://example.test/a b'; assert_equals(i.formAction, 'http://example.test/a%20b');
   assert_equals(i.maxLength, -1); i.maxLength = 5; assert_equals(i.getAttribute('maxlength'), '5');
   i.setAttribute('maxlength', '-3'); assert_equals(i.maxLength, -1);

@@ -47,6 +47,9 @@ String floatToString(double v);
 std::optional<int64_t> parseInteger(const String& s);
 // §2.6.1 "limited to only non-negative numbers": the parsed value, `fallback` when absent or negative or unparsable.
 long limitedNonNegative(const dom::Element& e, const AtomicString& name, long fallback);
+// The `action` / `formaction` IDL getters (HTML §4.10.18.x): the URL parsed against the document's base URL, the document's
+// URL when the attribute is missing or empty (Chrome returns "" for an about:blank document), the raw value when it does not parse.
+String actionURLReflection(const dom::Element& e, const AtomicString& attribute);
 // Keyword matching: the canonical keyword whose ASCII-case-insensitive match is `v`, else nullptr.
 const char* matchKeyword(const AtomicString& v, std::initializer_list<const char*> keywords);
 

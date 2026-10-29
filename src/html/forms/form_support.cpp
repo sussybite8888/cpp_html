@@ -109,6 +109,13 @@ long limitedNonNegative(const dom::Element& e, const AtomicString& name, long fa
   return n && *n >= 0 && *n <= 2147483647 ? static_cast<long>(*n) : fallback;
 }
 
+String actionURLReflection(const dom::Element& e, const AtomicString& attribute) {
+  const AtomicString& v = e.getAttribute(qa(attribute));
+  if (v.isEmpty()) return e.document().url().serialize() == "about:blank" ? String::emptyString() : e.document().url().toString();
+  url::URL u = url::URL::parse(stripLeadingAndTrailingWhitespace(v.string()).view(), &e.document().baseURL());
+  return u.isValid() ? u.toString() : v.string();
+}
+
 const char* matchKeyword(const AtomicString& v, std::initializer_list<const char*> keywords) {
   if (v.isNull()) return nullptr;
   for (const char* k : keywords)

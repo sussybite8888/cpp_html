@@ -39,7 +39,7 @@ test(function() {
     assert_equals(flags(input(t, {required: ''})), '', t + ': required does not apply');
   });
   assert_false(input('hidden').willValidate); assert_false(input('reset').willValidate); assert_false(input('button').willValidate);
-  assert_true(input('submit').willValidate); assert_true(input('image').willValidate); assert_true(input('range').willValidate);
+  assert_true(input('submit').willValidate); assert_false(input('image').willValidate, 'image buttons are barred (Blink)'); assert_true(input('range').willValidate);
   var c = input('checkbox', {required: ''});
   assert_equals(flags(c), 'valueMissing'); c.checked = true; assert_equals(flags(c), '');
   assert_equals(input('checkbox', {required: ''}).validationMessage, 'Please check this box if you want to proceed.');

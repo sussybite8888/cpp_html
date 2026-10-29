@@ -18,9 +18,10 @@ using dom::ElementTraversal::next;
 namespace {
 CommandHandler g_commandHandler = nullptr;
 
+// §2.3.4.3 "rules for parsing floating-point number values" (leading whitespace allowed), as progress and meter read them.
 std::optional<double> parseNumberAttr(const dom::Element& e, const AtomicString& name) {
   const AtomicString& v = attrOf(e, name);
-  return v.isNull() ? std::nullopt : parseValidFloat(v.string());
+  return v.isNull() ? std::nullopt : parseHTMLFloatingPointNumber(v.view());
 }
 void setNumberAttr(dom::Element& e, const AtomicString& name, double v) { setAttr(e, name, floatToString(v)); }
 }  // namespace
@@ -54,12 +55,7 @@ dom::Element* HTMLButtonElement::commandForElement() const {
   return treeScope().getElementById(id);
 }
 
-String HTMLButtonElement::formAction() const {
-  const AtomicString& v = attrOf(*this, attr_names::kFormaction);
-  if (v.isEmpty()) return document().url().toString();
-  url::URL u = url::URL::parse(stripLeadingAndTrailingWhitespace(v.string()).view(), &document().baseURL());
-  return u.isValid() ? u.toString() : v.string();
-}
+String HTMLButtonElement::formAction() const { return actionURLReflection(*this, attr_names::kFormaction); }
 void HTMLButtonElement::setFormAction(const String& v) { setAttr(*this, attr_names::kFormaction, v); }
 String HTMLButtonElement::formEnctype() const {
   const AtomicString& a = attrOf(*this, attr_names::kFormenctype);
@@ -193,16 +189,15 @@ double HTMLProgressElement::max() const {
   auto v = parseNumberAttr(*this, attr_names::kMax);
   return v && *v > 0 ? *v : 1.0;
 }
-bool HTMLProgressElement::hasValue() const { return parseNumberAttr(*this, attr_names::kValue).has_value(); }
+bool HTMLProgressElement::hasValue() const { return hasAttr(*this, attr_names::kValue); }
 double HTMLProgressElement::value() const {
   auto v = parseNumberAttr(*this, attr_names::kValue);
   if (!v) return 0;
   return std::min(std::max(*v, 0.0), max());
 }
 void HTMLProgressElement::setValue(double v) { setNumberAttr(*this, attr_names::kValue, v < 0 ? 0 : v); }
-void HTMLProgressElement::setMax(double v, ExceptionState& es) {
-  if (v <= 0) return es.throwDOMException(DOMExceptionCode::IndexSizeError, "The value provided (" + floatToString(v) + ") is not positive.");
-  setNumberAttr(*this, attr_names::kMax, v);
+void HTMLProgressElement::setMax(double v, ExceptionState&) {
+  if (v > 0) setNumberAttr(*this, attr_names::kMax, v);  // Chrome ignores a non-positive maximum instead of throwing
 }
 double HTMLProgressElement::position() const { return hasValue() ? value() / max() : -1; }
 RefPtr<dom::NodeList> HTMLProgressElement::labels() {

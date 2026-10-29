@@ -31,8 +31,23 @@ ListedElement::~ListedElement() {
   if (validity_) validity_->detach();
 }
 
+namespace {
+// <object> is a listed element (HTML §4.10.2) that is always barred from validation; it only needs a form owner. A
+// stateless scratch object answers for whichever object is asked about.
+class ObjectListed final : public ListedElement {
+ public:
+  using ListedElement::ListedElement;
+  bool isBarredFromConstraintValidation() const override { return true; }
+};
+}  // namespace
+
 ListedElement* listedElementOf(dom::Element& e) {
   if (!e.isHTMLElement()) return nullptr;
+  if (isHTMLTag(&e, html_names::kObject)) {
+    static ObjectListed* scratch = new ObjectListed(e);
+    scratch->rebindHost(e);
+    return scratch;
+  }
   if (static_cast<HTMLElement&>(e).isFormControlElement()) return static_cast<HTMLFormControlElement*>(static_cast<HTMLElement*>(&e));
   return formAssociatedListed(e);
 }

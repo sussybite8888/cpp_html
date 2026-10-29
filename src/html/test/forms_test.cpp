@@ -398,6 +398,20 @@ TEST(FormsSubmission, EncodersDirectly) {
   EXPECT_EQ(encodeTextPlain({entries[0]}, encoding::EncodingId::Utf8), "a\"b\r\nc=v\r\nw\r\n");
 }
 
+TEST(FormsSubmission, ActionReflectionResolvesAgainstTheDocument) {
+  Fixture f;
+  f.parse(uR"(<form id=f></form><form id=g action="x/y?q"></form><button id=b></button><input id=i formaction="/abs">)");
+  EXPECT_EQ(u8(f.form("f")->action()), "http://example.test/dir/page.html");
+  EXPECT_EQ(u8(f.form("g")->action()), "http://example.test/dir/x/y?q");
+  EXPECT_EQ(u8(f.get<HTMLButtonElement>("b")->formAction()), "http://example.test/dir/page.html");
+  EXPECT_EQ(u8(f.input("i")->formAction()), "http://example.test/abs");
+  f.form("g")->setAction("http://[bad");
+  EXPECT_EQ(u8(f.form("g")->action()), "http://[bad") << "an unparsable value is returned as written";
+  RefPtr<dom::Document> blank = dom::Document::createHTML();
+  RefPtr<dom::Element> form = blank->createElement(AtomicString("form"), f.es);
+  EXPECT_EQ(u8(static_cast<HTMLFormElement*>(static_cast<HTMLElement*>(form.get()))->action()), "");
+}
+
 TEST(FormsSubmission, CharsetFromAcceptCharsetAndDocument) {
   Fixture f;
   f.parse(uR"(<form id=a accept-charset="bogus windows-1252"></form><form id=b accept-charset="utf-8"></form><form id=c></form>)");
