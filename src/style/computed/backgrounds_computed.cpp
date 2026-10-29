@@ -141,6 +141,20 @@ std::vector<FillLayer> backgroundLayers(const ComputedStyle& style) {
   return out;
 }
 
+ImageRenderingMode imageRenderingMode(const ComputedStyle& style) {
+  const CSSValue* v = style.genericValue(css::PropertyId::ImageRendering);
+  if (!v) return ImageRenderingMode::Auto;
+  if (v->isKeyword(Keyword::CrispEdges)) return ImageRenderingMode::CrispEdges;
+  if (v->isKeyword(Keyword::Pixelated)) return ImageRenderingMode::Pixelated;
+  if (v->kind() == CSSValue::Kind::CustomIdent) return ImageRenderingMode::OptimizeContrast;  // -webkit-optimize-contrast
+  return ImageRenderingMode::Auto;
+}
+
+bool imageOrientationFromImage(const ComputedStyle& style) {
+  const CSSValue* v = style.genericValue(css::PropertyId::ImageOrientation);
+  return !v || !v->isKeyword(Keyword::None);
+}
+
 RefPtr<const CSSValue> computedValueBackgroundImage(const ComputedStyle& style, const ComputedValueContext&) {
   Items out;
   for (const auto& image : style.backgroundImage().items) out.push_back(imageValue(image.get(), style));
@@ -216,6 +230,11 @@ RefPtr<const CSSValue> computedValueBoxShadow(const ComputedStyle& style, const 
   }
   return commaList(std::move(out));
 }
+
+RefPtr<const CSSValue> computedValueBorderTopWidth(const ComputedStyle& s, const ComputedValueContext& ctx) { return computedPixels(s.borderTopWidth(), ctx); }
+RefPtr<const CSSValue> computedValueBorderRightWidth(const ComputedStyle& s, const ComputedValueContext& ctx) { return computedPixels(s.borderRightWidth(), ctx); }
+RefPtr<const CSSValue> computedValueBorderBottomWidth(const ComputedStyle& s, const ComputedValueContext& ctx) { return computedPixels(s.borderBottomWidth(), ctx); }
+RefPtr<const CSSValue> computedValueBorderLeftWidth(const ComputedStyle& s, const ComputedValueContext& ctx) { return computedPixels(s.borderLeftWidth(), ctx); }
 
 RefPtr<const CSSValue> computedValueOutlineOffset(const ComputedStyle& style, const ComputedValueContext& ctx) {
   return computedPixels(style.outlineOffset(), ctx);

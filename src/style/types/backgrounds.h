@@ -108,6 +108,11 @@ constexpr float kCornerRound = 1, kCornerBevel = 0, kCornerScoop = -1, kCornerSq
 std::vector<FillLayer> backgroundLayers(const ComputedStyle&);
 size_t backgroundLayerCount(const ComputedStyle&);
 
+// image-rendering and image-orientation (inherited) are stored generically; paint reads them through these.
+enum class ImageRenderingMode : uint8_t { Auto, CrispEdges, Pixelated, OptimizeContrast };
+ImageRenderingMode imageRenderingMode(const ComputedStyle&);
+bool imageOrientationFromImage(const ComputedStyle&);  // from-image (the initial value) vs none
+
 // The StyleImageFactory (style/types/image.cpp) is installed by the first call of this; backgrounds_builder.cpp calls it
 // before creating images, so no static initializer is needed in a static library.
 void ensureStyleImageFactory();

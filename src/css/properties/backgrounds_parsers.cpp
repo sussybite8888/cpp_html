@@ -563,8 +563,19 @@ bool parseImageShorthand(PropertyId shorthand, TokenRange& r, const ParserContex
   }
   if (!any) return false;
   std::span<const PropertyId> l = longhandsOf(shorthand);
+  const bool mask = shorthand == PropertyId::WebkitMaskBoxImage;
+  // -webkit-mask-box-image: an omitted `fill` is implied (Blink's DefaultFill::kFill for the shorthand only).
+  if (mask && slice && !(slice->is<CSSValueList>() && isKw(slice->to<CSSValueList>().items().back().get(), K::Fill)) && !isKw(slice.get(), K::Fill)) {
+    Items parts = slice->is<CSSValueList>() ? slice->to<CSSValueList>().items() : Items{slice};
+    parts.push_back(kw(K::Fill));
+    slice = CSSValueList::create(CSSValueList::Separator::Space, std::move(parts));
+  }
   RefPtr<const CSSValue> vals[5] = {source, slice, width, outset, repeat};
-  for (size_t i = 0; i < 5; ++i) out.push_back({l[i], AtomicString(), vals[i] ? vals[i] : initialItem(), important, !vals[i]});
+  for (size_t i = 0; i < 5; ++i) {
+    // border-image resets omitted longhands to their initial values; the mask shorthand leaves the `initial` keyword.
+    RefPtr<const CSSValue> init = mask ? nullptr : initialValueOf(l[i]);
+    out.push_back({l[i], AtomicString(), vals[i] ? vals[i] : init ? init : initialItem(), important, !vals[i]});
+  }
   return true;
 }
 
@@ -573,6 +584,20 @@ bool parseBorderImageShorthand(TokenRange& r, const ParserContext& ctx, bool imp
 }
 bool parseMaskBoxImageShorthand(TokenRange& r, const ParserContext& ctx, bool important, std::vector<CSSPropertyValue>& out) {
   return parseImageShorthand(PropertyId::WebkitMaskBoxImage, r, ctx, important, out);
+}
+
+// The border shorthands reset an omitted longhand to its initial value (`border: none` has border-top-width: medium, not
+// `initial`; border resets border-image-* the same way), still flagged implicit so the serializers skip it.
+template <PropertyId id>
+bool parseBorderShorthand(TokenRange& r, const ParserContext& ctx, bool important, std::vector<CSSPropertyValue>& out) {
+  const size_t mark = out.size();
+  if (!expandShorthandGeneric(id, r, ctx, important, out)) return false;
+  r = TokenRange(r.base(), r.end(), r.end());
+  for (size_t i = mark; i < out.size(); ++i) {
+    if (!out[i].implicit) continue;
+    if (RefPtr<const CSSValue> init = initialValueOf(out[i].id)) out[i].value = init;
+  }
+  return true;
 }
 
 // --- Chrome's value sets for a few properties --------------------------------------------------------------------------------
@@ -644,12 +669,17 @@ void registerBackgroundBorderParsers(PropertyParserRegistry& r) {
   r.setShorthand(PropertyId::BorderImage, parseBorderImageShorthand, serializeImageShorthand);
   r.setShorthand(PropertyId::WebkitMaskBoxImage, parseMaskBoxImageShorthand, serializeImageShorthand);
   // Serialization only: the generic expansion parses these.
-  r.setShorthand(PropertyId::Border, nullptr, serializeBorder);
-  for (PropertyId id : {PropertyId::BorderTop, PropertyId::BorderRight, PropertyId::BorderBottom, PropertyId::BorderLeft,
-                        PropertyId::BorderBlock, PropertyId::BorderInline})
-    r.setShorthand(id, nullptr, serializeBorderPhysicalSide);
-  for (PropertyId id : {PropertyId::BorderBlockStart, PropertyId::BorderBlockEnd, PropertyId::BorderInlineStart, PropertyId::BorderInlineEnd})
-    r.setShorthand(id, nullptr, serializeBorderLogicalSide);
+  r.setShorthand(PropertyId::Border, parseBorderShorthand<PropertyId::Border>, serializeBorder);
+  r.setShorthand(PropertyId::BorderTop, parseBorderShorthand<PropertyId::BorderTop>, serializeBorderPhysicalSide);
+  r.setShorthand(PropertyId::BorderRight, parseBorderShorthand<PropertyId::BorderRight>, serializeBorderPhysicalSide);
+  r.setShorthand(PropertyId::BorderBottom, parseBorderShorthand<PropertyId::BorderBottom>, serializeBorderPhysicalSide);
+  r.setShorthand(PropertyId::BorderLeft, parseBorderShorthand<PropertyId::BorderLeft>, serializeBorderPhysicalSide);
+  r.setShorthand(PropertyId::BorderBlock, parseBorderShorthand<PropertyId::BorderBlock>, serializeBorderPhysicalSide);
+  r.setShorthand(PropertyId::BorderInline, parseBorderShorthand<PropertyId::BorderInline>, serializeBorderPhysicalSide);
+  r.setShorthand(PropertyId::BorderBlockStart, nullptr, serializeBorderLogicalSide);  // omitted longhands stay `initial`
+  r.setShorthand(PropertyId::BorderBlockEnd, nullptr, serializeBorderLogicalSide);  // omitted longhands stay `initial`
+  r.setShorthand(PropertyId::BorderInlineStart, nullptr, serializeBorderLogicalSide);  // omitted longhands stay `initial`
+  r.setShorthand(PropertyId::BorderInlineEnd, nullptr, serializeBorderLogicalSide);  // omitted longhands stay `initial`
   r.setShorthand(PropertyId::Outline, nullptr, serializeOutline);
   r.setLonghand(PropertyId::OutlineColor, grammarWithout<PropertyId::OutlineColor, K::Auto>);
   r.setLonghand(PropertyId::ObjectFit, parseObjectFit);

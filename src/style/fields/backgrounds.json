@@ -1,10 +1,14 @@
 {"groups": [
  {"group": "backgrounds", "inherited": false, "rare": false, "includes": ["style/style_types.h", "style/types/backgrounds.h"], "enums": {"EBorderStyle": ["none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "EOutlineStyle": ["auto", "none", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"], "EObjectFit": ["fill", "contain", "cover", "none", "scale-down"]}, "fields": [
     {"name": "backgroundColor", "property": "background-color", "type": "StyleColor", "initial": "StyleColor::absolute(gfx::Color::transparent())", "converter": "color", "diff": "paint"},
-    {"name": "borderTopWidth", "property": "border-top-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
-    {"name": "borderRightWidth", "property": "border-right-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
-    {"name": "borderBottomWidth", "property": "border-bottom-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
-    {"name": "borderLeftWidth", "property": "border-left-width", "type": "float", "initial": "3", "converter": "borderWidth", "diff": "layout"},
+    {"name": "borderTopWidth", "property": "border-top-width", "type": "float", "initial": "3", "converter": "custom", "customInherit": true, "computed": "custom", "diff": "layout"},
+    {"name": "borderTopWidthRaw", "type": "float", "initial": "3", "internal": true, "diff": "none"},
+    {"name": "borderRightWidth", "property": "border-right-width", "type": "float", "initial": "3", "converter": "custom", "customInherit": true, "computed": "custom", "diff": "layout"},
+    {"name": "borderRightWidthRaw", "type": "float", "initial": "3", "internal": true, "diff": "none"},
+    {"name": "borderBottomWidth", "property": "border-bottom-width", "type": "float", "initial": "3", "converter": "custom", "customInherit": true, "computed": "custom", "diff": "layout"},
+    {"name": "borderBottomWidthRaw", "type": "float", "initial": "3", "internal": true, "diff": "none"},
+    {"name": "borderLeftWidth", "property": "border-left-width", "type": "float", "initial": "3", "converter": "custom", "customInherit": true, "computed": "custom", "diff": "layout"},
+    {"name": "borderLeftWidthRaw", "type": "float", "initial": "3", "internal": true, "diff": "none"},
     {"name": "borderTopStyle", "property": "border-top-style", "type": "EBorderStyle", "initial": "EBorderStyle::None", "converter": "keyword", "diff": "layout"},
     {"name": "borderRightStyle", "property": "border-right-style", "type": "EBorderStyle", "initial": "EBorderStyle::None", "converter": "keyword", "diff": "layout"},
     {"name": "borderBottomStyle", "property": "border-bottom-style", "type": "EBorderStyle", "initial": "EBorderStyle::None", "converter": "keyword", "diff": "layout"},

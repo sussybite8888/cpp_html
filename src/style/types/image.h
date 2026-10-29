@@ -18,6 +18,13 @@ namespace web::style {
 
 class StyleResolverState;
 
+// Two images are equal when they are of one kind and compute to the same text (the default StyleImage::equals is identity).
+inline bool sameImage(const StyleImage& a, const StyleImage& b) {
+  if (a.kind() != b.kind()) return false;
+  RefPtr<const css::CSSValue> x = a.computedValue(), y = b.computedValue();
+  return x && y && x->cssText() == y->cssText();
+}
+
 // A url() that cannot be loaded (empty or invalid URL, or no document host): paints nothing, counts as an error.
 class StyleInvalidImage final : public StyleImage {
  public:
@@ -28,6 +35,7 @@ class StyleInvalidImage final : public StyleImage {
   bool isLoaded() const override { return false; }
   bool errorOccurred() const override { return true; }
   RefPtr<const css::CSSValue> computedValue() const override { return computed_; }
+  bool equals(const StyleImage& other) const override { return sameImage(*this, other); }
 
  private:
   RefPtr<const css::CSSValue> computed_;
@@ -90,6 +98,7 @@ class StyleImageSet final : public StyleImage {
   bool errorOccurred() const override { return !selectedImage() || selectedImage()->errorOccurred(); }
   RefPtr<const css::CSSValue> computedValue() const override { return computed_; }
   const StyleImage* selectedImage() const { return selected_ < images_.size() ? images_[selected_].get() : nullptr; }
+  bool equals(const StyleImage& other) const override { return sameImage(*this, other); }
   // The selection rule on its own: the index of the option for `deviceScale`, or SIZE_MAX when none is usable.
   static size_t select(const std::vector<css::CSSImageSetValue::Option>&, double deviceScale);
 
@@ -110,6 +119,7 @@ class StyleCrossfadeImage final : public StyleImage {
   bool isLoaded() const override;
   bool errorOccurred() const override;
   RefPtr<const css::CSSValue> computedValue() const override { return computed_; }
+  bool equals(const StyleImage& other) const override { return sameImage(*this, other); }
 
  private:
   RefPtr<const css::CSSCrossFadeValue> computed_;

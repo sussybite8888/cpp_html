@@ -170,6 +170,34 @@ void applyValueBackgroundBlendMode(StyleResolverState& s, const CSSValue& v) {
   }));
 }
 
+// --- border widths (Backgrounds 3 §4.3) ----------------------------------------------------------------------------------------
+// The used width is 0 for a style of none or hidden (StyleAdjuster); the specified width is kept in border<Side>WidthRaw so a
+// child's `inherit` takes it, as Chrome does (the computed value of a border-less box still inherits as 3px).
+
+#define WEB_BORDER_WIDTH_APPLIERS(Side)                                                                          \
+  void applyValueBorder##Side##Width(StyleResolverState& s, const CSSValue& v) {                                  \
+    float w = convertBorderWidth(s, v);                                                                           \
+    if (s.takeComputedValueInvalid()) return applyInitialBorder##Side##Width(s);                                  \
+    s.style().setBorder##Side##Width(w);                                                                          \
+    s.style().setBorder##Side##WidthRaw(w);                                                                       \
+  }                                                                                                               \
+  void applyInitialBorder##Side##Width(StyleResolverState& s) {                                                   \
+    s.style().setBorder##Side##Width(3);                                                                          \
+    s.style().setBorder##Side##WidthRaw(3);                                                                       \
+  }                                                                                                               \
+  void applyInheritBorder##Side##Width(StyleResolverState& s) {                                                   \
+    if (!s.parentStyle()) return applyInitialBorder##Side##Width(s);                                              \
+    s.markExplicitInheritance();                                                                                  \
+    s.style().setBorder##Side##Width(s.parentStyle()->border##Side##WidthRaw());                                  \
+    s.style().setBorder##Side##WidthRaw(s.parentStyle()->border##Side##WidthRaw());                               \
+  }
+
+WEB_BORDER_WIDTH_APPLIERS(Top)
+WEB_BORDER_WIDTH_APPLIERS(Right)
+WEB_BORDER_WIDTH_APPLIERS(Bottom)
+WEB_BORDER_WIDTH_APPLIERS(Left)
+#undef WEB_BORDER_WIDTH_APPLIERS
+
 // --- border-image / -webkit-mask-box-image (Backgrounds 3 §6) ----------------------------------------------------------------
 
 namespace {

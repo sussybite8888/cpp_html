@@ -240,7 +240,29 @@ add('background-color', ['var(--x)', 'var(--x, red)']);
 add('box-shadow', ['var(--x)', '1px var(--x)']);
 add('object-position', ['var(--x)']);
 
-const out = [];
+const out0 = [];
+// Longhand read-back of shorthand declarations (rows named "@expand:<shorthand>"): every longhand's specified value after
+// the declaration, "name=value" joined with ";", so the implicit `initial` longhands and the layer lists are compared too.
+const expandCases = [
+  ['background', 'red'], ['background', `url(${U}a.png) no-repeat`], ['background', `url(${U}a.png) 10px 20px / cover repeat-x fixed border-box content-box blue`],
+  ['background', `url(${U}a.png), url(${U}b.png) space round`], ['background', 'padding-box, content-box'], ['background', 'text'], ['background', 'none'],
+  ['background', `linear-gradient(red, blue) center / 50% auto`], ['background', 'left 10px top 20px'], ['background', 'inherit'],
+  ['background-position', '10px 20px, left bottom'], ['background-position', 'right 10px bottom 5px'],
+  ['border', '1px solid red'], ['border', 'none'], ['border', 'dashed'], ['border-top', '2px dotted blue'], ['border-width', '1px 2px'], ['border-style', 'solid none'],
+  ['border-color', 'red green blue'], ['border-block', '3px double'], ['border-inline-start', 'red'], ['border-radius', '10px 20px / 5px'],
+  ['border-radius', '1px 2px 3px 4px / 4px 3px 2px 1px'], ['border-image', `url(${U}a.png) 30 fill / 5px / 2px round`], ['border-image', `url(${U}a.png)`],
+  ['border-image', 'repeat'], ['border-image', 'none'], ['-webkit-mask-box-image', `url(${U}a.png) 10 / 5px space`], ['outline', '2px dashed red'], ['outline', 'auto'],
+  ['outline', 'blue'], ['corner-shape', 'bevel scoop'], ['corner-shape', 'notch square squircle'],
+];
+for (const [p, v] of expandCases) {
+  el.style.cssText = '';
+  el.style.setProperty(p, v);
+  const longhands = [];
+  const probe = document.createElement('div');
+  for (let i = 0; i < el.style.length; i++) { const name = el.style.item(i); longhands.push(name + '=' + el.style.getPropertyValue(name)); }
+  out0.push(['@expand:' + p, v, '', String(CSS.supports(p, v)), longhands.join(';'), longhands.join(';')].join('\t'));
+}
+const out = out0;
 for (const [p, v, pre] of cases) {
   el.style.cssText = pre;
   const before = el.style.cssText;
