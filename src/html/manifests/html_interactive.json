@@ -1,0 +1,25 @@
+{
+  "interfaces": {
+    "HTMLScriptElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_script_element.h", "class": "web::html::HTMLScriptElement",
+      "members": {"src": {"unimplemented": true}, "text": {"unimplemented": true}, "innerText": {"unimplemented": true}, "textContent": {"unimplemented": true}, "blocking": {"unimplemented": true}}},
+    "HTMLTemplateElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_template_slot.h", "class": "web::html::HTMLTemplateElement"},
+    "HTMLSlotElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_template_slot.h", "class": "web::html::HTMLSlotElement"},
+    "HTMLMenuElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_template_slot.h", "class": "web::html::HTMLMenuElement"},
+    "HTMLDetailsElement": {"idl": ["html.idl"], "header": "html/elements/interactive/html_details_element.h", "class": "web::html::HTMLDetailsElement"},
+    "HTMLDialogElement": {"idl": ["html.idl"], "header": "html/elements/interactive/html_dialog_element.h", "class": "web::html::HTMLDialogElement"},
+    "CloseWatcher": {"idl": ["html.idl"], "header": "html/elements/interactive/close_watcher.h", "class": "web::html::CloseWatcher", "active": true}
+  },
+  "partials": {
+    "Document": {"idl": ["html.idl"], "header": "html/elements/scripting/document_apis.h", "freeFunctions": "web::html",
+      "members": {"open": {"impl": "web::html::openDocument"}, "close": {"impl": "web::html::documentClose"},
+                  "write": {"unimplemented": true}, "writeln": {"unimplemented": true},
+                  "designMode": {}, "execCommand": {}, "queryCommandEnabled": {}, "queryCommandIndeterm": {},
+                  "queryCommandState": {}, "queryCommandSupported": {}, "queryCommandValue": {}}},
+    "PopoverTargetAttributes": {"idl": ["html.idl"], "header": "html/elements/interactive/popover.h", "freeFunctions": "web::html",
+      "members": {"popoverTargetElement": {"unimplemented": true}, "popoverTargetAction": {}}}
+  },
+  "dictionaries": {
+    "AssignedNodesOptions": {"header": "html/elements/scripting/html_template_slot.h", "struct": "web::html::AssignedNodesOptions"},
+    "CloseWatcherOptions": {"header": "html/elements/interactive/close_watcher.h", "struct": "web::html::CloseWatcherOptions"}
+  }
+}

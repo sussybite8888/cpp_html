@@ -4,17 +4,25 @@
 // when the document has finished parsing", the "list of scripts that will
 // execute in order as soon as possible", the "set of scripts that will
 // execute as soon as possible" and the "pending parsing-blocking script".
-// Scripts run through dom::ScriptHost.
+// Scripts run through dom::ScriptHost (classic scripts with
+// runClassicScript, module graphs with fetchModuleGraph and
+// evaluateModuleScript, import maps with registerImportMap).
 //
-// Owner after wave 0: html-interactive-scripting; html-parser calls it.
-// Wave-0 behaviour: inline classic scripts run immediately; external
-// classic scripts are fetched with ResourceFetcher::fetchSync and run
-// immediately (result ExecutedImmediately); inline import maps are
-// registered; module scripts are not run yet.
+// Owner: html-interactive-scripting; html-parser calls it.
+//
+// Classic external scripts are fetched asynchronously through the
+// document's ResourceFetcher (no-cors, or CORS with the crossorigin
+// attribute's credentials mode), checked against the Fetch "should response
+// to request be blocked due to its MIME type" rule and Subresource Integrity
+// (subresource_integrity.h), and decoded with the BOM, the response charset,
+// the charset attribute and the document's encoding in that order (HTML
+// §8.1.5.2 "fetch a classic script"). speculationrules scripts are parsed
+// as nothing and ignored (documented deviation: no prefetching).
 #pragma once
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "base/ref_counted.h"
@@ -25,6 +33,8 @@ class URL;
 }
 
 namespace web::html {
+
+class HTMLScriptElement;
 
 struct TextPosition {
   uint32_t line = 1, column = 1;  // 1-based, of the script's first character
@@ -54,30 +64,60 @@ class ScriptRunner final : public RefCounted<ScriptRunner> {
   ~ScriptRunner() override;
 
   enum class PrepareResult : uint8_t { None, ParsingBlocking, Deferred, Async, InOrderAsap, ExecutedImmediately };
-  // "Prepare the script element" for an HTML <script>.
+  // "Prepare the script element" for an HTML <script>. `parserInserted`
+  // is the parser's statement that it created the element (the element's
+  // own parser document decides; the argument is kept for the wave-0
+  // contract). `position` is the line of the script's first character.
   PrepareResult prepareScriptElement(dom::Element& script, bool parserInserted, TextPosition position);
   // The parser waits on this.
   PendingScript* pendingParsingBlockingScript() const { return parsingBlocking_.get(); }
   // After the pending parsing-blocking script is ready and no script-blocking
   // style sheet is pending: executes it and clears it.
   void executePendingParsingBlockingScript();
+  // document.open() replacing the parser (HTML §8.4.1 step 16 with Blink's
+  // per-parser pending script): drops the pending parsing-blocking script
+  // without executing it.
+  void abandonPendingParsingBlockingScript();
   // The defer list, at "the end" (HTML §13.2.7 step 3); `done` runs after the
   // last one (immediately when the list is empty).
   void executeScriptsWaitingForParsing(std::function<void()> done);
   // The async set and the in-order-asap list are non-empty (they delay the
   // load event).
   bool hasPendingAsapScripts() const { return !asapScripts_.empty() || !inOrderAsapScripts_.empty(); }
+  // Runs `callback` (once, synchronously after the last one executes, or
+  // now) when both asap collections become empty (HTML §13.2.7 step 7).
+  void whenAsapScriptsDone(std::function<void()> callback);
+
+  // --- used by HTMLScriptElement and the document glue ---------------------------------------------------------
+  // HTML §4.12.1.1 "execute the script element".
+  void executeScriptElement(HTMLScriptElement& script);
+  // HTML §4.12.1.1 "mark as ready" el given result.
+  void markAsReady(HTMLScriptElement& script);
+  dom::Document& document() const { return *document_; }
+  // Number of scripts prepared by this runner (tests, statistics).
+  size_t preparedCount() const { return prepared_; }
 
  private:
-  explicit ScriptRunner(dom::Document& document) : document_(&document) {}
-  void executeClassicScript(dom::Element& script, const String& source, const url::URL& sourceURL, int startLine, bool external,
-                            bool mutedErrors);
+  explicit ScriptRunner(dom::Document& document);
+  void startClassicFetch(HTMLScriptElement& el, const url::URL& url, const String& charset);
+  void startModuleFetch(HTMLScriptElement& el, const url::URL* url, const String& inlineText);
+  void runInOrderAsapScripts();
+  void runDeferredScripts();
+  void notifyAsapDone();
+  void blockRendering(HTMLScriptElement& el);
+  void unblockRendering(HTMLScriptElement& el);
+  void setDelayingLoadEvent(HTMLScriptElement& el, bool delaying);
   void queueErrorEvent(dom::Element& script);
+  void eraseFrom(std::vector<RefPtr<HTMLScriptElement>>& list, HTMLScriptElement& el);
 
   dom::Document* document_;
-  std::vector<RefPtr<dom::Element>> started_;  // "already started" elements
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+  size_t prepared_ = 0;
   RefPtr<PendingScript> parsingBlocking_;
-  std::vector<RefPtr<PendingScript>> deferred_, inOrderAsapScripts_, asapScripts_;
+  std::vector<RefPtr<HTMLScriptElement>> deferred_, inOrderAsapScripts_, asapScripts_;
+  std::function<void()> deferredDone_;
+  bool runningDeferred_ = false;
+  std::vector<std::function<void()>> asapDoneCallbacks_;
 };
 
 }  // namespace web::html
