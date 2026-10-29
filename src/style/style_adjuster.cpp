@@ -15,16 +15,39 @@ bool isFlexOrGridContainer(EDisplay d) {
          d == EDisplay::WebkitBox || d == EDisplay::WebkitInlineBox;
 }
 
-// CSS Display 3 Appendix B and HTML §15.3 ("unusual elements"): display: contents computes to none on replaced and
-// form-control elements whose contents are not CSS boxes.
+const AtomicString& svgNamespace() {
+  static const AtomicString ns("http://www.w3.org/2000/svg");
+  return ns;
+}
+
+const AtomicString& mathMLNamespace() {
+  static const AtomicString ns("http://www.w3.org/1998/Math/MathML");
+  return ns;
+}
+
+// CSS Display 3 Appendix B ("unusual elements") as Chrome 156 applies it: display: contents computes to none on the
+// HTML replaced and form-control elements whose contents are not CSS boxes; in SVG only <g>, <use>, <tspan> and an
+// inner <svg> unbox (an outermost <svg>, including one directly in a <foreignObject>, does not); and on every MathML
+// element.
 bool contentsBecomesNone(const dom::Element& e) {
-  if (!e.isHTMLElement()) return false;
-  static const char* const kNames[] = {"br", "wbr", "meter", "progress", "canvas", "embed", "object", "audio",
-                                       "iframe", "img", "video", "frame", "frameset", "input", "textarea", "select"};
-  for (const char* n : kNames) {
-    if (e.localName() == n) return true;
+  if (e.isHTMLElement()) {
+    static const char* const kNames[] = {"br", "wbr", "meter", "progress", "canvas", "embed", "object", "audio",
+                                         "iframe", "img", "video", "frame", "frameset", "input", "textarea", "select"};
+    for (const char* n : kNames) {
+      if (e.localName() == n) return true;
+    }
+    return false;
   }
-  return false;
+  if (e.namespaceURI() == mathMLNamespace()) return true;
+  if (!(e.namespaceURI() == svgNamespace())) return false;
+  const AtomicString& name = e.localName();
+  if (name == "g" || name == "use" || name == "tspan") return false;
+  if (name == "svg") {
+    const dom::Element* parent = e.parentElement();
+    const bool outermost = !parent || !(parent->namespaceURI() == svgNamespace()) || parent->localName() == "foreignObject";
+    return outermost;
+  }
+  return true;
 }
 
 // HTML §15.3.13: the rendered legend of a fieldset (its first legend child, not floated or absolutely positioned) is

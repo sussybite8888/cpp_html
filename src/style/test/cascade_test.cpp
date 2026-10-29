@@ -1273,3 +1273,26 @@ TEST(CascadeProbe, ElementsWithoutAComputedStyleReadEmpty) {
   EXPECT_EQ(q->length(), 0u);
   EXPECT_EQ(q->getPropertyValue(String(u"color")).toUtf8(), "");
 }
+
+TEST(StyleAdjuster, DisplayContentsOnUnusualElements) {
+  // CSS Display 3 Appendix B, values from Chrome 156: replaced and form-control HTML elements, every SVG element but
+  // <g>/<use>/<tspan>/an inner <svg>, and every MathML element compute display: contents to none.
+  Page p(u"<!DOCTYPE html><style>.c { display: contents }</style>"
+         u"<br class=c id=br><img class=c id=img><input class=c id=input><select class=c id=select></select>"
+         u"<video class=c id=video></video><iframe class=c id=iframe></iframe><meter class=c id=meter></meter>"
+         u"<button class=c id=button></button><details class=c id=details></details><fieldset class=c id=fieldset>"
+         u"<legend class=c id=legend></legend></fieldset><slot class=c id=slot></slot><span class=c id=span></span>"
+         u"<svg id=outer><g class=c id=g><rect class=c id=rect></rect></g><svg class=c id=inner></svg>"
+         u"<text><tspan class=c id=tspan>x</tspan><textPath class=c id=tp>y</textPath></text><use class=c id=use></use>"
+         u"<a class=c id=sa></a><switch class=c id=sw></switch><foreignObject class=c id=fo><div class=c id=fodiv></div>"
+         u"<svg class=c id=fosvg></svg></foreignObject></svg><svg class=c id=svgc></svg>"
+         u"<math class=c id=mathc></math><math><mrow class=c id=mrow><mi class=c id=mi>x</mi></mrow></math>");
+  const std::pair<const char*, const char*> expected[] = {
+      {"br", "none"}, {"img", "none"}, {"input", "none"}, {"select", "none"}, {"video", "none"}, {"iframe", "none"},
+      {"meter", "none"}, {"button", "contents"}, {"details", "contents"}, {"fieldset", "contents"},
+      {"legend", "contents"}, {"slot", "contents"}, {"span", "contents"}, {"outer", "inline"}, {"g", "contents"},
+      {"rect", "none"}, {"inner", "contents"}, {"tspan", "contents"}, {"tp", "none"}, {"use", "contents"},
+      {"sa", "none"}, {"sw", "none"}, {"fo", "none"}, {"fodiv", "contents"}, {"fosvg", "none"}, {"svgc", "none"},
+      {"mathc", "none"}, {"mrow", "none"}, {"mi", "none"}};
+  for (const auto& [id, display] : expected) EXPECT_EQ(p.value(id, "display"), display) << id;
+}
