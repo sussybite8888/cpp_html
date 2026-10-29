@@ -112,6 +112,32 @@ RefPtr<const css::CSSValue> computedStoredValue(const StyleValueRef& v) {
   return v.get() ? v.ref() : computedKeyword(css::Keyword::None);
 }
 
+namespace {
+
+// CSS Color 4 §4.4: an initial value's colors compute like any other (named colors become rgb()); currentcolor and
+// the colors that depend on it stay for serialization time.
+RefPtr<const css::CSSValue> computeInitialColors(const RefPtr<const css::CSSValue>& v, int depth = 0) {
+  if (!v || depth > 8) return v;
+  if (v->kind() == css::CSSValue::Kind::Color) {
+    const css::CSSColor& c = v->to<css::CSSColorValue>().color();
+    if (css::colorDependsOnContext(c) && c.form != css::CSSColor::Form::System) return v;
+    return css::CSSColorValue::create(css::computeColor(c, css::ColorResolveContext()));
+  }
+  if (v->kind() == css::CSSValue::Kind::List) {
+    const auto& list = v->to<css::CSSValueList>();
+    css::CSSValueVector items;
+    bool changed = false;
+    for (const auto& item : list.items()) {
+      items.push_back(computeInitialColors(item, depth + 1));
+      changed |= items.back() != item;
+    }
+    return changed ? css::CSSValueList::create(list.separator(), std::move(items)) : v;
+  }
+  return v;
+}
+
+}  // namespace
+
 RefPtr<const css::CSSValue> initialGenericValue(css::PropertyId id) {
   static auto* cache = new std::unordered_map<uint16_t, RefPtr<const css::CSSValue>>();
   auto it = cache->find(static_cast<uint16_t>(id));
@@ -139,7 +165,7 @@ RefPtr<const css::CSSValue> initialGenericValue(css::PropertyId id) {
       break;
     }
   }
-  value = builder::computeLineWidthKeywords(id, value, 1);
+  value = computeInitialColors(builder::computeLineWidthKeywords(id, value, 1));
   (*cache)[static_cast<uint16_t>(id)] = value;
   return value;
 }

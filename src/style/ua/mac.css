@@ -1,0 +1,12 @@
+/*
+ * macOS theme additions to Blink's html.css (ARCHITECTURE.md §15): the defaults Chrome applies on macOS from its
+ * platform theme rather than from html.css. Every rule is measured against Chrome 156 (getComputedStyle of the form
+ * controls; style-cascade). layout-replaced-forms extends this sheet with the form-control geometry it measures on
+ * tests/pages/forms.
+ */
+@namespace "http://www.w3.org/1999/xhtml";
+
+/* Radio buttons are round in the macOS theme (border-top-left-radius: 50% with appearance: auto). */
+input[type="radio" i] {
+    border-radius: 50%;
+}

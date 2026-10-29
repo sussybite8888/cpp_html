@@ -569,9 +569,11 @@ TEST(StyleSheets, ShadowTreeScopesAndContexts) {
 
 TEST(PseudoElements, GeneratedContentMarkerAndHighlightInheritance) {
   Page p(u"<!DOCTYPE html><style>:root { color: rgb(1, 2, 3) } #b::before { content: 'x'; margin-left: 1em }"
-         u"#n::after { content: none } div.s::selection { color: rgb(0, 128, 0) } li::marker { color: rgb(8, 8, 8) }"
+         u"#n::after { content: none } div.s::selection { color: rgb(0, 128, 0); background-color: rgb(255, 255, 0) }"
+         u"li::marker { color: rgb(8, 8, 8) }"
          u"::highlight(hl) { color: rgb(4, 4, 4) }</style>"
-         u"<div id=b style='font-size: 10px'></div><div id=n></div><div class=s id=s><span id=ss>t</span></div>"
+         u"<div id=b style='font-size: 10px'></div><div id=n></div><div class=s id=s><p style='color: rgb(9, 0, 0)'><span id=ss>t</span></p></div>"
+         u"<div style='color: rgb(4, 5, 6)'><span id=o>o</span></div>"
          u"<ul><li id=li>i</li><li id=i style='list-style-position: inside'>j</li></ul><span id=hl>h</span>");
   ASSERT_TRUE(p.el("b")->pseudoElementStyle(dom::PseudoKey(dom::PseudoId::Before)));
   EXPECT_FALSE(p.el("n")->pseudoElementStyle(dom::PseudoKey(dom::PseudoId::After)));
@@ -580,10 +582,13 @@ TEST(PseudoElements, GeneratedContentMarkerAndHighlightInheritance) {
   EXPECT_EQ(p.value("n", "content", "::after"), "none");
   EXPECT_EQ(p.value("b", "content", "::after"), "none");  // normal computes to none on ::before/::after
   EXPECT_EQ(p.value("b", "display", "::before"), "inline");
-  // CSS Pseudo 4 §3.5: highlight pseudos inherit from the parent element's same pseudo; the root's from the root.
+  // CSS Pseudo 4 §3.5 as Chrome 156 ships it: a highlight passes down from the nearest ancestor with highlight rules
+  // (all of its properties); without any, the pseudo inherits from the originating element.
   EXPECT_EQ(p.value("s", "color", "::selection"), "rgb(0, 128, 0)");
   EXPECT_EQ(p.value("ss", "color", "::selection"), "rgb(0, 128, 0)");
+  EXPECT_EQ(p.value("ss", "background-color", "::selection"), "rgb(255, 255, 0)");
   EXPECT_EQ(p.value("b", "color", "::selection"), "rgb(1, 2, 3)");
+  EXPECT_EQ(p.value("o", "color", "::selection"), "rgb(4, 5, 6)");
   EXPECT_EQ(p.value("hl", "color", "::highlight(hl)"), "rgb(4, 4, 4)");
   EXPECT_EQ(p.value("hl", "color", "::highlight(other)"), "rgb(1, 2, 3)");
   // ::marker: outside markers are inline-block, inside ones inline (Chrome).
@@ -929,3 +934,195 @@ TEST(Robustness, HostileSheetsAndValuesDoNotCrash) {
   }
 }
 
+
+
+
+
+// --- container queries, @page, position-try, slots, media, hints, animations -------------------------------------
+
+TEST(Cascade, ContainerStyleAndSizeQueries) {
+  Page p(u"<!DOCTYPE html><style>"
+         u"#c { --mode: dark; container-type: inline-size; container-name: card }"
+         u"@container style(--mode: dark) { .t { margin-left: 5px } }"
+         u"@container style(--mode: light) { .t { margin-left: 99px } }"
+         u"@container card (min-width: 100px) { .t { margin-top: 6px } }"
+         u"@container nope (min-width: 1px) { .t { margin-right: 99px } }"
+         u"</style><div id=c><span class=t id=t></span></div>");
+  EXPECT_EQ(p.value("t", "margin-left"), "5px");   // every element is a style container
+  EXPECT_EQ(p.value("t", "margin-top"), "0px");    // no laid-out size yet: the size query is unknown
+  EXPECT_EQ(p.value("t", "margin-right"), "0px");  // no container of that name
+  // Layout reports the container's size (style.md §9); its subtree restyles and the change is returned.
+  ContainerSize size;
+  size.width = 300;
+  size.inlineSize = 300;
+  size.height = 50;
+  size.blockSize = 50;
+  std::vector<StyleRecalcChange> changes = p.engine->recalcStyleForContainer(*p.el("c"), size);
+  EXPECT_FALSE(changes.empty());
+  ASSERT_TRUE(p.el("t")->computedStyle());
+  EXPECT_TRUE(p.el("t")->computedStyle()->marginTop() == Length::fixed(6));
+  EXPECT_TRUE(p.engine->recalcStyleForContainer(*p.el("c"), size).empty());  // unchanged size: nothing to do
+}
+
+TEST(Cascade, PageAndPositionTryStyles) {
+  Page p(u"<!DOCTYPE html><style>@page { margin-left: 5px } @page :first { margin-top: 7px } @page :left { margin-right: 9px }"
+         u"@position-try --flip { top: 10px; left: 20px; margin-left: 99px !important }"
+         u"#a { position: absolute; top: 1px; bottom: 2px; left: 3px; right: 4px; margin-top: 5px }</style><div id=a></div>");
+  std::shared_ptr<const ComputedStyle> first = p.engine->resolver().styleForPage(0, AtomicString());
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(first->marginLeft() == Length::fixed(5));
+  EXPECT_TRUE(first->marginTop() == Length::fixed(7));
+  EXPECT_TRUE(first->marginRight() == Length::fixed(0));
+  std::shared_ptr<const ComputedStyle> second = p.engine->resolver().styleForPage(1, AtomicString());
+  EXPECT_TRUE(second->marginRight() == Length::fixed(9));
+  EXPECT_TRUE(second->marginTop() == Length::fixed(0));
+  // CSS Anchor Positioning 1 §5: the try rule's declarations beat the element's normal ones; tactics flip sides.
+  dom::Element& a = *p.el("a");
+  const css::CSSPositionTryRule* rule = p.engine->positionTryRule(AtomicString("--flip"), *p.doc);
+  ASSERT_TRUE(rule);
+  std::shared_ptr<const ComputedStyle> tried = p.engine->styleForPositionTry(a, rule, TryTactics{});
+  EXPECT_TRUE(tried->top() == Length::fixed(10));
+  EXPECT_TRUE(tried->left() == Length::fixed(20));
+  EXPECT_TRUE(tried->bottom() == Length::fixed(2));
+  EXPECT_TRUE(tried->marginLeft() == Length::fixed(0));  // !important is dropped from @position-try
+  TryTactics flip;
+  flip.flipBlock = true;
+  std::shared_ptr<const ComputedStyle> flipped = p.engine->styleForPositionTry(a, nullptr, flip);
+  EXPECT_TRUE(flipped->top() == Length::fixed(2));
+  EXPECT_TRUE(flipped->bottom() == Length::fixed(1));
+  EXPECT_TRUE(flipped->marginBottom() == Length::fixed(5));
+  TryTactics swap;
+  swap.flipStart = true;
+  std::shared_ptr<const ComputedStyle> swapped = p.engine->styleForPositionTry(a, nullptr, swap);
+  EXPECT_TRUE(swapped->top() == Length::fixed(3));
+  EXPECT_TRUE(swapped->left() == Length::fixed(1));
+}
+
+TEST(Cascade, SlottedChildrenInheritThroughTheFlatTree) {
+  Page p(u"<!DOCTYPE html><div id=host style='color: rgb(1, 1, 1)'><span id=light>x</span></div>");
+  ExceptionState es;
+  RefPtr<dom::ShadowRoot> root = p.el("host")->attachShadow(dom::ShadowRootInit{}, es);
+  ASSERT_TRUE(root);
+  RefPtr<dom::Element> wrapper = p.doc->createElement(AtomicString("div"), es);
+  wrapper->setAttribute(dom::QualifiedName::attribute("style"), AtomicString("color: rgb(2, 2, 2); display: contents"));
+  RefPtr<dom::Element> slot = p.doc->createElement(AtomicString("slot"), es);
+  wrapper->appendChild(*slot, es);
+  root->appendChild(*wrapper, es);
+  p.update();
+  // CSS Scoping 1 §3.1: the slotted span's parent box is the slot, which inherits from the wrapper.
+  EXPECT_EQ(p.value("light", "color"), "rgb(2, 2, 2)");
+  ASSERT_TRUE(p.el("light")->computedStyle());
+  // A change to the light child's own style restyles it although its dirty bit climbs to the host.
+  p.el("light")->setAttribute(dom::QualifiedName::attribute("style"), AtomicString("margin-left: 3px"));
+  p.update();
+  EXPECT_TRUE(p.el("light")->computedStyle()->marginLeft() == Length::fixed(3));
+}
+
+TEST(Cascade, MediaEnvironmentChangesReevaluateRules) {
+  Page p(u"<!DOCTYPE html><style>@media (min-width: 2000px) { #a { margin-left: 5px } }"
+         u"@media (prefers-color-scheme: dark) { #a { margin-top: 6px } } #b { width: 10vw }</style><div id=a></div><div id=b></div>");
+  EXPECT_EQ(p.value("a", "margin-left"), "0px");
+  EXPECT_EQ(p.value("b", "width"), "128px");
+  css::MediaEnvironment env = p.engine->mediaEnvironment();
+  env.viewportWidth = 2500;
+  env.colorScheme = css::MediaEnvironment::ColorScheme::Dark;
+  p.engine->setMediaEnvironment(env);
+  EXPECT_EQ(p.value("a", "margin-left"), "5px");
+  EXPECT_EQ(p.value("a", "margin-top"), "6px");
+  EXPECT_EQ(p.value("b", "width"), "250px");
+}
+
+namespace {
+
+// An element with presentational hints (HTML §15.3), as html-elements-core's legacy attributes will be.
+class HintElement final : public html::HTMLElement {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  HintElement(dom::Document& d) : html::HTMLElement(d, dom::QualifiedName::html(AtomicString("x-hint"))) {}
+  bool isPresentationAttribute(const dom::QualifiedName& n) const override { return n.localName() == "width"; }
+  void collectPresentationalHints(dom::PresentationalHintCollector& out) const override {
+    const AtomicString& w = getAttribute(dom::QualifiedName::attribute("width"));
+    if (!w.isNull()) out.addDimension("width", w);
+    out.add("margin-left", String("4px"));
+  }
+};
+
+}  // namespace
+
+TEST(Cascade, PresentationalHintsAreTheLowestAuthorDeclarations) {
+  Page p(u"<!DOCTYPE html><style>@layer l { x-hint { margin-left: 2px } } div x-hint { width: auto }</style><div id=d></div>");
+  RefPtr<HintElement> e = adoptRef(new HintElement(*p.doc));
+  e->setAttribute(dom::QualifiedName::attribute("id"), AtomicString("h"));
+  e->setAttribute(dom::QualifiedName::attribute("width"), AtomicString("50"));
+  ExceptionState es;
+  p.el("d")->appendChild(*e, es);
+  p.update();
+  // Cascade 5 §6.2: hints lose to every author rule, layered or not, but beat the UA.
+  EXPECT_EQ(p.value("h", "margin-left"), "2px");
+  EXPECT_EQ(p.value("h", "width"), "auto");
+  e->setAttribute(dom::QualifiedName::attribute("class"), AtomicString("c"));
+  Page q(u"<!DOCTYPE html><div id=d></div>");
+  RefPtr<HintElement> f = adoptRef(new HintElement(*q.doc));
+  f->setAttribute(dom::QualifiedName::attribute("id"), AtomicString("h"));
+  f->setAttribute(dom::QualifiedName::attribute("width"), AtomicString("50%"));
+  q.el("d")->appendChild(*f, es);
+  q.update();
+  EXPECT_EQ(q.value("h", "width"), "50%");
+  EXPECT_EQ(q.value("h", "margin-left"), "4px");
+  f->setAttribute(dom::QualifiedName::attribute("width"), AtomicString("7"));
+  EXPECT_EQ(q.value("h", "width"), "7px");  // a presentational attribute change restyles the element
+}
+
+TEST(Cascade, InterpolationsEnterAsAnimationAndTransitionOrigins) {
+  Page p(u"<!DOCTYPE html><div id=a></div>");
+  RefPtr<css::CSSPropertyValueSet> author = css::CSSPropertyValueSet::parseDeclarations(
+      String(u"margin-left: 1px; margin-top: 1px !important; margin-right: 1px !important").view(), css::ParserContext());
+  MatchResult result;
+  result.addMatched(*author, CascadeOrigin::Author);
+  auto px = [](float v) { return css::CSSNumericValue::create(v, css::Unit::Px); };
+  ActiveInterpolations animation{{css::PropertyId::MarginLeft, AtomicString(), nullptr, [&](StyleResolverState&) { return px(5); }},
+                                 {css::PropertyId::MarginTop, AtomicString(), nullptr, [&](StyleResolverState&) { return px(6); }},
+                                 {css::PropertyId::Variable, AtomicString("--k"), nullptr,
+                                  [&](StyleResolverState&) { return px(8); }}};
+  ActiveInterpolations transition{{css::PropertyId::MarginRight, AtomicString(), nullptr,
+                                   [&](StyleResolverState&) { return px(7); }}};
+  StyleResolverState state(*p.engine, *p.el("a"), dom::PseudoKey(), p.doc->body()->computedStyle().get(), nullptr);
+  StyleCascade cascade(state);
+  cascade.addMatchResult(result);
+  cascade.addInterpolations(animation, CascadeOrigin::Animation);
+  cascade.addInterpolations(transition, CascadeOrigin::Transition);
+  cascade.apply();
+  EXPECT_TRUE(state.style().marginLeft() == Length::fixed(5));   // animations beat normal author declarations
+  EXPECT_TRUE(state.style().marginTop() == Length::fixed(1));    // ... but not important ones
+  EXPECT_TRUE(state.style().marginRight() == Length::fixed(7));  // transitions beat everything
+  const css::CSSValue* k = state.style().style().customProperties().get(AtomicString("--k"));
+  EXPECT_TRUE(k && k->cssText() == String("8px"));
+}
+
+TEST(StyleSheets, QuirksModeLoadsQuirksSheet) {
+  EXPECT_GT(uaStyleSheets(true).size(), uaStyleSheets(false).size());
+  EXPECT_FALSE(uaStyleSheetText("html").empty());
+  EXPECT_FALSE(uaStyleSheetText("style_mac").empty());
+  EXPECT_FALSE(uaStyleSheetText("style_fullscreen").empty());
+  EXPECT_GT(uaRuleSet(false).ruleCount(), 250u);
+  Page quirks(u"<html><body><table><tr><td id=td>x</td></tr></table><input type=radio id=r></body></html>");
+  EXPECT_TRUE(quirks.doc->inQuirksMode());
+  EXPECT_EQ(quirks.value("r", "border-top-left-radius"), "50%");  // mac.css
+}
+
+TEST(Robustness, DeepUnrenderedSubtreesResolveIteratively) {
+  // getComputedStyle inside a display:none subtree resolves every unstyled ancestor (style.md §11); script-built
+  // trees can be far deeper than the parser's 512 levels, so that walk must not recurse.
+  Page p(u"<!DOCTYPE html><div id=top style='display: none; color: rgb(1, 2, 3)'></div>");
+  ExceptionState es;
+  RefPtr<dom::Element> cur(p.el("top"));
+  for (int i = 0; i < 20000; ++i) {
+    RefPtr<dom::Element> next = p.doc->createElement(AtomicString("div"), es);
+    cur->appendChild(*next, es);
+    cur = next;
+  }
+  cur->setAttribute(dom::QualifiedName::attribute("id"), AtomicString("deep"));
+  EXPECT_EQ(p.value("deep", "color"), "rgb(1, 2, 3)");
+  EXPECT_EQ(p.value("deep", "color", "::selection"), "rgb(1, 2, 3)");  // no highlight rules: the element's color
+}

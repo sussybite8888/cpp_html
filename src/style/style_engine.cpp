@@ -453,54 +453,85 @@ std::shared_ptr<const ComputedStyle> StyleEngine::ensureComputedStyle(dom::Eleme
   if (!inRecalc_ && needsStyleRecalc()) recalcStyle();
   std::shared_ptr<const ComputedStyle> style = element.computedStyle();
   if (!style) {
-    dom::Element* parent = dom::FlatTreeTraversal::parentElement(element);
-    StyleRecalcContext ctx;
-    if (!parent && element.parentElement() && document_.documentElement() != &element) {
-      parent = element.parentElement();  // outside the flat tree (an unassigned host child): its DOM parent
-      ctx.isOutsideFlatTree = true;
+    // The unstyled ancestors (display:none subtrees can be deep): resolved top-down without recursion.
+    std::vector<std::pair<dom::Element*, bool>> chain;  // element, outside the flat tree
+    for (dom::Element* e = &element; e && !e->computedStyle() && chain.size() < 100000;) {
+      dom::Element* parent = dom::FlatTreeTraversal::parentElement(*e);
+      bool outside = false;
+      if (!parent && e->parentElement() && document_.documentElement() != e) {
+        parent = e->parentElement();  // outside the flat tree (an unassigned host child): its DOM parent
+        outside = true;
+      }
+      chain.push_back({e, outside});
+      e = parent;
     }
-    std::shared_ptr<const ComputedStyle> parentStyle = parent ? ensureComputedStyle(*parent) : nullptr;
-    const ComputedStyle* layoutParent = parentStyle.get();
-    style = resolver_->resolveStyle(element, ctx, parentStyle.get(), layoutParent);
+    dom::Element* top = chain.back().first;
+    dom::Element* topParent = chain.back().second ? top->parentElement() : dom::FlatTreeTraversal::parentElement(*top);
+    std::shared_ptr<const ComputedStyle> parentStyle = topParent ? topParent->computedStyle() : nullptr;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+      StyleRecalcContext ctx;
+      ctx.isOutsideFlatTree = it->second;
+      parentStyle = resolver_->resolveStyle(*it->first, ctx, parentStyle.get(), parentStyle.get());
+    }
+    style = parentStyle;
   }
   if (key.isNone()) return style;
   if (const auto& stored = element.pseudoElementStyle(key)) return stored;
+  if (isHighlightPseudo(key.id) && (!key.parent || key.parent->isNone())) return highlightStyle(element, key, style);
   // CSSOM §9: a pseudo-element without a box (or matching rules) still has the style its rules would give it.
   std::shared_ptr<const ComputedStyle> parentStyle = parentStyleForPseudo(element, key, style);
   StyleRecalcContext ctx;
   return resolver_->resolvePseudoStyle(element, key, *parentStyle, *style, ctx, false);
 }
 
-// CSS Pseudo 4 §3.5 highlight inheritance (shipped by Chrome): ::selection, ::highlight(), ::target-text,
-// ::spelling-error and ::grammar-error inherit from the same pseudo of the parent element; the root's inherit from
-// the root element itself (Chrome 156). Nested pseudos inherit from the outer pseudo-element.
+// Nested pseudos (::after::marker) inherit from the outer pseudo-element; the others from the originating element.
 std::shared_ptr<const ComputedStyle> StyleEngine::parentStyleForPseudo(
     dom::Element& element, const dom::PseudoKey& key, const std::shared_ptr<const ComputedStyle>& elementStyle) {
   if (key.parent && !key.parent->isNone()) {
     std::shared_ptr<const ComputedStyle> outer = ensureComputedStyle(element, *key.parent);
     return outer ? outer : elementStyle;
   }
-  if (isHighlightPseudo(key.id)) {
-    std::shared_ptr<const ComputedStyle> p = highlightParentStyle(element, key);
-    return p ? p : elementStyle;
-  }
   return elementStyle;
 }
 
-std::shared_ptr<const ComputedStyle> StyleEngine::highlightParentStyle(dom::Element& element, const dom::PseudoKey& key) {
-  dom::Element* parent = dom::FlatTreeTraversal::parentElement(element);
-  if (!parent) return nullptr;
-  return ensureComputedStyle(*parent, dom::PseudoKey(key.id, key.argument));
+// CSS Pseudo 4 §3.5 highlight inheritance as Chrome 156 ships it (tests/probes/style-cascade semantics): an element
+// whose highlight pseudo has matching rules cascades them over the highlight style of its nearest ancestor that has
+// one (else over its own style); an element without such rules uses that ancestor's highlight style as it is
+// (non-inherited properties included); with none in the chain, the style inherits from the originating element.
+// Resolved top-down in one pass; unstyled (display:none) ancestors are resolved on the way.
+std::shared_ptr<const ComputedStyle> StyleEngine::highlightStyle(dom::Element& element, const dom::PseudoKey& key,
+                                                                 const std::shared_ptr<const ComputedStyle>& style) {
+  std::vector<dom::Element*> chain{&element};
+  for (dom::Element* p = dom::FlatTreeTraversal::parentElement(element); p && chain.size() < 100000;
+       p = dom::FlatTreeTraversal::parentElement(*p)) {
+    chain.push_back(p);
+  }
+  const dom::PseudoKey own(key.id, key.argument);
+  std::shared_ptr<const ComputedStyle> highlight, previous;
+  StyleRecalcContext ctx;
+  for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+    dom::Element& a = **it;
+    std::shared_ptr<const ComputedStyle> aStyle = &a == &element ? style : a.computedStyle();
+    if (!aStyle) aStyle = resolver_->resolveStyle(a, ctx, previous.get(), previous.get());
+    previous = aStyle;
+    if (auto withRules = resolver_->resolvePseudoStyle(a, own, highlight ? *highlight : *aStyle, *aStyle, ctx, true)) {
+      highlight = std::move(withRules);
+    }
+  }
+  if (highlight) return highlight;
+  return resolver_->resolvePseudoStyle(element, own, *style, *style, ctx, false);
 }
 
 std::shared_ptr<const ComputedStyle> StyleEngine::resolvePseudoStyle(dom::Element& element, const dom::PseudoKey& key,
                                                                      const ComputedStyle& parentStyle) {
   StyleRecalcContext ctx;
   const ComputedStyle* originating = element.computedStyle() ? element.computedStyle().get() : &parentStyle;
-  std::shared_ptr<const ComputedStyle> parent;
-  if (isHighlightPseudo(key.id) || (key.parent && !key.parent->isNone())) {
-    parent = parentStyleForPseudo(element, key, element.computedStyle());
+  if (isHighlightPseudo(key.id) && element.computedStyle()) {
+    std::shared_ptr<const ComputedStyle> highlight = highlightStyle(element, key, element.computedStyle());
+    return highlight;
   }
+  std::shared_ptr<const ComputedStyle> parent;
+  if (key.parent && !key.parent->isNone()) parent = parentStyleForPseudo(element, key, element.computedStyle());
   return resolver_->resolvePseudoStyle(element, key, parent ? *parent : parentStyle, *originating, ctx, true);
 }
 

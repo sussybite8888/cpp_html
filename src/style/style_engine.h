@@ -86,7 +86,8 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
 
   // Queries
   std::shared_ptr<const ComputedStyle> ensureComputedStyle(dom::Element&, const dom::PseudoKey& = {});
-  // Highlight pseudos take the parent element's same pseudo as parent style; nested pseudos the outer pseudo's.
+  // Highlight pseudos follow highlight inheritance (CSS Pseudo 4 §3.5 as Chrome ships it); nested pseudos inherit from
+  // the outer pseudo's style. Null when no rule targets the pseudo-element (for highlights: none in the chain).
   std::shared_ptr<const ComputedStyle> resolvePseudoStyle(dom::Element&, const dom::PseudoKey&,
                                                           const ComputedStyle& parentStyle);
   // One @position-try attempt (try rule's declarations as the try origin, plus flip/swap tactics); layout's
@@ -168,7 +169,8 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   void clearSubtreeStyles(dom::Element&);
   void markSheetsDirtyIfStyleElement(const dom::Node&);
   void invalidateForSelectorChange(dom::Element&);
-  std::shared_ptr<const ComputedStyle> highlightParentStyle(dom::Element&, const dom::PseudoKey&);
+  std::shared_ptr<const ComputedStyle> highlightStyle(dom::Element&, const dom::PseudoKey&,
+                                                      const std::shared_ptr<const ComputedStyle>& elementStyle);
   std::shared_ptr<const ComputedStyle> parentStyleForPseudo(dom::Element&, const dom::PseudoKey&,
                                                             const std::shared_ptr<const ComputedStyle>& elementStyle);
 
