@@ -212,3 +212,9 @@ Owned paths are disjoint, and every merge_after chain stays inside one part.
   `args = {wave: 3, section: 6, part, skipPrep: true, resume: [], packages: wave3_parts.json[part].packages}`.
   First create the part's worktrees from main: `git worktree add /Users/darren/cpp_html-wt/<id> -b pkg/<id> main`.
 - In 3a the five props-* packages start only after style-cascade merges (opus, max effort), so 3a pairs well with 3d to use the idle slots.
+
+## 2026-10-28: parts 3s, 3a and 3b running
+
+The user asked to do 3s, 3a and 3b. They run as one workflow: wf_a9cffb66-ac1, part "3s+3a+3b", 14 packages, args in
+`_tools/wave3_sab_args.json`. The worktrees were created from main a3e434d. If it is interrupted, relaunch with the same args,
+listing packages with partial work in `resume` and dropping the merged ones.
