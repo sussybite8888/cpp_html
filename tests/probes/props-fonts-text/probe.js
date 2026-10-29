@@ -113,6 +113,8 @@ add('font-size-adjust', 'none', 'from-font', '0.5', '1', '0', '-1', 'ex-height 0
 wideFor('font-size-adjust');
 add('font-smooth', 'auto', 'always');
 add('-webkit-font-smoothing', 'auto', 'none', 'antialiased', 'subpixel-antialiased', 'foo');
+add('text-rendering', 'auto', 'optimizeSpeed', 'optimizeLegibility', 'geometricPrecision', 'OPTIMIZELEGIBILITY', 'foo', 'optimizeQuality');
+wideFor('text-rendering');
 
 // --- line-height, spacing, indent, transform, alignment ---
 add('line-height', 'normal', '1.5', '2', '0', '-1', '150%', '0%', '-10%', '20px', '1.5em', '2em', 'calc(1.5em + 2px)', 'calc(1.5)',
