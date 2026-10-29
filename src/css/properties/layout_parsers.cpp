@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <unordered_map>
 
 #include "css/properties/property_parser.h"
 #include "css/properties/property_registry.h"
@@ -905,24 +906,29 @@ RefPtr<const CSSValue> buildAreas(const std::vector<std::vector<AtomicString>>& 
   if (rows.empty() || rows[0].empty()) return nullptr;
   for (const auto& row : rows)
     if (row.size() != rows[0].size()) return nullptr;
-  std::vector<CSSGridTemplateAreasValue::Area> areas;
+  // One pass: each name's bounding box and cell count; the area is a rectangle iff the box holds exactly that many
+  // cells (linear in the number of cells, whatever the number of names).
+  struct Box { size_t y0, y1, x0, x1, cells; };
+  std::unordered_map<AtomicString, Box> boxes;
+  std::vector<AtomicString> order;
   for (size_t y = 0; y < rows.size(); ++y) {
     for (size_t x = 0; x < rows[y].size(); ++x) {
       const AtomicString& name = rows[y][x];
       if (name.isNull()) continue;
-      bool seen = false;
-      for (const auto& a : areas) seen = seen || a.name == name;
-      if (seen) continue;
-      size_t y1 = y, x1 = x;   // grow right then down while the rectangle stays the name
-      while (x1 + 1 < rows[y].size() && rows[y][x1 + 1] == name) ++x1;
-      while (y1 + 1 < rows.size() && rows[y1 + 1][x] == name) ++y1;
-      for (size_t yy = 0; yy < rows.size(); ++yy)
-        for (size_t xx = 0; xx < rows[yy].size(); ++xx) {
-          bool inside = yy >= y && yy <= y1 && xx >= x && xx <= x1;
-          if ((rows[yy][xx] == name) != inside) return nullptr;
-        }
-      areas.push_back({name, uint32_t(y + 1), uint32_t(y1 + 2), uint32_t(x + 1), uint32_t(x1 + 2)});
+      auto [it, fresh] = boxes.try_emplace(name, Box{y, y, x, x, 0});
+      if (fresh) order.push_back(name);
+      Box& b = it->second;
+      b.y1 = y;                                   // rows grow downward
+      b.x0 = std::min(b.x0, x);
+      b.x1 = std::max(b.x1, x);
+      ++b.cells;
     }
+  }
+  std::vector<CSSGridTemplateAreasValue::Area> areas;
+  for (const AtomicString& name : order) {
+    const Box& b = boxes[name];
+    if ((b.y1 - b.y0 + 1) * (b.x1 - b.x0 + 1) != b.cells) return nullptr;
+    areas.push_back({name, uint32_t(b.y0 + 1), uint32_t(b.y1 + 2), uint32_t(b.x0 + 1), uint32_t(b.x1 + 2)});
   }
   return CSSGridTemplateAreasValue::create(rows, std::move(areas));
 }

@@ -55,7 +55,4 @@ std::optional<ContentAlignment> contentAlignmentFromKeywords(const std::vector<c
 std::vector<css::Keyword> selfAlignmentKeywords(const SelfAlignment&);
 std::vector<css::Keyword> contentAlignmentKeywords(const ContentAlignment&);
 
-// Used flex-start / main axis helpers for layout-flex (Flexbox 1 §5.1).
-enum class FlexDirectionKind : uint8_t { Row, RowReverse, Column, ColumnReverse };
-
 }  // namespace web::style

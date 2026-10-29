@@ -470,4 +470,12 @@ TEST(PropsLayout, HostileInputSweeps) {
   sg.st().gridTemplateRows().expand(0, nullptr, &lines);
   EXPECT_LE(lines.size(), size_t(kGridMaxTracks) + 4001);   // expansion stops near kGridMaxTracks lines
   EXPECT_TRUE(supports("counter-reset", "a 1 b 2 c 3 d 4 e 5"));
+  // grid-template-areas with many distinct names is validated in linear time.
+  std::string areas;
+  for (int r = 0; r < 300; ++r) {
+    areas += "'";
+    for (int c = 0; c < 300; ++c) areas += "n" + std::to_string(r * 300 + c) + " ";
+    areas += "' ";
+  }
+  EXPECT_TRUE(supports("grid-template-areas", areas));
 }
