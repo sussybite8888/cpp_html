@@ -619,7 +619,9 @@ TEST(PseudoElements, GetComputedStylePseudoArgumentParsing) {
   for (const Case& c : cases) {
     auto key = parseComputedStylePseudo(String(c.text));
     EXPECT_EQ(key.has_value(), c.valid) << c.text;
-    if (key && c.valid) EXPECT_TRUE(key->id == c.id) << c.text;
+    if (key && c.valid) {
+      EXPECT_TRUE(key->id == c.id) << c.text;
+    }
   }
   Page p(u"<!DOCTYPE html><div id=a></div>");
   RefPtr<css::CSSStyleDeclaration> empty = getComputedStyle(*p.el("a"), String(":garbage"));
@@ -807,12 +809,17 @@ TEST(Inheritance, EveryInheritedPropertyInheritsAndNoOtherDoes) {
     if (builder::generatedApplier(id)) {
       bool hasField = false;
       bool equal = propertyFieldsEqual(id, *child, *parentStyle, hasField);
-      if (hasField && inherited) EXPECT_TRUE(equal) << css::propertyName(id);
+      if (hasField && inherited) {
+        EXPECT_TRUE(equal) << css::propertyName(id);
+      }
       continue;
     }
     const css::CSSValue* v = child->genericValue(id);
-    if (inherited) EXPECT_TRUE(v && v->cssText() == String("sentinel")) << css::propertyName(id);
-    else EXPECT_TRUE(v == nullptr) << css::propertyName(id);
+    if (inherited) {
+      EXPECT_TRUE(v && v->cssText() == String("sentinel")) << css::propertyName(id);
+    } else {
+      EXPECT_TRUE(v == nullptr) << css::propertyName(id);
+    }
     ++checked;
   }
   EXPECT_EQ(checked, generic);
@@ -959,10 +966,6 @@ TEST(Robustness, HostileSheetsAndValuesDoNotCrash) {
     EXPECT_TRUE(p.el("x") && p.el("x")->computedStyle());
   }
 }
-
-
-
-
 
 // --- container queries, @page, position-try, slots, media, hints, animations -------------------------------------
 
@@ -1164,4 +1167,58 @@ TEST(StyleSheets, UserOriginSitsBetweenUserAgentAndAuthor) {
   EXPECT_EQ(p.value("a", "margin-top"), "2px");
   EXPECT_EQ(p.value("a", "margin-right"), "2px");
   EXPECT_EQ(p.value("b", "margin-top"), "5px");  // beats html.css p { margin-block: 1em }
+}
+
+TEST(Robustness, DeepRenderedTreesRecalcWithoutRecursion) {
+  // Script-built trees can be far deeper than the parser's 512 levels; the recalc walk must not overflow the stack.
+  Page p(u"<!DOCTYPE html><div id=top style='color: rgb(1, 2, 3)'></div>");
+  ExceptionState es;
+  RefPtr<dom::Element> cur(p.el("top"));
+  for (int i = 0; i < 100000; ++i) {
+    RefPtr<dom::Element> next = p.doc->createElement(AtomicString(i % 2 ? "span" : "div"), es);
+    cur->appendChild(*next, es);
+    cur = next;
+  }
+  cur->setAttribute(dom::QualifiedName::attribute("id"), AtomicString("deep"));
+  p.update();
+  ASSERT_TRUE(cur->computedStyle());
+  EXPECT_EQ(p.value("deep", "color"), "rgb(1, 2, 3)");
+  p.el("top")->setAttribute(dom::QualifiedName::attribute("style"), AtomicString("color: rgb(4, 5, 6)"));
+  p.update();
+  EXPECT_EQ(p.value("deep", "color"), "rgb(4, 5, 6)");
+}
+
+TEST(Variables, DeepChainsResolveAsInChrome) {
+  // Chrome 156 resolves these with no fixed depth limit (var() chains of 6000, @function chains of 500, 300 nested
+  // fallbacks, 200 nested if()); only the stack bounds them.
+  auto chain = [](int n) {
+    std::string css = "--v0: 1px;";
+    for (int i = 1; i <= n; ++i) css += "--v" + std::to_string(i) + ": var(--v" + std::to_string(i - 1) + ");";
+    return css + "margin-left: var(--v" + std::to_string(n) + ")";
+  };
+  auto fallbacks = [](int n) {
+    std::string v = "1px";
+    for (int i = 0; i < n; ++i) v = "var(--u" + std::to_string(i) + ", " + v + ")";
+    return "margin-left: " + v;
+  };
+  auto ifs = [](int n) {
+    std::string v = "1px";
+    for (int i = 0; i < n; ++i) v = "if(supports(display: block): " + v + "; else: 9px)";
+    return "margin-left: " + v;
+  };
+  auto run = [](const std::string& style, const std::string& sheet = std::string()) {
+    Page p(String::fromUtf8("<!DOCTYPE html><style>" + sheet + "</style><div id=x style='" + style + "'></div>"));
+    return p.value("x", "margin-left");
+  };
+  for (int n : {10, 65, 100, 1000}) EXPECT_EQ(run(chain(n)), "1px") << n;
+  // Far past any stack: invalid at computed-value time, never a crash.
+  EXPECT_EQ(run(chain(30000)), "0px");
+  for (int n : {65, 100, 200}) EXPECT_EQ(run(fallbacks(n)), "1px") << n;
+  for (int n : {65, 100, 200}) EXPECT_EQ(run(ifs(n)), "1px") << n;
+  for (int n : {17, 64, 500}) {
+    std::string css = "@function --f0() { result: 1px; }";
+    for (int i = 1; i <= n; ++i)
+      css += "@function --f" + std::to_string(i) + "() { result: --f" + std::to_string(i - 1) + "(); }";
+    EXPECT_EQ(run("margin-left: --f" + std::to_string(n) + "()", css), "1px") << n;
+  }
 }

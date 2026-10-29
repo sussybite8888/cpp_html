@@ -7,8 +7,11 @@
 // Created by w0-style; owned by style-cascade.
 #include "style/cascade.h"
 
+#include <pthread.h>
+
 #include <algorithm>
 #include <climits>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 
@@ -128,8 +131,41 @@ using css::TokenType;
 
 constexpr size_t kMaxSubstitutedTokens = 100000;   // Blink caps substitution output as well (kMaxSubstitutionBytes)
 constexpr size_t kMaxSubstitutedChars = 2 << 20;
-constexpr int kMaxSubstitutionDepth = 64;
-constexpr int kMaxFunctionDepth = 16;
+// Chrome 156 has no fixed depth for var() chains (6000 resolve), nested fallbacks (300), nested if() (200) or
+// @function call chains (500): only its stack bounds them. Substitution recursion here is bounded the same way, by
+// the calling thread's remaining stack (a margin is kept for the parsers and builders below the deepest level), with
+// these caps when the thread's stack cannot be queried and as an upper bound otherwise.
+constexpr int kMaxSubstitutionDepth = 20000;
+constexpr int kMaxSubstitutionDepthWithoutStackInfo = 64;
+constexpr int kMaxFunctionDepth = 4000;
+
+// The lowest stack address substitution may recurse to on this thread, 0 when unknown.
+uintptr_t substitutionStackFloor() {
+  uintptr_t top = 0;
+  size_t size = 0;
+#if defined(__APPLE__)
+  top = reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(pthread_self()));  // the highest address
+  size = pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__)
+  pthread_attr_t attr;
+  if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+    void* low = nullptr;
+    if (pthread_attr_getstack(&attr, &low, &size) == 0) top = reinterpret_cast<uintptr_t>(low) + size;
+    pthread_attr_destroy(&attr);
+  }
+#endif
+  if (!top || size < (256u << 10) || size > top) return 0;
+  const size_t margin = std::min<size_t>(1u << 20, size / 2);
+  return top - size + margin;
+}
+
+// True when one more level of var()/if()/@function substitution would recurse too deep.
+bool substitutionTooDeep(size_t depth) {
+  static thread_local const uintptr_t floor = substitutionStackFloor();
+  if (!floor) return depth > static_cast<size_t>(kMaxSubstitutionDepthWithoutStackInfo);
+  return depth > static_cast<size_t>(kMaxSubstitutionDepth) ||
+         reinterpret_cast<uintptr_t>(__builtin_frame_address(0)) < floor;
+}
 
 // CSS Syntax 3 §9: adjacent tokens that would tokenize differently when concatenated get a comment between them.
 bool needsComment(const Token& a, const Token& b) {
@@ -827,7 +863,7 @@ const css::CSSValue* StyleCascade::Impl::resolveCustom(const AtomicString& name)
     markCycle(name);
     return nullptr;
   }
-  if (customStack_.size() > static_cast<size_t>(kMaxSubstitutionDepth)) return nullptr;
+  if (substitutionTooDeep(customStack_.size())) return nullptr;
   entry.state = State::InProgress;
   customStack_.push_back(name);
   const PropertyRegistration* reg = engine_.registeredProperty(name);
@@ -963,7 +999,7 @@ bool StyleCascade::Impl::rangeNeedsSubstitution(TokenRange r, const SubstContext
 }
 
 bool StyleCascade::Impl::substitute(TokenRange r, const SubstContext& c, TokenSeq& out) {
-  if (c.depth > kMaxSubstitutionDepth || out.overflowed()) return false;
+  if (substitutionTooDeep(static_cast<size_t>(c.depth)) || out.overflowed()) return false;
   const Token* runStart = r.begin();
   const Token* const end = r.end();
   while (!r.atEnd()) {
@@ -1205,7 +1241,7 @@ bool StyleCascade::Impl::substituteIf(TokenRange args, const SubstContext& c, To
 // <boolean-expr[ <if-test> ]> (CSS Values 5 §8.1, Media Queries 4 §3.1 three-valued logic).
 StyleCascade::Impl::Tri StyleCascade::Impl::evaluateCondition(TokenRange r, const SubstContext& c) {
   r = r.trimmed();
-  if (c.depth > kMaxSubstitutionDepth) return Tri::Unknown;
+  if (substitutionTooDeep(static_cast<size_t>(c.depth))) return Tri::Unknown;
   auto group = [&](TokenRange& cur) -> Tri {
     cur.consumeWhitespace();
     const Token& t = cur.peek();
@@ -1427,7 +1463,8 @@ bool StyleCascade::Impl::callFunction(const AtomicString& name, TokenRange args,
   const css::CSSFunctionRule* rule = engine_.functionRule(name, c.scope);
   if (!rule) return false;
   if (std::find(functionStack_.begin(), functionStack_.end(), rule) != functionStack_.end()) return false;
-  if (functionStack_.size() >= static_cast<size_t>(kMaxFunctionDepth)) return false;
+  if (functionStack_.size() >= static_cast<size_t>(kMaxFunctionDepth) || substitutionTooDeep(functionStack_.size()))
+    return false;
   std::vector<TokenRange> argRanges;
   if (!args.trimmed().atEnd()) argRanges = splitTopLevel(args, TokenType::Comma);
   const auto& params = rule->parameters();

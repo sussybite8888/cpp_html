@@ -369,62 +369,81 @@ void StyleEngine::recalcStyle() {
   inRecalc_ = false;
 }
 
-void StyleEngine::recalcElement(dom::Element& element, const ComputedStyle* parent, const ComputedStyle* layoutParent,
-                                RecalcFlags flags) {
-  const bool dirty = flags.force || element.needsStyleRecalc() || !element.computedStyle();
-  if (!dirty && !element.childNeedsStyleRecalc() && !flags.visitAll) return;
-  RecalcFlags childFlags{flags.force, false};
-  bool nonInheritedChanged = false;
-  if (dirty) {
-    const dom::StyleChangeType change = element.styleChangeType();
-    std::shared_ptr<const ComputedStyle> old = element.computedStyle();
-    StyleRecalcContext ctx;
-    ctx.oldStyle = old.get();
-    std::shared_ptr<const ComputedStyle> style = resolver_->resolveStyle(element, ctx, parent, layoutParent);
-    StyleRecalcChange record;
-    record.element = &element;
-    record.diff = old ? old->diff(*style) : StyleDifference{true};
-    record.reattach = record.diff.reattach || element.needsReattachLayoutTree();
-    if (animations_) animations_->updateCSSAnimations(element, dom::PseudoId::None, old.get(), *style);
-    element.setComputedStyle(style);
-    if (!style->isDisplayNone()) updatePseudoStyles(element, *style, record);
-    if (!record.diff.isEmpty() || record.reattach) recalcChanges_.push_back(record);
-    // Descend when the change is subtree-wide or the inherited data changed (custom properties included); a child
-    // that inherited a non-inherited property explicitly follows non-inherited changes too.
-    childFlags.force = flags.force || change == dom::StyleChangeType::SubtreeChange ||
-                       change == dom::StyleChangeType::Reattach || !old || !old->inheritedEqual(*style);
-    // The root's font is every rem unit's base (CSS Values 4 §6.1.1).
-    if (old && document_.documentElement() == &element && !(old->fontDescription() == style->fontDescription())) {
-      childFlags.force = true;
+// The walk keeps its own stack (pre-order, the order of the recursive description): script-built trees can be far
+// deeper than the parser's 512 levels.
+void StyleEngine::recalcElement(dom::Element& rootElement, const ComputedStyle* rootParent,
+                                const ComputedStyle* rootLayoutParent, RecalcFlags rootFlags) {
+  struct Frame {
+    dom::Element* element;
+    const ComputedStyle* parent;        // owned by the parent element, unchanged while its subtree is walked
+    const ComputedStyle* layoutParent;
+    RecalcFlags flags;
+  };
+  std::vector<Frame> stack{{&rootElement, rootParent, rootLayoutParent, rootFlags}};
+  std::vector<Frame> children;
+  while (!stack.empty()) {
+    const Frame frame = stack.back();
+    stack.pop_back();
+    dom::Element& element = *frame.element;
+    const RecalcFlags flags = frame.flags;
+    const bool dirty = flags.force || element.needsStyleRecalc() || !element.computedStyle();
+    if (!dirty && !element.childNeedsStyleRecalc() && !flags.visitAll) continue;
+    RecalcFlags childFlags{flags.force, false};
+    bool nonInheritedChanged = false;
+    if (dirty) {
+      const dom::StyleChangeType change = element.styleChangeType();
+      std::shared_ptr<const ComputedStyle> old = element.computedStyle();
+      StyleRecalcContext ctx;
+      ctx.oldStyle = old.get();
+      std::shared_ptr<const ComputedStyle> style = resolver_->resolveStyle(element, ctx, frame.parent, frame.layoutParent);
+      StyleRecalcChange record;
+      record.element = &element;
+      record.diff = old ? old->diff(*style) : StyleDifference{true};
+      record.reattach = record.diff.reattach || element.needsReattachLayoutTree();
+      if (animations_) animations_->updateCSSAnimations(element, dom::PseudoId::None, old.get(), *style);
+      element.setComputedStyle(style);
+      if (!style->isDisplayNone()) updatePseudoStyles(element, *style, record);
+      if (!record.diff.isEmpty() || record.reattach) recalcChanges_.push_back(record);
+      // Descend when the change is subtree-wide or the inherited data changed (custom properties included); a child
+      // that inherited a non-inherited property explicitly follows non-inherited changes too.
+      childFlags.force = flags.force || change == dom::StyleChangeType::SubtreeChange ||
+                         change == dom::StyleChangeType::Reattach || !old || !old->inheritedEqual(*style);
+      // The root's font is every rem unit's base (CSS Values 4 §6.1.1).
+      if (old && document_.documentElement() == &element && !(old->fontDescription() == style->fontDescription())) {
+        childFlags.force = true;
+      }
+      nonInheritedChanged = old && !old->nonInheritedEqual(*style);
     }
-    nonInheritedChanged = old && !old->nonInheritedEqual(*style);
-  }
-  // Dirty bits of shadow trees and slotted light children climb to the host through the DOM tree, not the flat
-  // tree: a host whose descendants are dirty visits its whole flat subtree (restyling only what is dirty).
-  if (element.isShadowHost() && element.childNeedsStyleRecalc()) childFlags.visitAll = true;
-  for (dom::ShadowRoot* root : {element.authorShadowRoot(), element.userAgentShadowRoot()}) {
-    if (!root) continue;
-    if (root->childNeedsStyleRecalc() || root->needsStyleRecalc()) childFlags.visitAll = true;
-    root->clearNeedsStyleRecalc();
-    root->setChildNeedsStyleRecalc(false);
-  }
-  if (flags.visitAll) childFlags.visitAll = true;
-  element.clearNeedsStyleRecalc();
-  element.setChildNeedsStyleRecalc(false);
-  const ComputedStyle& style = *element.computedStyle();
-  if (style.isDisplayNone()) {  // display:none subtrees are not styled (ensureComputedStyle computes on demand)
-    clearSubtreeStyles(element);
-    return;
-  }
-  // display: contents boxes are skipped by layout; their children's layout parent is the nearest box ancestor.
-  const ComputedStyle* childLayoutParent = style.isDisplayContents() && layoutParent ? layoutParent : &style;
-  for (dom::Node* child = dom::FlatTreeTraversal::firstChild(element); child;
-       child = dom::FlatTreeTraversal::nextSibling(*child)) {
-    if (!child->isElementNode()) continue;
-    auto& e = static_cast<dom::Element&>(*child);
-    RecalcFlags f = childFlags;
-    if (nonInheritedChanged && e.computedStyle() && e.computedStyle()->hasExplicitInheritance()) f.force = true;
-    recalcElement(e, &style, childLayoutParent, f);
+    // Dirty bits of shadow trees and slotted light children climb to the host through the DOM tree, not the flat
+    // tree: a host whose descendants are dirty visits its whole flat subtree (restyling only what is dirty).
+    if (element.isShadowHost() && element.childNeedsStyleRecalc()) childFlags.visitAll = true;
+    for (dom::ShadowRoot* root : {element.authorShadowRoot(), element.userAgentShadowRoot()}) {
+      if (!root) continue;
+      if (root->childNeedsStyleRecalc() || root->needsStyleRecalc()) childFlags.visitAll = true;
+      root->clearNeedsStyleRecalc();
+      root->setChildNeedsStyleRecalc(false);
+    }
+    if (flags.visitAll) childFlags.visitAll = true;
+    element.clearNeedsStyleRecalc();
+    element.setChildNeedsStyleRecalc(false);
+    const ComputedStyle& style = *element.computedStyle();
+    if (style.isDisplayNone()) {  // display:none subtrees are not styled (ensureComputedStyle computes on demand)
+      clearSubtreeStyles(element);
+      continue;
+    }
+    // display: contents boxes are skipped by layout; their children's layout parent is the nearest box ancestor.
+    const ComputedStyle* childLayoutParent =
+        style.isDisplayContents() && frame.layoutParent ? frame.layoutParent : &style;
+    children.clear();
+    for (dom::Node* child = dom::FlatTreeTraversal::firstChild(element); child;
+         child = dom::FlatTreeTraversal::nextSibling(*child)) {
+      if (!child->isElementNode()) continue;
+      auto& e = static_cast<dom::Element&>(*child);
+      RecalcFlags f = childFlags;
+      if (nonInheritedChanged && e.computedStyle() && e.computedStyle()->hasExplicitInheritance()) f.force = true;
+      children.push_back({&e, &style, childLayoutParent, f});
+    }
+    stack.insert(stack.end(), children.rbegin(), children.rend());  // first child on top
   }
 }
 
