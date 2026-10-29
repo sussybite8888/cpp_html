@@ -170,11 +170,10 @@ TEST(PropsBackgroundsBorders, ChromeProbe) {
     }
   }
   const char* names[3] = {"parse", "serialize", "computed"};
-  // Floors measured by props-backgrounds-borders (2642 comparisons per column). The misses are all deliberate or reported: the
-  // computed border-image shorthand of a `none` source with other components (Chrome reports `none`; that cannot be told from an
-  // explicit set and would not round-trip, see backgrounds_parsers.cpp), `border: 0 none` (Chrome's declaration omits the style
-  // none that its computed shorthand writes; both reach one serializer here) and var() in the flow-relative `border-block`
-  // shorthand (the cascade matches the substituted shorthand's longhands against the physical ones: contract request).
+  // Floors measured by props-backgrounds-borders (2642 comparisons per column). The 5 computed misses: the computed border-image
+  // shorthand of a `none` source with other components (Chrome reports `none`; that cannot be told from an explicit set and
+  // would not round-trip, see backgrounds_parsers.cpp) and var() in the flow-relative `border-block` shorthand (the cascade
+  // matches the substituted shorthand's longhands against the physical ones: contract request).
   const double floors[3] = {99.9, 99.9, 99.7};
   for (int i = 0; i < 3; ++i) {
     double pct = 100.0 * double(exact[i]) / double(total);

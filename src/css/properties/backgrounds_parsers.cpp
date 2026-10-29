@@ -377,51 +377,42 @@ String serializeBackgroundPosition(PropertyId shorthand, const CSSPropertyValueS
   return joinParts(layers, ", ");
 }
 
-// border / border-top / ... (Backgrounds 3 §4.4): width style color per side, every side equal. `physical` shorthands omit what a
-// shorthand leaves implicit and the `medium` / `currentcolor` keywords (and `none` once nothing else is left), and are empty
-// when nothing remains; the flow-relative single sides print the components that were written.
-String serializeBorderSides(PropertyId shorthand, const CSSPropertyValueSet& set, bool physical, bool withImage) {
-  Found v;
-  String result;
-  if (!commonPrelude(shorthand, set, v, result)) return result;
-  size_t sideLonghands = v.size() - (withImage ? 5 : 0);
-  if (withImage) {  // `border` resets border-image: serializable only while those are initial
-    for (size_t i = sideLonghands; i < v.size(); ++i) {
-      RefPtr<const CSSValue> init = initialValueOf(longhandsOf(shorthand)[i]);
-      if (!v[i]->implicit && !(init && init->cssText() == v[i]->value->cssText())) return String();
-    }
-  }
-  // Side groups in the registry order of the shorthand: width x n, style x n, color x n (border) or w s c per side.
-  std::span<const PropertyId> l = longhandsOf(shorthand);
-  const CSSPropertyValue* comp[3] = {nullptr, nullptr, nullptr};
-  for (size_t i = 0; i < sideLonghands; ++i) {
-    std::string_view name = propertyName(l[i]);
-    int kind = name.ends_with("-width") ? 0 : name.ends_with("-style") ? 1 : 2;
-    if (comp[kind]) {
-      bool same = comp[kind]->implicit == v[i]->implicit && (v[i]->implicit || comp[kind]->value->cssText() == v[i]->value->cssText());
-      if (!same) return String();
-    } else {
-      comp[kind] = v[i];
-    }
-  }
-  String text[3];
-  bool skip[3] = {false, false, false};
-  for (int k = 0; k < 3; ++k) {
-    if (!comp[k]) { skip[k] = true; continue; }
-    text[k] = comp[k]->implicit ? String() : comp[k]->value->cssText();
-    skip[k] = comp[k]->implicit;
-    if (physical && !skip[k]) skip[k] = (k == 0 && text[k] == "medium") || (k == 2 && text[k] == "currentcolor");
-  }
-  if (physical && !skip[1] && text[1] == "none" && skip[0] && skip[2]) skip[1] = true;
-  std::vector<String> parts;
-  for (int k = 0; k < 3; ++k)
-    if (!skip[k]) parts.push_back(text[k]);
-  return joinParts(parts, " ");
+// border / border-top / ... (Backgrounds 3 §4.4). props-box-display registers the declaration serializer of these shorthands
+// (components equal to their initial value omitted, box_parsers.cpp) before this file runs; getComputedStyle builds its set
+// from computed longhand values and Chrome lists every component there (`0px none rgb(0, 0, 0)`). A set whose three components
+// are all explicit and written the way a computed value is (a px width, a color in rgb()/color() form) is that case: it prints
+// the components in full, every side equal; anything else goes to the box serializer.
+ShorthandSerializer gDeclarationSerializers[kPropertyCount];
+
+bool computedColorText(const String& t) {
+  return t.startsWith(u"rgb") || t.startsWith(u"color(") || t.startsWith(u"lab(") || t.startsWith(u"lch(") || t.startsWith(u"oklab(") ||
+         t.startsWith(u"oklch(");
 }
 
-String serializeBorder(PropertyId s, const CSSPropertyValueSet& set) { return serializeBorderSides(s, set, true, true); }
-String serializeBorderPhysicalSide(PropertyId s, const CSSPropertyValueSet& set) { return serializeBorderSides(s, set, true, false); }
-String serializeBorderLogicalSide(PropertyId s, const CSSPropertyValueSet& set) { return serializeBorderSides(s, set, false, false); }
+template <PropertyId id>
+String serializeBorderFamily(PropertyId shorthand, const CSSPropertyValueSet& set) {
+  std::span<const PropertyId> l = longhandsOf(shorthand);
+  String text[3];
+  bool computed = true;
+  for (size_t i = 0; i < l.size() && computed; ++i) {
+    const CSSPropertyValue* p = set.find(l[i]);
+    std::string_view name = propertyName(l[i]);
+    if (!p || !p->value || p->implicit || p->value->kind() == CSSValue::Kind::CSSWide || p->value->kind() == CSSValue::Kind::PendingSubstitution ||
+        p->value->kind() == CSSValue::Kind::Unparsed) {
+      computed = false;
+      break;
+    }
+    if (name.starts_with("border-image") || name.starts_with("-webkit")) continue;
+    const int kind = name.ends_with("-width") ? 0 : name.ends_with("-style") ? 1 : 2;
+    String t = p->value->cssText();
+    if (kind == 0 && !t.endsWith(u"px")) computed = false;
+    if (kind == 2 && !computedColorText(t)) computed = false;
+    if (!text[kind].isEmpty() && text[kind] != t) return String();  // the sides differ: no shorthand spelling
+    text[kind] = t;
+  }
+  if (!computed || text[0].isEmpty() || text[1].isEmpty() || text[2].isEmpty()) return gDeclarationSerializers[static_cast<size_t>(id)] ? gDeclarationSerializers[static_cast<size_t>(id)](shorthand, set) : String();
+  return text[0] + " " + text[1] + " " + text[2];
+}
 
 // border-image / -webkit-mask-box-image (Backgrounds 3 §6): the source alone while slice, width, outset and repeat are initial,
 // else all five (`source slice / width / outset repeat`). Deliberate deviation: Chrome's getComputedStyle reports `none` for a
@@ -671,17 +662,25 @@ void registerBackgroundBorderParsers(PropertyParserRegistry& r) {
   r.setShorthand(PropertyId::BorderImage, parseBorderImageShorthand, serializeImageShorthand);
   r.setShorthand(PropertyId::WebkitMaskBoxImage, parseMaskBoxImageShorthand, serializeImageShorthand);
   // Serialization only: the generic expansion parses these.
-  r.setShorthand(PropertyId::Border, parseBorderShorthand<PropertyId::Border>, serializeBorder);
-  r.setShorthand(PropertyId::BorderTop, parseBorderShorthand<PropertyId::BorderTop>, serializeBorderPhysicalSide);
-  r.setShorthand(PropertyId::BorderRight, parseBorderShorthand<PropertyId::BorderRight>, serializeBorderPhysicalSide);
-  r.setShorthand(PropertyId::BorderBottom, parseBorderShorthand<PropertyId::BorderBottom>, serializeBorderPhysicalSide);
-  r.setShorthand(PropertyId::BorderLeft, parseBorderShorthand<PropertyId::BorderLeft>, serializeBorderPhysicalSide);
-  r.setShorthand(PropertyId::BorderBlock, parseBorderShorthand<PropertyId::BorderBlock>, serializeBorderPhysicalSide);
-  r.setShorthand(PropertyId::BorderInline, parseBorderShorthand<PropertyId::BorderInline>, serializeBorderPhysicalSide);
-  r.setShorthand(PropertyId::BorderBlockStart, nullptr, serializeBorderLogicalSide);  // omitted longhands stay `initial`
-  r.setShorthand(PropertyId::BorderBlockEnd, nullptr, serializeBorderLogicalSide);  // omitted longhands stay `initial`
-  r.setShorthand(PropertyId::BorderInlineStart, nullptr, serializeBorderLogicalSide);  // omitted longhands stay `initial`
-  r.setShorthand(PropertyId::BorderInlineEnd, nullptr, serializeBorderLogicalSide);  // omitted longhands stay `initial`
+  // The border shorthands' declaration serializers belong to props-box-display (registered before this runs, box_parsers.cpp);
+  // they are kept for declarations, serializeBorderFamily handles the computed set, and the expansion is wrapped here.
+  for (PropertyId id : {PropertyId::Border, PropertyId::BorderTop, PropertyId::BorderRight, PropertyId::BorderBottom, PropertyId::BorderLeft,
+                        PropertyId::BorderBlock, PropertyId::BorderInline, PropertyId::BorderBlockStart, PropertyId::BorderBlockEnd,
+                        PropertyId::BorderInlineStart, PropertyId::BorderInlineEnd})
+    gDeclarationSerializers[static_cast<size_t>(id)] = r.serializer(id);
+#define WEB_BORDER_FAMILY(P, parser) r.setShorthand(PropertyId::P, parser, serializeBorderFamily<PropertyId::P>)
+  WEB_BORDER_FAMILY(Border, parseBorderShorthand<PropertyId::Border>);
+  WEB_BORDER_FAMILY(BorderTop, parseBorderShorthand<PropertyId::BorderTop>);
+  WEB_BORDER_FAMILY(BorderRight, parseBorderShorthand<PropertyId::BorderRight>);
+  WEB_BORDER_FAMILY(BorderBottom, parseBorderShorthand<PropertyId::BorderBottom>);
+  WEB_BORDER_FAMILY(BorderLeft, parseBorderShorthand<PropertyId::BorderLeft>);
+  WEB_BORDER_FAMILY(BorderBlock, parseBorderShorthand<PropertyId::BorderBlock>);
+  WEB_BORDER_FAMILY(BorderInline, parseBorderShorthand<PropertyId::BorderInline>);
+  WEB_BORDER_FAMILY(BorderBlockStart, nullptr);  // omitted longhands stay `initial`
+  WEB_BORDER_FAMILY(BorderBlockEnd, nullptr);
+  WEB_BORDER_FAMILY(BorderInlineStart, nullptr);
+  WEB_BORDER_FAMILY(BorderInlineEnd, nullptr);
+#undef WEB_BORDER_FAMILY
   r.setShorthand(PropertyId::Outline, nullptr, serializeOutline);
   r.setLonghand(PropertyId::OutlineColor, grammarWithout<PropertyId::OutlineColor, K::Auto>);
   r.setLonghand(PropertyId::ObjectFit, parseObjectFit);
