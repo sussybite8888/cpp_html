@@ -718,6 +718,12 @@ TEST(ComputedValues, ColorsKeepTheirSpaceAndResolveCurrentColor) {
   gfx::Color used = border.resolve(gfx::Color::fromRGBA8(0, 0, 255));
   EXPECT_NEAR(used.r, 0.5f, 0.01f);
   EXPECT_NEAR(used.b, 0.5f, 0.01f);
+  // Paint's used colors, typed field or not: currentcolor and mixes over it resolve against `color`.
+  const ComputedStyle& style = *p.el("a")->computedStyle();
+  EXPECT_EQ(style.visitedDependentColor(css::PropertyId::OutlineColor).toRGBA32(), 0x0000FFFFu);
+  EXPECT_EQ(style.visitedDependentColor(css::PropertyId::TextEmphasisColor).toRGBA32(), 0x010101FFu);
+  EXPECT_EQ(style.visitedDependentColor(css::PropertyId::BorderTopColor).toRGBA32(), 0x800080FFu);
+  EXPECT_EQ(style.visitedDependentColor(css::PropertyId::TextDecorationColor).toRGBA32(), 0x0000FFFFu);  // initial
 }
 
 TEST(ComputedValues, InternalAutoBaseFollowsAppearance) {
@@ -1295,4 +1301,50 @@ TEST(StyleAdjuster, DisplayContentsOnUnusualElements) {
       {"sa", "none"}, {"sw", "none"}, {"fo", "none"}, {"fodiv", "contents"}, {"fosvg", "none"}, {"svgc", "none"},
       {"mathc", "none"}, {"mrow", "none"}, {"mi", "none"}};
   for (const auto& [id, display] : expected) EXPECT_EQ(p.value(id, "display"), display) << id;
+}
+
+TEST(StyleAdjuster, TextDecorationsPropagateAsInChrome) {
+  // CSS Text Decoration 3 §2.1; -webkit-text-decorations-in-effect values from Chrome 156.
+  Page p(u"<!DOCTYPE html><style>#set { -webkit-text-decorations-in-effect: overline }</style>"
+         u"<a href=#x style='text-decoration: underline' id=a><span id=s1>x<b id=b1>y</b></span>"
+         u"<span id=ib style='display:inline-block'><i id=i1>z</i></span><span id=fl style='float:left'><i id=i2>z</i></span>"
+         u"<span id=ab style='position:absolute'><i id=i3>z</i></span><span id=rel style='position:relative'>r</span>"
+         u"<span id=tc style='display:table-cell'>t</span><span id=rt style='display:ruby-text'>t</span><img id=img>"
+         u"<svg id=svg><text id=svgtext>t</text></svg><math id=math style='display: math'></math></a>"
+         u"<div id=d style='text-decoration: line-through overline'><p id=p style='text-decoration: underline wavy red'>"
+         u"<span id=s2>q</span></p><div id=c style='display:contents'><i id=i4>w</i></div></div>"
+         u"<span id=set>set</span><span style='text-decoration: underline'><span id=set2"
+         u" style='-webkit-text-decorations-in-effect: none'>n</span></span><div id=host style='text-decoration: underline'></div>");
+  ExceptionState es;
+  RefPtr<dom::ShadowRoot> root = p.el("host")->attachShadow(dom::ShadowRootInit{}, es);
+  RefPtr<dom::Element> inShadow = p.doc->createElement(AtomicString("span"), es);
+  root->appendChild(*inShadow, es);
+  p.update();
+  const std::pair<const char*, const char*> expected[] = {
+      {"a", "underline"}, {"s1", "underline"}, {"b1", "underline"}, {"ib", "none"}, {"i1", "none"}, {"fl", "none"},
+      {"i2", "none"}, {"ab", "none"}, {"i3", "none"}, {"rel", "underline"}, {"tc", "underline"}, {"rt", "none"},
+      {"img", "underline"}, {"svg", "none"}, {"svgtext", "none"}, {"math", "none"},
+      {"d", "overline line-through"}, {"p", "underline overline line-through"},
+      {"s2", "underline overline line-through"}, {"c", "overline line-through"}, {"i4", "overline line-through"},
+      {"set", "none"}, {"set2", "underline"}, {"host", "underline"}};
+  for (const auto& [id, value] : expected) EXPECT_EQ(p.value(id, "-webkit-text-decorations-in-effect"), value) << id;
+  RefPtr<css::CSSStyleDeclaration> shadow = getComputedStyle(*inShadow, String());
+  EXPECT_EQ(shadow->getPropertyValue(String(u"-webkit-text-decorations-in-effect")).toUtf8(), "underline");
+  // Each decoration keeps its decorating box's line, style and resolved color, outermost first.
+  const auto& list = p.el("s2")->computedStyle()->appliedTextDecorations().list();
+  ASSERT_EQ(list.size(), 2u);
+  EXPECT_EQ(list[0].lines, AppliedTextDecoration::kOverline | AppliedTextDecoration::kLineThrough);
+  EXPECT_TRUE(list[0].style == css::Keyword::Solid);
+  EXPECT_EQ(list[0].color.toRGBA32(), 0x000000FFu);
+  EXPECT_EQ(list[1].lines, AppliedTextDecoration::kUnderline);
+  EXPECT_TRUE(list[1].style == css::Keyword::Wavy);
+  EXPECT_EQ(list[1].color.toRGBA32(), 0xFF0000FFu);
+
+  // Quirks mode: a <font color> recolors the decorations it inherits (Blink OverridesTextDecorationColors).
+  Page q(u"<html><div style='text-decoration: underline; color: rgb(0, 0, 255)'><font color=red style='color: red' id=f>"
+         u"<span id=fs>x</span></font></div>");
+  ASSERT_TRUE(q.doc->inQuirksMode());
+  const auto& quirky = q.el("fs")->computedStyle()->appliedTextDecorations().list();
+  ASSERT_EQ(quirky.size(), 1u);
+  EXPECT_EQ(quirky[0].color.toRGBA32(), 0xFF0000FFu);
 }

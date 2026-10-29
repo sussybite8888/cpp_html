@@ -2,6 +2,7 @@
 #include "style/computed_style.h"
 
 #include "css/properties/property_registry.h"
+#include "css/values/color_value.h"
 #include "style/builder/converters.h"
 #include "style/computed/computed_value.h"
 
@@ -132,8 +133,17 @@ gfx::Color ComputedStyle::visitedDependentColor(css::PropertyId id) const {
     case css::PropertyId::BorderRightColor: return borderRightColor().resolve(current);
     case css::PropertyId::BorderBottomColor: return borderBottomColor().resolve(current);
     case css::PropertyId::BorderLeftColor: return borderLeftColor().resolve(current);
-    default: return current;
+    case css::PropertyId::Color: return current;
+    default: break;
   }
+  // Color properties without a typed field keep their computed value (an absolute color, currentcolor, or a mix or
+  // relative color over currentcolor) generically: resolve it against this style's color.
+  RefPtr<const css::CSSValue> v = computedValueForProperty(id, *this, {});
+  if (v && v->is<css::CSSValueList>() && v->to<css::CSSValueList>().size() == 1) v = v->to<css::CSSValueList>().items()[0];
+  if (!v || !v->is<css::CSSColorValue>()) return current;
+  css::ColorResolveContext ctx;
+  ctx.currentColor = current;
+  return css::resolveColor(v->to<css::CSSColorValue>().color(), ctx);
 }
 
 ComputedStyleBuilder::ComputedStyleBuilder() : ComputedStyleBuilderBase(std::make_shared<ComputedStyle>()) {}

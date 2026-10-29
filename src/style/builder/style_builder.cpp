@@ -14,6 +14,8 @@ namespace web::style::builder {
 // one that reaches the builder had nothing to roll back to and behaves as unset). Typed fields go through their
 // generated appliers; other properties store their computed CSSValue generically (style.md §2.1).
 void applyProperty(css::PropertyId id, StyleResolverState& state, const css::CSSValue& value) {
+  // Blink parses -webkit-text-decorations-in-effect but its value is the StyleAdjuster's propagation (Chrome 156).
+  if (id == css::PropertyId::WebkitTextDecorationsInEffect) return;
   const GeneratedApplier* applier = generatedApplier(id);
   if (value.kind() == css::CSSValue::Kind::Unparsed || value.kind() == css::CSSValue::Kind::PendingSubstitution) {
     // Substitution happens in the cascade; a reference left here is invalid at computed-value time.

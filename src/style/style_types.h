@@ -245,6 +245,38 @@ class CustomPropertyMap {
   std::map<AtomicString, std::pair<RefPtr<const css::CSSValue>, bool /* inherited */>> entries_;
 };
 
+// CSS Text Decoration 3 §2.1 propagation (Blink AppliedTextDecoration): a decoration a decorating box applies to all
+// of its in-flow content. StyleAdjuster appends the element's own text-decoration to its parent's list; atomic
+// inlines, floats, out-of-flow boxes, ruby text, inline math and outermost <svg> start an empty one. Paint draws the
+// list of a text's parent box (Text Decoration 4 §2.6: each decoration with its decorating box's style and color).
+struct AppliedTextDecoration {
+  enum Line : uint8_t { kUnderline = 1, kOverline = 2, kLineThrough = 4, kBlink = 8, kSpellingError = 16,
+                        kGrammarError = 32 };
+  uint8_t lines = 0;
+  css::Keyword style = css::Keyword::Solid;  // text-decoration-style: solid | double | dotted | dashed | wavy
+  gfx::Color color;                          // text-decoration-color, currentcolor resolved
+  // text-decoration-thickness (auto | from-font | <length-percentage>; a percentage is of 1em) and
+  // text-underline-offset (auto | <length-percentage>) as the decorating box computed them.
+  Length thickness;
+  bool thicknessFromFont = false;
+  Length underlineOffset;
+  bool operator==(const AppliedTextDecoration&) const = default;
+};
+
+// The decorations in effect on a box, outermost first; shared copy-on-write, compared by value.
+class AppliedTextDecorations {
+ public:
+  bool empty() const { return !list_ || list_->empty(); }
+  const std::vector<AppliedTextDecoration>& list() const;
+  uint8_t linesInEffect() const;  // the union of the lines (-webkit-text-decorations-in-effect)
+  void add(const AppliedTextDecoration&);
+  void overrideColors(gfx::Color);  // quirks mode <font color> (Blink OverridesTextDecorationColors)
+  bool operator==(const AppliedTextDecorations& other) const;
+
+ private:
+  std::shared_ptr<const std::vector<AppliedTextDecoration>> list_;
+};
+
 // What changed between two styles (ARCHITECTURE.md §8.2); computed by the generated diffFields.
 struct StyleDifference {
   bool reattach = false, layout = false, positionedMovementOnly = false, paint = false, composite = false,

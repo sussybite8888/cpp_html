@@ -253,8 +253,26 @@ RefPtr<const css::CSSValue> resolvedGenericValue(const css::CSSValue& v, const C
 
 #include "generated/style/computed_value_generated.inc"
 
+// Blink's -webkit-text-decorations-in-effect: the lines of the decorations propagated to the box (StyleAdjuster), in
+// the order underline, overline, line-through, blink; declarations of the property are ignored.
+RefPtr<const css::CSSValue> decorationsInEffect(const ComputedStyle& style) {
+  const uint8_t lines = style.appliedTextDecorations().linesInEffect();
+  css::CSSValueVector items;
+  const std::pair<uint8_t, css::Keyword> order[] = {{AppliedTextDecoration::kUnderline, css::Keyword::Underline},
+                                                    {AppliedTextDecoration::kOverline, css::Keyword::Overline},
+                                                    {AppliedTextDecoration::kLineThrough, css::Keyword::LineThrough},
+                                                    {AppliedTextDecoration::kBlink, css::Keyword::Blink}};
+  for (const auto& [bit, keyword] : order) {
+    if (lines & bit) items.push_back(css::CSSKeywordValue::get(keyword));
+  }
+  if (items.empty()) return css::CSSKeywordValue::get(css::Keyword::None);
+  if (items.size() == 1) return items[0];
+  return css::CSSValueList::create(css::CSSValueList::Separator::Space, std::move(items));
+}
+
 RefPtr<const css::CSSValue> computedValueForProperty(css::PropertyId id, const ComputedStyle& style,
                                                      const ComputedValueContext& ctx) {
+  if (id == css::PropertyId::WebkitTextDecorationsInEffect) return decorationsInEffect(style);
   if (auto v = generatedComputedValue(id, style, ctx)) return v;
   const css::CSSValue* stored = style.genericValue(id);
   RefPtr<const css::CSSValue> value = stored ? RefPtr<const css::CSSValue>(stored) : initialGenericValue(id);

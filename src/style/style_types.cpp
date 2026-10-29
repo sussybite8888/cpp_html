@@ -200,6 +200,36 @@ bool StyleColor::operator==(const StyleColor& o) const {
   return false;
 }
 
+// --- applied text decorations -----------------------------------------------------------
+
+const std::vector<AppliedTextDecoration>& AppliedTextDecorations::list() const {
+  static const std::vector<AppliedTextDecoration> kEmpty;
+  return list_ ? *list_ : kEmpty;
+}
+
+uint8_t AppliedTextDecorations::linesInEffect() const {
+  uint8_t lines = 0;
+  for (const AppliedTextDecoration& d : list()) lines |= d.lines;
+  return lines;
+}
+
+void AppliedTextDecorations::add(const AppliedTextDecoration& d) {
+  auto next = std::make_shared<std::vector<AppliedTextDecoration>>(list());
+  next->push_back(d);
+  list_ = std::move(next);
+}
+
+void AppliedTextDecorations::overrideColors(gfx::Color c) {
+  if (empty()) return;
+  auto next = std::make_shared<std::vector<AppliedTextDecoration>>(*list_);
+  for (AppliedTextDecoration& d : *next) d.color = c;
+  list_ = std::move(next);
+}
+
+bool AppliedTextDecorations::operator==(const AppliedTextDecorations& o) const {
+  return list_ == o.list_ || list() == o.list();
+}
+
 // --- images ---------------------------------------------------------------------------
 
 void StyleImage::addObserver(StyleImageObserver* o) {

@@ -3,6 +3,7 @@
 #include "style/style_adjuster.h"
 
 #include "dom/document.h"
+#include "style/builder/converters.h"
 #include "style/computed/computed_value.h"
 #include "style/style_resolver.h"
 
@@ -72,6 +73,83 @@ bool inTopLayer(const dom::Element& e) {
   return false;
 }
 
+// The text-decoration-line bits of a computed value (none, a keyword or a space-separated list).
+uint8_t decorationLines(const css::CSSValue* v) {
+  if (!v) return 0;
+  auto bit = [](css::Keyword k) -> uint8_t {
+    switch (k) {
+      case css::Keyword::Underline: return AppliedTextDecoration::kUnderline;
+      case css::Keyword::Overline: return AppliedTextDecoration::kOverline;
+      case css::Keyword::LineThrough: return AppliedTextDecoration::kLineThrough;
+      case css::Keyword::Blink: return AppliedTextDecoration::kBlink;
+      case css::Keyword::SpellingError: return AppliedTextDecoration::kSpellingError;
+      case css::Keyword::GrammarError: return AppliedTextDecoration::kGrammarError;
+      default: return 0;
+    }
+  };
+  if (v->is<css::CSSValueList>()) {
+    uint8_t lines = 0;
+    for (const auto& item : v->to<css::CSSValueList>().items()) {
+      if (item) lines |= bit(builder::keywordOf(*item));
+    }
+    return lines;
+  }
+  return bit(builder::keywordOf(*v));
+}
+
+// CSS Text Decoration 3 §2.1 as Chrome 156 propagates (Blink StopPropagateTextDecorations): atomic inline-level
+// boxes, floats, absolutely positioned boxes, ruby text, inline math and an outermost <svg> do not receive their
+// ancestors' decorations (probed: tests/probes/style-cascade row g7 and the StyleAdjuster test).
+bool stopsDecorationPropagation(const ComputedStyleBuilder& b, const dom::Element& e, const dom::PseudoKey& pseudo) {
+  switch (b.display()) {
+    case EDisplay::InlineBlock: case EDisplay::InlineTable: case EDisplay::InlineFlex: case EDisplay::InlineGrid:
+    case EDisplay::WebkitInlineBox: case EDisplay::RubyText: case EDisplay::Math:
+      return true;
+    default: break;
+  }
+  if (b.floating() != EFloat::None || b.position() == EPosition::Absolute || b.position() == EPosition::Fixed) {
+    return true;
+  }
+  if (!pseudo.isNone()) return false;
+  if (e.isHTMLElement() && e.localName() == "rt") return true;
+  if (e.namespaceURI() == svgNamespace() && e.localName() == "svg") {
+    const dom::Element* parent = e.parentElement();
+    return !parent || !(parent->namespaceURI() == svgNamespace()) || parent->localName() == "foreignObject";
+  }
+  return false;
+}
+
+void applyTextDecorations(StyleResolverState& state, const dom::Element& element, const dom::PseudoKey& pseudo) {
+  ComputedStyleBuilder& b = state.style();
+  AppliedTextDecorations applied = b.appliedTextDecorations();  // inherited from the parent style
+  if (stopsDecorationPropagation(b, element, pseudo)) applied = AppliedTextDecorations();
+  const ComputedStyle& style = b.style();
+  // Blink OverridesTextDecorationColors: in quirks mode a <font color> recolors the decorations it inherits.
+  if (pseudo.isNone() && element.isHTMLElement() && element.localName() == "font" &&
+      element.document().inQuirksMode() && element.hasAttribute(dom::QualifiedName::attribute("color"))) {
+    applied.overrideColors(style.visitedDependentColor(css::PropertyId::Color));
+  }
+  RefPtr<const css::CSSValue> line = computedValueForProperty(css::PropertyId::TextDecorationLine, style, {});
+  if (uint8_t lines = decorationLines(line.get())) {
+    AppliedTextDecoration d;
+    d.lines = lines;
+    if (auto v = computedValueForProperty(css::PropertyId::TextDecorationStyle, style, {})) {
+      css::Keyword k = builder::keywordOf(*v);
+      if (k != css::Keyword::Invalid) d.style = k;
+    }
+    d.color = style.visitedDependentColor(css::PropertyId::TextDecorationColor);
+    if (auto v = computedValueForProperty(css::PropertyId::TextDecorationThickness, style, {})) {
+      if (builder::keywordOf(*v) == css::Keyword::FromFont) d.thicknessFromFont = true;
+      else d.thickness = builder::convertLengthOrAuto(state, *v);
+    }
+    if (auto v = computedValueForProperty(css::PropertyId::TextUnderlineOffset, style, {})) {
+      d.underlineOffset = builder::convertLengthOrAuto(state, *v);
+    }
+    applied.add(d);
+  }
+  if (!(applied == b.appliedTextDecorations())) b.setAppliedTextDecorations(std::move(applied));
+}
+
 }  // namespace
 
 EDisplay blockifiedDisplay(EDisplay d) {
@@ -137,6 +215,7 @@ void adjustComputedStyle(StyleResolverState& state) {
   }
   b.setForcesStackingContext(forcesStacking);
   b.setIsDocumentElement(isRoot);
+  applyTextDecorations(state, element, pseudo);
 
   // CSS Overflow 3 §3.1: visible/clip become auto/hidden when the other axis scrolls.
   auto scrolls = [](EOverflow o) { return o != EOverflow::Visible && o != EOverflow::Clip; };

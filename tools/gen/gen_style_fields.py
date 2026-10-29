@@ -34,8 +34,8 @@ Field file schema: a group object, or {"groups": [group, ...]} (one file per own
 Enumerators are the PascalCase keyword names (gfx::WritingMode::VerticalRl for vertical-rl).
 A property without a field is stored generically (GenericValueMap in the built-in generic group).
 Built-in groups (style-cascade): `generic` (generic values, custom properties) and the engine's own state
-(`engineInherited`: effective zoom; `engine`: explicit inheritance and attr() dependence for the
-matched-properties cache).
+(`engineInherited`: effective zoom, applied text decorations; `engine`: explicit inheritance and attr()
+dependence for the matched-properties cache, forced stacking contexts, the document element flag).
 Errors: unknown/alias/shorthand property names, a keyword missing from css::Keyword, a field whose
 group's inheritance differs from the property's (it would inherit wrongly), and a property defined by
 more than one field (any file) when the property is enabled.
@@ -101,6 +101,9 @@ ENGINE_INHERITED_GROUP = {
     "fields": [
         # CSS Viewport 1 §3: the product of the zoom values of the element and its ancestors.
         {"name": "effectiveZoom", "type": "float", "initial": "1", "internal": True, "diff": "layout"},
+        # CSS Text Decoration 3 §2.1: the decorations propagated to this box (StyleAdjuster).
+        {"name": "appliedTextDecorations", "type": "AppliedTextDecorations", "initial": "AppliedTextDecorations()",
+         "internal": True, "diff": "text"},
     ],
 }
 ENGINE_GROUP = {
