@@ -37,7 +37,6 @@ struct TransformOperation {
   static TransformOperation perspective(double depthPx);
   static TransformOperation matrix4(const std::array<double, 16>&, bool is3D);
   bool hasPercent() const { return type == Type::Translate && (x.hasPercent() || y.hasPercent()); }
-  bool isIdentityOperation() const;
   // The matrix of this operation for a reference box of the given size (percentages of translations resolve here).
   gfx::Transform toMatrix(double boxWidth, double boxHeight) const;
 };

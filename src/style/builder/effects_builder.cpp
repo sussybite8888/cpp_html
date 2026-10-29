@@ -629,15 +629,16 @@ ShapeSource convertShapeSource(StyleResolverState& s, const CSSValue& v) {
 
 // --- generic list helpers ---------------------------------------------------------------------------------------------
 
+// A comma list of keywords mapped through `table`; an unknown keyword (or an empty list) gives the one-item `fallback`.
 template <class E>
-std::vector<E> keywordList(StyleResolverState& s, const CSSValue& v, std::optional<E> (*map)(Keyword)) {
+std::vector<E> keywordList(StyleResolverState& s, const CSSValue& v, std::initializer_list<std::pair<Keyword, E>> table, E fallback) {
   std::vector<E> out;
   for (const auto& item : commaItems(v)) {
-    auto e = item ? map(kwOf(item)) : std::nullopt;
-    if (!e) return s.markComputedValueInvalid(), std::vector<E>();
-    out.push_back(*e);
+    auto hit = std::find_if(table.begin(), table.end(), [&](const auto& e) { return e.first == kwOf(item); });
+    if (hit == table.end()) return s.markComputedValueInvalid(), std::vector<E>{fallback};
+    out.push_back(hit->second);
   }
-  return out;
+  return out.empty() ? std::vector<E>{fallback} : out;
 }
 
 // fill / auto / 0 stretch: a slash list of space lists.
@@ -793,67 +794,30 @@ void applyValueMaskImage(StyleResolverState& s, const css::CSSValue& v) {
 }
 
 void applyValueMaskMode(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<MaskMode> {
-    switch (k) {
-      case Keyword::MatchSource: return MaskMode::MatchSource;
-      case Keyword::Alpha: return MaskMode::Alpha;
-      case Keyword::Luminance: return MaskMode::Luminance;
-      default: return std::nullopt;
-    }
-  };
-  auto l = keywordList<MaskMode>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {MaskMode::MatchSource};
-  s.style().setMaskMode(std::move(l));
+  s.style().setMaskMode(keywordList<MaskMode>(s, v, {{Keyword::MatchSource, MaskMode::MatchSource}, {Keyword::Alpha, MaskMode::Alpha},
+                                                     {Keyword::Luminance, MaskMode::Luminance}}, MaskMode::MatchSource));
 }
 
 void applyValueMaskComposite(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<MaskComposite> {
-    switch (k) {
-      case Keyword::Add: case Keyword::SourceOver: return MaskComposite::Add;
-      case Keyword::Subtract: case Keyword::SourceOut: return MaskComposite::Subtract;
-      case Keyword::Intersect: case Keyword::SourceIn: return MaskComposite::Intersect;
-      case Keyword::Exclude: case Keyword::Xor: return MaskComposite::Exclude;
-      default: return std::nullopt;
-    }
-  };
-  auto l = keywordList<MaskComposite>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {MaskComposite::Add};
-  s.style().setMaskComposite(std::move(l));
+  // The -webkit-mask-composite spellings (source-over, source-out, source-in, xor) map to the standard operators.
+  s.style().setMaskComposite(keywordList<MaskComposite>(
+      s, v, {{Keyword::Add, MaskComposite::Add}, {Keyword::SourceOver, MaskComposite::Add}, {Keyword::Subtract, MaskComposite::Subtract},
+             {Keyword::SourceOut, MaskComposite::Subtract}, {Keyword::Intersect, MaskComposite::Intersect}, {Keyword::SourceIn, MaskComposite::Intersect},
+             {Keyword::Exclude, MaskComposite::Exclude}, {Keyword::Xor, MaskComposite::Exclude}}, MaskComposite::Add));
 }
 
 void applyValueMaskClip(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<MaskClip> {
-    switch (k) {
-      case Keyword::BorderBox: case Keyword::Text: return MaskClip::BorderBox;
-      case Keyword::PaddingBox: return MaskClip::PaddingBox;
-      case Keyword::ContentBox: return MaskClip::ContentBox;
-      case Keyword::FillBox: return MaskClip::FillBox;
-      case Keyword::StrokeBox: return MaskClip::StrokeBox;
-      case Keyword::ViewBox: return MaskClip::ViewBox;
-      case Keyword::NoClip: return MaskClip::NoClip;
-      default: return std::nullopt;
-    }
-  };
-  auto l = keywordList<MaskClip>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {MaskClip::BorderBox};
-  s.style().setMaskClip(std::move(l));
+  s.style().setMaskClip(keywordList<MaskClip>(
+      s, v, {{Keyword::BorderBox, MaskClip::BorderBox}, {Keyword::Text, MaskClip::BorderBox}, {Keyword::PaddingBox, MaskClip::PaddingBox},
+             {Keyword::ContentBox, MaskClip::ContentBox}, {Keyword::FillBox, MaskClip::FillBox}, {Keyword::StrokeBox, MaskClip::StrokeBox},
+             {Keyword::ViewBox, MaskClip::ViewBox}, {Keyword::NoClip, MaskClip::NoClip}}, MaskClip::BorderBox));
 }
 
 void applyValueMaskOrigin(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<MaskOrigin> {
-    switch (k) {
-      case Keyword::BorderBox: return MaskOrigin::BorderBox;
-      case Keyword::PaddingBox: return MaskOrigin::PaddingBox;
-      case Keyword::ContentBox: return MaskOrigin::ContentBox;
-      case Keyword::FillBox: return MaskOrigin::FillBox;
-      case Keyword::StrokeBox: return MaskOrigin::StrokeBox;
-      case Keyword::ViewBox: return MaskOrigin::ViewBox;
-      default: return std::nullopt;
-    }
-  };
-  auto l = keywordList<MaskOrigin>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {MaskOrigin::BorderBox};
-  s.style().setMaskOrigin(std::move(l));
+  s.style().setMaskOrigin(keywordList<MaskOrigin>(
+      s, v, {{Keyword::BorderBox, MaskOrigin::BorderBox}, {Keyword::PaddingBox, MaskOrigin::PaddingBox}, {Keyword::ContentBox, MaskOrigin::ContentBox},
+             {Keyword::FillBox, MaskOrigin::FillBox}, {Keyword::StrokeBox, MaskOrigin::StrokeBox}, {Keyword::ViewBox, MaskOrigin::ViewBox}},
+      MaskOrigin::BorderBox));
 }
 
 void applyValueMaskRepeat(StyleResolverState& s, const css::CSSValue& v) {
@@ -910,9 +874,7 @@ std::vector<Length> maskPositionList(StyleResolverState& s, const CSSValue& v, b
   std::vector<Length> out;
   for (const auto& item : commaItems(v)) {
     if (!item) { s.markComputedValueInvalid(); break; }
-    if (item->is<css::CSSPairValue>() && !(item->to<css::CSSPairValue>().first().kind() == Kind::Keyword &&
-                                           item->to<css::CSSPairValue>().second().kind() != Kind::Keyword &&
-                                           false)) {
+    if (item->is<css::CSSPairValue>()) {
       // mask-position: a (x, y) pair; a lone axis (-webkit-mask-position-x) is one value.
       LengthPoint p = convertPosition(s, *item);
       out.push_back(horizontal ? p.x : p.y);
@@ -1135,14 +1097,8 @@ void applyValueTransitionTimingFunction(StyleResolverState& s, const css::CSSVal
   s.style().setTransitionTimingFunction(std::move(l));
 }
 void applyValueTransitionBehavior(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<TransitionBehavior> {
-    if (k == Keyword::Normal) return TransitionBehavior::Normal;
-    if (k == Keyword::AllowDiscrete) return TransitionBehavior::AllowDiscrete;
-    return std::nullopt;
-  };
-  auto l = keywordList<TransitionBehavior>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {TransitionBehavior::Normal};
-  s.style().setTransitionBehavior(std::move(l));
+  s.style().setTransitionBehavior(keywordList<TransitionBehavior>(
+      s, v, {{Keyword::Normal, TransitionBehavior::Normal}, {Keyword::AllowDiscrete, TransitionBehavior::AllowDiscrete}}, TransitionBehavior::Normal));
 }
 
 // --- animations (Animations 1 §3, Animations 2, Scroll-driven Animations 1 §4-§6) ---
@@ -1198,55 +1154,23 @@ void applyValueAnimationIterationCount(StyleResolverState& s, const css::CSSValu
   s.style().setAnimationIterationCount(std::move(out));
 }
 void applyValueAnimationDirection(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<PlaybackDirection> {
-    switch (k) {
-      case Keyword::Normal: return PlaybackDirection::Normal;
-      case Keyword::Reverse: return PlaybackDirection::Reverse;
-      case Keyword::Alternate: return PlaybackDirection::Alternate;
-      case Keyword::AlternateReverse: return PlaybackDirection::AlternateReverse;
-      default: return std::nullopt;
-    }
-  };
-  auto l = keywordList<PlaybackDirection>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {PlaybackDirection::Normal};
-  s.style().setAnimationDirection(std::move(l));
+  s.style().setAnimationDirection(keywordList<PlaybackDirection>(
+      s, v, {{Keyword::Normal, PlaybackDirection::Normal}, {Keyword::Reverse, PlaybackDirection::Reverse}, {Keyword::Alternate, PlaybackDirection::Alternate},
+             {Keyword::AlternateReverse, PlaybackDirection::AlternateReverse}}, PlaybackDirection::Normal));
 }
 void applyValueAnimationFillMode(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<FillMode> {
-    switch (k) {
-      case Keyword::None: return FillMode::None;
-      case Keyword::Forwards: return FillMode::Forwards;
-      case Keyword::Backwards: return FillMode::Backwards;
-      case Keyword::Both: return FillMode::Both;
-      default: return std::nullopt;
-    }
-  };
-  auto l = keywordList<FillMode>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {FillMode::None};
-  s.style().setAnimationFillMode(std::move(l));
+  s.style().setAnimationFillMode(keywordList<FillMode>(
+      s, v, {{Keyword::None, FillMode::None}, {Keyword::Forwards, FillMode::Forwards}, {Keyword::Backwards, FillMode::Backwards}, {Keyword::Both, FillMode::Both}},
+      FillMode::None));
 }
 void applyValueAnimationPlayState(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<AnimationPlayState> {
-    if (k == Keyword::Running) return AnimationPlayState::Running;
-    if (k == Keyword::Paused) return AnimationPlayState::Paused;
-    return std::nullopt;
-  };
-  auto l = keywordList<AnimationPlayState>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {AnimationPlayState::Running};
-  s.style().setAnimationPlayState(std::move(l));
+  s.style().setAnimationPlayState(keywordList<AnimationPlayState>(
+      s, v, {{Keyword::Running, AnimationPlayState::Running}, {Keyword::Paused, AnimationPlayState::Paused}}, AnimationPlayState::Running));
 }
 void applyValueAnimationComposition(StyleResolverState& s, const css::CSSValue& v) {
-  auto map = [](Keyword k) -> std::optional<CompositeOperation> {
-    switch (k) {
-      case Keyword::Replace: return CompositeOperation::Replace;
-      case Keyword::Add: return CompositeOperation::Add;
-      case Keyword::Accumulate: return CompositeOperation::Accumulate;
-      default: return std::nullopt;
-    }
-  };
-  auto l = keywordList<CompositeOperation>(s, v, +map);
-  if (s.takeComputedValueInvalid() || l.empty()) l = {CompositeOperation::Replace};
-  s.style().setAnimationComposition(std::move(l));
+  s.style().setAnimationComposition(keywordList<CompositeOperation>(
+      s, v, {{Keyword::Replace, CompositeOperation::Replace}, {Keyword::Add, CompositeOperation::Add}, {Keyword::Accumulate, CompositeOperation::Accumulate}},
+      CompositeOperation::Replace));
 }
 
 namespace {

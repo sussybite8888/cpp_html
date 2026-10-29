@@ -69,18 +69,6 @@ TransformOperation TransformOperation::matrix4(const std::array<double, 16>& m, 
   return op;
 }
 
-bool TransformOperation::isIdentityOperation() const {
-  switch (type) {
-    case Type::Translate: return x.isZero() && y.isZero() && v[0] == 0;
-    case Type::Scale: return v[0] == 1 && v[1] == 1 && v[2] == 1;
-    case Type::Rotate: return v[3] == 0 || (v[0] == 0 && v[1] == 0 && v[2] == 0);
-    case Type::Skew: return v[0] == 0 && v[1] == 0;
-    case Type::Perspective: return v[0] == 0;
-    case Type::Matrix: return matrix && gfx::Transform::fromColumnMajor(*matrix).isIdentity();
-  }
-  return false;
-}
-
 // Transforms 1 §13 (the matrices of the functions) and Transforms 2 §6.1 (percentages refer to the reference box).
 gfx::Transform TransformOperation::toMatrix(double w, double h) const {
   switch (type) {

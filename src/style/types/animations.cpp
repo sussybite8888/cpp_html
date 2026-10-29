@@ -113,18 +113,16 @@ String CubicBezierTimingFunction::serialize() const {
                           num(y2_).toUtf8() + ")");
 }
 
-// CSS Easing 1 §2.3 "step easing function output" (jump-* positions, the before flag for the boundary at jumps).
+// CSS Easing 1 §2.3 "step easing function output" (jump-* positions; the before flag keeps the lower step on a jump).
 double StepsTimingFunction::evaluate(double x, bool beforeFlag) const {
-  const bool start = position_ == Position::Start || position_ == Position::JumpStart || position_ == Position::JumpBoth;
+  const bool jumpStart = position_ == Position::Start || position_ == Position::JumpStart || position_ == Position::JumpBoth;
   const int jumps = position_ == Position::JumpBoth ? steps_ + 1 : position_ == Position::JumpNone ? steps_ - 1 : steps_;
-  double currentStep = std::floor(x * steps_);
-  if (start) currentStep += 1;
-  if (x >= 0 && std::fmod(x * steps_, 1.0) == 0 && beforeFlag) currentStep -= 1;   // on a jump, "before" is the previous step
-  if (x >= 0 && currentStep < 0) currentStep = 0;
-  if (x < 0 && std::fabs(x * steps_) > 0 && currentStep < 0) currentStep = std::min(currentStep, 0.0) ;
-  if (x >= 0 && currentStep > jumps) currentStep = jumps;
-  if (jumps <= 0) return x >= 1 ? 1 : 0;
-  return currentStep / jumps;
+  double step = std::floor(x * steps_);
+  if (jumpStart) step += 1;
+  if (beforeFlag && std::fmod(x * steps_, 1.0) == 0) step -= 1;
+  if (x >= 0 && step < 0) step = 0;
+  if (x <= 1 && step > jumps) step = jumps;
+  return jumps > 0 ? step / jumps : (x >= 1 ? 1 : 0);   // steps(1, jump-none) has no jumps: a constant
 }
 
 String StepsTimingFunction::serialize() const {

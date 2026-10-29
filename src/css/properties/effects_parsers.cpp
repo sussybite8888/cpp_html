@@ -1106,8 +1106,16 @@ bool parseAnimationRangeShorthand(TokenRange& range, const ParserContext& ctx, b
 
 // --- shorthand serialization (Chrome's StylePropertySerializer) ---------------------------------------------------------
 
+Ref implicitValue(PropertyId id);
+
 struct Gathered {
   std::vector<const CSSPropertyValue*> v;   // in the shorthand's longhand order
+  std::vector<Ref> substituted;              // initial values standing in for implicit longhands (kept alive here)
+  const CSSValue* valueOf(const CSSPropertyValue* e) {
+    if (!e->implicit) return e->value.get();
+    substituted.push_back(implicitValue(e->id));
+    return substituted.back().get();
+  }
   bool anyImplicit = false;
   String early;                              // a CSS-wide keyword shared by all longhands
   bool failed = false;
@@ -1141,22 +1149,16 @@ Ref implicitValue(PropertyId id) {
   if (v && v->is<CSSValueList>() && v->to<CSSValueList>().separator() == Sep::Comma) return v->to<CSSValueList>().items()[0];
   return v ? v : kw(Keyword::None);
 }
-const CSSValue* valueOf(const CSSPropertyValue* e) {
-  static thread_local std::vector<Ref> keep;   // keeps the substituted initial values alive for the serializer's duration
-  if (!e->implicit) return e->value.get();
-  keep.push_back(implicitValue(e->id));
-  if (keep.size() > 64) keep.erase(keep.begin(), keep.begin() + 32);
-  return keep.back().get();
-}
+
 String layerText(const CSSValue* v, size_t i) {
   if (v->is<CSSValueList>() && v->to<CSSValueList>().separator() == Sep::Comma) {
     const auto& items = v->to<CSSValueList>().items();
-    return items[i % items.size()]->cssText();
+    return items.empty() ? String() : items[i % items.size()]->cssText();
   }
   return v->cssText();
 }
 size_t layerCount(const CSSValue* v) {
-  return v->is<CSSValueList>() && v->to<CSSValueList>().separator() == Sep::Comma ? v->to<CSSValueList>().size() : 1;
+  return v->is<CSSValueList>() && v->to<CSSValueList>().separator() == Sep::Comma ? std::max<size_t>(1, v->to<CSSValueList>().size()) : 1;
 }
 
 String joinLayers(const std::vector<std::string>& layers) {
@@ -1178,7 +1180,7 @@ void append(std::string& s, const String& part) {
     size_t i = static_cast<size_t>(std::find(l.begin(), l.end(), id) - l.begin()); \
     return i < g.v.size() ? g.v[i] : nullptr;                                      \
   };                                                                               \
-  auto at = [&](PropertyId id) -> const CSSValue* { return valueOf(entry(id)); };
+  auto at = [&](PropertyId id) -> const CSSValue* { return g.valueOf(entry(id)); };
 
 // transition: per transition [property] [duration] [timing] [delay] [behavior]; defaults are omitted, the property is
 // printed when it is not `all` or nothing else is, the duration when it is not 0s or a delay follows (Blink).
@@ -1273,7 +1275,7 @@ String serializeAnimationRange(PropertyId shorthand, const CSSPropertyValueSet& 
   std::vector<std::string> layers;
   for (size_t i = 0; i < std::max(layerCount(start.get()), layerCount(end.get())); ++i) {
     String s = layerText(start.get(), i), e = layerText(end.get(), i);
-    Vec parts = flat(start->is<CSSValueList>() && start->to<CSSValueList>().separator() == Sep::Comma
+    Vec parts = flat(start->is<CSSValueList>() && start->to<CSSValueList>().separator() == Sep::Comma && start->to<CSSValueList>().size()
                          ? start->to<CSSValueList>().items()[i % layerCount(start.get())] : start);
     const bool named = !parts.empty() && kwOf(parts[0]) != Keyword::Invalid && kwOf(parts[0]) != Keyword::Normal;
     const bool omit = named ? e == String::fromUtf8(std::string(css::keywordName(kwOf(parts[0])))) : (e == String("normal") || e == String("100%"));
