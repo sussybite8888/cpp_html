@@ -1,4 +1,4 @@
 layout_pages >= 0
-node_rate >= 0.56
-text_rate >= 0.97
-style_rate >= 0.85
+node_rate >= 0.59
+text_rate >= 1
+style_rate >= 0.97

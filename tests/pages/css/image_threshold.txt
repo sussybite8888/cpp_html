@@ -1,1 +1,1 @@
-image_pages >= 0.89
+image_pages >= 0.94

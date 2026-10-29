@@ -157,10 +157,10 @@ RefPtr<const CSSValue> parseTextAlignAll(TokenRange& r, const ParserContext& ctx
       finish(r);
       return kwv(k);
     }
-    case Keyword::InternalCenter:
+    case Keyword::InternalCenter: case Keyword::MatchParent:  // UA sheets (html.css uses match-parent)
       if (!ctx.isUA()) return nullptr;
       finish(r);
-      return kwv(Keyword::InternalCenter);
+      return kwv(keywordOfToken(c.peek()));
     default: return nullptr;
   }
 }
@@ -865,6 +865,8 @@ bool parseFontSynthesis(TokenRange& r, const ParserContext&, bool important, std
     }
   }
   for (int i = 0; i < 3; ++i) out.push_back(entry(kSynthesisLonghands[i], kwv(on[i] ? Keyword::Auto : Keyword::None), important));
+  // font-synthesis-position (CSS Fonts 5, not shipped by Chrome 156) is part of the registry's longhand set.
+  out.push_back(entry(PropertyId::FontSynthesisPosition, kwv(k->size() == 1 && (*k)[0] == Keyword::None ? Keyword::None : Keyword::Auto), important));
   finish(r);
   return true;
 }
@@ -1173,6 +1175,7 @@ String serializeFont(PropertyId shorthand, const CSSPropertyValueSet& set) {
   const CSSPropertyValue* size = slot(PropertyId::FontSize);
   const CSSPropertyValue* family = slot(PropertyId::FontFamily);
   if (size->value->kind() == CSSValue::Kind::CSSWide || family->value->kind() == CSSValue::Kind::CSSWide) return String::emptyString();
+  if (!!asSystemFont(size->value.get()) != !!asSystemFont(family->value.get())) return String::emptyString();
   if (const CSSFunctionValue* system = asSystemFont(size->value.get())) {
     for (PropertyId id : {PropertyId::FontStyle, PropertyId::FontVariantCaps, PropertyId::FontWeight, PropertyId::FontWidth,
                           PropertyId::LineHeight}) {
@@ -1195,13 +1198,18 @@ String serializeFont(PropertyId shorthand, const CSSPropertyValueSet& set) {
     if (!caps->value->isKeyword(Keyword::SmallCaps)) return String::emptyString();  // only small-caps is a CSS2.1 value
     add(String("small-caps"));
   }
+  // The computed 400 and 100% are the keyword `normal` of the shorthand.
+  auto numberIs = [](const CSSPropertyValue* p, double v, Unit unit) {
+    return p->value->kind() == CSSValue::Kind::Numeric && p->value->to<CSSNumericValue>().value() == v &&
+           (p->value->to<CSSNumericValue>().unit() == unit || (unit == Unit::Number && p->value->to<CSSNumericValue>().unit() == Unit::Integer));
+  };
   const CSSPropertyValue* weight = slot(PropertyId::FontWeight);
-  if (!isInitialEntry(PropertyId::FontWeight, *weight)) {
+  if (!isInitialEntry(PropertyId::FontWeight, *weight) && !numberIs(weight, 400, Unit::Number)) {
     if (weight->value->kind() == CSSValue::Kind::CSSWide) return String::emptyString();
     add(weight->value->cssText());
   }
   const CSSPropertyValue* width = slot(PropertyId::FontWidth);
-  if (!isInitialEntry(PropertyId::FontWidth, *width)) {
+  if (!isInitialEntry(PropertyId::FontWidth, *width) && !numberIs(width, 100, Unit::Percentage)) {
     if (width->value->kind() != CSSValue::Kind::Keyword) return String::emptyString();  // a percentage is not font-width-css3
     add(width->value->cssText());
   }
@@ -1269,6 +1277,8 @@ bool parseWhiteSpace(TokenRange& r, const ParserContext&, bool important, std::v
   }
   out.push_back(entry(PropertyId::WhiteSpaceCollapse, collapse != Keyword::Invalid ? kwv(collapse) : initialWide(), important, collapse == Keyword::Invalid));
   out.push_back(entry(PropertyId::TextWrapMode, mode != Keyword::Invalid ? kwv(mode) : initialWide(), important, mode == Keyword::Invalid));
+  // white-space-trim (CSS Text 4 §3.3, not shipped by Chrome 156) is in the registry's longhand set: reset it.
+  out.push_back(entry(PropertyId::WhiteSpaceTrim, initialWide(), important, true));
   finish(r);
   return true;
 }
@@ -1429,6 +1439,8 @@ String serializeVerticalAlign(PropertyId shorthand, const CSSPropertyValueSet& s
   const bool numericZero = shift.kind() == CSSValue::Kind::Numeric && shift.to<CSSNumericValue>().value() == 0 &&
                            categoryOf(shift.to<CSSNumericValue>().unit()) != UnitCategory::Percent;
   if (sk == Keyword::Baseline || numericZero) {
+    // The initial pair declared through the longhands (auto, 0px) is not a vertical-align declaration.
+    if (autoBase && numericZero) return String::emptyString();
     if (baselineBase && numericZero) return shift.cssText();
     return autoBase || baselineBase ? String("baseline") : baseText();
   }
@@ -1473,54 +1485,83 @@ String serializeTextDecoration(PropertyId shorthand, const CSSPropertyValueSet& 
   return b.length() ? b.toString() : String("none");
 }
 
+
+// UA sheets: `-internal-auto-base(<auto value>, <base-appearance value>)` as the whole value stays a function whose
+// arguments are values of the property (property_parser.cpp does this for properties without a registered parser).
+template <PropertyId ID, LonghandParser P>
+RefPtr<const CSSValue> uaAware(TokenRange& r, const ParserContext& ctx) {
+  if (ctx.isUA()) {
+    TokenRange c = r.trimmed();
+    if (c.peek().type == TokenType::Function && identEquals(c.peek().value, "-internal-auto-base")) {
+      TokenRange args = c.consumeBlock();
+      c.consumeWhitespace();
+      if (!c.atEnd()) return nullptr;
+      CSSValueVector items;
+      while (!args.atEnd()) {
+        const Token* start = args.begin();
+        while (!args.atEnd() && args.peek().type != TokenType::Comma) args.consumeComponentValue();
+        TokenRange item = TokenRange(args.base(), start, args.begin()).trimmed();
+        if (!args.atEnd()) args.consume();
+        RefPtr<const CSSValue> v = item.atEnd() ? nullptr : parseLonghandValue(ID, item, ctx);
+        if (!v) return nullptr;
+        items.push_back(std::move(v));
+      }
+      if (items.size() != 2) return nullptr;
+      finish(r);
+      return CSSFunctionValue::create(FunctionName::InternalAutoBase, std::move(items));
+    }
+  }
+  return P(r, ctx);
+}
+
 }  // namespace
 
 void registerFontTextParsers(PropertyParserRegistry& reg) {
   // Chrome-specific grammars.
-  reg.setLonghand(PropertyId::TextTransform, &parseTextTransform);
-  reg.setLonghand(PropertyId::WhiteSpaceCollapse, &parseWhiteSpaceCollapse);
-  reg.setLonghand(PropertyId::TextAlignLast, &parseTextAlignLast);
-  reg.setLonghand(PropertyId::TextAutospace, &parseTextAutospace);
-  reg.setLonghand(PropertyId::TextOverflow, &parseTextOverflow);
-  reg.setLonghand(PropertyId::TextCombineUpright, &parseTextCombineUpright);
-  reg.setLonghand(PropertyId::TextSpacingTrim, &parseTextSpacingTrim);
-  reg.setLonghand(PropertyId::TextWrapStyle, &parseTextWrapStyle);
-  reg.setLonghand(PropertyId::TextWrapMode, &parseTextWrapMode);
-  reg.setLonghand(PropertyId::RubyPosition, &parseRubyPosition);
-  reg.setLonghand(PropertyId::BaselineShift, &parseBaselineShift);
-  reg.setLonghand(PropertyId::AlignmentBaseline, &parseAlignmentBaseline);
-  reg.setLonghand(PropertyId::DominantBaseline, &parseDominantBaseline);
-  reg.setLonghand(PropertyId::TextDecorationThickness, &parseTextDecorationThickness);
-  reg.setLonghand(PropertyId::TabSize, &parseTabSize);
-  reg.setLonghand(PropertyId::TextSizeAdjust, &parseTextSizeAdjust);
-  reg.setLonghand(PropertyId::MathStyle, &parseMathStyle);
-  reg.setLonghand(PropertyId::MathShift, &parseMathShift);
-  reg.setLonghand(PropertyId::WebkitTextCombine, &parseWebkitTextCombine);
-  reg.setLonghand(PropertyId::Color, &parseColor);
-  reg.setLonghand(PropertyId::TextJustify, &parseTextJustify);
-  reg.setLonghand(PropertyId::FontSynthesisStyle, &parseFontSynthesisStyle);
-  reg.setLonghand(PropertyId::RubyOverhang, &parseRubyOverhang);
-  reg.setLonghand(PropertyId::TextAlignAll, &parseTextAlignAll);
+  reg.setLonghand(PropertyId::TextTransform, &uaAware<PropertyId::TextTransform, &parseTextTransform>);
+  reg.setLonghand(PropertyId::WhiteSpaceCollapse, &uaAware<PropertyId::WhiteSpaceCollapse, &parseWhiteSpaceCollapse>);
+  reg.setLonghand(PropertyId::TextAlignLast, &uaAware<PropertyId::TextAlignLast, &parseTextAlignLast>);
+  reg.setLonghand(PropertyId::TextAutospace, &uaAware<PropertyId::TextAutospace, &parseTextAutospace>);
+  reg.setLonghand(PropertyId::TextOverflow, &uaAware<PropertyId::TextOverflow, &parseTextOverflow>);
+  reg.setLonghand(PropertyId::TextCombineUpright, &uaAware<PropertyId::TextCombineUpright, &parseTextCombineUpright>);
+  reg.setLonghand(PropertyId::TextSpacingTrim, &uaAware<PropertyId::TextSpacingTrim, &parseTextSpacingTrim>);
+  reg.setLonghand(PropertyId::TextWrapStyle, &uaAware<PropertyId::TextWrapStyle, &parseTextWrapStyle>);
+  reg.setLonghand(PropertyId::TextWrapMode, &uaAware<PropertyId::TextWrapMode, &parseTextWrapMode>);
+  reg.setLonghand(PropertyId::RubyPosition, &uaAware<PropertyId::RubyPosition, &parseRubyPosition>);
+  reg.setLonghand(PropertyId::BaselineShift, &uaAware<PropertyId::BaselineShift, &parseBaselineShift>);
+  reg.setLonghand(PropertyId::AlignmentBaseline, &uaAware<PropertyId::AlignmentBaseline, &parseAlignmentBaseline>);
+  reg.setLonghand(PropertyId::DominantBaseline, &uaAware<PropertyId::DominantBaseline, &parseDominantBaseline>);
+  reg.setLonghand(PropertyId::TextDecorationThickness, &uaAware<PropertyId::TextDecorationThickness, &parseTextDecorationThickness>);
+  reg.setLonghand(PropertyId::TabSize, &uaAware<PropertyId::TabSize, &parseTabSize>);
+  reg.setLonghand(PropertyId::TextSizeAdjust, &uaAware<PropertyId::TextSizeAdjust, &parseTextSizeAdjust>);
+  reg.setLonghand(PropertyId::MathStyle, &uaAware<PropertyId::MathStyle, &parseMathStyle>);
+  reg.setLonghand(PropertyId::MathShift, &uaAware<PropertyId::MathShift, &parseMathShift>);
+  reg.setLonghand(PropertyId::WebkitTextCombine, &uaAware<PropertyId::WebkitTextCombine, &parseWebkitTextCombine>);
+  reg.setLonghand(PropertyId::Color, &uaAware<PropertyId::Color, &parseColor>);
+  reg.setLonghand(PropertyId::TextJustify, &uaAware<PropertyId::TextJustify, &parseTextJustify>);
+  reg.setLonghand(PropertyId::FontSynthesisStyle, &uaAware<PropertyId::FontSynthesisStyle, &parseFontSynthesisStyle>);
+  reg.setLonghand(PropertyId::RubyOverhang, &uaAware<PropertyId::RubyOverhang, &parseRubyOverhang>);
+  reg.setLonghand(PropertyId::TextAlignAll, &uaAware<PropertyId::TextAlignAll, &parseTextAlignAll>);
   // Fonts.
-  reg.setLonghand(PropertyId::FontFamily, &parseFontFamily);
-  reg.setLonghand(PropertyId::FontStyle, &parseFontStyle);
-  reg.setLonghand(PropertyId::FontVariantLigatures, &parseFontVariantLigatures);
-  reg.setLonghand(PropertyId::FontVariantNumeric, &parseFontVariantNumeric);
-  reg.setLonghand(PropertyId::FontVariantEastAsian, &parseFontVariantEastAsian);
-  reg.setLonghand(PropertyId::FontVariantAlternates, &parseFontVariantAlternates);
-  reg.setLonghand(PropertyId::FontFeatureSettings, &parseFontFeatureSettings);
-  reg.setLonghand(PropertyId::FontVariationSettings, &parseFontVariationSettings);
-  reg.setLonghand(PropertyId::FontLanguageOverride, &parseFontLanguageOverride);
-  reg.setLonghand(PropertyId::FontPalette, &parseFontPalette);
-  reg.setLonghand(PropertyId::FontSizeAdjust, &parseFontSizeAdjust);
+  reg.setLonghand(PropertyId::FontFamily, &uaAware<PropertyId::FontFamily, &parseFontFamily>);
+  reg.setLonghand(PropertyId::FontStyle, &uaAware<PropertyId::FontStyle, &parseFontStyle>);
+  reg.setLonghand(PropertyId::FontVariantLigatures, &uaAware<PropertyId::FontVariantLigatures, &parseFontVariantLigatures>);
+  reg.setLonghand(PropertyId::FontVariantNumeric, &uaAware<PropertyId::FontVariantNumeric, &parseFontVariantNumeric>);
+  reg.setLonghand(PropertyId::FontVariantEastAsian, &uaAware<PropertyId::FontVariantEastAsian, &parseFontVariantEastAsian>);
+  reg.setLonghand(PropertyId::FontVariantAlternates, &uaAware<PropertyId::FontVariantAlternates, &parseFontVariantAlternates>);
+  reg.setLonghand(PropertyId::FontFeatureSettings, &uaAware<PropertyId::FontFeatureSettings, &parseFontFeatureSettings>);
+  reg.setLonghand(PropertyId::FontVariationSettings, &uaAware<PropertyId::FontVariationSettings, &parseFontVariationSettings>);
+  reg.setLonghand(PropertyId::FontLanguageOverride, &uaAware<PropertyId::FontLanguageOverride, &parseFontLanguageOverride>);
+  reg.setLonghand(PropertyId::FontPalette, &uaAware<PropertyId::FontPalette, &parseFontPalette>);
+  reg.setLonghand(PropertyId::FontSizeAdjust, &uaAware<PropertyId::FontSizeAdjust, &parseFontSizeAdjust>);
   // Text.
-  reg.setLonghand(PropertyId::TextIndent, &parseTextIndent);
-  reg.setLonghand(PropertyId::TextShadow, &parseTextShadow);
-  reg.setLonghand(PropertyId::TextEmphasisStyle, &parseTextEmphasisStyle);
-  reg.setLonghand(PropertyId::TextEmphasisPosition, &parseTextEmphasisPosition);
-  reg.setLonghand(PropertyId::HyphenateLimitChars, &parseHyphenateLimitChars);
-  reg.setLonghand(PropertyId::TextBoxEdge, &parseTextBoxEdge);
-  reg.setLonghand(PropertyId::InitialLetter, &parseInitialLetter);
+  reg.setLonghand(PropertyId::TextIndent, &uaAware<PropertyId::TextIndent, &parseTextIndent>);
+  reg.setLonghand(PropertyId::TextShadow, &uaAware<PropertyId::TextShadow, &parseTextShadow>);
+  reg.setLonghand(PropertyId::TextEmphasisStyle, &uaAware<PropertyId::TextEmphasisStyle, &parseTextEmphasisStyle>);
+  reg.setLonghand(PropertyId::TextEmphasisPosition, &uaAware<PropertyId::TextEmphasisPosition, &parseTextEmphasisPosition>);
+  reg.setLonghand(PropertyId::HyphenateLimitChars, &uaAware<PropertyId::HyphenateLimitChars, &parseHyphenateLimitChars>);
+  reg.setLonghand(PropertyId::TextBoxEdge, &uaAware<PropertyId::TextBoxEdge, &parseTextBoxEdge>);
+  reg.setLonghand(PropertyId::InitialLetter, &uaAware<PropertyId::InitialLetter, &parseInitialLetter>);
   // Shorthands.
   reg.setShorthand(PropertyId::Font, &parseFontShorthand, &serializeFont);
   reg.setShorthand(PropertyId::FontVariant, &parseFontVariant, &serializeFontVariant);
