@@ -21,7 +21,8 @@ function instances() {
   var t = doc.createTextNode('text'); a.appendChild(t);
   var comment = doc.createComment('c'); root.appendChild(comment);
   var range = doc.createRange(); range.selectNodeContents(root);
-  var host = doc.createElementNS('urn:x', 'div'); root.appendChild(host);
+  // An XHTML host once the HTML element classes are bound (DOM section 4.9); a plain element until then.
+  var host = doc.createElementNS('http://www.w3.org/1999/xhtml', 'div') || doc.createElementNS('urn:x', 'div'); root.appendChild(host);
   var sr = host.attachShadow({mode: 'open'});
   return {
     Node: root, Element: a, Document: doc, DocumentFragment: doc.createDocumentFragment(), Text: t, Comment: comment,

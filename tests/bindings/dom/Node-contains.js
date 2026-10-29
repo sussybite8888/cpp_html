@@ -2,6 +2,9 @@
 // this engine are kept, the page scaffolding is replaced by a detached tree built from plain DOM elements).
 var NS = "urn:x-test";
 function el(name) { return document.createElementNS(NS, name || "div"); }
+// Shadow hosts must be HTML elements (DOM section 4.9). The HTML element classes are bound by html-elements-core; until
+// then createElementNS(XHTML, ...) returns null and the helper falls back to a plain element, which dom accepts.
+function shadowHost() { return document.createElementNS('http://www.w3.org/1999/xhtml', 'div') || el(); }
 
 test(function() {
   var parent = el(), child = el('c'), grand = el('g'), other = el('o');
@@ -28,7 +31,7 @@ test(function() {
 }, 'Node.contains on a Document');
 
 test(function() {
-  var host = el(), shadow = host.attachShadow({mode: 'open'});
+  var host = shadowHost(), shadow = host.attachShadow({mode: 'open'});
   var inner = el('i'); shadow.appendChild(inner);
   assert_false(host.contains(inner), 'contains is not shadow-including');
   assert_true(shadow.contains(inner));

@@ -3,6 +3,9 @@
 // detached trees of plain DOM elements, so the file does not depend on the HTML element classes).
 var NS = "urn:x-test";
 function el(name) { return document.createElementNS(NS, name || "div"); }
+// Shadow hosts must be HTML elements (DOM section 4.9). The HTML element classes are bound by html-elements-core; until
+// then createElementNS(XHTML, ...) returns null and the helper falls back to a plain element, which dom accepts.
+function shadowHost() { return document.createElementNS('http://www.w3.org/1999/xhtml', 'div') || el(); }
 
 test(function() {
   var other = document.implementation.createDocument('urn:x', 'r');
@@ -24,7 +27,7 @@ test(function() {
 test(function() {
   assert_throws_dom('NotSupportedError', function() { document.importNode(document); });
   assert_throws_dom('NotSupportedError', function() { document.importNode(document.implementation.createDocument(null, null)); });
-  var sr = el().attachShadow({mode: 'open'});
+  var sr = shadowHost().attachShadow({mode: 'open'});
   assert_throws_dom('NotSupportedError', function() { document.importNode(sr); });
   assert_throws_js(TypeError, function() { document.importNode(null); });
   assert_throws_js(TypeError, function() { document.importNode(); });
@@ -58,7 +61,7 @@ test(function() {
   assert_equals(a.ownerDocument, other);
   assert_throws_dom('NotSupportedError', function() { other.adoptNode(document); });
   assert_throws_dom('NotSupportedError', function() { other.adoptNode(other); });
-  assert_throws_dom('HierarchyRequestError', function() { other.adoptNode(el().attachShadow({mode: 'open'})); });
+  assert_throws_dom('HierarchyRequestError', function() { other.adoptNode(shadowHost().attachShadow({mode: 'open'})); });
   assert_throws_js(TypeError, function() { other.adoptNode(null); });
 }, 'adoptNode of attributes and errors');
 

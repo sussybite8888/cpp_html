@@ -41,7 +41,7 @@ test(function() {
 }, 'ShadowRootInit options');
 
 // dom::Element::attachShadow checks the local name only: DOM section 4.9 also requires the HTML namespace.
-test_skip_until('dom-core-shadow-custom', function() {
+test_skip_until('followups-w3', function() {
   // Only valid shadow hosts: the check uses the element namespace and local name
   assert_throws_dom('NotSupportedError', function() { document.createElementNS('urn:other', 'div').attachShadow({mode: 'open'}); });
   assert_throws_dom('NotSupportedError', function() { document.createElementNS('urn:other', 'a-b').attachShadow({mode: 'open'}); },

@@ -1,4 +1,4 @@
-// Hand-ported from web-platform-tests/wpt dom/collections/HTMLCollection-live-mutations.window.js, HTMLCollection-supported-property-names.html, HTMLCollection-own-props.html, dom/nodes/Document-getElementsByTagName.html, Element-getElementsByClassName.html, NodeList-Iterable.html at commit 02f5da61b96a03debc12e3c6d37614ac504fd2d2
+// Hand-ported from web-platform-tests/wpt dom/collections/HTMLCollection-live-mutations.window.js, HTMLCollection-supported-property-names.html, HTMLCollection-own-props.html, dom/nodes/Document-getElementsByTagName.html, Element-getElementsByClassName.html, NodeList-Iterable.html, HTMLCollection-iterator.html at commit 02f5da61b96a03debc12e3c6d37614ac504fd2d2
 // (WPT is not vendored: the assertions that apply to this engine are kept; page scaffolding is replaced by
 // detached trees of plain DOM elements, so the file does not depend on the HTML element classes).
 var NS = "urn:x-test";
@@ -136,3 +136,27 @@ test(function() {
   assert_equals(doc.getElementById('i2'), null, 'only connected elements are found');
   assert_throws_js(TypeError, function() { doc.getElementById(); });
 }, 'Document.getElementById and getElementsByTagName');
+
+// WPT dom/collections/HTMLCollection-iterator.html, plus the same WebIDL section 3.7.9 rule for NamedNodeMap
+// (an indexed getter and no iterable<> declaration still gets %Array.prototype.values% as @@iterator).
+test(function() {
+  var root = el('root'), a = el('a'), b = el('b');
+  root.append(a, b);
+  var c = root.children;
+  assert_equals(HTMLCollection.prototype[Symbol.iterator], Array.prototype[Symbol.iterator]);
+  var d = Object.getOwnPropertyDescriptor(HTMLCollection.prototype, Symbol.iterator);
+  assert_true(d.writable); assert_false(d.enumerable); assert_true(d.configurable);
+  assert_array_equals(Array.from(c), [a, b]);
+  var seen = [];
+  for (var e of c) seen.push(e);
+  assert_array_equals(seen, [a, b]);
+  assert_array_equals([...root.getElementsByTagName('*')], [a, b]);
+  assert_false('values' in HTMLCollection.prototype, 'no values/keys/entries/forEach on HTMLCollection');
+  assert_equals(HTMLCollection.prototype.forEach, undefined);
+}, 'HTMLCollection is iterable through %Array.prototype.values%');
+
+test(function() {
+  var x = el('x'); x.setAttribute('p', '1'); x.setAttribute('q', '2');
+  assert_equals(NamedNodeMap.prototype[Symbol.iterator], Array.prototype[Symbol.iterator]);
+  assert_array_equals([...x.attributes].map(function(at) { return at.name; }), ['p', 'q']);
+}, 'NamedNodeMap is iterable');

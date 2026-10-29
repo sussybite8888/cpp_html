@@ -100,3 +100,19 @@ test(function() {
   assert_equals(outer.getCoalescedEvents()[0], inner);
   assert_throws_js(TypeError, function() { new PointerEvent('x', {coalescedEvents: [1]}); });
 }, 'PointerEvent');
+
+// touch-events.idl TouchEvent is not claimed yet: the IDL declares `getter boolean getModifierState(DOMString)`, which
+// the generator binds as a named getter calling getModifierState / supportedPropertyNames on dom::TouchEvent, and
+// dom::TouchEvent has neither (contract change request in the bindings-dom report; the owner is followups-w3).
+test_skip_until('followups-w3', function() {
+  var t = new Touch({identifier: 7, target: document, clientX: 3});
+  var e = new TouchEvent('touchmove', {touches: [t], changedTouches: [t], ctrlKey: true, bubbles: true});
+  assert_true(e instanceof UIEvent);
+  assert_true(e.ctrlKey); assert_true(e.bubbles);
+  assert_true(e.touches instanceof TouchList);
+  assert_equals(e.touches[0], t);
+  assert_equals(e.touches.item(0).identifier, 7);
+  assert_array_equals([...e.changedTouches], [t]);
+  assert_equals(e.targetTouches.length, 0);
+  assert_throws_js(TypeError, function() { new TouchEvent(); });
+}, 'TouchEvent constructor and TouchList');
