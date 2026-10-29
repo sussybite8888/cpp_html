@@ -197,7 +197,8 @@ class StyleResolver {
   ~StyleResolver();
   std::shared_ptr<const ComputedStyle> resolveStyle(dom::Element&, const StyleRecalcContext&,
                                                     const ComputedStyle* parent, const ComputedStyle* layoutParent);
-  // Null when no rule targets the pseudo-element (requireRules), else the style computed from its rules (if any).
+  // Null when no rule targets the pseudo-element (requireRules; with ignoreUserAgentRules only author and user rules
+  // count, as Blink's HasNonUaHighlightPseudoStyles), else the style computed from its rules (if any).
   std::shared_ptr<const ComputedStyle> resolvePseudoStyle(dom::Element&, dom::Element::PseudoId,
                                                           const AtomicString& argument,
                                                           const ComputedStyle& elementStyle,
@@ -205,7 +206,8 @@ class StyleResolver {
   std::shared_ptr<const ComputedStyle> resolvePseudoStyle(dom::Element&, const dom::PseudoKey&,
                                                           const ComputedStyle& parentStyle,
                                                           const ComputedStyle& originatingStyle,
-                                                          const StyleRecalcContext&, bool requireRules);
+                                                          const StyleRecalcContext&, bool requireRules,
+                                                          bool ignoreUserAgentRules = false);
   std::shared_ptr<const ComputedStyle> styleForPage(int pageIndex, const AtomicString& pageName);
   std::shared_ptr<const ComputedStyle> styleForKeyframe(dom::Element&, const ComputedStyle& base,
                                                         const css::CSSPropertyValueSet& keyframe);

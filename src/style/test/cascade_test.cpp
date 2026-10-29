@@ -1498,3 +1498,29 @@ TEST(ComputedValues, CustomPropertyMapIsAPersistentSortedMap) {
   c.set(AtomicString("--b"), value("other"));
   EXPECT_TRUE(b == c);  // equal contents, different shapes
 }
+
+TEST(PseudoElements, ElementBackedAndUAHighlightPseudosAsInChrome) {
+  // Chrome 156: ::placeholder, ::file-selector-button and ::details-content resolve only where their UA shadow element
+  // exists (elsewhere no rule applies: inherited and initial values); the UA sheet's ::spelling-error rules match every
+  // element but do not start a highlight style, so with no author rules the highlight inherits from the element.
+  Page p(u"<!DOCTYPE html><style>#d2::placeholder { color: rgb(255, 0, 0) } #i2::placeholder { color: rgb(0, 255, 0) }"
+         u" #det2::details-content { color: rgb(2, 2, 2) } #d5::file-selector-button { color: rgb(1, 1, 1) }</style>"
+         u"<div id=d style='color: rgb(10, 10, 10)'></div><div id=d2 style='color: rgb(10, 10, 10)'></div>"
+         u"<input id=i placeholder=x style='color: rgb(10, 10, 10)'><input id=i2 placeholder=x>"
+         u"<textarea id=ta placeholder=y></textarea><input id=i3 style='color: rgb(10, 10, 10)'>"
+         u"<details id=det style='color: rgb(3, 3, 3)'></details><details id=det2></details>"
+         u"<div id=d4 style='color: rgb(4, 4, 4)'></div><div id=d5 style='color: rgb(5, 5, 5)'></div>");
+  const std::tuple<const char*, const char*, const char*, const char*> expected[] = {
+      {"d", "::placeholder", "color", "rgb(10, 10, 10)"}, {"d2", "::placeholder", "color", "rgb(10, 10, 10)"},
+      {"i", "::placeholder", "color", "rgb(117, 117, 117)"}, {"i2", "::placeholder", "color", "rgb(0, 255, 0)"},
+      {"ta", "::placeholder", "color", "rgb(117, 117, 117)"}, {"i3", "::placeholder", "color", "rgb(10, 10, 10)"},
+      {"i", "::placeholder", "overflow-x", "hidden"}, {"d", "::placeholder", "overflow-x", "visible"},
+      {"det", "::details-content", "color", "rgb(3, 3, 3)"}, {"det2", "::details-content", "color", "rgb(2, 2, 2)"},
+      {"d4", "::details-content", "color", "rgb(4, 4, 4)"}, {"d4", "::details-content", "display", "inline"},
+      {"d5", "::file-selector-button", "color", "rgb(5, 5, 5)"}, {"d2", "::placeholder", "display", "inline"},
+      {"i3", "::placeholder", "display", "inline"},
+      {"d", "::spelling-error", "color", "rgb(10, 10, 10)"}, {"d", "::grammar-error", "color", "rgb(10, 10, 10)"}};
+  for (const auto& [id, pseudo, property, value] : expected) {
+    EXPECT_EQ(p.value(id, property, pseudo), value) << id << pseudo << " " << property;
+  }
+}

@@ -626,9 +626,10 @@ std::shared_ptr<const ComputedStyle> StyleEngine::parentStyleForPseudo(
 }
 
 // CSS Pseudo 4 §3.5 highlight inheritance as Chrome 156 ships it (tests/probes/style-cascade semantics): an element
-// whose highlight pseudo has matching rules cascades them over the highlight style of its nearest ancestor that has
-// one (else over its own style); an element without such rules uses that ancestor's highlight style as it is
-// (non-inherited properties included); with none in the chain, the style inherits from the originating element.
+// whose highlight pseudo has matching author or user rules cascades them over the highlight style of its nearest
+// ancestor that has one (else over its own style); an element without such rules uses that ancestor's highlight
+// style as it is (non-inherited properties included); with none in the chain, the style (UA rules included)
+// inherits from the originating element.
 // Resolved top-down in one pass; unstyled (display:none) ancestors are resolved on the way.
 std::shared_ptr<const ComputedStyle> StyleEngine::highlightStyle(dom::Element& element, const dom::PseudoKey& key,
                                                                  const std::shared_ptr<const ComputedStyle>& style) {
@@ -645,7 +646,10 @@ std::shared_ptr<const ComputedStyle> StyleEngine::highlightStyle(dom::Element& e
     std::shared_ptr<const ComputedStyle> aStyle = &a == &element ? style : a.computedStyle();
     if (!aStyle) aStyle = resolver_->resolveStyle(a, ctx, previous.get(), previous.get());
     previous = aStyle;
-    if (auto withRules = resolver_->resolvePseudoStyle(a, own, highlight ? *highlight : *aStyle, *aStyle, ctx, true)) {
+    // Only author and user rules start a highlight style (Blink HasNonUaHighlightPseudoStyles): the UA sheet's
+    // ::spelling-error / ::grammar-error rules match every element.
+    if (auto withRules =
+            resolver_->resolvePseudoStyle(a, own, highlight ? *highlight : *aStyle, *aStyle, ctx, true, true)) {
       highlight = std::move(withRules);
     }
   }

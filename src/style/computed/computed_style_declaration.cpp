@@ -28,6 +28,45 @@ bool valuesNeedRules(dom::PseudoId id) {
   return id == dom::PseudoId::ScrollMarker || id == dom::PseudoId::ScrollMarkerGroup;
 }
 
+std::string lowerAscii(std::string s);
+
+// Chrome 156 resolves the element-backed pseudo-elements (a UA shadow element styled by the pseudo's rules) only
+// where that element exists: ::placeholder of an <input> that takes one or a <textarea> with a placeholder
+// attribute, ::file-selector-button of a file <input>, ::details-content of <details>. Elsewhere getComputedStyle
+// reports a style no rule applies to (inherited values and initial ones).
+bool hasBackingElement(const dom::Element& e, dom::PseudoId id) {
+  if (id != dom::PseudoId::Placeholder && id != dom::PseudoId::FileSelectorButton && id != dom::PseudoId::DetailsContent) {
+    return true;
+  }
+  if (!e.isHTMLElement()) return false;
+  auto inputType = [&e] {
+    const AtomicString& type = e.getAttribute(dom::QualifiedName::attribute("type"));
+    return type.isNull() ? std::string("text") : lowerAscii(type.string().toUtf8());
+  };
+  switch (id) {
+    case dom::PseudoId::Placeholder: {
+      if (!e.hasAttribute(dom::QualifiedName::attribute("placeholder"))) return false;
+      if (e.localName() == "textarea") return true;
+      if (!(e.localName() == "input")) return false;
+      static const char* const kTypes[] = {"text", "search", "url", "tel", "email", "password", "number"};
+      const std::string type = inputType();
+      for (const char* t : kTypes) {
+        if (type == t) return true;
+      }
+      // An unknown type is the text state (HTML §4.10.5).
+      static const char* const kOther[] = {"hidden", "checkbox", "radio", "file", "submit", "image", "reset",
+                                           "button", "color", "date", "datetime-local", "month", "time", "week",
+                                           "range"};
+      for (const char* t : kOther) {
+        if (type == t) return false;
+      }
+      return true;
+    }
+    case dom::PseudoId::FileSelectorButton: return e.localName() == "input" && inputType() == "file";
+    default: return e.localName() == "details";  // DetailsContent
+  }
+}
+
 std::string lowerAscii(std::string s) {
   for (char& c : s) {
     if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
@@ -70,6 +109,10 @@ std::shared_ptr<const ComputedStyle> ComputedStyleDeclaration::computedStyle() c
   doc.updateStyleAndLayoutIfNeeded();  // CSSOM §9 step: update style (and layout for resolved values)
   if (!element_->isConnected()) return nullptr;  // script run by the update may have removed it
   StyleEngine& engine = StyleEngine::from(doc);
+  if (!hasBackingElement(*element_, pseudo_)) {
+    std::shared_ptr<const ComputedStyle> style = engine.ensureComputedStyle(*element_);
+    return style ? ComputedStyleBuilder::inheriting(*style).build() : nullptr;
+  }
   if (pseudo_ != dom::PseudoId::None && valuesNeedRules(pseudo_)) {
     std::shared_ptr<const ComputedStyle> style = engine.ensureComputedStyle(*element_);
     if (!style) return nullptr;

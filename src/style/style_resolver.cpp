@@ -685,10 +685,16 @@ std::shared_ptr<const ComputedStyle> StyleResolver::resolvePseudoStyle(dom::Elem
                                                                        const ComputedStyle& parentStyle,
                                                                        const ComputedStyle& originatingStyle,
                                                                        const StyleRecalcContext& rc,
-                                                                       bool requireRules) {
+                                                                       bool requireRules,
+                                                                       bool ignoreUserAgentRules) {
   MatchResult result;
   bool any = false;
   matchAllRules(element, key, result, any, nullptr);
+  if (requireRules && any && ignoreUserAgentRules) {
+    any = std::any_of(result.declarations.begin(), result.declarations.end(), [](const MatchedDeclarations& d) {
+      return d.priority.origin() != CascadeOrigin::UserAgent;
+    });
+  }
   if (requireRules && !any) return nullptr;
   StyleResolverState state(engine_, element, key, &parentStyle, &originatingStyle, &rc);
   return cascadeAndBuild(state, result, nullptr, false);
