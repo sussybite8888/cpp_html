@@ -226,3 +226,21 @@ compresses pages, and RSS-based caps never fired. The orchestrator killed it. Si
 kill on max(RSS, physical footprint), using `_tools/pfoot` (proc_pid_rusage). Rule 6 is in `_tools/notes/_all.txt`, and
 w2-followups has a note telling it to find and bound the test. The watchdog command is in this file's history; restart it in
 every session (72 h loop, 1.5 GB footprint per agent-built process).
+
+## 2026-10-29: 3s+3a+3b finished (9/14 merged), 3b-rest running
+
+wf_a9cffb66-ac1 merged status-w3, w2-followups, js-script-execution, style-cascade and all five props-* packages; main
+ba280df passed the whole-tree check (JS on 33/33, JS off 30/30, conformance at thresholds, 329,764 counted lines, projection
+867,164 against the 980,000 gate). Not merged:
+- bindings-dom: its own code passed re-verification, but merging it made js-script-execution's tests run, and three were
+  wrong. The orchestrator fixed them on main (4aecfd8: handlers.js lineno 9, form test test_skip_until html-elements-core,
+  harness `setup({allow_uncaught_exception})`) and checked them on a merged build.
+- html-elements-embedded: verified (pass), but its manifest needs bindings-dom's Document manifest, a dependency the
+  WORKPLAN table missed; three merge batches rejected it. It now has merge_after [bindings-dom].
+- html-elements-core, html-forms-dom, html-interactive-scripting: skipped because bindings-dom was not merged.
+
+Part 3b-rest (wf_9254c7a0-02d, args `_tools/wave3_brest_args.json`) runs those five: bindings-dom verify-only,
+html-elements-embedded through the new `preVerified` arg of wave_part.js (straight to the merge queue; the gate still runs
+its acceptance), then the three html packages (html-elements-core also waits for html-elements-embedded, since both
+register HTMLFrameElement). The 61 change requests of the finished run are in `_tools/wave3_sab_ccrs.json`; the ones for
+3b-rest packages are in their notes, the rest still need routing before 3c.
