@@ -1,171 +1,22 @@
 {
  "interfaces": {
-  "AbstractRange": {
-   "idl": [
-    "dom.idl"
-   ],
-   "header": "dom/range.h",
-   "class": "web::dom::AbstractRange"
-  },
-  "StaticRange": {
-   "idl": [
-    "dom.idl"
-   ],
-   "header": "bindings/custom/dom/dom_glue.h",
-   "class": "web::dom::StaticRange",
-   "members": {
-    "constructor": {
-     "impl": "web::bindings::domglue::createStaticRange"
-    }
-   }
-  },
-  "Range": {
-   "idl": [
-    "dom.idl"
-   ],
-   "header": "bindings/custom/dom/dom_glue.h",
-   "class": "web::dom::Range",
-   "members": {
-    "constructor": {
-     "impl": "web::bindings::domglue::createRange"
-    },
-    "compareBoundaryPoints": {
-     "impl": "web::bindings::domglue::compareBoundaryPoints"
-    }
-   }
-  },
-  "Selection": {
-   "idl": [
-    "selection-api.idl"
-   ],
-   "header": "bindings/custom/dom/dom_glue.h",
-   "class": "web::dom::Selection",
-   "members": {
-    "getComposedRanges": {
-     "impl": "web::bindings::domglue::getComposedRanges"
-    },
-    "modify": {
-     "impl": "web::bindings::domglue::selectionModify"
-    }
-   }
-  },
-  "NodeIterator": {
-   "idl": [
-    "dom.idl"
-   ],
-   "header": "dom/traversal_api.h",
-   "class": "web::dom::NodeIterator"
-  },
-  "TreeWalker": {
-   "idl": [
-    "dom.idl"
-   ],
-   "header": "dom/traversal_api.h",
-   "class": "web::dom::TreeWalker"
-  },
-  "NodeFilter": {
-   "idl": [
-    "dom.idl"
-   ],
-   "header": "dom/traversal_api.h",
-   "class": "web::dom::NodeFilter"
-  },
-  "MutationObserver": {
-   "idl": [
-    "dom.idl"
-   ],
-   "header": "bindings/custom/dom/dom_glue.h",
-   "class": "web::dom::MutationObserver",
-   "members": {
-    "constructor": {
-     "impl": "web::bindings::domglue::createMutationObserver"
-    }
-   },
-   "active": true
-  },
-  "MutationRecord": {
-   "idl": [
-    "dom.idl"
-   ],
-   "header": "bindings/custom/dom/dom_glue.h",
-   "class": "web::dom::MutationRecord",
-   "members": {
-    "type": {
-     "impl": "typeName"
-    },
-    "target": {
-     "impl": "web::bindings::domglue::recordTarget"
-    },
-    "addedNodes": {
-     "impl": "web::bindings::domglue::recordAddedNodes"
-    },
-    "removedNodes": {
-     "impl": "web::bindings::domglue::recordRemovedNodes"
-    },
-    "previousSibling": {
-     "impl": "web::bindings::domglue::recordPreviousSibling"
-    },
-    "nextSibling": {
-     "impl": "web::bindings::domglue::recordNextSibling"
-    },
-    "attributeName": {
-     "impl": "web::bindings::domglue::recordAttributeName"
-    },
-    "attributeNamespace": {
-     "impl": "web::bindings::domglue::recordAttributeNamespace"
-    },
-    "oldValue": {
-     "impl": "web::bindings::domglue::recordOldValue"
-    }
-   }
-  }
+  "AbstractRange": {"idl": ["dom.idl"], "header": "dom/range.h", "class": "web::dom::AbstractRange"},
+  "StaticRange": {"idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::StaticRange", "members": {"constructor": {"impl": "web::bindings::domglue::createStaticRange"}}},
+  "Range": {"idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::Range", "members": {"constructor": {"impl": "web::bindings::domglue::createRange"}, "compareBoundaryPoints": {"impl": "web::bindings::domglue::compareBoundaryPoints"}}},
+  "Selection": {"idl": ["selection-api.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::Selection", "members": {"getComposedRanges": {"impl": "web::bindings::domglue::getComposedRanges"}, "modify": {"impl": "web::bindings::domglue::selectionModify"}}},
+  "NodeIterator": {"idl": ["dom.idl"], "header": "dom/traversal_api.h", "class": "web::dom::NodeIterator"},
+  "TreeWalker": {"idl": ["dom.idl"], "header": "dom/traversal_api.h", "class": "web::dom::TreeWalker"},
+  "NodeFilter": {"idl": ["dom.idl"], "header": "dom/traversal_api.h", "class": "web::dom::NodeFilter"},
+  "MutationObserver": {"idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::MutationObserver", "members": {"constructor": {"impl": "web::bindings::domglue::createMutationObserver"}}, "active": true},
+  "MutationRecord": {"idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::MutationRecord", "members": {"type": {"impl": "typeName"}, "target": {"impl": "web::bindings::domglue::recordTarget"}, "addedNodes": {"impl": "web::bindings::domglue::recordAddedNodes"}, "removedNodes": {"impl": "web::bindings::domglue::recordRemovedNodes"}, "previousSibling": {"impl": "web::bindings::domglue::recordPreviousSibling"}, "nextSibling": {"impl": "web::bindings::domglue::recordNextSibling"}, "attributeName": {"impl": "web::bindings::domglue::recordAttributeName"}, "attributeNamespace": {"impl": "web::bindings::domglue::recordAttributeNamespace"}, "oldValue": {"impl": "web::bindings::domglue::recordOldValue"}}}
  },
  "dictionaries": {
-  "StaticRangeInit": {
-   "header": "bindings/custom/dom/dom_glue.h",
-   "struct": "web::bindings::domglue::StaticRangeInit"
-  },
-  "GetComposedRangesOptions": {
-   "header": "bindings/custom/dom/dom_glue.h",
-   "struct": "web::bindings::domglue::GetComposedRangesOptions"
-  },
-  "MutationObserverInit": {
-   "header": "dom/mutation_observer.h",
-   "struct": "web::dom::MutationObserverInit",
-   "fields": {
-    "attributes": {
-     "field": "attributes",
-     "specified": "attributesSpecified"
-    },
-    "characterData": {
-     "field": "characterData",
-     "specified": "characterDataSpecified"
-    },
-    "attributeOldValue": {
-     "field": "attributeOldValue",
-     "specified": "attributeOldValueSpecified"
-    },
-    "characterDataOldValue": {
-     "field": "characterDataOldValue",
-     "specified": "characterDataOldValueSpecified"
-    },
-    "attributeFilter": {
-     "field": "attributeFilter",
-     "specified": "attributeFilterSpecified"
-    }
-   }
-  }
+  "StaticRangeInit": {"header": "bindings/custom/dom/dom_glue.h", "struct": "web::bindings::domglue::StaticRangeInit"},
+  "GetComposedRangesOptions": {"header": "bindings/custom/dom/dom_glue.h", "struct": "web::bindings::domglue::GetComposedRangesOptions"},
+  "MutationObserverInit": {"header": "dom/mutation_observer.h", "struct": "web::dom::MutationObserverInit", "fields": {"attributes": {"field": "attributes", "specified": "attributesSpecified"}, "characterData": {"field": "characterData", "specified": "characterDataSpecified"}, "attributeOldValue": {"field": "attributeOldValue", "specified": "attributeOldValueSpecified"}, "characterDataOldValue": {"field": "characterDataOldValue", "specified": "characterDataOldValueSpecified"}, "attributeFilter": {"field": "attributeFilter", "specified": "attributeFilterSpecified"}}}
  },
  "callbacks": {
-  "MutationCallback": {
-   "header": "dom/mutation_observer.h",
-   "class": "web::dom::MutationCallback",
-   "method": "call"
-  },
-  "NodeFilter": {
-   "header": "dom/traversal_api.h",
-   "class": "web::dom::NodeFilter",
-   "method": "acceptNode"
-  }
+  "MutationCallback": {"header": "dom/mutation_observer.h", "class": "web::dom::MutationCallback", "method": "call"},
+  "NodeFilter": {"header": "dom/traversal_api.h", "class": "web::dom::NodeFilter", "method": "acceptNode"}
  }
 }

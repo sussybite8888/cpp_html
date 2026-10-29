@@ -1,132 +1,19 @@
 {
  "interfaces": {
-  "DOMPointReadOnly": {
-   "idl": [
-    "geometry.idl"
-   ],
-   "header": "dom/geometry/dom_point.h",
-   "class": "web::dom::DOMPointReadOnly",
-   "serializable": {
-    "serialize": "web::bindings::domglue::serializePoint<web::dom::DOMPointReadOnly>",
-    "deserialize": "web::bindings::domglue::deserializePoint<web::dom::DOMPointReadOnly>"
-   }
-  },
-  "DOMPoint": {
-   "idl": [
-    "geometry.idl"
-   ],
-   "header": "dom/geometry/dom_point.h",
-   "class": "web::dom::DOMPoint",
-   "serializable": {
-    "serialize": "web::bindings::domglue::serializePoint<web::dom::DOMPoint>",
-    "deserialize": "web::bindings::domglue::deserializePoint<web::dom::DOMPoint>"
-   }
-  },
-  "DOMRectReadOnly": {
-   "idl": [
-    "geometry.idl"
-   ],
-   "header": "dom/geometry/dom_rect.h",
-   "class": "web::dom::DOMRectReadOnly",
-   "serializable": {
-    "serialize": "web::bindings::domglue::serializeRect<web::dom::DOMRectReadOnly>",
-    "deserialize": "web::bindings::domglue::deserializeRect<web::dom::DOMRectReadOnly>"
-   }
-  },
-  "DOMRect": {
-   "idl": [
-    "geometry.idl"
-   ],
-   "header": "dom/geometry/dom_rect.h",
-   "class": "web::dom::DOMRect",
-   "serializable": {
-    "serialize": "web::bindings::domglue::serializeRect<web::dom::DOMRect>",
-    "deserialize": "web::bindings::domglue::deserializeRect<web::dom::DOMRect>"
-   }
-  },
-  "DOMRectList": {
-   "idl": [
-    "geometry.idl"
-   ],
-   "header": "dom/geometry/dom_rect.h",
-   "class": "web::dom::DOMRectList"
-  },
-  "DOMQuad": {
-   "idl": [
-    "geometry.idl"
-   ],
-   "header": "dom/geometry/dom_quad.h",
-   "class": "web::dom::DOMQuad",
-   "serializable": {
-    "serialize": "web::bindings::domglue::serializeQuad",
-    "deserialize": "web::bindings::domglue::deserializeQuad"
-   }
-  },
-  "DOMMatrixReadOnly": {
-   "idl": [
-    "geometry.idl"
-   ],
-   "header": "bindings/custom/dom/dom_glue.h",
-   "class": "web::dom::DOMMatrixReadOnly",
-   "members": {
-    "fromFloat32Array": {
-     "impl": "web::bindings::domglue::matrixFromFloat32Array<web::dom::DOMMatrixReadOnly>"
-    },
-    "fromFloat64Array": {
-     "impl": "web::bindings::domglue::matrixFromFloat64Array<web::dom::DOMMatrixReadOnly>"
-    },
-    "toFloat32Array": {
-     "impl": "web::bindings::domglue::matrixToFloat32Array"
-    },
-    "toFloat64Array": {
-     "impl": "web::bindings::domglue::matrixToFloat64Array"
-    }
-   },
-   "serializable": {
-    "serialize": "web::bindings::domglue::serializeMatrix<web::dom::DOMMatrixReadOnly>",
-    "deserialize": "web::bindings::domglue::deserializeMatrix<web::dom::DOMMatrixReadOnly>"
-   }
-  },
-  "DOMMatrix": {
-   "idl": [
-    "geometry.idl"
-   ],
-   "header": "bindings/custom/dom/dom_glue.h",
-   "class": "web::dom::DOMMatrix",
-   "members": {
-    "fromFloat32Array": {
-     "impl": "web::bindings::domglue::matrixFromFloat32Array<web::dom::DOMMatrix>"
-    },
-    "fromFloat64Array": {
-     "impl": "web::bindings::domglue::matrixFromFloat64Array<web::dom::DOMMatrix>"
-    }
-   },
-   "serializable": {
-    "serialize": "web::bindings::domglue::serializeMatrix<web::dom::DOMMatrix>",
-    "deserialize": "web::bindings::domglue::deserializeMatrix<web::dom::DOMMatrix>"
-   }
-  }
+  "DOMPointReadOnly": {"idl": ["geometry.idl"], "header": "dom/geometry/dom_point.h", "class": "web::dom::DOMPointReadOnly", "serializable": {"serialize": "web::bindings::domglue::serializePoint<web::dom::DOMPointReadOnly>", "deserialize": "web::bindings::domglue::deserializePoint<web::dom::DOMPointReadOnly>"}},
+  "DOMPoint": {"idl": ["geometry.idl"], "header": "dom/geometry/dom_point.h", "class": "web::dom::DOMPoint", "serializable": {"serialize": "web::bindings::domglue::serializePoint<web::dom::DOMPoint>", "deserialize": "web::bindings::domglue::deserializePoint<web::dom::DOMPoint>"}},
+  "DOMRectReadOnly": {"idl": ["geometry.idl"], "header": "dom/geometry/dom_rect.h", "class": "web::dom::DOMRectReadOnly", "serializable": {"serialize": "web::bindings::domglue::serializeRect<web::dom::DOMRectReadOnly>", "deserialize": "web::bindings::domglue::deserializeRect<web::dom::DOMRectReadOnly>"}},
+  "DOMRect": {"idl": ["geometry.idl"], "header": "dom/geometry/dom_rect.h", "class": "web::dom::DOMRect", "serializable": {"serialize": "web::bindings::domglue::serializeRect<web::dom::DOMRect>", "deserialize": "web::bindings::domglue::deserializeRect<web::dom::DOMRect>"}},
+  "DOMRectList": {"idl": ["geometry.idl"], "header": "dom/geometry/dom_rect.h", "class": "web::dom::DOMRectList"},
+  "DOMQuad": {"idl": ["geometry.idl"], "header": "dom/geometry/dom_quad.h", "class": "web::dom::DOMQuad", "serializable": {"serialize": "web::bindings::domglue::serializeQuad", "deserialize": "web::bindings::domglue::deserializeQuad"}},
+  "DOMMatrixReadOnly": {"idl": ["geometry.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::DOMMatrixReadOnly", "members": {"fromFloat32Array": {"impl": "web::bindings::domglue::matrixFromFloat32Array<web::dom::DOMMatrixReadOnly>"}, "fromFloat64Array": {"impl": "web::bindings::domglue::matrixFromFloat64Array<web::dom::DOMMatrixReadOnly>"}, "toFloat32Array": {"impl": "web::bindings::domglue::matrixToFloat32Array"}, "toFloat64Array": {"impl": "web::bindings::domglue::matrixToFloat64Array"}}, "serializable": {"serialize": "web::bindings::domglue::serializeMatrix<web::dom::DOMMatrixReadOnly>", "deserialize": "web::bindings::domglue::deserializeMatrix<web::dom::DOMMatrixReadOnly>"}},
+  "DOMMatrix": {"idl": ["geometry.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::DOMMatrix", "members": {"fromFloat32Array": {"impl": "web::bindings::domglue::matrixFromFloat32Array<web::dom::DOMMatrix>"}, "fromFloat64Array": {"impl": "web::bindings::domglue::matrixFromFloat64Array<web::dom::DOMMatrix>"}}, "serializable": {"serialize": "web::bindings::domglue::serializeMatrix<web::dom::DOMMatrix>", "deserialize": "web::bindings::domglue::deserializeMatrix<web::dom::DOMMatrix>"}}
  },
  "dictionaries": {
-  "DOMPointInit": {
-   "header": "dom/geometry/dom_point.h",
-   "struct": "web::dom::DOMPointInit"
-  },
-  "DOMRectInit": {
-   "header": "dom/geometry/dom_rect.h",
-   "struct": "web::dom::DOMRectInit"
-  },
-  "DOMQuadInit": {
-   "header": "dom/geometry/dom_quad.h",
-   "struct": "web::dom::DOMQuadInit"
-  },
-  "DOMMatrix2DInit": {
-   "header": "dom/geometry/dom_matrix.h",
-   "struct": "web::dom::DOMMatrix2DInit"
-  },
-  "DOMMatrixInit": {
-   "header": "dom/geometry/dom_matrix.h",
-   "struct": "web::dom::DOMMatrixInit"
-  }
+  "DOMPointInit": {"header": "dom/geometry/dom_point.h", "struct": "web::dom::DOMPointInit"},
+  "DOMRectInit": {"header": "dom/geometry/dom_rect.h", "struct": "web::dom::DOMRectInit"},
+  "DOMQuadInit": {"header": "dom/geometry/dom_quad.h", "struct": "web::dom::DOMQuadInit"},
+  "DOMMatrix2DInit": {"header": "dom/geometry/dom_matrix.h", "struct": "web::dom::DOMMatrix2DInit"},
+  "DOMMatrixInit": {"header": "dom/geometry/dom_matrix.h", "struct": "web::dom::DOMMatrixInit"}
  }
 }

@@ -1,13 +1,6 @@
 {
-  "interfaces": {
-    "CustomElementRegistry": {
-      "idl": ["html.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::CustomElementRegistry",
-      "members": {
-        "constructor": {"impl": "web::bindings::domglue::createCustomElementRegistry"},
-        "define": {"custom": true}, "get": {"custom": true}, "getName": {"custom": true},
-        "initialize": {"impl": "upgrade"}
-      }
-    },
-    "CustomStateSet": {"idl": ["html.idl"], "header": "dom/custom_elements.h", "class": "web::dom::CustomStateSet"}
-  }
+ "interfaces": {
+  "CustomElementRegistry": {"idl": ["html.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::CustomElementRegistry", "members": {"constructor": {"impl": "web::bindings::domglue::createCustomElementRegistry"}, "define": {"custom": true}, "get": {"custom": true}, "getName": {"custom": true}, "initialize": {"impl": "upgrade"}}},
+  "CustomStateSet": {"idl": ["html.idl"], "header": "dom/custom_elements.h", "class": "web::dom::CustomStateSet"}
+ }
 }
