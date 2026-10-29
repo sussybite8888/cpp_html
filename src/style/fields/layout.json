@@ -3,18 +3,146 @@
    "group": "layout",
    "inherited": false,
    "rare": false,
-   "includes": ["style/style_types.h"],
+   "includes": ["style/types/layout.h", "style/types/flex.h", "style/types/grid.h", "style/types/content.h", "style/types/counters.h", "style/types/anchor.h"],
+   "enums": {
+     "ETableLayout": ["auto", "fixed"],
+     "EBreak": ["auto", "avoid", "avoid-page", "page", "left", "right", "recto", "verso", "avoid-column", "column", "always", "all", "avoid-region", "region"],
+     "EBoxDecorationBreak": ["slice", "clone"]
+   },
    "fields": [
-     {"name": "content", "property": "content", "type": "StyleValueRef", "initial": "StyleValueRef::keyword(css::Keyword::Normal)", "converter": "value", "diff": "reattach"}
+     {"name": "content", "property": "content", "type": "StyleValueRef", "initial": "StyleValueRef::keyword(css::Keyword::Normal)", "converter": "custom", "diff": "reattach", "computed": "custom"},
+     {"name": "contentData", "type": "ContentData", "initial": "ContentData()", "internal": true, "diff": "reattach"},
+     {"name": "counterReset", "property": "counter-reset", "type": "CounterDirectives", "initial": "CounterDirectives()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "counterIncrement", "property": "counter-increment", "type": "CounterDirectives", "initial": "CounterDirectives()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "counterSet", "property": "counter-set", "type": "CounterDirectives", "initial": "CounterDirectives()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "tableLayout", "property": "table-layout", "type": "ETableLayout", "initial": "ETableLayout::Auto", "converter": "keyword", "diff": "layout"},
+     {"name": "breakBefore", "property": "break-before", "type": "EBreak", "initial": "EBreak::Auto", "converter": "keyword", "diff": "layout"},
+     {"name": "breakAfter", "property": "break-after", "type": "EBreak", "initial": "EBreak::Auto", "converter": "keyword", "diff": "layout"},
+     {"name": "breakInside", "property": "break-inside", "type": "EBreak", "initial": "EBreak::Auto", "converter": "keyword", "diff": "layout"},
+     {"name": "boxDecorationBreak", "property": "box-decoration-break", "type": "EBoxDecorationBreak", "initial": "EBoxDecorationBreak::Slice", "converter": "keyword", "diff": "paint"},
+     {"name": "page", "property": "page", "type": "AtomicString", "initial": "AtomicString()", "converter": "custom", "diff": "layout", "computed": "custom"}
    ]
  },
  {
    "group": "inheritedLayout",
    "inherited": true,
    "rare": false,
-   "includes": ["style/types/layout.h"],
+   "includes": ["style/types/layout.h", "style/types/flex.h", "style/types/grid.h", "style/types/content.h", "style/types/counters.h", "style/types/anchor.h"],
+   "enums": {
+     "EListStylePosition": ["outside", "inside"],
+     "EBorderCollapse": ["separate", "collapse"],
+     "ECaptionSide": ["top", "bottom"],
+     "EEmptyCells": ["show", "hide"]
+   },
    "fields": [
-     {"name": "listStyleType", "property": "list-style-type", "type": "ListStyleType", "initial": "ListStyleType::counterStyle(\"disc\")", "converter": "custom", "computed": "custom", "diff": "layout"}
+     {"name": "listStyleType", "property": "list-style-type", "type": "ListStyleType", "initial": "ListStyleType::counterStyle(\"disc\")", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "listStylePosition", "property": "list-style-position", "type": "EListStylePosition", "initial": "EListStylePosition::Outside", "converter": "keyword", "diff": "layout"},
+     {"name": "listStyleImage", "property": "list-style-image", "type": "RefPtr<StyleImage>", "initial": "nullptr", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "listStyleImageValue", "type": "StyleValueRef", "initial": "StyleValueRef()", "internal": true, "diff": "layout"},
+     {"name": "quotes", "property": "quotes", "type": "QuotesData", "initial": "QuotesData()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "borderCollapse", "property": "border-collapse", "type": "EBorderCollapse", "initial": "EBorderCollapse::Separate", "converter": "keyword", "diff": "layout"},
+     {"name": "borderSpacing", "property": "border-spacing", "type": "LengthSize", "initial": "LengthSize{Length::fixed(0), Length::fixed(0)}", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "captionSide", "property": "caption-side", "type": "ECaptionSide", "initial": "ECaptionSide::Top", "converter": "keyword", "diff": "layout"},
+     {"name": "emptyCells", "property": "empty-cells", "type": "EEmptyCells", "initial": "EEmptyCells::Show", "converter": "keyword", "diff": "paint"},
+     {"name": "orphans", "property": "orphans", "type": "int", "initial": "2", "converter": "integer", "diff": "layout", "range": [1, 32767]},
+     {"name": "widows", "property": "widows", "type": "int", "initial": "2", "converter": "integer", "diff": "layout", "range": [1, 32767]},
+     {"name": "boxDirection", "property": "-webkit-box-direction", "type": "EBoxDirection", "initial": "EBoxDirection::Normal", "converter": "keyword", "diff": "layout"}
+   ]
+ },
+ {
+   "group": "flex",
+   "inherited": false,
+   "rare": false,
+   "includes": ["style/types/layout.h", "style/types/flex.h", "style/types/grid.h", "style/types/content.h", "style/types/counters.h", "style/types/anchor.h"],
+   "enums": {
+     "EFlexDirection": ["row", "row-reverse", "column", "column-reverse"],
+     "EFlexWrap": ["nowrap", "wrap", "wrap-reverse"],
+     "EBoxOrient": ["horizontal", "vertical"],
+     "EBoxPack": ["start", "center", "end", "justify"],
+     "EBoxAlign": ["stretch", "start", "center", "end", "baseline"],
+     "EBoxDirection": ["normal", "reverse"],
+     "EBoxLines": ["single", "multiple"]
+   },
+   "fields": [
+     {"name": "flexDirection", "property": "flex-direction", "type": "EFlexDirection", "initial": "EFlexDirection::Row", "converter": "keyword", "diff": "layout"},
+     {"name": "flexWrap", "property": "flex-wrap", "type": "EFlexWrap", "initial": "EFlexWrap::Nowrap", "converter": "keyword", "diff": "layout"},
+     {"name": "flexGrow", "property": "flex-grow", "type": "float", "initial": "0", "converter": "number", "diff": "layout"},
+     {"name": "flexShrink", "property": "flex-shrink", "type": "float", "initial": "1", "converter": "number", "diff": "layout"},
+     {"name": "flexBasis", "property": "flex-basis", "type": "Length", "initial": "Length::autoLength()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "order", "property": "order", "type": "int", "initial": "0", "converter": "integer", "diff": "layout"},
+     {"name": "boxOrient", "property": "-webkit-box-orient", "type": "EBoxOrient", "initial": "EBoxOrient::Horizontal", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "boxPack", "property": "-webkit-box-pack", "type": "EBoxPack", "initial": "EBoxPack::Start", "converter": "keyword", "diff": "layout"},
+     {"name": "boxAlign", "property": "-webkit-box-align", "type": "EBoxAlign", "initial": "EBoxAlign::Stretch", "converter": "keyword", "diff": "layout"},
+     {"name": "boxFlex", "property": "-webkit-box-flex", "type": "float", "initial": "0", "converter": "number", "diff": "layout"},
+     {"name": "boxOrdinalGroup", "property": "-webkit-box-ordinal-group", "type": "int", "initial": "1", "converter": "integer", "diff": "layout"},
+     {"name": "boxLines", "property": "-webkit-box-lines", "type": "EBoxLines", "initial": "EBoxLines::Single", "converter": "keyword", "diff": "layout"}
+   ]
+ },
+ {
+   "group": "alignment",
+   "inherited": false,
+   "rare": false,
+   "includes": ["style/types/layout.h", "style/types/flex.h", "style/types/grid.h", "style/types/content.h", "style/types/counters.h", "style/types/anchor.h"],
+   "fields": [
+     {"name": "alignContent", "property": "align-content", "type": "ContentAlignment", "initial": "ContentAlignment()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "justifyContent", "property": "justify-content", "type": "ContentAlignment", "initial": "ContentAlignment()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "alignItems", "property": "align-items", "type": "SelfAlignment", "initial": "SelfAlignment::of(ItemPosition::Normal)", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "justifyItems", "property": "justify-items", "type": "SelfAlignment", "initial": "SelfAlignment::of(ItemPosition::Legacy)", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "alignSelf", "property": "align-self", "type": "SelfAlignment", "initial": "SelfAlignment::of(ItemPosition::Auto)", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "justifySelf", "property": "justify-self", "type": "SelfAlignment", "initial": "SelfAlignment::of(ItemPosition::Auto)", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "rowGap", "property": "row-gap", "type": "Length", "initial": "Length::keyword(Length::Type::Normal)", "converter": "length", "diff": "layout"},
+     {"name": "columnGap", "property": "column-gap", "type": "Length", "initial": "Length::keyword(Length::Type::Normal)", "converter": "length", "diff": "layout"}
+   ]
+ },
+ {
+   "group": "multicol",
+   "inherited": false,
+   "rare": false,
+   "includes": ["style/types/layout.h", "style/types/flex.h", "style/types/grid.h", "style/types/content.h", "style/types/counters.h", "style/types/anchor.h"],
+   "enums": {
+     "EColumnSpan": ["none", "all"],
+     "EColumnFill": ["balance", "auto"]
+   },
+   "fields": [
+     {"name": "columnCount", "property": "column-count", "type": "std::optional<int>", "initial": "std::nullopt", "converter": "integerOrAuto", "diff": "layout"},
+     {"name": "columnWidth", "property": "column-width", "type": "Length", "initial": "Length::autoLength()", "converter": "length", "diff": "layout"},
+     {"name": "columnSpan", "property": "column-span", "type": "EColumnSpan", "initial": "EColumnSpan::None", "converter": "keyword", "diff": "layout"},
+     {"name": "columnFill", "property": "column-fill", "type": "EColumnFill", "initial": "EColumnFill::Balance", "converter": "keyword", "diff": "layout"}
+   ]
+ },
+ {
+   "group": "grid",
+   "inherited": false,
+   "rare": false,
+   "includes": ["style/types/layout.h", "style/types/flex.h", "style/types/grid.h", "style/types/content.h", "style/types/counters.h", "style/types/anchor.h"],
+   "fields": [
+     {"name": "gridTemplateColumns", "property": "grid-template-columns", "type": "GridTrackList", "initial": "GridTrackList()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridTemplateRows", "property": "grid-template-rows", "type": "GridTrackList", "initial": "GridTrackList()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridAutoColumns", "property": "grid-auto-columns", "type": "GridTrackSizes", "initial": "GridTrackSizes{GridTrackSize()}", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridAutoRows", "property": "grid-auto-rows", "type": "GridTrackSizes", "initial": "GridTrackSizes{GridTrackSize()}", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridAutoFlow", "property": "grid-auto-flow", "type": "GridAutoFlow", "initial": "GridAutoFlow::Row", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridTemplateAreas", "property": "grid-template-areas", "type": "GridTemplateAreas", "initial": "GridTemplateAreas()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridRowStart", "property": "grid-row-start", "type": "GridPosition", "initial": "GridPosition()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridRowEnd", "property": "grid-row-end", "type": "GridPosition", "initial": "GridPosition()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridColumnStart", "property": "grid-column-start", "type": "GridPosition", "initial": "GridPosition()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "gridColumnEnd", "property": "grid-column-end", "type": "GridPosition", "initial": "GridPosition()", "converter": "custom", "diff": "layout", "computed": "custom"}
+   ]
+ },
+ {
+   "group": "anchor",
+   "inherited": false,
+   "rare": true,
+   "includes": ["style/types/layout.h", "style/types/flex.h", "style/types/grid.h", "style/types/content.h", "style/types/counters.h", "style/types/anchor.h"],
+   "fields": [
+     {"name": "anchorName", "property": "anchor-name", "type": "std::vector<AtomicString>", "initial": "std::vector<AtomicString>{}", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "anchorScope", "property": "anchor-scope", "type": "AnchorScope", "initial": "AnchorScope()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "positionAnchor", "property": "position-anchor", "type": "PositionAnchor", "initial": "PositionAnchor()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "positionArea", "property": "position-area", "type": "PositionArea", "initial": "PositionArea()", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "positionTryFallbacks", "property": "position-try-fallbacks", "type": "std::vector<PositionTryFallback>", "initial": "std::vector<PositionTryFallback>{}", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "positionTryOrder", "property": "position-try-order", "type": "PositionTryOrder", "initial": "PositionTryOrder::Normal", "converter": "custom", "diff": "layout", "computed": "custom"},
+     {"name": "positionVisibility", "property": "position-visibility", "type": "uint8_t", "initial": "kPositionVisibilityAnchorsVisible", "converter": "custom", "diff": "paint", "computed": "custom"},
+     {"name": "containerType", "property": "container-type", "type": "uint8_t", "initial": "0", "converter": "custom", "diff": "reattach", "computed": "custom"},
+     {"name": "containerName", "property": "container-name", "type": "std::vector<AtomicString>", "initial": "std::vector<AtomicString>{}", "converter": "custom", "diff": "layout", "computed": "custom"}
    ]
  }
 ]}
