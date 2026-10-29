@@ -213,10 +213,12 @@ void hidePopoverStackUntil(HTMLElement& endpoint, std::vector<RefPtr<HTMLElement
   RefPtr<HTMLElement> keep(&endpoint);
   bool repeatingHide = false;
   do {
+    // "For each popover in popoverList, in reverse order: if popover is endpoint, break; set lastToHide to
+    // popover": the lowest popover above the endpoint.
     RefPtr<HTMLElement> lastToHide;
-    for (const RefPtr<HTMLElement>& p : list) {
-      if (p.get() == &endpoint) break;
-      lastToHide = p;
+    for (auto it = list.rbegin(); it != list.rend(); ++it) {
+      if (it->get() == &endpoint) break;
+      lastToHide = *it;
     }
     if (!lastToHide) return;
     while (isPopoverShowing(*lastToHide) && !list.empty()) {

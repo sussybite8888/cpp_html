@@ -182,9 +182,11 @@ void HTMLDialogElement::closeDialog(const String& result, dom::Element* source) 
     previouslyFocused_ = nullptr;
     if (focusIsWithin(*this) || wasModal) runFocusingSteps(*element);
   }
+  // Spec: a user interaction task. Chrome fires close at the next animation frame, after the toggle task queued
+  // above; a DOM manipulation task keeps that order here.
   RefPtr<HTMLDialogElement> target(this);
   doc.eventLoop().postTask(
-      TaskSource::UserInteraction, [target] { target->dispatchSimpleEvent(names::closeEvent()); }, &doc.taskGroup());
+      TaskSource::DOMManipulation, [target] { target->dispatchSimpleEvent(names::closeEvent()); }, &doc.taskGroup());
   if (closeWatcher_) {
     closeWatcher_->destroy();
     closeWatcher_ = nullptr;

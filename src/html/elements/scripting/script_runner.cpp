@@ -143,7 +143,9 @@ void ScriptFetch::finish(loader::Resource* resource) {
     result.kind = ScriptResult::Kind::Classic;
     result.source = resource->decodedText(fallbackCharset_.toUtf8());
     result.url = resource->response().url.isValid() ? resource->response().url : resource->request().url;
-    result.mutedErrors = !cors_ && !result.url.isSameOrigin(el->document().url());
+    // Fetch §4.1 main fetch step 12: same-origin and data: responses are basic; any other no-cors response is
+    // opaque, which mutes the script's errors.
+    result.mutedErrors = !cors_ && result.url.scheme() != "data" && !result.url.isSameOrigin(el->document().url());
   }
   std::shared_ptr<bool> alive = runnerAlive_.lock();
   ScriptRunner* runner = alive && *alive ? runner_ : nullptr;
