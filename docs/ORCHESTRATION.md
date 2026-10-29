@@ -218,3 +218,11 @@ Owned paths are disjoint, and every merge_after chain stays inside one part.
 The user asked to do 3s, 3a and 3b. They run as one workflow: wf_a9cffb66-ac1, part "3s+3a+3b", 14 packages, args in
 `_tools/wave3_sab_args.json`. The worktrees were created from main a3e434d. If it is interrupted, relaunch with the same args,
 listing packages with partial work in `resume` and dropping the merged ones.
+
+## 2026-10-28: memory caps now measure footprint
+
+w2-followups' fonts_unit run reached a footprint above 2.3 GB and swapped the 8 GB Mac full while its RSS read 78 MB: macOS
+compresses pages, and RSS-based caps never fired. The orchestrator killed it. Since then `_tools/memcap.sh` and the watchdog
+kill on max(RSS, physical footprint), using `_tools/pfoot` (proc_pid_rusage). Rule 6 is in `_tools/notes/_all.txt`, and
+w2-followups has a note telling it to find and bound the test. The watchdog command is in this file's history; restart it in
+every session (72 h loop, 1.5 GB footprint per agent-built process).
