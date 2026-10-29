@@ -183,9 +183,12 @@ void Document::setHost(DocumentHost* host) {
 }
 
 RefPtr<Selection> Document::getSelection() {
-  // Selection API: one Selection per document, created on first use. Document -> Selection -> Range -> Document is a
+  // Selection API: document.getSelection() returns null when the document has no browsing context (no host: documents
+  // from createHTMLDocument, DOMParser, template contents), like Chrome's TreeScope::GetSelection without a frame.
+  // Otherwise one Selection per document, created on first use. Document -> Selection -> Range -> Document is a
   // reference cycle while the selection has a range; tearDown() and detaching from the frame break it.
-  if (!selection_ && !tornDown_) selection_ = adoptRef(new Selection(*this));
+  if (!host_ || tornDown_) return nullptr;
+  if (!selection_) selection_ = adoptRef(new Selection(*this));
   return selection_;
 }
 

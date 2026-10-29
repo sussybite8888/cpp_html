@@ -294,6 +294,8 @@ struct FileMapping {
   }
 };
 
+// Note: MAP_PRIVATE of a file that is truncated or replaced in place while the font is in use raises SIGBUS on the lost
+// pages instead of failing cleanly. Skia (SkData::MakeFromFileName) and Blink accept the same risk; we do too.
 std::shared_ptr<FileMapping> mapFile(const std::string& path) {
   int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) return nullptr;

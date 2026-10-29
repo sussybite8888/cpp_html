@@ -814,6 +814,9 @@ void fallbackMarkPosition(const FontAccess& f, Buffer& b) {
 // classes of the glyphs morx produced (hb_aat_apply_context_t::replace_glyph refreshes them), and the global
 // feature mask of the plan compiled for the run's script, language and features. Positions come back as the
 // OpenType engine's delta in font units, so untouched glyphs stay exact integers.
+// Ranged features (hb_feature_t start/end) are not applied here: ShapeOptions features (Feature{tag,value}) cannot carry
+// a range, so every glyph gets the plan's global mask; the only ranged features in the engine (Han kerning trim,
+// ot::hanKerningFeatures) belong to the OpenType path, which AAT fonts do not take.
 void applyGposOnAat(ShapingRun& r, const FontAccess& f) {
   Buffer& b = r.b;
   if (!r.options || b.len() == 0 || Blob(f.data.gpos()).u16(0) != 1) return;

@@ -382,8 +382,8 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   void attachRange(Range& range);
   void detachRange(Range& range);
   const std::set<Range*>& liveRanges() const { return ranges_; }
-  // The document's Selection (Selection API document.getSelection()), created on first use; null once the document
-  // is torn down. Window::getSelection forwards here.
+  // The document's Selection (Selection API document.getSelection()), created on first use; null when the document
+  // has no browsing context (no host) or is torn down. Window::getSelection forwards here.
   RefPtr<Selection> getSelection();
   // The Selection when one exists, without creating it.
   Selection* selectionIfCreated() const { return selection_.get(); }

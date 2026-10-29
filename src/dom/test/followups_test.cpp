@@ -126,10 +126,25 @@ TEST(FollowupsTreeScope, ManySiblingsWithOneIdAppendInOrder) {
   EXPECT_EQ(doc->getElementById(AtomicString("item")), firstElement);
 }
 
-TEST(FollowupsSelection, DocumentOwnsOneSelection) {
+TEST(FollowupsSelection, DocumentWithoutBrowsingContextHasNoSelection) {
   size_t before = Document::liveDocumentCount();
   {
     RefPtr<Document> doc = Document::createHTML();
+    RefPtr<Element> html = make(*doc, "html"), body = make(*doc, "body");
+    doc->appendChild(html, ignored);
+    html->appendChild(body, ignored);
+    EXPECT_TRUE(doc->getSelection() == nullptr);  // Selection API: null without a browsing context (and no leak)
+    EXPECT_TRUE(doc->selectionIfCreated() == nullptr);
+  }
+  EXPECT_EQ(Document::liveDocumentCount(), before);
+}
+
+TEST(FollowupsSelection, DocumentOwnsOneSelection) {
+  size_t before = Document::liveDocumentCount();
+  {
+    TestHost host;  // destroyed last: its loop keeps cancelled tasks (and what they captured) until then
+    RefPtr<Document> doc = Document::createHTML();
+    doc->setHost(&host);
     RefPtr<Element> html = make(*doc, "html"), body = make(*doc, "body");
     doc->appendChild(html, ignored);
     html->appendChild(body, ignored);
@@ -154,6 +169,7 @@ TEST(FollowupsSelection, DocumentOwnsOneSelection) {
     // detach does through Document::setHost(nullptr), and tearDown) releases the document.
     sel->removeAllRanges();
     doc->eventLoop().runReadyTasks();  // the queued selectionchange task holds the document until it runs
+    doc->setHost(nullptr);
   }
   EXPECT_EQ(Document::liveDocumentCount(), before);
 }
@@ -175,9 +191,9 @@ TEST(FollowupsSelection, DetachingFromTheFrameReleasesTheSelectionCycle) {
     EXPECT_TRUE(doc->selectionIfCreated() != nullptr);
     doc->setHost(nullptr);  // Frame::detach: the document lets go of its selection (and with it the cycle)
     EXPECT_TRUE(doc->selectionIfCreated() == nullptr);
-    EXPECT_TRUE(doc->getSelection() != nullptr);  // a detached (not torn down) document makes a fresh one on demand
-    doc->getSelection()->removeAllRanges();
+    EXPECT_TRUE(doc->getSelection() == nullptr);  // no browsing context any more: null
     doc->setHost(&host);
+    doc->getSelection()->removeAllRanges();
     doc->setHost(nullptr);
   }
   EXPECT_EQ(Document::liveDocumentCount(), before);
