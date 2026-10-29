@@ -51,28 +51,38 @@ bool runButtonInvokerActivation(HTMLElement& button, dom::Event&) {
   init.command = button.getAttribute(names::command()).string();
   RefPtr<dom::CommandEvent> event = makeRef<dom::CommandEvent>(names::commandEvent(), init);
   if (!target->dispatchEvent(*event)) return true;
-  if (!target->isConnected() || command == CommandState::Custom) return true;
+  runInvokerCommandSteps(*target, init.command, button);
+  return true;
+}
+
+void runInvokerCommandSteps(dom::Element& targetElement, const String& commandValue, dom::Element& source) {
+  RefPtr<dom::Element> target(&targetElement);
+  RefPtr<dom::Element> keepSource(&source);
+  if (!target->isConnected() || !target->isHTMLElement()) return;
+  CommandState command = commandState(source);
+  if (command == CommandState::Custom || command == CommandState::Unknown) return;
+  const bool isPopover = popoverAttributeState(*target) != PopoverState::None;
+  HTMLDialogElement* dialog = asDialog(target.get());
   auto& popover = static_cast<HTMLElement&>(*target);  // a popover, or a dialog
   IgnoredExceptionState es;
   switch (command) {
     case CommandState::HidePopover:
-      if (isPopover && checkPopoverValidity(popover, true, false, nullptr, es)) hidePopoverElement(popover, true, true, false, &button, es);
+      if (isPopover && checkPopoverValidity(popover, true, false, nullptr, es)) hidePopoverElement(popover, true, true, false, &source, es);
       break;
     case CommandState::TogglePopover:
       if (!isPopover) break;
       if (checkPopoverValidity(popover, false, false, nullptr, es))
-        showPopoverElement(popover, false, &button, es);
+        showPopoverElement(popover, false, &source, es);
       else if (checkPopoverValidity(popover, true, false, nullptr, es))
-        hidePopoverElement(popover, true, true, false, &button, es);
+        hidePopoverElement(popover, true, true, false, &source, es);
       break;
     case CommandState::ShowPopover:
-      if (isPopover && checkPopoverValidity(popover, false, false, nullptr, es)) showPopoverElement(popover, false, &button, es);
+      if (isPopover && checkPopoverValidity(popover, false, false, nullptr, es)) showPopoverElement(popover, false, &source, es);
       break;
     default:
-      if (dialog) runDialogCommand(*dialog, button, button.getAttribute(names::command()).string());
+      if (dialog && isValidDialogCommand(commandValue)) runDialogCommand(*dialog, source, commandValue);
       break;
   }
-  return true;
 }
 
 // HTML §6.12.3 "popover target attribute activation behavior".

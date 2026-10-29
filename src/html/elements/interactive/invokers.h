@@ -21,6 +21,10 @@ dom::Element* commandForElement(dom::Element& button);
 // Button activation behavior steps for commandfor (HTML §4.10.6 steps 5-6). Returns true when the button had a
 // commandfor-associated element (the popovertarget behavior then does not run).
 bool runButtonInvokerActivation(HTMLElement& button, dom::Event& event);
+// The command steps after the command event was not canceled (HTML §4.10.6 activation behavior steps 6.7-6.12),
+// with the "is valid command steps" check of step 6.4: the signature of html-forms-dom's CommandHandler
+// (setCommandHandler in html_controls.h), so the button can install it.
+void runInvokerCommandSteps(dom::Element& target, const String& command, dom::Element& source);
 // HTML §6.12.3 "popover target attribute activation behavior" given node and eventTarget.
 void runPopoverTargetActivation(HTMLElement& node, dom::EventTarget* eventTarget);
 

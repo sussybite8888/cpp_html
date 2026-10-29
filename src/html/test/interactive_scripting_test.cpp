@@ -729,29 +729,29 @@ TEST(InteractiveScripting, PopoverShowHideToggle) {
   for (const char* t : {"beforetoggle", "toggle"}) f.record(*p, t, "p");
   ExceptionState es;
   EXPECT_EQ(popoverAttributeState(*p), PopoverState::Auto);
-  showPopover(*p, {}, es);
+  showPopover(*p, nullptr, es);
   EXPECT_FALSE(es.hadException());
   EXPECT_TRUE(isPopoverShowing(*p));
   EXPECT_EQ(showingAutoPopovers(*f.doc).size(), 1u);
   EXPECT_EQ(f.doc->topLayerElements().back().get(), p.get());
-  showPopover(*p, {}, es);  // already showing: nothing
+  showPopover(*p, nullptr, es);  // already showing: nothing
   EXPECT_FALSE(es.hadException());
   hidePopover(*p, es);
   EXPECT_FALSE(isPopoverShowing(*p));
   EXPECT_TRUE(f.doc->topLayerElements().empty());
   f.host.runAll();
   EXPECT_EQ(join(f.events), "p:beforetoggle(closed>open) p:beforetoggle(open>closed) p:toggle(closed>closed)");
-  EXPECT_TRUE(togglePopover(*p, std::variant<TogglePopoverOptions, bool>(true), es));
-  EXPECT_TRUE(togglePopover(*p, std::variant<TogglePopoverOptions, bool>(true), es));
-  EXPECT_FALSE(togglePopover(*p, std::variant<TogglePopoverOptions, bool>(TogglePopoverOptions{}), es));
+  EXPECT_TRUE(togglePopover(*p, true, nullptr, es));
+  EXPECT_TRUE(togglePopover(*p, true, nullptr, es));
+  EXPECT_FALSE(togglePopover(*p, std::nullopt, nullptr, es));
   EXPECT_FALSE(es.hadException());
   // Errors.
   ExceptionState e1, e2, e3;
-  showPopover(*f.byId("none"), {}, e1);
+  showPopover(*f.byId("none"), nullptr, e1);
   EXPECT_EQ(e1.code(), DOMExceptionCode::NotSupportedError);
   RefPtr<HTMLElement> detached = f.make("div");
   detached->setAttribute(AtomicString("popover"), AtomicString("manual"), e2);
-  showPopover(*detached, {}, e2);
+  showPopover(*detached, nullptr, e2);
   EXPECT_EQ(e2.code(), DOMExceptionCode::InvalidStateError);
   hidePopover(*detached, e3);  // hiding a hidden popover: nothing
   EXPECT_FALSE(e3.hadException());
@@ -760,7 +760,7 @@ TEST(InteractiveScripting, PopoverShowHideToggle) {
   p->addEventListener(AtomicString("beforetoggle"), makeRef<dom::NativeEventListener>([](dom::Event& e) {
     if (static_cast<dom::ToggleEvent&>(e).newState() == "open") e.preventDefault();
   }));
-  showPopover(*p, {}, es);
+  showPopover(*p, nullptr, es);
   EXPECT_FALSE(isPopoverShowing(*p));
   f.host.runAll();
 }
@@ -771,26 +771,24 @@ TEST(InteractiveScripting, PopoverAutoStackAndNesting) {
            u"<div id=h popover=hint></div><button id=inv popovertarget=c>c</button>");
   ExceptionState es;
   RefPtr<HTMLElement> a = f.byId("a"), b = f.byId("b"), c = f.byId("c"), m = f.byId("m"), h = f.byId("h");
-  showPopover(*a, {}, es);
-  showPopover(*b, {}, es);  // nested in a: a stays open
+  showPopover(*a, nullptr, es);
+  showPopover(*b, nullptr, es);  // nested in a: a stays open
   EXPECT_TRUE(isPopoverShowing(*a) && isPopoverShowing(*b));
   EXPECT_EQ(showingAutoPopovers(*f.doc).size(), 2u);
-  showPopover(*m, {}, es);  // manual popovers do not close auto ones
+  showPopover(*m, nullptr, es);  // manual popovers do not close auto ones
   EXPECT_TRUE(isPopoverShowing(*a) && isPopoverShowing(*m));
-  showPopover(*h, {}, es);  // hint popovers do not close auto ones
+  showPopover(*h, nullptr, es);  // hint popovers do not close auto ones
   EXPECT_TRUE(isPopoverShowing(*a) && isPopoverShowing(*h));
   EXPECT_EQ(showingHintPopovers(*f.doc).size(), 1u);
-  showPopover(*c, {}, es);  // unrelated auto popover: hides the stack and the hint popover
+  showPopover(*c, nullptr, es);  // unrelated auto popover: hides the stack and the hint popover
   EXPECT_FALSE(isPopoverShowing(*a) || isPopoverShowing(*b) || isPopoverShowing(*h));
   EXPECT_TRUE(isPopoverShowing(*c) && isPopoverShowing(*m));
   hidePopover(*c, es);
   // The invoker (source) makes the popover its ancestor's child: showing c from an invoker inside a keeps a.
-  showPopover(*a, {}, es);
+  showPopover(*a, nullptr, es);
   RefPtr<HTMLElement> innerInvoker = f.make("button");
   a->appendChild(innerInvoker, es);
-  ShowPopoverOptions options;
-  options.source = innerInvoker;
-  showPopover(*c, options, es);
+  showPopover(*c, innerInvoker.get(), es);
   EXPECT_TRUE(isPopoverShowing(*a) && isPopoverShowing(*c));
   EXPECT_EQ(popoverInvoker(*c), innerInvoker.get());
   EXPECT_EQ(popoverImplicitAnchor(*c), innerInvoker.get());
@@ -799,12 +797,12 @@ TEST(InteractiveScripting, PopoverAutoStackAndNesting) {
   EXPECT_FALSE(isPopoverShowing(*c));
   EXPECT_EQ(popoverInvoker(*c), nullptr);
   // The popover attribute changing state hides a showing popover.
-  showPopover(*a, {}, es);
+  showPopover(*a, nullptr, es);
   popoverAttributeChanged(*a, AtomicString(""), AtomicString("manual"));
   EXPECT_FALSE(isPopoverShowing(*a));
   // Removal hides (the removing steps; also detected lazily).
-  showPopover(*b, {}, es);
-  showPopover(*a, {}, es);
+  showPopover(*b, nullptr, es);
+  showPopover(*a, nullptr, es);
   a->remove();
   popoverRemovingSteps(*a);
   EXPECT_FALSE(isPopoverShowing(*a));
@@ -818,7 +816,7 @@ TEST(InteractiveScripting, PopoverLightDismissAndTargetActivation) {
            u"<button id=h popovertarget=a popovertargetaction=HIDE>h</button><button id=d disabled popovertarget=a>d</button>");
   RefPtr<HTMLElement> a = f.byId("a");
   ExceptionState es;
-  showPopover(*a, {}, es);
+  showPopover(*a, nullptr, es);
   lightDismissOpenPopovers(*f.pointer("pointerdown", *f.byId("in")));
   lightDismissOpenPopovers(*f.pointer("pointerup", *f.byId("in")));
   EXPECT_TRUE(isPopoverShowing(*a));
@@ -830,7 +828,7 @@ TEST(InteractiveScripting, PopoverLightDismissAndTargetActivation) {
   lightDismissOpenPopovers(*f.pointer("pointerup", *f.byId("out")));
   EXPECT_FALSE(isPopoverShowing(*a));
   // A click on the invoker does not light dismiss its popover (the invoker counts as inside).
-  showPopover(*a, {}, es);
+  showPopover(*a, nullptr, es);
   lightDismissOpenPopovers(*f.pointer("pointerdown", *f.byId("t")));
   lightDismissOpenPopovers(*f.pointer("pointerup", *f.byId("t")));
   EXPECT_TRUE(isPopoverShowing(*a));
@@ -1022,8 +1020,8 @@ TEST(InteractiveScripting, RobustnessSweep) {
           d->close(String());
         }
         if (popoverAttributeState(h) != PopoverState::None) {
-          showPopover(h, {}, ignored);
-          togglePopover(h, std::variant<TogglePopoverOptions, bool>(round == 1), ignored);
+          showPopover(h, nullptr, ignored);
+          togglePopover(h, round == 1, nullptr, ignored);
         }
         RefPtr<dom::Event> click = dom::Event::create(AtomicString("click"));
         runButtonInvokerActivation(h, *click);
@@ -1037,4 +1035,41 @@ TEST(InteractiveScripting, RobustnessSweep) {
     }
   }
   EXPECT_TRUE(openDialogs(*f.doc).empty());
+}
+
+// Event handlers that show and hide popovers from inside beforetoggle (the "showing or hiding" guards of HTML §6.12.2)
+// leave a consistent state and never recurse without bound.
+TEST(InteractiveScripting, PopoverReentrancy) {
+  Fixture f;
+  f.markup(u"<div id=a popover></div><div id=b popover></div><div id=c popover=hint></div>");
+  RefPtr<HTMLElement> a = f.byId("a"), b = f.byId("b"), c = f.byId("c");
+  int depth = 0;
+  auto handler = [&](HTMLElement& self, HTMLElement& other) {
+    return makeRef<dom::NativeEventListener>([&, self = RefPtr<HTMLElement>(&self), other = RefPtr<HTMLElement>(&other)](dom::Event&) {
+      if (++depth > 50) return;
+      IgnoredExceptionState es;
+      togglePopover(*other, std::nullopt, nullptr, es);
+      hidePopover(*self, es);
+      showPopover(*self, nullptr, es);
+    });
+  };
+  a->addEventListener(AtomicString("beforetoggle"), handler(*a, *b));
+  b->addEventListener(AtomicString("beforetoggle"), handler(*b, *c));
+  c->addEventListener(AtomicString("beforetoggle"), handler(*c, *a));
+  for (int i = 0; i < 4; ++i) {
+    ExceptionState es;
+    togglePopover(*a, std::nullopt, nullptr, es);
+    togglePopover(*c, std::nullopt, nullptr, es);
+    f.host.runAll();
+  }
+  // Every showing popover is in the top layer and in exactly one list.
+  size_t showing = 0;
+  for (const RefPtr<HTMLElement>& p : {a, b, c}) {
+    if (!isPopoverShowing(*p)) continue;
+    ++showing;
+    const auto& top = f.doc->topLayerElements();
+    EXPECT_TRUE(std::any_of(top.begin(), top.end(), [&](const RefPtr<dom::Element>& e) { return e == p; }));
+  }
+  EXPECT_EQ(showing, showingAutoPopovers(*f.doc).size() + showingHintPopovers(*f.doc).size());
+  EXPECT_EQ(showing, f.doc->topLayerElements().size());
 }

@@ -286,9 +286,9 @@ const std::vector<RefPtr<HTMLElement>>& showingAutoPopovers(dom::Document& docum
 const std::vector<RefPtr<HTMLElement>>& showingHintPopovers(dom::Document& document) { return stateOf(document).hintList; }
 
 // HTML §6.12.2 showPopover(options): "show popover given this, true, and options["source"]".
-void showPopover(HTMLElement& element, const ShowPopoverOptions& options, ExceptionState& es) {
+void showPopover(HTMLElement& element, dom::Element* source, ExceptionState& es) {
   hideDisconnectedPopovers(element.document());
-  showPopoverElement(element, true, options.source.get(), es);
+  showPopoverElement(element, true, source, es);
 }
 
 // hidePopover(): "hide popover given this, true, true, true, and null".
@@ -297,27 +297,17 @@ void hidePopover(HTMLElement& element, ExceptionState& es) {
   hidePopoverElement(element, true, true, true, nullptr, es);
 }
 
-// togglePopover(options): HTML §6.12.2.
-bool togglePopover(HTMLElement& element, const std::variant<TogglePopoverOptions, bool>& options, ExceptionState& es) {
+// togglePopover(options): HTML §6.12.2 (a boolean argument is the force member).
+bool togglePopover(HTMLElement& element, std::optional<bool> force, dom::Element* source, ExceptionState& es) {
   hideDisconnectedPopovers(element.document());
-  std::optional<bool> force;
-  dom::Element* source = nullptr;
-  if (const bool* b = std::get_if<bool>(&options)) {
-    force = *b;
-  } else {
-    const auto& o = std::get<TogglePopoverOptions>(options);
-    force = o.force;
-    source = o.source.get();
-  }
-  // Steps 3-5.
   if (isPopoverShowing(element) && (!force || !*force))
     hidePopoverElement(element, true, true, true, nullptr, es);
   else if (!force || *force)
     showPopoverElement(element, true, source, es);
-  else if (!checkPopoverValidity(element, false, true, nullptr, es) && es.hadException())
-    return false;  // step 5: "check popover validity given this, false, true, and null" (only for its exceptions)
+  else
+    checkPopoverValidity(element, false, true, nullptr, es);  // step 5: only for its exceptions
   if (es.hadException()) return false;
-  // Step 6: "Return true if this's popover visibility state is showing; otherwise false."
+  // "Return true if this's popover visibility state is showing; otherwise false."
   return isPopoverShowing(element);
 }
 

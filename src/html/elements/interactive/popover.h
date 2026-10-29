@@ -11,7 +11,6 @@
 #pragma once
 
 #include <optional>
-#include <variant>
 #include <vector>
 
 #include "base/exception_state.h"
@@ -25,18 +24,12 @@ namespace web::html {
 enum class PopoverState : uint8_t { None, Auto, Manual, Hint };
 PopoverState popoverAttributeState(const dom::Element& element);
 
-// ShowPopoverOptions / TogglePopoverOptions (HTML §6.12.2).
-struct ShowPopoverOptions {
-  RefPtr<HTMLElement> source;
-};
-struct TogglePopoverOptions : ShowPopoverOptions {
-  std::optional<bool> force;
-};
-
-// --- IDL (HTMLElement partial, HTML §6.12.2; PopoverTargetAttributes, HTML §6.12.3) --------------------------------
-void showPopover(HTMLElement& element, const ShowPopoverOptions& options, ExceptionState& es);
+// --- the HTMLElement popover methods (HTML §6.12.2), with the ShowPopoverOptions/TogglePopoverOptions members as
+// arguments (the dictionaries are html-elements-core's, in html_element.h) --------------------------------------
+void showPopover(HTMLElement& element, dom::Element* source, ExceptionState& es);
 void hidePopover(HTMLElement& element, ExceptionState& es);
-bool togglePopover(HTMLElement& element, const std::variant<TogglePopoverOptions, bool>& options, ExceptionState& es);
+bool togglePopover(HTMLElement& element, std::optional<bool> force, dom::Element* source, ExceptionState& es);
+// PopoverTargetAttributes (HTML §6.12.3) for buttons and inputs.
 String popoverTargetAction(dom::Element& element);  // "toggle" | "show" | "hide" (limited to only known values)
 void setPopoverTargetAction(dom::Element& element, const String& value);
 // HTML §6.12.3 "popover target element": for a button or input button that is not disabled and not a submit button

@@ -14,9 +14,7 @@
       "members": {"open": {"impl": "web::html::openDocument"}, "close": {"impl": "web::html::closeDocument"},
                   "write": {"unimplemented": true}, "writeln": {"unimplemented": true},
                   "designMode": {}, "execCommand": {}, "queryCommandEnabled": {}, "queryCommandIndeterm": {},
-                  "queryCommandState": {}, "queryCommandSupported": {}, "queryCommandValue": {}}},
-    "PopoverTargetAttributes": {"idl": ["html.idl"], "header": "html/elements/interactive/popover.h", "freeFunctions": "web::html",
-      "members": {"popoverTargetElement": {"unimplemented": true}, "popoverTargetAction": {}}}
+                  "queryCommandState": {}, "queryCommandSupported": {}, "queryCommandValue": {}}}
   },
   "dictionaries": {
     "AssignedNodesOptions": {"header": "html/elements/scripting/html_template_slot.h", "struct": "web::html::AssignedNodesOptions"},
