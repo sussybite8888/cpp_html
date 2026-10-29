@@ -244,3 +244,15 @@ html-elements-embedded through the new `preVerified` arg of wave_part.js (straig
 its acceptance), then the three html packages (html-elements-core also waits for html-elements-embedded, since both
 register HTMLFrameElement). The 61 change requests of the finished run are in `_tools/wave3_sab_ccrs.json`; the ones for
 3b-rest packages are in their notes, the rest still need routing before 3c.
+
+## 2026-10-29: 3b-rest finished (3/5 merged), 3b-fix running
+
+wf_9254c7a0-02d merged bindings-dom, html-elements-embedded and html-interactive-scripting (main c30c88b, whole-tree check
+clean). html-elements-core and html-forms-dom failed after their fix round. html-forms-dom's only remaining major is in the
+bindings generator: derived interfaces do not inherit indexed getters, so form.elements[0] and select.options[0] are undefined.
+html-elements-core's re-verification found four new majors (table cell padding, `hidden`, `dir`, Document on* handlers).
+wave_part.js's fixPrompt cut verifier reports at 6000 characters, so one fixer saw only three findings; it now sorts issues by
+severity and allows 20000.
+Part 3b-fix (wf_ab91ed72-73e, args `_tools/wave3_bfix_args.json`) runs both as fixFirst from `_tools/fix_findings.json`, with
+owned paths widened for this round: html-elements-core gets src/style/style_sheet_collection (link stylesheets never applied),
+html-forms-dom gets tools/gen/webidl and the generator tests. Change requests of 3b-rest: `_tools/wave3_brest_ccrs.json`.
