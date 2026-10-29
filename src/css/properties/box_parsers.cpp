@@ -8,7 +8,9 @@
 //   width & friends    no fit-content()/stretch()/contain, `-webkit-min-content` family, calc-size() rules
 //   overflow-x/y/...   `overlay` (a legacy alias of auto, serialized as written)
 //   overflow-clip-margin, overflow-anchor, z-index, reading-order (clamped integers), zoom, writing-mode,
-//   unicode-bidi, text-orientation (legacy keywords), margin-trim, contain-intrinsic-* are generic.
+//   unicode-bidi, text-orientation (legacy keywords), margin-trim, and the border shorthands' serializers.
+//   contain-intrinsic-*, contain and aspect-ratio are generic (Chrome keeps math functions in aspect-ratio's specified
+//   value, `calc(2) / 2`; the generic <ratio> consumer folds them and css_unit pins that: a css-values request).
 #include <cmath>
 #include <span>
 #include <string>
@@ -198,7 +200,7 @@ RefPtr<const CSSValue> parseSize(TokenRange& r, const ParserContext& ctx) {
       consumeAll(r);
       return v;
     }
-  } else if (first.type == TokenType::Function && K == SizeKind::Max && identEquals(first.value, "calc-size")) {
+  } else if (first.type == TokenType::Function && K == SizeKind::Max && !ctx.isUA() && identEquals(first.value, "calc-size")) {
     TokenRange args = c.blockContents(first);
     args.consumeWhitespace();
     if (args.peek().type == TokenType::Ident && identEquals(args.peek().value, "auto")) return nullptr;
@@ -249,48 +251,6 @@ RefPtr<const CSSValue> parseOverflowClipMargin(TokenRange& r, const ParserContex
   if (items.empty()) items.push_back(CSSNumericValue::create(0, Unit::Px));
   if (items.size() == 1) return items[0];
   return CSSValueList::create(CSSValueList::Separator::Space, std::move(items));
-}
-
-// --- aspect-ratio (CSS Sizing 4 §4.1): `auto || <ratio>` -----------------------------------------------------------------
-//
-// Unlike the generic <ratio> consumer this keeps math functions in the specified value as Chrome does (`calc(2) / 2`):
-// a ratio of two plain numbers is a CSSRatioValue, one with a math-function term a slash list of its terms. `auto`
-// comes first in the serialization whatever its position (a space list [auto, ratio]).
-RefPtr<const CSSValue> parseAspectRatio(TokenRange& r, const ParserContext& ctx) {
-  TokenRange c = r.trimmed();
-  bool hasAuto = false;
-  RefPtr<const CSSValue> ratio;
-  for (int i = 0; i < 2 && !c.atEnd(); ++i) {
-    if (c.peek().type == TokenType::Ident) {
-      if (hasAuto || !identEquals(c.peek().value, "auto")) return nullptr;
-      c.consume();
-      hasAuto = true;
-    } else {
-      if (ratio) return nullptr;
-      const ValueRange nonNegative{0, INFINITY, false};
-      RefPtr<const CSSValue> numerator = consume::number(c, ctx, nonNegative);
-      if (!numerator) return nullptr;
-      c.consumeWhitespace();
-      RefPtr<const CSSValue> denominator = CSSNumericValue::create(1, Unit::Number);
-      if (c.peek().isDelim('/')) {
-        c.consume();
-        c.consumeWhitespace();
-        denominator = consume::number(c, ctx, nonNegative);
-        if (!denominator) return nullptr;
-      }
-      if (numerator->kind() == CSSValue::Kind::Numeric && denominator->kind() == CSSValue::Kind::Numeric) {
-        ratio = CSSRatioValue::create(numerator->to<CSSNumericValue>().value(), denominator->to<CSSNumericValue>().value());
-      } else {
-        ratio = CSSValueList::create(CSSValueList::Separator::Slash, {numerator, denominator});
-      }
-    }
-    c.consumeWhitespace();
-  }
-  if (!c.atEnd() || (!hasAuto && !ratio)) return nullptr;
-  consumeAll(r);
-  if (!ratio) return CSSKeywordValue::get(Keyword::Auto);
-  if (!hasAuto) return ratio;
-  return CSSValueList::create(CSSValueList::Separator::Space, {CSSKeywordValue::get(Keyword::Auto), ratio});
 }
 
 // --- integers: z-index, reading-order (clamped like Blink's ClampTo<int>) ------------------------------------------------
@@ -505,7 +465,6 @@ void registerBoxParsers(PropertyParserRegistry& registry) {
     registry.setLonghand(axis, autoBaseAware<P::OverflowX, parseOverflowAxis>);
   registry.setLonghand(P::OverflowAnchor, autoBaseAware<P::OverflowAnchor, parseOverflowAnchor>);
   registry.setLonghand(P::OverflowClipMargin, autoBaseAware<P::OverflowClipMargin, parseOverflowClipMargin>);
-  registry.setLonghand(P::AspectRatio, autoBaseAware<P::AspectRatio, parseAspectRatio>);
   registry.setLonghand(P::ZIndex, autoBaseAware<P::ZIndex, parseZIndex>);
   registry.setLonghand(P::ReadingOrder, autoBaseAware<P::ReadingOrder, parseReadingOrder>);
   registry.setLonghand(P::Zoom, autoBaseAware<P::Zoom, parseZoom>);

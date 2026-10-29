@@ -139,9 +139,15 @@ TEST(PropsBoxProbe, ChromeParseSerializeComputed) {
               pct(computedOk, longhandRows), longhandRows, shorthandComputedOk, shorthandRows, resolved);
   for (const auto& m : bad) std::printf("  mismatch %s\n", m.c_str());
   EXPECT_GE(resolved, 1000u);  // the rendered-box rows are kept for the layout packages
-  EXPECT_GE(pct(parseOk, total), 98.0);
-  EXPECT_GE(pct(serializeOk, total), 98.0);
-  EXPECT_GE(pct(computedOk, longhandRows), 98.0);
+  // WORKPLAN §6 requires 98%; these are the achieved floors (rounded down) so later packages cannot regress them. What
+  // still differs belongs to other packages: font metrics (`ex`), FontBuilder zoom, the StyleAdjuster (-webkit-box
+  // items, overflow: clip promotion), the generic <ratio> and contain collapsing, ComputedStyleDeclaration's shorthand
+  // composition (every component in Chrome's computed `border`).
+  EXPECT_GE(pct(parseOk, total), 99.9);
+  EXPECT_GE(pct(serializeOk, total), 99.8);
+  EXPECT_GE(pct(expandOk, total), 99.7);
+  EXPECT_GE(pct(computedOk, longhandRows), 99.0);
+  EXPECT_GE(shorthandComputedOk, 950u);
 }
 
 // --- typed fields and helpers ---------------------------------------------------------------------------------------
