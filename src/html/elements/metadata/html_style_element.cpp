@@ -126,7 +126,7 @@ void HTMLStyleElement::updateStyleBlock() {
   sheet_->setTitle(title.isNull() ? String() : title.string());
   doc.setStyleSheetsDirty(true);
 
-  if (sheet_->pendingImports().empty()) {
+  if (sheet_->pendingImports().empty() || !doc.host()) {  // no browsing context: imports are not fetched
     RefPtr<css::CSSStyleSheet> mine = sheet_;
     core::queueTask(*this, [this, mine]() {
       if (sheet_ == mine) core::fireEvent(*this, "load");

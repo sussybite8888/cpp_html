@@ -151,7 +151,8 @@ void HTMLLinkElement::attributeChanged(const dom::AttributeModification& mod) {
 }
 
 void HTMLLinkElement::process() {
-  if (!isConnected()) return;
+  // A document without a browsing context (DOMParser, createHTMLDocument) never fetches (HTML §4.6.7 "link processing").
+  if (!isConnected() || !document().host()) return;
   bool stylesheet = isStyleSheetLink(), module = false, preload = false;
   for (const String& k : relKeywords()) {
     module |= k == "modulepreload";

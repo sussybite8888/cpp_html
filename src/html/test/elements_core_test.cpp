@@ -491,6 +491,30 @@ TEST(CoreLink, StylesheetLoadsFiresLoadAndCreatesTheSheet) {
   EXPECT_TRUE(link->sheet() == nullptr);
 }
 
+TEST(CoreLink, DocumentsWithoutABrowsingContextDoNotFetch) {
+  registerHTMLElements();
+  RefPtr<dom::Document> inert = dom::Document::createHTML();
+  ExceptionState es;
+  RefPtr<dom::Element> html = inert->createElement(AtomicString("html"), es);
+  inert->appendChild(html, es);
+  RefPtr<dom::Element> keep = inert->createElement(AtomicString("link"), es);
+  auto* link = dynamic_cast<HTMLLinkElement*>(keep.get());
+  ASSERT_TRUE(link != nullptr);
+  link->setAttribute(qn("rel"), attr("stylesheet"));
+  link->setAttribute(qn("href"), attr(cssURL("p{}").c_str()));
+  html->appendChild(keep, es);
+  EXPECT_FALSE(link->isLoading());
+  EXPECT_TRUE(link->sheet() == nullptr);
+  // A style element still gets its sheet (style.sheet works in DOMParser documents), without fetching @imports.
+  RefPtr<dom::Element> keepStyle = inert->createElement(AtomicString("style"), es);
+  auto* style = dynamic_cast<HTMLStyleElement*>(keepStyle.get());
+  ASSERT_TRUE(style != nullptr);
+  style->setTextContent("@import \"x.css\"; p{}", es);
+  html->appendChild(keepStyle, es);
+  EXPECT_TRUE(style->sheet() != nullptr);
+  EXPECT_FALSE(style->isLoading());
+}
+
 TEST(CoreLink, ErrorsForMissingWrongTypeAndBadMime) {
   Fixture f;
   auto missing = f.make<HTMLLinkElement>("link");
@@ -1165,4 +1189,123 @@ TEST(CoreDocument, CookieUsesTheJarExceptForOpaqueOrigins) {
   RefPtr<dom::Document> inert = dom::Document::createHTML();
   ExceptionState quiet;
   EXPECT_EQ(cookie(*inert, quiet), String(""));
+}
+
+// --- robustness (untrusted input never crashes) ------------------------------------------------------------------------------------
+
+namespace {
+struct Rng {
+  uint64_t state = 0x9e3779b97f4a7c15ull;
+  uint32_t next() {
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    return static_cast<uint32_t>(state >> 11);
+  }
+  uint32_t below(uint32_t n) { return next() % n; }
+};
+}  // namespace
+
+TEST(CoreRobustness, MicrosyntaxSweeps) {
+  const std::u16string seeds[] = {u"  12.5%; url = \"http://x.test/\" ", u"#a1b2c3d4e5f6", u"+3", u"1e400", u"\U0001F600\xD800", u"0;url=", u"99999999999999999999;",
+                                  u"rgb(1,2,3)", u"-.5", u"1;URL=\x27", u"\t\n 7"};
+  for (const std::u16string& seed : seeds) {
+    for (size_t cut = 0; cut <= seed.size(); ++cut) {
+      StringView v = StringView(seed).substr(0, cut);
+      parseRefreshContent(v, url::URL::parse(std::string_view("http://a.test/")));
+      core::parseLegacyColor(v);
+      core::dimensionToCSS(v);
+      legacyFontSizeKeyword(v);
+    }
+    Rng rng;
+    for (int i = 0; i < 200; ++i) {  // corruption: replace one code unit
+      std::u16string m = seed;
+      if (!m.empty()) m[rng.below(static_cast<uint32_t>(m.size()))] = static_cast<char16_t>(rng.below(0x3000));
+      parseRefreshContent(m, url::URL::parse(std::string_view("http://a.test/")));
+      core::parseLegacyColor(m);
+      core::dimensionToCSS(m);
+      legacyFontSizeKeyword(m);
+    }
+  }
+}
+
+TEST(CoreRobustness, HostileAttributeValuesNeverCrashTheHints) {
+  Fixture f;
+  const char* tags[] = {"body", "table", "td", "tr", "col", "tbody", "caption", "hr", "font", "marquee", "ol", "ul", "li", "div", "p", "h2", "pre", "br", "a", "span"};
+  const char* attrs[] = {"width", "height", "bgcolor", "background", "align", "valign", "border", "cellpadding", "cellspacing", "frame", "rules", "color", "face",
+                         "size", "type", "start", "text", "link", "marginwidth", "topmargin", "scrollamount", "loop", "behavior", "span", "colspan", "rowspan", "clear", "wrap"};
+  const char* values[] = {"", "0", "-1", "99999999999999999999", "1e9", "50%", "#", "#zzzzzz", "javascript:alert(1)", "\"\\\n", "\xC3\xA9\xF0\x9F\x98\x80", "red", "all", "none", "+7", "x y z"};
+  Rng rng;
+  for (const char* tag : tags) {
+    auto e = f.make<HTMLElement>(tag);
+    f.body->appendChild(e, f.es);
+    for (int i = 0; i < 60; ++i) {
+      e->setAttribute(qn(attrs[rng.below(28)]), AtomicString::fromUtf8(values[rng.below(16)]));
+      Collector c;
+      e->collectPresentationalHints(c);
+    }
+  }
+}
+
+TEST(CoreRobustness, RandomTableOperationsKeepTheTreeConsistent) {
+  Fixture f;
+  auto table = f.make<HTMLTableElement>("table");
+  f.body->appendChild(table, f.es);
+  Rng rng;
+  std::vector<RefPtr<dom::Element>> sections;
+  for (int i = 0; i < 1500; ++i) {
+    ExceptionState es;
+    int index = static_cast<int>(rng.below(9)) - 3;
+    switch (rng.below(10)) {
+      case 0: table->insertRow(index, es); break;
+      case 1: table->deleteRow(index, es); break;
+      case 2: sections.push_back(RefPtr<dom::Element>(table->createTBody().get())); break;
+      case 3: table->createTHead(); break;
+      case 4: table->createTFoot(); break;
+      case 5: table->deleteTHead(); break;
+      case 6:
+        if (!sections.empty()) {
+          auto* s = dynamic_cast<HTMLTableSectionElement*>(sections[rng.below(static_cast<uint32_t>(sections.size()))].get());
+          if (s && rng.below(2)) s->insertRow(index, es);
+          else if (s) s->deleteRow(index, es);
+        }
+        break;
+      case 7:
+        if (table->rows()->length()) {
+          auto* r = dynamic_cast<HTMLTableRowElement*>(table->rows()->item(rng.below(table->rows()->length())));
+          if (r && rng.below(2)) r->insertCell(index, es);
+          else if (r) r->deleteCell(index, es);
+        }
+        break;
+      case 8: table->deleteTFoot(); break;
+      default: table->createCaption(); break;
+    }
+  }
+  // Every row reachable through rows() has a consistent rowIndex.
+  std::vector<HTMLTableRowElement*> ordered = table->orderedRows();
+  for (size_t i = 0; i < ordered.size(); ++i) EXPECT_EQ(ordered[i]->rowIndex(), static_cast<int>(i));
+}
+
+TEST(CoreRobustness, RemovingOwnersWhileSheetsLoad) {
+  Fixture f;
+  for (int round = 0; round < 40; ++round) {
+    auto link = f.make<HTMLLinkElement>("link");
+    link->setAttribute(qn("rel"), attr("stylesheet"));
+    link->setAttribute(qn("href"), attr(cssURL("@import \"" + cssURL("a{}") + "\"; p{}").c_str()));
+    f.head->appendChild(link, f.es);
+    auto style = f.make<HTMLStyleElement>("style");
+    style->setTextContent(("@import \"" + cssURL("b{}") + "\";").c_str(), f.es);
+    f.head->appendChild(style, f.es);
+    if (round % 3 == 0) f.host.runAll();
+    if (round % 3 == 1) {
+      link->setAttribute(qn("href"), attr("data:text/css,q%7B%7D"));  // restarts the load
+      style->setTextContent("r{}", f.es);
+    }
+    link->remove();
+    style->remove();
+  }
+  f.host.runAll();
+  EXPECT_EQ(f.doc->loadEventDelayCount(), 0);
+  EXPECT_EQ(f.doc->scriptBlockingStyleSheetCount(), 0);
+  EXPECT_EQ(f.doc->renderBlockingResourceCount(), 0);
 }
