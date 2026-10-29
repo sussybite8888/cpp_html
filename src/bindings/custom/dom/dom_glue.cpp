@@ -1,0 +1,257 @@
+#include "bindings/custom/dom/dom_glue.h"
+
+#include <cstring>
+
+namespace web::bindings::domglue {
+
+namespace {
+// A plain EventTarget (`new EventTarget()`): the base class is abstract only by its protected constructor.
+class PlainEventTarget final : public dom::EventTarget {
+  DEFINE_WRAPPERTYPEINFO_AS(EventTarget);
+};
+
+// The value of an optional `any` argument as a slot: an empty slot reads back as the default (DOM section 3.1).
+JSValueSlot slotOf(const std::optional<js::ScriptValue>& v) { return v ? v->slot() : JSValueSlot(); }
+js::ScriptValue valueOf(const JSValueSlot& slot, bool emptyIsNull) {
+  if (!slot.isEmpty()) return js::ScriptValue(slot);
+  return emptyIsNull ? js::ScriptValue::null() : js::ScriptValue::undefined();
+}
+const char kSelectionKey = 0;
+}  // namespace
+
+RefPtr<InputDeviceCapabilities> InputDeviceCapabilities::create(const Init& init) {
+  return adoptRef(new InputDeviceCapabilities(init));
+}
+RefPtr<InputDeviceCapabilities> sourceCapabilities(const dom::UIEvent&) { return nullptr; }
+
+// --- events -----------------------------------------------------------------------------------------------------------
+
+// DOM section 2.2: the constructor makes an untrusted event ("isTrusted" is false until the engine dispatches it).
+RefPtr<dom::Event> createEvent(const AtomicString& type, const dom::EventInit& init) {
+  RefPtr<dom::Event> event = makeRef<dom::Event>(type, init);
+  event->setTrusted(false);
+  return event;
+}
+
+RefPtr<dom::CustomEvent> createCustomEvent(const AtomicString& type, const CustomEventInit& init) {
+  RefPtr<dom::CustomEvent> event = makeRef<dom::CustomEvent>(type, init);
+  event->setDetail(init.detail.slot());
+  event->setTrusted(false);
+  return event;
+}
+
+js::ScriptValue customEventDetail(const dom::CustomEvent& event) { return valueOf(event.detail(), true); }
+
+void initCustomEvent(dom::CustomEvent& event, const AtomicString& type, bool bubbles, bool cancelable,
+                     const js::ScriptValue& detail) {
+  event.initCustomEvent(type, bubbles, cancelable, detail.slot());
+}
+
+RefPtr<dom::EventTarget> createEventTarget() { return makeRef<PlainEventTarget>(); }
+
+// DOM section 3.1 AbortController.abort(reason): an undefined reason becomes a new AbortError DOMException,
+// which AbortSignal::signalAbort creates for an empty slot.
+void abortController(dom::AbortController& controller, const std::optional<js::ScriptValue>& reason) {
+  controller.abort(slotOf(reason));
+}
+
+RefPtr<dom::AbortSignal> abortSignalAbort(dom::ExecutionContext& context, const std::optional<js::ScriptValue>& reason) {
+  return dom::AbortSignal::abort(context, slotOf(reason));
+}
+
+js::ScriptValue abortSignalReason(const dom::AbortSignal& signal) { return valueOf(signal.reason(), false); }
+
+js::ScriptValue errorEventError(const dom::ErrorEvent& event) { return valueOf(event.error(), false); }
+js::ScriptValue popStateEventState(const dom::PopStateEvent& event) { return valueOf(event.state(), true); }
+js::ScriptValue rejectionPromise(const dom::PromiseRejectionEvent& event) { return valueOf(event.promise(), false); }
+js::ScriptValue rejectionReason(const dom::PromiseRejectionEvent& event) { return valueOf(event.reason(), false); }
+
+RefPtr<dom::Touch> createTouch(const TouchInit& init) { return dom::Touch::create(init); }
+float touchAltitudeAngle(const dom::Touch&) { return 0; }
+float touchAzimuthAngle(const dom::Touch&) { return 0; }
+TouchType touchType(const dom::Touch&) { return TouchType::Direct; }
+
+// --- documents, elements, nodes -----------------------------------------------------------------------------------
+
+// DOM section 4.5 `new Document()`: an XML document with the current global's URL and origin.
+RefPtr<dom::Document> createDocument(dom::ExecutionContext& context) {
+  dom::Document::Init init;
+  init.url = context.url();
+  init.type = dom::DocumentType_::XML;
+  init.contentType = "application/xml";
+  init.inertScripting = true;
+  RefPtr<dom::Document> document = dom::Document::create(init);
+  document->setOrigin(context.origin());
+  return document;
+}
+
+// DOM section 4.5.1 createHTMLDocument(title): `title` is optional, and an absent one creates no <title>.
+RefPtr<dom::Document> createHTMLDocument(dom::DOMImplementation& implementation, const std::optional<String>& title) {
+  return implementation.createHTMLDocument(title ? *title : String());
+}
+
+// `(DOMString or ElementCreationOptions)`: a string is the legacy `is` value (DOM section 4.5.1 createElement).
+namespace {
+AtomicString isValueOf(const std::optional<std::variant<String, ElementCreationOptions>>& options) {
+  if (!options) return AtomicString::null();
+  if (const String* s = std::get_if<String>(&*options)) return AtomicString(*s);
+  const auto& o = std::get<ElementCreationOptions>(*options);
+  return o.is ? AtomicString(*o.is) : AtomicString::null();
+}
+}  // namespace
+
+RefPtr<dom::Element> createElement(dom::Document& document, const AtomicString& localName,
+                                   const std::optional<std::variant<String, ElementCreationOptions>>& options,
+                                   ExceptionState& es) {
+  AtomicString is = isValueOf(options);
+  return is.isNull() ? document.createElement(localName, es) : document.createElement(localName, is, es);
+}
+
+RefPtr<dom::Element> createElementNS(dom::Document& document, const AtomicString& namespaceURI,
+                                     const AtomicString& qualifiedName,
+                                     const std::optional<std::variant<String, ElementCreationOptions>>& options,
+                                     ExceptionState& es) {
+  AtomicString is = isValueOf(options);
+  return is.isNull() ? document.createElementNS(namespaceURI, qualifiedName, es)
+                     : document.createElementNS(namespaceURI, qualifiedName, is, es);
+}
+
+// DOM section 4.5.1 importNode(node, options): `true` / `{selfOnly: false}` clone the subtree.
+RefPtr<dom::Node> importNode(dom::Document& document, dom::Node& node,
+                             const std::optional<std::variant<bool, ImportNodeOptions>>& options, ExceptionState& es) {
+  bool deep = false;
+  if (options) deep = std::holds_alternative<bool>(*options) ? std::get<bool>(*options)
+                                                             : !std::get<ImportNodeOptions>(*options).selfOnly;
+  return document.importNode(node, deep, es);
+}
+
+// Selection API: one Selection per document, created on first use and kept as a document supplement.
+dom::Selection* getSelection(dom::Document& document) {
+  if (RefCountedBase* existing = document.supplement(&kSelectionKey)) return static_cast<dom::Selection*>(existing);
+  RefPtr<dom::Selection> selection = makeRef<dom::Selection>(document);
+  document.setSupplement(&kSelectionKey, selection);
+  return selection.get();
+}
+
+dom::CustomElementRegistry* documentRegistry(dom::Document& document) { return document.customElementRegistry(); }
+dom::CustomElementRegistry* elementRegistry(dom::Element& element) { return element.document().customElementRegistry(); }
+dom::CustomElementRegistry* shadowRootRegistry(dom::ShadowRoot& root) { return root.document().customElementRegistry(); }
+RefPtr<dom::CustomElementRegistry> createCustomElementRegistry() { return makeRef<dom::CustomElementRegistry>(); }
+
+RefPtr<dom::DocumentFragment> createDocumentFragment(dom::ExecutionContext& context) {
+  return dom::DocumentFragment::create(*context.responsibleDocument());
+}
+// ProcessingInstruction constructor (DOM draft): the same checks as document.createProcessingInstruction() in the
+// current global's document.
+RefPtr<dom::ProcessingInstruction> createProcessingInstruction(dom::ExecutionContext& context, const String& target,
+                                                               const String& data, ExceptionState& es) {
+  return context.responsibleDocument()->createProcessingInstruction(target, data, es);
+}
+RefPtr<dom::Text> createText(dom::ExecutionContext& context, const String& data) {
+  return dom::Text::create(*context.responsibleDocument(), data);
+}
+RefPtr<dom::Comment> createComment(dom::ExecutionContext& context, const String& data) {
+  return dom::Comment::create(*context.responsibleDocument(), data);
+}
+
+// DOM section 4.2.8 NonDocumentTypeChildNode on CharacterData: the nearest Element sibling.
+dom::Element* previousElementSibling(const dom::Node& node) {
+  for (dom::Node* n = node.previousSibling(); n; n = n->previousSibling())
+    if (n->isElementNode()) return static_cast<dom::Element*>(n);
+  return nullptr;
+}
+dom::Element* nextElementSibling(const dom::Node& node) {
+  for (dom::Node* n = node.nextSibling(); n; n = n->nextSibling())
+    if (n->isElementNode()) return static_cast<dom::Element*>(n);
+  return nullptr;
+}
+
+// DOM section 4.9 hasAttributeNS(): presence of an attribute with that namespace and local name.
+bool hasAttributeNS(const dom::Element& element, const AtomicString& namespaceURI, const AtomicString& localName) {
+  AtomicString ns = namespaceURI.isEmpty() ? AtomicString::null() : namespaceURI;
+  for (const dom::Attribute& a : element.attributes()) {
+    const AtomicString& ans = a.name.namespaceURI();
+    if (a.name.localName() == localName && (ans.isEmpty() ? AtomicString::null() : ans) == ns) return true;
+  }
+  return false;
+}
+
+// --- ranges, selection, observers -----------------------------------------------------------------------------------
+
+RefPtr<dom::StaticRange> createStaticRange(const StaticRangeInit& init, ExceptionState& es) {
+  return dom::StaticRange::create({init.startContainer, init.startOffset}, {init.endContainer, init.endOffset}, es);
+}
+RefPtr<dom::Range> createRange(dom::ExecutionContext& context) { return dom::Range::create(*context.responsibleDocument()); }
+
+// DOM section 5.5 compareBoundaryPoints(): a `how` outside 0..3 is a NotSupportedError.
+short compareBoundaryPoints(const dom::Range& self, uint16_t how, const dom::Range& source, ExceptionState& es) {
+  if (how > dom::Range::kEndToStart) {
+    es.throwDOMException(DOMExceptionCode::NotSupportedError, "The comparison method provided must be one of 'START_TO_START', 'START_TO_END', 'END_TO_END', or 'END_TO_START'.");
+    return 0;
+  }
+  return self.compareBoundaryPointsWith(static_cast<dom::Range::CompareHow>(how), source, es);
+}
+
+std::vector<RefPtr<dom::StaticRange>> getComposedRanges(const dom::Selection& selection,
+                                                         const GetComposedRangesOptions& options) {
+  std::vector<dom::ShadowRoot*> roots;
+  for (const auto& r : options.shadowRoots) roots.push_back(r.get());
+  return selection.getComposedRanges(roots);
+}
+
+void selectionModify(dom::Selection& selection, const std::optional<String>& alter, const std::optional<String>& direction,
+                     const std::optional<String>& granularity) {
+  selection.modify(alter ? *alter : String("undefined"), direction ? *direction : String("undefined"),
+                   granularity ? *granularity : String("undefined"));
+}
+
+RefPtr<dom::MutationObserver> createMutationObserver(RefPtr<dom::MutationCallback> callback) {
+  return makeRef<dom::MutationObserver>(std::move(callback));
+}
+
+RefPtr<dom::Node> recordTarget(const dom::MutationRecord& r) { return r.target; }
+RefPtr<dom::NodeList> recordAddedNodes(const dom::MutationRecord& r) { return dom::StaticNodeList::create(r.addedNodes); }
+RefPtr<dom::NodeList> recordRemovedNodes(const dom::MutationRecord& r) { return dom::StaticNodeList::create(r.removedNodes); }
+RefPtr<dom::Node> recordPreviousSibling(const dom::MutationRecord& r) { return r.previousSibling; }
+RefPtr<dom::Node> recordNextSibling(const dom::MutationRecord& r) { return r.nextSibling; }
+AtomicString recordAttributeName(const dom::MutationRecord& r) { return r.attributeName; }
+AtomicString recordAttributeNamespace(const dom::MutationRecord& r) { return r.attributeNamespace; }
+String recordOldValue(const dom::MutationRecord& r) { return r.oldValue; }
+
+// --- geometry: typed arrays are passed as bytes --------------------------------------------------------------------
+
+namespace {
+template <class F>
+std::vector<F> reinterpret(const Bytes& bytes) {
+  std::vector<F> out(bytes.size() / sizeof(F));
+  if (!out.empty()) std::memcpy(out.data(), bytes.data(), out.size() * sizeof(F));
+  return out;
+}
+template <class F>
+Bytes toBytes(const std::vector<F>& v) {
+  Bytes out(v.size() * sizeof(F));
+  if (!v.empty()) std::memcpy(out.data(), v.data(), out.size());
+  return out;
+}
+}  // namespace
+
+std::vector<float> floatsOf(const Bytes& bytes) { return reinterpret<float>(bytes); }
+std::vector<double> doublesOf(const Bytes& bytes) { return reinterpret<double>(bytes); }
+Bytes matrixToFloat32Array(const dom::DOMMatrixReadOnly& m) { return toBytes(m.toFloat32Array()); }
+Bytes matrixToFloat64Array(const dom::DOMMatrixReadOnly& m) { return toBytes(m.toFloat64Array()); }
+
+// DOMQuad serialization: p1..p4, four doubles each.
+bool serializeQuad(ScriptWrappable& object, js::SerializedWriter& writer, ExceptionState& es) {
+  const auto& q = static_cast<const dom::DOMQuad&>(object);
+  for (const dom::DOMPoint* p : {&q.p1(), &q.p2(), &q.p3(), &q.p4()})
+    if (!serializePoint<dom::DOMPoint>(*const_cast<dom::DOMPoint*>(p), writer, es)) return false;
+  return true;
+}
+RefPtr<RefCountedBase> deserializeQuad(js::Realm&, js::SerializedReader& reader, ExceptionState&) {
+  dom::DOMPointInit pts[4];
+  for (dom::DOMPointInit& p : pts)
+    if (!reader.readDouble(p.x) || !reader.readDouble(p.y) || !reader.readDouble(p.z) || !reader.readDouble(p.w)) return nullptr;
+  return dom::DOMQuad::create(pts[0], pts[1], pts[2], pts[3]);
+}
+
+}  // namespace web::bindings::domglue

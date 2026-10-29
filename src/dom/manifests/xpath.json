@@ -1,0 +1,44 @@
+{
+ "interfaces": {
+  "XPathResult": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/xpath/xpath_result.h",
+   "class": "web::dom::XPathResult"
+  },
+  "XPathExpression": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/xpath/xpath_expression.h",
+   "class": "web::dom::XPathExpression"
+  },
+  "XPathEvaluator": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/xpath/xpath_evaluator.h",
+   "class": "web::dom::XPathEvaluator"
+  }
+ },
+ "partials": {
+  "XPathEvaluatorBase": {
+   "idl": [
+    "dom.idl"
+   ],
+   "members": {
+    "createExpression": {
+     "custom": true
+    },
+    "createNSResolver": {
+     "custom": true
+    },
+    "evaluate": {
+     "custom": true
+    }
+   },
+   "header": "bindings/custom/dom/dom_glue.h"
+  }
+ }
+}

@@ -1,0 +1,292 @@
+{
+ "interfaces": {
+  "Node": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/node.h",
+   "class": "web::dom::Node",
+   "members": {
+    "baseURI": {
+     "get": "baseURI"
+    }
+   }
+  },
+  "Document": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::Document",
+   "members": {
+    "constructor": {
+     "impl": "web::bindings::domglue::createDocument"
+    },
+    "charset": {
+     "get": "characterSet"
+    },
+    "inputEncoding": {
+     "get": "characterSet"
+    },
+    "createElement": {
+     "impl": "web::bindings::domglue::createElement"
+    },
+    "createElementNS": {
+     "impl": "web::bindings::domglue::createElementNS"
+    },
+    "importNode": {
+     "impl": "web::bindings::domglue::importNode"
+    },
+    "customElementRegistry": {
+     "impl": "web::bindings::domglue::documentRegistry"
+    }
+   }
+  },
+  "DocumentFragment": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::DocumentFragment",
+   "members": {
+    "constructor": {
+     "impl": "web::bindings::domglue::createDocumentFragment"
+    }
+   }
+  },
+  "ShadowRoot": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::ShadowRoot",
+   "members": {
+    "customElementRegistry": {
+     "impl": "web::bindings::domglue::shadowRootRegistry"
+    },
+    "onslotchange": {
+     "custom": true
+    }
+   }
+  },
+  "DocumentType": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/document_type.h",
+   "class": "web::dom::DocumentType"
+  },
+  "DOMImplementation": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::DOMImplementation",
+   "members": {
+    "createDocument": {
+     "custom": true
+    },
+    "createHTMLDocument": {
+     "impl": "web::bindings::domglue::createHTMLDocument"
+    }
+   }
+  },
+  "Element": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::Element",
+   "members": {
+    "attributes": {
+     "get": "attributesMap"
+    },
+    "setAttributeNodeNS": {
+     "impl": "setAttributeNode"
+    },
+    "hasAttributeNS": {
+     "impl": "web::bindings::domglue::hasAttributeNS"
+    },
+    "customElementRegistry": {
+     "impl": "web::bindings::domglue::elementRegistry"
+    },
+    "assignedSlot": {
+     "custom": true
+    },
+    "setAttribute": {
+     "custom": true
+    },
+    "setAttributeNS": {
+     "custom": true
+    }
+   }
+  },
+  "Attr": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/attr.h",
+   "class": "web::dom::Attr"
+  },
+  "NamedNodeMap": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/attr.h",
+   "class": "web::dom::NamedNodeMap"
+  },
+  "CharacterData": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::CharacterData",
+   "members": {
+    "previousElementSibling": {
+     "impl": "web::bindings::domglue::previousElementSibling"
+    },
+    "nextElementSibling": {
+     "impl": "web::bindings::domglue::nextElementSibling"
+    }
+   }
+  },
+  "Text": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::Text",
+   "members": {
+    "constructor": {
+     "impl": "web::bindings::domglue::createText"
+    },
+    "assignedSlot": {
+     "custom": true
+    }
+   }
+  },
+  "CDATASection": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/character_data.h",
+   "class": "web::dom::CDATASection"
+  },
+  "ProcessingInstruction": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::ProcessingInstruction",
+   "members": {
+    "constructor": {
+     "impl": "web::bindings::domglue::createProcessingInstruction"
+    },
+    "hasAttributes": {
+     "unimplemented": true
+    },
+    "getAttributeNames": {
+     "unimplemented": true
+    },
+    "getAttribute": {
+     "unimplemented": true
+    },
+    "setAttribute": {
+     "unimplemented": true
+    },
+    "removeAttribute": {
+     "unimplemented": true
+    },
+    "toggleAttribute": {
+     "unimplemented": true
+    },
+    "hasAttribute": {
+     "unimplemented": true
+    }
+   }
+  },
+  "Comment": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "class": "web::dom::Comment",
+   "members": {
+    "constructor": {
+     "impl": "web::bindings::domglue::createComment"
+    }
+   }
+  },
+  "NodeList": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/collections.h",
+   "class": "web::dom::NodeList"
+  },
+  "HTMLCollection": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/collections.h",
+   "class": "web::dom::HTMLCollection"
+  },
+  "DOMTokenList": {
+   "idl": [
+    "dom.idl"
+   ],
+   "header": "dom/collections.h",
+   "class": "web::dom::DOMTokenList"
+  }
+ },
+ "dictionaries": {
+  "GetRootNodeOptions": {
+   "header": "dom/node.h",
+   "struct": "web::dom::GetRootNodeOptions"
+  },
+  "ElementCreationOptions": {
+   "header": "bindings/custom/dom/dom_glue.h",
+   "struct": "web::bindings::domglue::ElementCreationOptions"
+  },
+  "ImportNodeOptions": {
+   "header": "bindings/custom/dom/dom_glue.h",
+   "struct": "web::bindings::domglue::ImportNodeOptions"
+  },
+  "ShadowRootInit": {
+   "header": "bindings/custom/dom/dom_glue.h",
+   "struct": "web::bindings::domglue::ShadowRootInit"
+  }
+ },
+ "enums": {
+  "ShadowRootMode": {
+   "header": "dom/element.h",
+   "enum": "web::dom::ShadowRootMode",
+   "values": {
+    "open": "Open",
+    "closed": "Closed"
+   }
+  },
+  "SlotAssignmentMode": {
+   "header": "dom/element.h",
+   "enum": "web::dom::SlotAssignmentMode",
+   "values": {
+    "named": "Named",
+    "manual": "Manual"
+   }
+  }
+ },
+ "partials": {
+  "Document": {
+   "idl": [
+    "selection-api.idl"
+   ],
+   "header": "bindings/custom/dom/dom_glue.h",
+   "freeFunctions": "web::bindings::domglue",
+   "members": {
+    "getSelection": {
+     "impl": "web::bindings::domglue::getSelection"
+    }
+   }
+  }
+ }
+}
