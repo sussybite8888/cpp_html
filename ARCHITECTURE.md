@@ -1234,8 +1234,12 @@ tags, `font-kerning`, `letter-spacing` disabling optional ligatures) with script
 syllables per the OpenType Indic and Universal Shaping Engine models, Khmer, Myanmar, Thai/Lao, Hangul jamo), or Apple
 Advanced Typography (`morx` rearrangement/contextual/ligature/noncontextual/insertion, `kerx`/`kern`, `trak` tracking)
 selected by HarfBuzz's planner rules (`hb-ot-shape` plan selection, copied into the `shaper.h` comment): `morx` is
-applied unless GSUB has the script; `kerx` only when GPOS is not applied; `trak` only when requested (Chrome does not
-request it, so SF text is not tracked); otherwise a default path (cmap + hmtx + `kern`). Kerning is on by default
+applied whenever the font has it in horizontal text, and in vertical text only when the font has no GSUB (HarfBuzz
+`_hb_apply_morx`; Chrome measures Arial Hebrew, Apple SD Gothic Neo and Lucida Grande UI as with morx); `kerx` only when
+GPOS is not applied; `trak` is applied for track 0 at the font size in CSS px when the font has both `trak` and `STAT`
+(HarfBuzz 11+; Chrome tracks SF, see `tests/probes/shaping-aat/widths.chrome.json`); the legacy `kern` table is applied
+only for shapers with fallback positioning (HarfBuzz 12+); otherwise a default path (cmap + hmtx). Vertical text enables
+only `vert`, not `vrt2`. Kerning is on by default
 (`font-kerning: auto` kerns on macOS). Output advances are unrounded floats (Chrome on
 macOS uses subpixel positioning); clusters are UTF-16 offsets; `safeToBreakBefore` flags let line breaking split
 without reshaping.

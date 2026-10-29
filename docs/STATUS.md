@@ -1,25 +1,215 @@
 # cpp_html status
 
-Snapshot: 2026-10-16, **w1-gate** (wave 1, whole-tree green build), after all eleven wave-0 packages merged.
-Measured tree: `main` at `6e358e7` plus the w1-gate commit. After the fast-forward merge, `main` is the commit that
-adds this text (`git log -1 --format=%H -- docs/STATUS.md`). Sources: real builds and runs of that tree (JS on, JS off,
-emscripten) and the wave-0 record (implementer, merge, verifier, fix and re-verify reports of every package).
+Snapshot: 2026-10-28, **status-w3** (wave 3, part 3s), after waves 0 to 2 (46 packages) merged.
+Measured tree: `main` at **`a3e434d2361989515d85d5404ebdb6884dce5cf4`** (`docs: wave 3 split into parts`), the commit
+wave 3 started from. Everything below was measured on a build of that tree in a clean worktree (Release, `-j2`,
+`CPP_HTML_ENABLE_JS=ON`). The packages status-w3 runs beside (3a, 3b) were not merged when it measured.
+Reproduce: check out the hash, configure with
+`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCPP_CANVAS_DIR=/Users/darren/cpp_canvas`, then
+`ninja -j2 -k 0`, `ctest --no-tests=error --output-on-failure`, `python3 tools/loc.py [--projection --merged ...]`.
 Update this file at the end of every wave (the gate and status packages own it); every update records the commit hash
 it measured, the cpp_canvas HEAD and diff hash, and the installed Chrome version.
 
-## Environment (w1-gate, 2026-10-16)
+## Environment (status-w3, 2026-10-28)
 
 - cpp_canvas: HEAD `d7c75eb83e50e8ace29f600d5963a8b797ba894f`, `git diff | shasum` =
-  `177855ac447514a99b7a2c8a436c2f2608028028`. Both are unchanged since step 0. The uncommitted user edits to
-  `canvas.cpp` and `svg.h` are still present and untouched.
-- Chrome: `Google Chrome 155.0.8059.80`, the same version as at step 0, so the references have not drifted.
-  Auto-update is still enabled; disabling it needs the user's consent (see step 0).
-- Toolchain: CMake 3.31.1, Ninja 1.12.1, Apple clang 17.0.0 (clang-1700.6.3.2), Python 3.11.9, Node 26.8.1,
-  SDL2 2.32.4 (pkg-config), emscripten 6.0.9-git. libcurl was found, so `CPP_HTML_ENABLE_CURL=ON` natively.
-- Disk: 27 GB free. A full Release build directory with `-g0` and dead-strip is small: 60 MB (JS on), 53 MB (JS off)
-  and 33 MB (emscripten, html_web only). The review's 0.8-1.3 GB estimate (R11) is for late waves.
+  `177855ac447514a99b7a2c8a436c2f2608028028`. Both are unchanged since step 0.
+- Chrome: installed `Google Chrome 156.0.8078.48`. **The references were captured with `chrome 155.0.8059.80`**
+  (the `generator` field of every `*.ref.json`), so Chrome auto-updated one major version since w1-gate (R12 is real:
+  it is still enabled, and disabling it needs the user's consent). `tools/run_pages.py` prints its version-mismatch
+  warning. The `reference_pages` scores below still meet every threshold, but refresh the references (and re-measure)
+  before a fidelity wave relies on them; do it for all 687 pages at once so they do not mix versions.
+- Toolchain (unchanged from w1-gate): CMake 3.31.1, Ninja 1.12.1, Apple clang 17.0.0, Python 3.11.9, Node 26.8.1,
+  SDL2 2.32.4, libcurl found (`CPP_HTML_ENABLE_CURL=ON`).
 
-## Build state (w1-gate)
+## Build state (status-w3)
+
+| Check | Result |
+|---|---|
+| Configure + `ninja -j2 -k 0` (JS on, Release) | Clean: 591 steps, 0 failures, 0 compiler warnings in the log tail (only the linker's duplicate-library notice). |
+| `ctest -j2 --no-tests=error --output-on-failure` | **32/32 pass** in 157 s wall: 19 `*_unit`, `gen_css_properties_selftest`, `html_compare_selftest`, 8 conformance runners, `reference_pages` (122 s, 687 pages), `bindings_generator` (21 s), `bindings_smoke`. |
+| `*_unit` tests | 19, one per module: base, unicode, encoding, url, gfx, codec, fonts, loader, dom, css, html, style, layout, paint, js, webapi, canvas2d, svg, browser. |
+| `TEST_SKIP_UNTIL` still in source | 10: `svg_contracts_test` and `canvas2d_contracts_test` ("gfx-raster-core", `Path::parseSvgPathData`), `paint_core_test` ("fonts-database", only when no glyph run resolves), `callback_test` ("js-script-execution"), `parser_test` ("html-forms-dom"), `style_engine_test` ("css-values"), `range_test` x2 ("dom-core-shadow-custom"), `shaping_aat_test` ("shaping-ot"), `effects_test` ("gfx-raster-core"). Their owners have merged, so most are out of date; w2-followups checks each against `main`. |
+| Code that still says stub or wave-0 | See "What is stubbed" below. |
+
+The build state from w1-gate (JS off, emscripten, per-fix history) is below under "History: w1-gate".
+
+## Open requests and issues (queued)
+
+Every `contract_change_request` and open issue from the wave-0 record that w1-gate did not apply, plus the 62
+requests of the wave-2 reports (`_tools/wave2_all_ccrs.json`). Status as measured by status-w3 on `a3e434d`.
+
+**Applied by status-w3 (infrastructure and docs only; no engine changes):**
+
+1. ARCHITECTURE.md section 11 "Shaping": the `morx` / `trak` / `kern` plan-selection rules now match HarfBuzz and
+   Chrome (shaping-aat and shaping-ot requests): `morx` whenever the font has it in horizontal text (vertical: only
+   without GSUB); `trak` for track 0 at the CSS-px size when the font has `trak` and `STAT`; legacy `kern` only for
+   shapers with fallback positioning; `vert` only, not `vrt2`.
+2. `tests/pages/basic/threshold.txt` and `image_threshold.txt` raised from 0 to the achieved floors (below).
+3. The WORKPLAN note for w0-css "60% overall" is obsolete: the css-parsing syntax aggregate is 305/305 and the overall
+   score is 99.80%.
+4. All queued wave-0 rows that the conformance runs prove done are marked **done** below.
+
+**Resolved on `main` (verified by the numbers in "Conformance and fidelity"):**
+
+| Was queued for | Item | Now |
+|---|---|---|
+| css-color | color_* suites; `color_hexadecimal_4` alpha serialization | 8044/8061 colour cases (99.79%); only `color_functions_5` fails, 3/20 (css-color relative-colour follow-up) |
+| encoding-legacy | UTF-16LE/BE TextDecoder, `stylesheet_bytes` | 28/28 |
+| html-parser | html5lib tree floor 34.78 to 35.78; templates, adoption agency, foster parenting | tree 3208/3208 (100%, 60 runs compared with Chrome captures), floor is 100 |
+| url-idna | toascii/idna runner capped near 96.5% | toascii 87/87, IdnaTestV2 2676/2676 |
+| css-values | `stubValue` and colours | `StyleEngine.OpacityAndColorFunctions` skip still in source; verify and drop (w2-followups) |
+
+**Still open, with owner:**
+
+| Owner | Item |
+|---|---|
+| orchestrator / user | Chrome auto-update is enabled and has already moved 155 to 156 (see Environment). |
+| orchestrator | `_tools/buildslot.sh`: the watchdog's `sleep` survives `kill $watchdog` (line 52) and can hold the caller's stdout open for up to the cap. |
+| status-w3 (infra), **not applied** | `cmake/RunScriptTests.cmake` line 19 still matches `"^${TEST_DIR}/"` as a regex (breaks for a checkout path containing `+()[]`; use `string(FIND)`), and `tools/fetch_test_data.py` fetches UCD `latest`. Both files are outside status-w3's owned paths. `JsonValue::asInt` (frozen base) has no range check; an engine change. Request for the next gate that owns `cmake/` and `src/base/`. |
+| status-w3 (docs), **not applied** | The wave-0 design-doc alignments listed under "Contract changes" (dom.md, js.md section 7, browser.md section 2, ...) edit files that status-w3 does not own (docs/design/**); each doc's owner or the next docs pass applies them. |
+| tools/loc.py | `--projection` without `--merged` counts merged packages twice; `--diff` cannot tell moved code from new code. Use `--merged` (see "Line counts"). |
+| w2-followups | The 62 wave-2 requests: colour emoji glyphs, the Apple-format positioning step, small DOM bugs (`createEvent` table, inert-document event loop, `AnchorQuery`-style comments), the stale skips above, `Range` skips, `HtmlContracts.XMLParserStubReportsAnError` renamed by xml-parser (the wave-0 `contracts_test.cpp` has no listed owner), and the flex/grid/table `reference_pages` re-measure (done here: see Reference pages, every threshold is met). |
+| gfx-raster-core / canvas2d / svg-dom / paint | `Path::parseSvgPathData` skips, `ExtCanvas::writePixels` clip, `createImageBitmap` size cap, svg `rotate()` invalidation, top-layer double paint, hit-test top layer first. |
+| layout-* (wave 4) | Ceil for line widths, calc() in transform arguments, deep-tree recursion, `AnchorQuery::merge` comment. |
+| style-cascade / style-selectors-invalidation | `getComputedStyle(el, ':garbage')` returns an empty declaration; `establishesStackingContext()` triggers from ARCHITECTURE.md section 10. |
+| browser-core / browser-navigation | Reuse the initial about:blank Window; html_render should canonicalise worktree `file:` URLs like `chrome_ref.mjs`; html_compare should ignore `url`. |
+| tools/chrome owners | Out-of-process iframes and closed shadow roots are not dumped; `--fonts` covers only elements with their own text entries; a pending async probe is re-granted virtual time (w0-chrome-tools). |
+| js-runtime-gc / js-script-execution | Class ids are process-wide; `JSValueSlot::clear()` during GC; `ClassicScriptResult::interrupted`. |
+| dom-geometry / props-effects-animation | `dom::setTransformListParser` is installed by no one, so `DOMMatrix(string)` throws SyntaxError. |
+| fonts-database | `FontList::primaryFont()` CHECK-fails on an empty list; `size-adjust` with ascent/descent overrides. |
+
+## Conformance and fidelity (measured by status-w3)
+
+| Suite | Current | Floor (threshold file) | Target |
+|---|---|---|---|
+| html5lib tokenizer | 7049/7049 = **100%** | 100 | done |
+| html5lib tree construction | 3208/3208 = **100%** (3148/3208 = 98.13% against html5lib alone; 60 runs compared with Chrome captures); fuzz: 189,279 parses, 0 streaming mismatches, no crash | 100 | done |
+| html5lib encoding | 82/82 = **100%** | 100 | done |
+| html5lib serializer | 28/28 = **100%**; skipped: 3 doctype identifiers, 1 escape_rcdata, 9 inject_meta_charset, 181 omit_optional_tags, 8 strip_whitespace | 100 | html-serializer follow-up (the skipped options) |
+| css-parsing-tests, syntax aggregate | 305/305 = **100%** | 100 | done |
+| css-parsing-tests, color aggregate | 8044/8061 = **99.79%** (`color_functions_5` 3/20; the other 14 colour suites 100%) | per suite 100, `color_functions_5` 15 | css-color follow-up |
+| css-parsing-tests, overall | 8349/8366 = **99.80%** | per suite | >= 99%: met |
+| WHATWG URL urltestdata / setters | 896/896, 278/278 = **100%** | 100 | done |
+| toascii / IdnaTestV2 | 87/87, 2676/2676 = **100%** | 100 | done |
+| unicode bidi, normalization | 110/110 + 108/108 + 367/367 (samples) | 100 | full UCD files in CI |
+| unicode break (line, grapheme, word, sentence) | 471/471, 214/214, 243/243, 171/171 (samples) | line 99.6, others 100 | full UCD files in CI |
+| bindings_smoke | pass | - | - |
+
+### Reference pages (`tools/run_pages.py`, all areas, 687 pages)
+
+Threshold floors are in `tests/pages/<area>/threshold.txt`; all are met (`reference_pages` passes).  `layout_pages` = fraction of pages with every node and text entry passing.
+
+| Area | Pages | layout_pages | node_rate | text_rate | style_rate | image_pages |
+|---|---|---|---|---|---|---|
+| basic | 4 | 0.500 | 0.782 | 0.750 | 0.908 | 0.750 |
+| canvas | 12 | 0.000 | 0.597 | 1.000 | 0.890 | 0.417 |
+| css | 106 | 0.547 | 0.858 | 0.689 | 0.901 | 0.943 |
+| flex | 53 | 0.000 | 0.505 | 0.208 | 0.897 | 0.604 |
+| forms | 29 | 0.034 | 0.555 | 0.448 | 0.856 | 0.966 |
+| grid | 38 | 0.000 | 0.407 | 0.026 | 0.885 | 0.158 |
+| images | 29 | 0.172 | 0.696 | 0.966 | 0.900 | 0.621 |
+| js | 18 | 0.000 | 0.620 | 0.056 | 0.889 | 0.833 |
+| layout | 110 | 0.364 | 0.785 | 0.606 | 0.921 | 0.909 |
+| multicol | 14 | 0.000 | 0.478 | 0.000 | 0.894 | 0.643 |
+| positioned | 68 | 0.647 | 0.939 | 0.777 | 0.926 | 0.912 |
+| svg | 47 | 0.000 | 0.655 | 0.809 | 0.872 | 0.660 |
+| table | 22 | 0.000 | 0.287 | 0.000 | 0.872 | 0.591 |
+| text | 137 | 0.036 | 0.616 | 0.080 | 0.916 | 1.000 |
+| **all** | 687 | 155 pages = 0.226 | | | | 559 pages = 0.814 |
+
+Area `basic` (thresholds raised by status-w3 from 0 to 0.50 / 0.78 / 0.75 / 0.90 / image 0.75): blank and hello pass
+layout; boxes (nodes 0.944) and inline (nodes 0.182, image fail) do not. This is the improvement since w1-gate:
+hello now has real Times metrics (text 1.000).
+
+### Bindings: unclaimed members (`generated/bindings/unclaimed.txt`, review required by rule 10)
+
+1,383 lines: **1,247 interfaces** that no manifest claims (not exposed; mostly html.idl 173, SVG.idl 64, webgpu 48,
+webaudio 39, dom.idl 37, css-typed-om 37, filter-effects 28), **107 members** of exposed interfaces, **23 blocked**
+members. Every unclaimed member and every blocked entry belongs to `Window` (src/browser/manifests/window.json) or
+`IdleRequestCallback`; no other exposed interface has a gap. Owners:
+
+| Gap | Count | Owner |
+|---|---|---|
+| `Window` cssom-view members (`innerWidth`, `scrollX`, `matchMedia`, `screen*`, `visualViewport`, ...) | 26 | browser-core (window.json), browser-scrolling for scroll members |
+| `Window` pointer-events (11) and touch-events (4) handlers, gamepad, orientation, window-management | 11+4+2+3+5 | browser-input-focus; device ones webapi-device-stubs |
+| `Window` html.idl: `atob`, `btoa`, `createImageBitmap` (x2), `crossOriginIsolated`, `isSecureContext`, `origin` | 7 | browser-core (atob/btoa/origin/secure context), webapi-url-encoding-file (createImageBitmap) |
+| `Window` css-animations / transitions handlers (8), scroll-snap-2 (2), css-viewport, css-sizing-4, css-nav | 13 | props-effects-animation (3a), browser-scrolling |
+| `Window` selection-api (3) | 3 | browser-editing |
+| `Window` storage, caches, cookieStore, IndexedDB, push, service-workers, file-system-access, local-font-access, speech, webcrypto, trusted-types, scheduling, fetch (2), requestidlecallback (2), hr-time, dom | ~20 | webapi-storage-idb, webapi-fetch-xhr (3c), webapi-observers-perf, webapi-device-stubs, browser-core |
+| `Window` portals, fenced-frame, anonymous-iframe, install-element, digital-goods, crash-reporting, document-picture-in-picture, web-app-launch, manifest-incubations, webxr-dom-overlays, compat | ~12 | webapi-device-stubs (deterministic denial) or left unexposed on purpose (Chrome flags) |
+| 23 blocked: `Window.document`, `location`, `history`, `navigator`, `customElements`, `frameElement`, `getComputedStyle`, `localStorage`, `sessionStorage`, `navigation`, `external`, `clientInformation`, five `BarProp` members, `IdleRequestCallback.callback`, `setTimeout`/`setInterval`/`queueMicrotask` (callback mapping), `postMessage` (dictionary) | 23 | bindings-dom (3b: Document, Element, CustomElementRegistry), bindings-cssom (3c), browser-navigation (Location, History, Navigation, Navigator, BarProp), webapi-storage-idb (Storage), bindings-generator callback mapping (the three timers) |
+
+Before wave 3 the whole `document` / `window.document` path is blocked on bindings-dom: JS sees no `document`.
+
+### JS
+
+Per-realm creation cost was measured at w1-gate (0.087 to 0.226 ms, bare QuickJS context plus bootstrap); it must be
+re-measured after bindings-dom installs the generated interfaces.
+
+## Line counts (status-w3)
+
+`python3 tools/loc.py` on `a3e434d`: engine **200,269** lines in 2,471 files, vendored code **98,024** in 50 files
+(QuickJS, brotli), total **298,293** of the 1,000,000 budget; data 312,708 lines are not counted; generated code is
+61,704 lines in 37 files (`--generated build/generated`, not counted). Engine by directory: tests 25,776, src/fonts
+24,881, src/dom 23,151, src/css 20,009, src/html 13,761, src/gfx 12,644, src/js 12,267, tools 9,553, src/codec 8,151,
+src/loader 6,565, src/layout 6,081, src/unicode 5,691, src/style 5,645, src/base 4,826, src/webapi 4,196,
+src/browser 3,886, src/paint 2,811, src/canvas2d 2,178, src/svg 2,039, src/encoding 1,635, src/url 1,583, apps 1,340,
+src/bindings 1,190, cmake 236, top level 174.
+
+Wave 0 + w1-gate engine total was 77,982; wave 1 (w1-gate) and wave 2 added **122,287** engine lines (34 packages with est_loc
+152,300 in the plan: about **80%** of the estimate). Wave 0 had run at 126%.
+
+**Cumulative gate (rule 7)**:
+`python3 tools/loc.py --projection --merged <the 46 merged ids>` (waves 0 and 2 and w1-gate, ids from
+`_tools/wave2_packages.json` plus the wave-0 list) gives measured 298,293 + 340,600 est_loc of the 73 packages not
+yet merged = **638,893 (UNDER the 980,000 gate by 341,107)**. Rule 7 does not trigger. If the remaining waves ran at
+the wave-0 rate of 126% the projection would be 298,293 + 429,200 = 727,500, still under the gate.
+
+## What is stubbed (after wave 2, measured by reading the source of `a3e434d`)
+
+Real means: implemented against the spec and covered by tests that pass. "Stubbed" means the source still says so.
+
+| Module | Real | Stubbed (owner) |
+|---|---|---|
+| base, unicode, encoding, url, codec | All of base; unicode properties, bidi, normalization, line/grapheme/word/sentence breaking; WHATWG URL with IDNA (100% of its suites); legacy and UTF-16 codecs; inflate/deflate/PNG/brotli, JPEG, WebP, GIF/BMP | `worker_pool` still runs work synchronously (browser-core / perf); only `JsonValue::asInt` range check (frozen base) |
+| gfx | Geometry, paths, ExtCanvas raster core, effects and layers | `Path::parseSvgPathData` skips (follow-up), `writePixels` clip, `textContrastBoost` setter |
+| fonts | TrueType/CFF/CFF2/variations, WOFF/WOFF2, colour fonts (outlines), Blink-mac matching and metrics, OpenType and Apple shaping (shaping-ot, shaping-aat) | Colour emoji glyphs are still placeholders; Apple-format fonts skip one positioning step (w2-followups); complex-script shaping beyond OT (`shaping-complex`, 3d); `primaryFont()` on an empty list |
+| loader | file/data/about/blob, http(s) (loader-http), cache and sniffing (loader-core) | Cancelled loads stay in the list until their task runs |
+| dom | Tree mutation, events, shadow and custom elements, ranges and selection, observers and traversal, geometry, XPath | `createEvent` table gaps; inert-document event loop fallback; transform-list parser for `DOMMatrix(string)` |
+| html | HTMLElement base, tokenizer and tree builder at 100% of html5lib, serializer (options skipped), xml-parser | Most element subclasses: `sections/`, `text/`, `metadata/`, `tables/`, `obsolete/` (html-elements-core, 3b), `forms/` and `entry_list` (html-forms-dom, 3b), `scripting/`, `interactive/` (3b), `embedded/` (3b); MathML single class (layout-mathml); `ScriptRunner` is the wave-0 subset (js-script-execution, 3b) |
+| css | Tokenizer, parser, CSSOM rule tree, selectors, media/supports/container conditions, values, colour (all but `color_functions_5`) | One `__qem` UA-unit deviation in `property_parser.cpp`; `CSSStyleSheet::createUserAgent` (bindings-cssom, 3c) |
+| style | Cascade priority, generated ComputedStyle, selector checker, getComputedStyle | The cascade engine itself (style-cascade, 3a): `StyleEngine` is still the wave-0 stub with whole-subtree restyle; `svg_computed`, `backgrounds_computed`, `effects_computed` and their builders are seeds (props-svg, props-backgrounds-borders, props-effects-animation, 3a); animations (`animation_stubs`), container query evaluator, selector filter, `:has()` cache, invalidation sets (style-selectors-invalidation, 3d); `FontFaceSet` (style-fontfaceset, 3d); `StyleImage` fetching |
+| layout | Block flow and inline items with white-space (wave 0), layout JSON, geometry mapper | Every formatting context except block: flex, grid, table, multicol, ruby, MathML, fieldset/frameset, forms, container hook, counters/markers, anonymous table fixup, sticky offsets, `cssom_view.cpp` rects and scroll-into-view; out-of-flow is CSS 2.1 horizontal-tb only; line boxes are the wave-0 strut-only version (layout-* packages, wave 4; layout-tree is 3d) |
+| paint | PaintLayers, property trees, display list, raster, opacity, basic hit test | `FormControlPainter`, `ReplacedPainter`, wave-0 hit test (paint-* packages, wave 4+); borders, shadows, filters via props-* (3a) |
+| js / bindings | QuickJS runtime and GC, realms, microtasks, timers, console, script tests, generator for WebIDL | Wave-0 bootstrap globals (`console`, timers) until bindings-dom/js-script-execution replace them; 1,247 unclaimed interfaces (see Bindings) |
+| webapi | 19 area headers; webapi-url-encoding-file, streams and fetch are 3c | Everything behind the area headers except what wave 2 delivered; see "Bindings: unclaimed members" |
+| canvas2d / svg | State, paths, ImageData, drawImage, SVG attribute parsers and DOM value types, outermost `<svg>` box | Canvas text/shadows/filters/compositing; `svg_foreign_painter` stub and SVG layout/paint (svg-layout-paint) |
+| browser | Page, Frame, headless pipeline, html_render (all options except `--input`), html_web | Input dispatch and `--input` (browser-input-focus), scrolling (browser-scrolling), editing, interactive window, Location/History wave-0 subset (browser-navigation) |
+
+## Contract changes (waves 0 and 1)
+
+**Made by w1-gate:** none to any public header. Two behaviour fixes bring the code in line with existing contracts:
+`ResourceFetcher::inFlightCount()` now matches its documented "cancelled loads excluded", and `deflateRaw/Zlib/Gzip`
+now emit streams that zlib accepts.
+
+**Made in wave 0** (as built; the tree compiles and passes against these). The design docs still describe the older
+form. status-w3 aligns the docs; otherwise the named owner does it:
+
+| Module | Contract as built | Doc to align |
+|---|---|---|
+| dom (w0-existing) | `Document::eventLoop()`/`fetcher()` return references. RenderingHost gains pure virtuals `nodeWillBeRemoved`, `childrenChanged`, `idChanged`; `pseudoStateChanged(Element&, PseudoState)`. Element pseudo accessors take `PseudoKey`. `Element::TextDirection` is `gfx::TextDirection`. ScriptHost gains `fetchModuleGraph`/`evaluateModuleScript`/`registerImportMap`; `runClassicScript` takes `startLine`. `scriptBlockingStyleSheetCount`/`renderBlockingResourceCount` replace `pendingStylesheetCount`/`haveRenderBlockingResourcesLoaded`. `AbortSignal`/`AbortController::create(ExecutionContext&)`. Event JS values are `JSValueSlot`. `JSTracer` has no `traceWrapper`. `wrapperTypeKey()` is pure virtual, so every concrete wrapper needs `DEFINE_WRAPPERTYPEINFO`. | ARCHITECTURE.md §3, dom contracts |
+| dom / js | `dom::ModuleScript::errorValue()` returns `const JSValueSlot&`; `hasParseError()` is pure virtual. js.md §7 says `ScriptValue error()`. | js.md §7 |
+| js (w0-js-bindings) | `js::setHandle(ValueHandle&, ScriptWrappable&, JSContext*, JSValueConst)` is a free function, not `ValueHandle::set`. `Realm::current()` returns the top of the host execution-context stack, not the realm of the running C function, so it is null inside microtasks. | js.md §2, §3 |
+| css (w0-css) | `ColorResolveContext` gains a system-color lookup (`std::function`). Deliberate Chrome deviations: selector arguments nested deeper than 64 drop the rule, and media/supports/container conditions nested deeper than 256 are general-enclosed. Chrome 155 has no such limit (`tests/probes/w0-css/deep_nesting.chrome.json`). `css::TokenizedText` is the tokenizer type; no `CSSTokenizer` exists. The `src/css/manifests/*.json` files arrive with bindings-cssom. | ARCHITECTURE.md §2.4 and the module table (~line 459), css.md §1, §5.5 |
+| style (w0-style) | `css::StyleSheetList` is built with `makeRef<StyleSheetList>()` + `setSheets(...)` (no `create()`). CalcNode factories `CalcNode::leaf(value, unit)` and `CalcNode::create(op, children, rounding, extra)`. `MatchedDeclarations::importantPriority`. `MatchResult::addMatched(set, origin, treeContextOrder, isInline, layerOrder, scopeDistance, linkMatchType, isTryStyle, isTryTacticsStyle)`. Field schema: converters `integerOrAuto`, `value`; keys `virtual`, `customInherit`, `equality:false`, `range`, `externalType`. | css.md §5.3, §7; style.md §13 |
+| layout (w0-layout) | `BlockNode::layout/computeMinMaxSizes/simplifiedLayout` are `const`. Extra `LayoutView(dom::Document&)` constructor, `documentRectPhysical()`, `treeBuilder()`. `layout::WritingDirectionMode` (mode/direction) is separate from `style::WritingDirectionMode`, with an implicit bridge. `layout::ScrollSnapAlign/ScrollSnapType` are stand-ins until style declares them. | layout.md §4, §6.1, §7 |
+| paint (w0-paint) | Default blend `gfx::BlendMode::Normal` (gfx has no `SrcOver`). `TransformNode::origin` is `gfx::Point`, plus `TransformNode::spaceOrigin`, `PropertyTrees::propertiesFor`, `BoxPaintProperties`. Display-list root space is viewport space, and `cullRect`/`LayerParams::bounds` are in that space. | paint.md §2, §3.2 |
+| svg / canvas2d | Entry points `svg::registerSVGModule()` (`svg/registration.h`) and `canvas2d::registerCanvasContexts()` (`canvas2d/registration.h`), both called by `browser::initializeEngine`. `CanvasRenderingContext2D::create` takes an optional `gfx::IntSize` (default 300x150). `LayoutSVGRoot` stays `FormattingContextKind::Replaced`. The SVG layout factory returns null for every SVG element except an outermost `<svg>`. | svg.md, canvas2d.md |
+| browser (w0-webapi-browser) | `PageSettings::deterministic`. A new Window and Realm for every document (HTML §7.4 reuses the initial about:blank Window). | browser.md §2 |
+| layout JSON (w0-chrome-tools) | `--fonts` follows Chrome's `CSS.getPlatformFontsForNode`, which covers the element's whole flat subtree including pseudo text. `::first-letter` fragments sit under the Text node's entry, and the pseudo entry has `text: []`. Frame documents use top-document coordinates. `scroll` is emitted only for boxed elements that are not inline/contents/none or internal table boxes. Coordinates are rounded with `Math.round(v*64)/64`. Text directly inside a shadow root has no owner (warned and dropped). | ARCHITECTURE.md §14.1-§14.2 |
+
+## History: w1-gate build state and fixes
 
 | Check | Result |
 |---|---|
@@ -56,157 +246,6 @@ it measured, the cpp_canvas HEAD and diff hash, and the installed Chrome version
 4. `tools/run_pages.py`: html_compare output that lacks `documentPass` no longer counts as a layout pass and is
    reported as an error (w0-build verifier).
 5. `.gitignore`: the shim rule is removed (see above).
-
-## Contract changes
-
-**Made by w1-gate:** none to any public header. Two behaviour fixes bring the code in line with existing contracts:
-`ResourceFetcher::inFlightCount()` now matches its documented "cancelled loads excluded", and `deflateRaw/Zlib/Gzip`
-now emit streams that zlib accepts.
-
-**Made in wave 0** (as built; the tree compiles and passes against these). The design docs still describe the older
-form. status-w3 aligns the docs; otherwise the named owner does it:
-
-| Module | Contract as built | Doc to align |
-|---|---|---|
-| dom (w0-existing) | `Document::eventLoop()`/`fetcher()` return references. RenderingHost gains pure virtuals `nodeWillBeRemoved`, `childrenChanged`, `idChanged`; `pseudoStateChanged(Element&, PseudoState)`. Element pseudo accessors take `PseudoKey`. `Element::TextDirection` is `gfx::TextDirection`. ScriptHost gains `fetchModuleGraph`/`evaluateModuleScript`/`registerImportMap`; `runClassicScript` takes `startLine`. `scriptBlockingStyleSheetCount`/`renderBlockingResourceCount` replace `pendingStylesheetCount`/`haveRenderBlockingResourcesLoaded`. `AbortSignal`/`AbortController::create(ExecutionContext&)`. Event JS values are `JSValueSlot`. `JSTracer` has no `traceWrapper`. `wrapperTypeKey()` is pure virtual, so every concrete wrapper needs `DEFINE_WRAPPERTYPEINFO`. | ARCHITECTURE.md §3, dom contracts |
-| dom / js | `dom::ModuleScript::errorValue()` returns `const JSValueSlot&`; `hasParseError()` is pure virtual. js.md §7 says `ScriptValue error()`. | js.md §7 |
-| js (w0-js-bindings) | `js::setHandle(ValueHandle&, ScriptWrappable&, JSContext*, JSValueConst)` is a free function, not `ValueHandle::set`. `Realm::current()` returns the top of the host execution-context stack, not the realm of the running C function, so it is null inside microtasks. | js.md §2, §3 |
-| css (w0-css) | `ColorResolveContext` gains a system-color lookup (`std::function`). Deliberate Chrome deviations: selector arguments nested deeper than 64 drop the rule, and media/supports/container conditions nested deeper than 256 are general-enclosed. Chrome 155 has no such limit (`tests/probes/w0-css/deep_nesting.chrome.json`). `css::TokenizedText` is the tokenizer type; no `CSSTokenizer` exists. The `src/css/manifests/*.json` files arrive with bindings-cssom. | ARCHITECTURE.md §2.4 and the module table (~line 459), css.md §1, §5.5 |
-| style (w0-style) | `css::StyleSheetList` is built with `makeRef<StyleSheetList>()` + `setSheets(...)` (no `create()`). CalcNode factories `CalcNode::leaf(value, unit)` and `CalcNode::create(op, children, rounding, extra)`. `MatchedDeclarations::importantPriority`. `MatchResult::addMatched(set, origin, treeContextOrder, isInline, layerOrder, scopeDistance, linkMatchType, isTryStyle, isTryTacticsStyle)`. Field schema: converters `integerOrAuto`, `value`; keys `virtual`, `customInherit`, `equality:false`, `range`, `externalType`. | css.md §5.3, §7; style.md §13 |
-| layout (w0-layout) | `BlockNode::layout/computeMinMaxSizes/simplifiedLayout` are `const`. Extra `LayoutView(dom::Document&)` constructor, `documentRectPhysical()`, `treeBuilder()`. `layout::WritingDirectionMode` (mode/direction) is separate from `style::WritingDirectionMode`, with an implicit bridge. `layout::ScrollSnapAlign/ScrollSnapType` are stand-ins until style declares them. | layout.md §4, §6.1, §7 |
-| paint (w0-paint) | Default blend `gfx::BlendMode::Normal` (gfx has no `SrcOver`). `TransformNode::origin` is `gfx::Point`, plus `TransformNode::spaceOrigin`, `PropertyTrees::propertiesFor`, `BoxPaintProperties`. Display-list root space is viewport space, and `cullRect`/`LayerParams::bounds` are in that space. | paint.md §2, §3.2 |
-| svg / canvas2d | Entry points `svg::registerSVGModule()` (`svg/registration.h`) and `canvas2d::registerCanvasContexts()` (`canvas2d/registration.h`), both called by `browser::initializeEngine`. `CanvasRenderingContext2D::create` takes an optional `gfx::IntSize` (default 300x150). `LayoutSVGRoot` stays `FormattingContextKind::Replaced`. The SVG layout factory returns null for every SVG element except an outermost `<svg>`. | svg.md, canvas2d.md |
-| browser (w0-webapi-browser) | `PageSettings::deterministic`. A new Window and Realm for every document (HTML §7.4 reuses the initial about:blank Window). | browser.md §2 |
-| layout JSON (w0-chrome-tools) | `--fonts` follows Chrome's `CSS.getPlatformFontsForNode`, which covers the element's whole flat subtree including pseudo text. `::first-letter` fragments sit under the Text node's entry, and the pseudo entry has `text: []`. Frame documents use top-document coordinates. `scroll` is emitted only for boxed elements that are not inline/contents/none or internal table boxes. Coordinates are rounded with `Math.round(v*64)/64`. Text directly inside a shadow root has no owner (warned and dropped). | ARCHITECTURE.md §14.1-§14.2 |
-
-## Open requests and issues (queued, not needed for a green tree)
-
-Every `contract_change_request` and every open issue from the wave-0 record that w1-gate did not apply. Blockers and
-majors: all were fixed in the fix rounds and re-verified. That covers the w0-css `}` hang and recursion caps, the
-w0-webapi-browser emscripten constructor, and the w0-chrome-tools shadow-DOM alignment and probe virtual time; the
-last w0-chrome-tools issues are covered by `6e358e7` and selfcheck 10/10. No blocker or major issue is open.
-
-| Owner | Item |
-|---|---|
-| orchestrator | **Line budget**: the projection margin is 72 lines (see "Line counts"). The w0-css record asks to set w0-css est_loc to about 10,050 and to lower css-selectors (4,000) and css-cssom-conditional (6,500) by the same total, because the selector parser and media/supports/container queries already exist. w0-webapi-browser (137%), w0-existing (141%), w0-style (136%), w0-layout (122%) and w0-svg-canvas2d (168%) overruns need "accept, or charge to later estimates". Not applied: that is a scope decision. |
-| orchestrator | `_tools/buildslot.sh`: the watchdog's `sleep` survives `kill $watchdog` and holds the caller's stdout open, so `buildslot.sh ... \| tail` hangs for up to 540 s. Fix: `exec sleep` in the watchdog, or `pkill -P $watchdog`. Until then, redirect to a file. |
-| orchestrator / user | Chrome auto-update is still enabled (R12); it needs the user's consent. |
-| status-w3 (docs) | Align the docs listed under "Contract changes". Also the WORKPLAN w0-css acceptance note: "60% overall" means the css-parsing `syntax` aggregate (99.34%), because the color suites are 8,061 of the 8,366 cases and belong to css-color. |
-| status-w3 (infra) | `cmake/RunScriptTests.cmake` matches `"^${TEST_DIR}/"` as a regex; a checkout path containing `+()[]` breaks it (use `string(FIND)`). `tools/fetch_test_data.py` fetches UCD `latest`; read the version from `third_party/unicode/VERSION`. `tools/loc.py --diff` cannot tell moved code from new code. `tools/loc.py --projection` without `--merged` counts merged packages twice (the gate passes `--merged`, see below). |
-| status-w3 / codec | `src/codec/inflate.cpp` decoder accepts incomplete Huffman codes; zlib rejects them (Chrome parity), except a single length-1 lit/dist code. That leniency hid fix 1. |
-| css-values / w0-build generator (`tools/gen/css_property_overrides.json`) | Add Blink internal properties used by the UA sheets: `-internal-forced-{background,border,outline}-color`, `-internal-unbounded`, `-internal-overscroll-{container,position}`. Make `vertical-align` and `text-align` longhands, as in Chrome; `getComputedStyle` returns "" for both today. |
-| css-values | `stubValue` leaves `<opacity-value>` and multi-token functions (`rgb()`) unparsed, and named colours come out as `CSSKeywordValue`, which style's `convertColor` rejects (see `StyleEngine.OpacityAndColorFunctions`). |
-| css (bindings-cssom) | Add `css::CSSStyleSheet::createUserAgent(...)`; ua_stylesheets.cpp uses `createInline` on a process-wide inert Document. |
-| css-color | color_* suites (stub: named and hex only); `color_hexadecimal_4` expects an alpha serialization that differs from Chrome's. |
-| encoding-legacy | UTF-16LE/BE TextDecoder paths, which cause the 2 `stylesheet_bytes` failures. |
-| html-parser | Raise the html5lib tree floor 34.78 to 35.78 (574/1604 measured; w0-existing request). The stub tree builder has **no template support**: `<template>` content is parsed as ordinary children, a `<body>` is created inside the template and swallows later content, and scripts inside it run. It also has no foreign content and no 512 depth cap (10,000 nested divs overflow layout's stack). |
-| dom-core-shadow-custom | Inert documents' `Document::eventLoop()` fallback loop becomes `EventLoop::current()` when created (the base constructor pushes it); return `*EventLoop::current()` when one exists. `Document::createEvent` needs callers to include `dom/event.h`. `dom/events/ui_events.h` needs `dom/element.h` (js includes it first as a workaround). |
-| dom-geometry / props-effects-animation / browser-core | `dom::setTransformListParser` is never installed (no css transform-list parser exists yet), so `DOMMatrix(string)` throws SyntaxError. The owner of transform parsing provides it, and `initializeEngine` installs it. |
-| dom-event-interfaces | `createEvent` for MessageEvent, StorageEvent, TextEvent, DragEvent, TouchEvent and the rest of DOM §4.5. |
-| js-runtime-gc | Class ids are cached process-wide, so a second Runtime collides (`classIdFor` returns 0). `JSValueSlot::clear()` during GC leaves a dangling link (w0-existing base file; always call `freeSlot` or add an unlink hook). The microtask checkpoint ignores the execution time limit: `function f(){Promise.resolve().then(f)} f()` never returns, and html_render's watchdog bounds it only after max(30 s, --timeout). Add a `ClassicScriptResult::interrupted` flag. JS-off `no_js.cpp` lacks definitions for `rawRuntime`, `utilityContext`, `registerContext`, `linkSlot`, `unlinkSlot`, `adjustWrapperCount`, `setInGC`, `scriptStarted`, `shouldInterrupt`, `enqueueCppMicrotask`, `runCppMicrotask`, `setLastRealmCreationSeconds` and `fromRaw`, and `Realm::globalType()` CHECK-fails for untyped realms. Manifest targets `structuredClone`, `queueMicrotask` and `reportError` are not declared. Provide a public, QuickJS-free console-sink hook. Expose quickjs's include dir as `INTERFACE SYSTEM AFTER` in `third_party/cmake` (`third_party/quickjs/VERSION` shadows `<version>`; js works around it). |
-| base (frozen; status-w3) | `JsonValue::asInt` casts without a range check (UB on 1e300 or NaN); html_compare already uses a checked helper. |
-| loader-core | Cancelled resources stay in the fetcher's list (and keep a reference) until their task runs. The count is now correct; consider unlinking on `cancel()`. |
-| fonts-database | `FontList::primaryFont()` CHECK-fails on an empty list (no system fonts). Should `size-adjust` scale the ascent/descent/line-gap overrides (CSS Fonts 5)? The verifier says yes. |
-| gfx-raster-core | `Path::parseSvgPathData`/`toSvgPathData` (2 skips). `ExtCanvas::writePixels` honours the clip, but putImageData must not. `ExtCanvas` needs a setter for `RasterOptions::textContrastBoost`/`exactCoverage`. |
-| canvas2d | `createImageBitmap` has no output-size cap (160 GB allocation or `std::length_error` on huge crops). Replace the fake `HTMLCanvasElement` in the tests once html-elements-embedded exists. |
-| svg-dom / svg-layout-paint | `rotate()` with 2 arguments must invalidate the transform list. `SVGTransformList` items keep their type and angle. Natural size of a viewBox-only `<svg>`: aspect ratio only, as in Chrome. |
-| paint-core / paint-hit-test | `PaintLayerTree::root()` on an empty tree. Top-layer boxes under a non-root stacking context are painted twice. Hit testing should test the top layer first. Snap in device pixels (paint.md §4). Skip items outside the damage rect. `hit_test.h` should include `caret_position.h`. Effects other than opacity once style has the fields. |
-| layout-* | Use ceil for line widths (`LineBreaker::nextLine`, matching Blink's `SnappedWidth`). calc() in transform arguments is treated as 0. Deep trees recurse once per level. `AnchorQuery::merge` comment. Style requests: `ComputedStyle::isSizeContainer()`, `style::ScrollSnapAlign/ScrollSnapType`, `style::AnchorScope`, a text-change record in `StyleRecalcChange`. Bindings: CSSOM View needs partial-interface support (bindings-generator). |
-| style-cascade | `getComputedStyle(el, ':garbage')` should return an empty declaration, as in Chrome. `establishesStackingContext()` should gain the ARCHITECTURE.md §10 triggers (filter, backdrop-filter, mix-blend-mode, isolation, clip-path, mask, contain, will-change, container-type, view-transition-name). |
-| html-elements-embedded | `HTMLCanvasElement` should pass its width and height to the 2d context factory. |
-| browser-core / browser-navigation | Reuse the initial about:blank Window (needs a js::Realm re-point API). `chrome_ref.mjs` canonicalises worktree `file:` URLs but html_render does not; html_compare should ignore `url`, or both should share one rule. Child frames are 300x150 and not offset into top-document coordinates. |
-| url-idna | The toascii/idna runners call `domainToASCII` directly; WPT goes through the URL host parser, so toascii is capped near 96.5%. |
-| tools/chrome owners | Out-of-process iframes and closed shadow roots are not dumped. `--fonts` covers only elements with their own text entries. |
-
-## Conformance and fidelity (measured by w1-gate)
-
-| Suite | Current | Floor (threshold.txt) | Target |
-|---|---|---|---|
-| html5lib tokenizer | 6135/7053 = **86.98%** | 86.98 | >= 99% |
-| html5lib tree construction | 574/1604 = **35.79%** | 34.78 (raise requested: 35.78) | >= 99% |
-| css-parsing-tests, syntax aggregate | 303/305 = **99.34%** (stylesheet_bytes 26/28: UTF-16) | 99.34 | >= 99% |
-| css-parsing-tests, color aggregate | 522/8061 = **6.48%** (named and hex colours only) | 6.47 | css-color |
-| css-parsing-tests, overall | 825/8366 = **9.86%** | 9.86 | >= 99% |
-| WHATWG URL urltestdata | 776/896 = **86.61%** | 86.60 | >= 99% |
-| WHATWG URL setters | 134/278 = **48.20%** | 48.20 | >= 99% |
-| toascii | 41/87 = **47.13%** | 47.12 | >= 99% (capped near 96.5% by the runner, see url-idna) |
-| IdnaTestV2 | 2105/2676 = **78.66%** | 78.66 | >= 99% |
-| bindings_smoke | pass.js 7/7, fail.js and empty.js exit 1 as expected | - | - |
-
-### Reference pages (`tools/run_pages.py`, area `basic`, thresholds 0)
-
-| Page | Layout | Nodes | Text | Style | Image |
-|---|---|---|---|---|---|
-| blank | PASS | 1.000 | 1.000 | 0.922 | pass |
-| boxes | FAIL | 0.944 | 1.000 | 0.924 | pass |
-| hello | FAIL | 0.429 | 0.000 | 0.913 | pass (0.47% px differ) |
-| inline | FAIL | 0.182 | 0.000 | 0.871 | FAIL |
-| **area** | layout_pages 0.250 | node_rate 0.639 | text_rate 0.500 | style_rate 0.908 | image_pages 0.750 |
-
-Results are identical with JS on and off. hello fails on text metrics: our h1 is 32 px tall against Chrome's 37, and
-our p 16 against 18. Those are the em-based approximations used until fonts-database supplies real Times metrics.
-Text fragments are not yet emitted in Chrome's per-item form (layout-inline). The `basic` thresholds stay at 0; the
-corpus and fidelity packages raise them.
-
-### JS
-
-Per-realm creation cost (`[js_unit] realm creation`, 5 runs): **0.087-0.226 ms**, with 0.087 ms once warm. The
-generated registry is still empty (no `src/*/manifests` interfaces are generated in wave 0), so this is the cost of a
-bare QuickJS context plus bootstrap globals, not yet the eager-installation cost js.md §2 budgets for. Re-measure after
-bindings-generator and bindings-dom.
-
-## Line counts (w1-gate)
-
-`python3 tools/loc.py`: engine **77,979** lines in 787 files, vendored **409,049** in 780 files, total **487,028**
-of the 1,000,000 budget (generated 51,253 lines, not counted). By directory: third_party 316,865, tests/data 92,184,
-src 68,580, tools 5,099, tests 2,550, apps 1,340, cmake 236, top level 174.
-
-Wave 0 (`git diff --numstat 0087b49..6e358e7`, engine net): +54,383 against est_loc 43,000 (**126%**).
-
-| Package | Net engine lines (incl. fix rounds) | est_loc | % |
-|---|---|---|---|
-| w0-build | 1,891 | 2,500 | 76% |
-| w0-lower-modules | 1,861 (3,531 added, 1,670 of them moved verbatim) | 2,500 | 74% |
-| w0-existing | 4,929 | 3,500 | 141% |
-| w0-chrome-tools | 2,331 | 3,000 | 78% |
-| w0-css | 9,937 (vendored UA refresh +141/-198) | 4,500 | 221% |
-| w0-style | 6,098 | 4,500 | 136% |
-| w0-js-bindings | 5,365 | 5,000 | 107% |
-| w0-layout | 6,077 | 5,000 | 122% |
-| w0-paint | 2,808 | 3,500 | 80% |
-| w0-svg-canvas2d | 4,211 | 2,500 | 168% |
-| w0-webapi-browser | 8,875 | 6,500 | 137% |
-| w1-gate | 104 (+130/-26) | 1,500 | 7% |
-
-**Cumulative gate (rule 7)**:
-`python3 tools/loc.py --projection --merged w0-build,w0-lower-modules,w0-existing,w0-chrome-tools,w0-css,w0-style,w0-js-bindings,w0-layout,w0-paint,w0-svg-canvas2d,w0-webapi-browser,w1-gate`
-gives measured 487,028 + 492,900 est_loc of the 107 packages not yet started = **979,928 (UNDER the 980,000 gate by
-72)**. Without `--merged` the tool counts the wave-0 estimates on top of their measured lines (1,024,428). **Risk:**
-a 72-line margin means any wave-2 overrun crosses the gate. Wave 0 ran at 126% of its estimates; the same rate over
-wave 2's 152,300 would add about 40,000. The orchestrator should decide on the reallocations above, or cut scope,
-before wave 2.
-
-## What is stubbed (after wave 0)
-
-| Module | Real | Stubbed (owner) |
-|---|---|---|
-| base | String/Atomic, RefPtr/WeakPtr, JSON, EventLoop with TaskGroups, virtual time, microtasks, Promise, ScriptWrappable contract | `worker_pool` runs work synchronously (codec-jpeg) |
-| unicode | Properties over generated tables, case mappers | bidi LTR-only, normalization identity (unicode-bidi-norm); line breaking and segmentation (unicode-segmentation); IDNA ASCII-only (url-idna) |
-| encoding / url | UTF-8, single-byte, WHATWG URL parser | UTF-16 and multi-byte legacy codecs (encoding-legacy); IDNA (url-idna) |
-| gfx | Geometry, colour, matrices, paths, solid ExtCanvas | gradients/images/effects/layers/glyph batching in ExtCanvas, SVG path data (gfx-raster-core, gfx-effects-layers) |
-| codec | inflate/deflate (encoder fixed by w1-gate), PNG, brotli | JPEG (codec-jpeg), WebP (codec-webp), GIF/BMP (codec-gif-bmp-png) |
-| fonts | TrueType glyf/cmap/hmtx, basic database | CFF/CFF2, variations (fonts-outlines); WOFF/colour (fonts-containers-color); Blink-mac matching and metrics (fonts-database); shaping is cmap+advance (shaping-ot, shaping-aat, shaping-complex) |
-| loader | file/data/about/blob, ImageResource | http(s) (loader-http), cache and sniffing (loader-core) |
-| dom | Tree mutation, events, collections, contracts | Range/Selection, observers, traversal, custom elements, geometry (operations return copies), XPath (no results), `createEvent` table (dom-* packages) |
-| html | HTMLElement base, registration, wave-0 ScriptRunner | Stub tokenizer and tree builder (no templates, adoption agency, foster parenting or foreign content: html-parser); serializer; element subclasses (html-elements-*); modules/defer/async (html-interactive-scripting) |
-| css | Tokenizer, parser, CSSOM rule tree, sheet builder, selector parser, media/supports/container queries, UA sheets | Generic value grammar, so most multi-token values stay unparsed (css-values); colour functions (css-color); quirks values (props-*) |
-| style | Cascade priority, ComputedStyle generator, basic selector checker, getComputedStyle | Only the document's own `<style>` sheets, no @layer ordering, `:has/:lang/:dir/:host`, var(), animations, images, web fonts (style-* and props-* packages) |
-| layout | Naive block and inline pipeline, layout JSON, geometry mapper | Soft wrapping, bidi, anonymous boxes, markers, floats with exclusions, flex/grid/table/multicol, real out-of-flow, writing modes (layout-* packages) |
-| paint | PaintLayers, property trees, display list, raster, opacity, basic hit test | Borders drawn solid, no radii, backgrounds images, decorations, shadows, filters or blend; replaced and forms painters (paint-* packages) |
-| js / bindings | QuickJS runtime, realms, microtasks, timers, console, script tests, probes | Wrapper creation and GC (js-runtime-gc), generated interfaces (bindings-generator; `document` is not visible to JS yet), modules (js-script-execution), Intl (js-intl), structured clone of objects |
-| webapi | 19 area headers with contract stubs | Everything behind them (webapi-* packages) |
-| canvas2d / svg | State, paths, ImageData, drawImage, SVG attribute parsers and DOM value types, outermost `<svg>` box | Text, shadows, filters, compositing (canvas2d); SVG layout and paint (svg-layout-paint) |
-| browser | Page, Frame, FrameLoader subset, headless pipeline, html_render (all options except `--input`), html_web | Session history, javascript: URLs, input dispatch (`--input` exits 2), interactive mode, html_view (no `main.cpp`), view transitions |
 
 ## Step 0 (orchestrator, 2026-10-15)
 
