@@ -314,6 +314,10 @@ TEST(ScriptScanner, HostileInputNeverCrashes) {
   }
   std::string deep(20000, '`');
   scanModuleRequests(deep);
+  scanModuleRequests(std::string(2u << 20, ';'));  // memory stays bounded by the lookahead
+  std::string imports;
+  for (int i = 0; i < 20000; ++i) imports += "import a ";
+  EXPECT_TRUE(scanModuleRequests(imports).empty());  // linear: every clause scan stops at the next import
   std::string braces(20000, '{');
   EXPECT_FALSE(isSelfContainedFunctionBody(braces));
 }

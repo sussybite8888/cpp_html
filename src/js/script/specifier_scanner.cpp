@@ -3,6 +3,7 @@
 #include "js/script/specifier_scanner.h"
 
 #include <cstdint>
+#include <deque>
 
 #include "base/utf.h"
 
@@ -301,16 +302,14 @@ class Lexer {
 
 class Scanner {
  public:
-  Scanner(std::string_view source, size_t limit) : lexer_(source), limit_(limit) {
-    for (Token t = lexer_.next(); t.kind != Kind::End; t = lexer_.next()) tokens_.push_back(std::move(t));
-  }
+  Scanner(std::string_view source, size_t limit) : lexer_(source), limit_(limit) {}
 
   std::vector<ScannedModuleRequest> run() {
-    for (size_t i = 0; i < tokens_.size() && out_.size() < limit_; ++i) {
-      const Token& t = tokens_[i];
+    for (size_t i = 0; tok(i) && out_.size() < limit_; ++i) {
+      discardBefore(i > 0 ? i - 1 : 0);
+      const Token t = *tok(i);
       if (t.kind != Kind::Ident || (t.text != "import" && t.text != "export")) continue;
-      if (i > 0 && tokens_[i - 1].kind == Kind::Punct && (tokens_[i - 1].text == "." || tokens_[i - 1].text == "?"))
-        continue;  // obj.import / obj?.import: a property name
+      if (isPunct(i - 1, ".") || isPunct(i - 1, "?")) continue;  // obj.import / obj?.import: a property name
       if (t.text == "import")
         scanImport(i + 1);
       else
@@ -320,20 +319,57 @@ class Scanner {
   }
 
  private:
-  bool isPunct(size_t i, const char* p) const {
-    return i < tokens_.size() && tokens_[i].kind == Kind::Punct && tokens_[i].text == p;
+  // Token `i`, lexed on demand; tokens behind the scan position are dropped,
+  // so memory stays bounded by the lookahead (hostile sources stay cheap).
+  const Token* tok(size_t i) {
+    if (i < base_ || i == static_cast<size_t>(-1)) return nullptr;
+    while (i >= base_ + window_.size()) {
+      if (done_) return nullptr;
+      Token t = lexer_.next();
+      if (t.kind == Kind::End) {
+        done_ = true;
+        return nullptr;
+      }
+      window_.push_back(std::move(t));
+    }
+    return &window_[i - base_];
   }
-  bool isIdent(size_t i, const char* w) const {
-    return i < tokens_.size() && tokens_[i].kind == Kind::Ident && tokens_[i].text == w;
+  void discardBefore(size_t i) {
+    while (base_ < i && !window_.empty()) {
+      window_.pop_front();
+      ++base_;
+    }
   }
-  bool isString(size_t i) const { return i < tokens_.size() && tokens_[i].kind == Kind::String; }
+  bool isPunct(size_t i, const char* p) {
+    const Token* t = tok(i);
+    return t && t->kind == Kind::Punct && t->text == p;
+  }
+  bool isIdent(size_t i, const char* w) {
+    const Token* t = tok(i);
+    return t && t->kind == Kind::Ident && t->text == w;
+  }
+  bool isString(size_t i) {
+    const Token* t = tok(i);
+    return t && t->kind == Kind::String;
+  }
+
+  // A token that can appear in an ImportClause / NamedExports (names,
+  // braces, commas, `*`, string export names), but no other import/export:
+  // every scan stops early, so the work stays linear in the source.
+  bool clauseToken(size_t k) {
+    const Token* t = tok(k);
+    if (!t) return false;
+    if (t->kind == Kind::String) return true;
+    if (t->kind == Kind::Ident) return t->text != "import" && t->text != "export";
+    return t->kind == Kind::Punct && (t->text == "{" || t->text == "}" || t->text == "," || t->text == "*");
+  }
 
   // ECMA-262 §16.2.2 ImportDeclaration / ImportCall.
   void scanImport(size_t i) {
     if (isPunct(i, "(")) {  // import(specifier [, options])
       if (!isString(i + 1)) return;
       ScannedModuleRequest r;
-      r.specifier = tokens_[i + 1].text;
+      r.specifier = tok(i + 1)->text;
       r.dynamic = true;
       size_t k = i + 2;
       if (isPunct(k, ",") && isPunct(k + 1, "{") && isIdent(k + 2, "with") && isPunct(k + 3, ":"))
@@ -348,12 +384,12 @@ class Scanner {
     }
     // import <clause> from "specifier": the clause is identifiers, `*`,
     // `as`, commas and one braced list.
-    for (size_t k = i, n = 0; k < tokens_.size() && n < 4096; ++k, ++n) {
+    for (size_t k = i, n = 0; tok(k) && n < 4096; ++k, ++n) {
       if (isIdent(k, "from") && isString(k + 1)) {
         request(k + 1);
         return;
       }
-      if (isPunct(k, ";") || isPunct(k, "(") || tokens_[k].kind == Kind::String) return;
+      if (!clauseToken(k)) return;
     }
   }
 
@@ -365,7 +401,8 @@ class Scanner {
       if (isIdent(k, "as")) k += 2;
     } else if (isPunct(k, "{")) {
       int depth = 0;
-      for (; k < tokens_.size(); ++k) {
+      for (size_t n = 0; tok(k) && n < 4096; ++k, ++n) {
+        if (n > 0 && !clauseToken(k)) return;
         if (isPunct(k, "{")) ++depth;
         if (isPunct(k, "}") && --depth == 0) break;
       }
@@ -378,7 +415,7 @@ class Scanner {
 
   void request(size_t stringIndex) {
     ScannedModuleRequest r;
-    r.specifier = tokens_[stringIndex].text;
+    r.specifier = tok(stringIndex)->text;
     size_t k = stringIndex + 1;
     if ((isIdent(k, "with") || isIdent(k, "assert")) && isPunct(k + 1, "{")) attributes(k + 1, r);
     out_.push_back(std::move(r));
@@ -388,11 +425,12 @@ class Scanner {
   void attributes(size_t brace, ScannedModuleRequest& r) {
     if (!isPunct(brace, "{")) return;
     size_t k = brace + 1;
-    while (k + 2 < tokens_.size() && !isPunct(k, "}")) {
-      const Token& key = tokens_[k];
-      if ((key.kind != Kind::Ident && key.kind != Kind::String) || !isPunct(k + 1, ":") || !isString(k + 2)) return;
+    while (tok(k + 2) && !isPunct(k, "}")) {
+      if (!isPunct(k + 1, ":") || !isString(k + 2)) return;
+      const Token key = *tok(k);
+      if (key.kind != Kind::Ident && key.kind != Kind::String) return;
       if (key.text == "type") {
-        r.type = tokens_[k + 2].text;
+        r.type = tok(k + 2)->text;
         r.hasType = true;
       } else {
         r.otherAttributes = true;
@@ -404,7 +442,9 @@ class Scanner {
 
   Lexer lexer_;
   size_t limit_;
-  std::vector<Token> tokens_;
+  std::deque<Token> window_;
+  size_t base_ = 0;  // the index of window_.front()
+  bool done_ = false;
   std::vector<ScannedModuleRequest> out_;
 };
 
