@@ -59,3 +59,17 @@ test(function() {
     assert_equals(d.value.prototype[Symbol.toStringTag], name, name + ' @@toStringTag');
   });
 }, 'Interface objects are exposed on the global with the WebIDL property attributes');
+
+test(function() {
+  // [Unscopable] members of ParentNode / ChildNode / Slottable on Element (WebIDL section 3.7.3)
+  var u = Element.prototype[Symbol.unscopables];
+  assert_equals(Object.getPrototypeOf(u), null);
+  ['before', 'after', 'replaceWith', 'remove', 'prepend', 'append', 'replaceChildren', 'slot'].forEach(function(n) {
+    assert_true(u[n], n + ' is unscopable');
+  });
+  assert_equals(u.getAttribute, undefined);
+  var d = Object.getOwnPropertyDescriptor(Element.prototype, Symbol.unscopables);
+  assert_false(d.writable); assert_false(d.enumerable); assert_true(d.configurable);
+  assert_equals(CharacterData.prototype[Symbol.unscopables].remove, true);
+  assert_equals(DocumentType.prototype[Symbol.unscopables].after, true);
+}, 'Symbol.unscopables on Element, CharacterData and DocumentType');

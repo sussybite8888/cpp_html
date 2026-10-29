@@ -256,6 +256,12 @@
      "impl": "web::bindings::domglue::tokenListReplace"
     }
    }
+  },
+  "DOMStringMap": {
+   "idl": [
+    "html.idl"
+   ],
+   "custom": true
   }
  },
  "dictionaries": {
