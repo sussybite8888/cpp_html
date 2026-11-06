@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "layout/layout_object.h"
@@ -57,6 +58,11 @@ struct TableStructure {
   uint32_t cellColumnCount = 0;              // the columns that have a cell starting in them or, fixed, spanned by one
 
   void build(LayoutBox& table, bool isFixedLayout);
+  // The slot of a cell of this grid, null when it is not in there.
+  const TableCellSlot* findCell(const LayoutBox& cell) const;
+
+ private:
+  mutable std::vector<std::pair<const LayoutBox*, uint32_t>> cellIndex_;  // made when asked, sorted by box
 };
 
 // CSS 2.1 §17.5.5: a row in a collapsed row or row group.

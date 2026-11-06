@@ -7,6 +7,7 @@
 #pragma once
 
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 #include "layout/fragment/physical_fragment.h"
@@ -31,18 +32,11 @@ class TableAlgorithmData final : public LayoutAlgorithmData {
   TableColumns columns;
   LayoutUnit captionMinInlineSize;
   bool isFixedLayout = false;
+  // How far the contents of a cell have been moved for vertical-align after the layout that made its result, when they have. Not
+  // on the cell: its algorithm data is the inline items' (InlineNodeCache). An entry goes when the cell is laid out, and every new cell
+  // is, so an entry of a box that is gone cannot be mistaken for one of a new box at its address.
+  std::unordered_map<const LayoutBox*, LayoutUnit> cellShifts;
 };
-
-// On a cell that has been through a table's layout.
-class TableCellAlgorithmData final : public LayoutAlgorithmData {
- public:
-  LayoutUnit appliedShift;  // how far its contents have been moved for vertical-align after the layout that made its result
-  uint32_t slotIndex = 0;   // in TableStructure::cells of its table
-};
-
-// CSS 2.1 §17.5.3: the result of a cell with its contents `wantedShift` from where its layout put them, replacing the box's
-// layout result when that is not where they are now.
-RefPtr<const LayoutResult> moveTableCellContents(const BlockNode&, const LayoutResult&, LayoutUnit wantedShift);
 
 // For paint and hit testing. CSS Tables 3 §3: the table grid box of a table's fragment, in the coordinates of that fragment: the
 // fragment also holds the captions, the table's background and borders go around the grid only.

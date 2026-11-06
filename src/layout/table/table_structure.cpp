@@ -149,6 +149,18 @@ void TableStructure::build(LayoutBox& table, bool isFixedLayout) {
   if (footer) addSection(footer, false);
 }
 
+const TableCellSlot* TableStructure::findCell(const LayoutBox& cell) const {
+  if (cellIndex_.size() != cells.size()) {
+    cellIndex_.clear();
+    cellIndex_.reserve(cells.size());
+    for (uint32_t i = 0; i < cells.size(); ++i) cellIndex_.emplace_back(cells[i].box, i);
+    std::sort(cellIndex_.begin(), cellIndex_.end());
+  }
+  const auto it = std::lower_bound(cellIndex_.begin(), cellIndex_.end(), std::make_pair(&cell, uint32_t{0}),
+                                   [](const auto& a, const auto& b) { return a.first < b.first; });
+  return it != cellIndex_.end() && it->first == &cell ? &cells[it->second] : nullptr;
+}
+
 bool isCollapsedRow(const TableStructure& s, const TableRowSlot& row) {
   return row.box->style().visibility() == style::EVisibility::Collapse ||
          s.sections[row.section].box->style().visibility() == style::EVisibility::Collapse;

@@ -401,6 +401,59 @@ CellMetrics cellMetricsFrom(const LayoutResult& result, const LayoutBox& cell, W
   return metrics;
 }
 
+// --- Cell contents -------------------------------------------------------------------------------------------------------------
+
+// Blink moves the contents of a cell while it builds its fragment; here the fragment exists by then: a new one is built around the
+// same children, at the place vertical-align says. An out-of-flow box goes along when its position is a static one. The result
+// keeps its space, so that it stays in the cache of BlockNode::layout, and the box remembers what has been applied.
+RefPtr<const LayoutResult> moveTableCellContents(const BlockNode& node, const LayoutResult& result, LayoutUnit wantedShift, TableAlgorithmData& data) {
+  LayoutBox& box = *node.box();
+  const auto current = data.cellShifts.find(&box);
+  const LayoutUnit delta = wantedShift - (current != data.cellShifts.end() ? current->second : LayoutUnit());
+  if (delta == LayoutUnit()) return RefPtr<const LayoutResult>(&result);
+  const PhysicalBoxFragment& old = result.fragment();
+  const ConstraintSpace& space = result.constraintSpace();
+  const WritingDirectionMode own = space.writingDirection();
+  BoxFragmentBuilder builder(node, space, own);
+  const LogicalSize size = toLogicalSize(old.size(), own.mode);
+  builder.setInlineSize(size.inlineSize);
+  builder.setFragmentBlockSize(size.blockSize);
+  builder.setIntrinsicBlockSize(result.intrinsicBlockSize());
+  builder.setBorders(old.borders().toLogical(own));
+  builder.setPadding(old.padding().toLogical(own));
+  const auto moved = [&](std::optional<LayoutUnit> baseline) -> std::optional<LayoutUnit> {
+    return baseline ? std::optional<LayoutUnit>(*baseline + delta) : std::nullopt;
+  };
+  builder.setBaselines(moved(old.firstBaseline()), moved(old.lastBaseline()));
+  builder.setIsMonolithic(old.isMonolithic());
+  builder.setIsHiddenForPaint(old.isHiddenForPaint());
+  builder.setBoxType(old.boxType());
+  const WritingModeConverter converter(own, old.size());
+  for (const PhysicalFragmentLink& link : old.children()) {
+    LogicalOffset offset = converter.toLogical(link.offset, link.fragment->size());
+    const LayoutObject* object = link.fragment->isBox() ? link.fragment->layoutObject() : nullptr;
+    bool moves = true;
+    if (object && object->isOutOfFlowPositioned() && !object->isListMarker()) {
+      // CSS Position 3 §4.1: only a block position that comes from the static position goes along.
+      const style::ComputedStyle& s = object->style();
+      moves = own.isHorizontal() ? s.top().isAuto() && s.bottom().isAuto() : s.left().isAuto() && s.right().isAuto();
+    }
+    if (moves) offset.blockOffset += delta;
+    builder.addChild(link.fragment, offset);
+  }
+  const RefPtr<const LayoutResult> fresh = builder.toBoxFragment();
+  std::vector<OutOfFlowCandidate> passedOn = result.outOfFlowDescendants();
+  const LogicalOffset blockDelta{LayoutUnit(), delta};
+  const PhysicalOffset physicalZero = converter.toPhysical(LogicalOffset{}, {});
+  const PhysicalOffset physicalDelta = converter.toPhysical(blockDelta, {}) - physicalZero;
+  for (OutOfFlowCandidate& candidate : passedOn) candidate.staticPosition.physicalOffset += physicalDelta;
+  RefPtr<const LayoutResult> movedResult = LayoutResult::cloneWithFragment(result, *fresh, std::move(passedOn));
+  if (wantedShift == LayoutUnit()) data.cellShifts.erase(&box);
+  else data.cellShifts[&box] = wantedShift;
+  box.setLayoutResult(movedResult, 0);
+  return movedResult;
+}
+
 // --- The algorithm ---------------------------------------------------------------------------------------------------------
 
 class TableLayouter {
@@ -694,17 +747,8 @@ RefPtr<const LayoutResult> TableLayouter::layoutFinalCell(const TableCellSlot& c
   const ConstraintSpace space = cellSpace(cell, cellFinalBlockSize(cell), false);
   const BlockNode node(cell.box);
   RefPtr<const LayoutResult> result = node.layout(space);
-  const auto* shiftData = dynamic_cast<const TableCellAlgorithmData*>(cell.box->algorithmData());
-  const LayoutUnit shift = shiftData ? shiftData->appliedShift : LayoutUnit();
-  const CellMetrics finalMetrics = cellMetricsFrom(*result, *cell.box, wd_, std::nullopt, shift);
-  // tableCellSlot() goes by this.
-  auto* cellData = dynamic_cast<TableCellAlgorithmData*>(cell.box->algorithmData());
-  if (!cellData) {
-    auto created = std::make_unique<TableCellAlgorithmData>();
-    cellData = created.get();
-    cell.box->setAlgorithmData(std::move(created));
-  }
-  cellData->slotIndex = static_cast<uint32_t>(&cell - grid_.cells.data());
+  const auto shift = data_.cellShifts.find(cell.box);
+  const CellMetrics finalMetrics = cellMetricsFrom(*result, *cell.box, wd_, std::nullopt, shift != data_.cellShifts.end() ? shift->second : LayoutUnit());
   metrics.baseline = finalMetrics.baseline;
   metrics.intrinsic = finalMetrics.intrinsic;
   metrics.available = finalMetrics.available;
@@ -744,7 +788,7 @@ RefPtr<const LayoutResult> TableLayouter::layoutRow(uint32_t rowIndex, LayoutUni
     const CellMetrics& metrics = cellMetrics_[row.firstCell + i];
     const bool isBaselineAligned = metrics.alignment == CellAlignment::Baseline && metrics.isParallel;
     const LayoutUnit wanted = isBaselineAligned ? (metrics.hasContent ? rowBaseline - metrics.baseline : LayoutUnit()) : cellContentShift(metrics);
-    results[i] = moveTableCellContents(BlockNode(cell.box), *results[i], wanted);
+    results[i] = moveTableCellContents(BlockNode(cell.box), *results[i], wanted, data_);
     const LogicalOffset relative = computeRelativeOffset(cell.box->style(), wd_, {gridContentInlineSize_, blockSize});
     builder.addResult(*results[i], LogicalOffset{locations_[cell.column].offset - rowStart, LayoutUnit()} + relative, nullptr, relative);
   }
@@ -964,61 +1008,13 @@ RefPtr<const LayoutResult> TableLayouter::run() {
 
 // --- Cells -----------------------------------------------------------------------------------------------------------------
 
-// Blink moves the contents of a cell while it builds its fragment; here the fragment exists by then: a new one is built around the
-// same children, at the place vertical-align says. An out-of-flow box goes along when its position is a static one. The result
-// keeps its space, so that it stays in the cache of BlockNode::layout, and the box remembers what has been applied.
-RefPtr<const LayoutResult> moveTableCellContents(const BlockNode& node, const LayoutResult& result, LayoutUnit wantedShift) {
-  LayoutBox& box = *node.box();
-  auto* shiftData = dynamic_cast<TableCellAlgorithmData*>(box.algorithmData());
-  const LayoutUnit current = shiftData ? shiftData->appliedShift : LayoutUnit();
-  const LayoutUnit delta = wantedShift - current;
-  if (delta == LayoutUnit()) return RefPtr<const LayoutResult>(&result);
-  const PhysicalBoxFragment& old = result.fragment();
-  const ConstraintSpace& space = result.constraintSpace();
-  const WritingDirectionMode own = space.writingDirection();
-  BoxFragmentBuilder builder(node, space, own);
-  const LogicalSize size = toLogicalSize(old.size(), own.mode);
-  builder.setInlineSize(size.inlineSize);
-  builder.setFragmentBlockSize(size.blockSize);
-  builder.setIntrinsicBlockSize(result.intrinsicBlockSize());
-  builder.setBorders(old.borders().toLogical(own));
-  builder.setPadding(old.padding().toLogical(own));
-  const auto moved = [&](std::optional<LayoutUnit> baseline) -> std::optional<LayoutUnit> {
-    return baseline ? std::optional<LayoutUnit>(*baseline + delta) : std::nullopt;
-  };
-  builder.setBaselines(moved(old.firstBaseline()), moved(old.lastBaseline()));
-  builder.setIsMonolithic(old.isMonolithic());
-  builder.setIsHiddenForPaint(old.isHiddenForPaint());
-  builder.setBoxType(old.boxType());
-  const WritingModeConverter converter(own, old.size());
-  for (const PhysicalFragmentLink& link : old.children()) {
-    LogicalOffset offset = converter.toLogical(link.offset, link.fragment->size());
-    const LayoutObject* object = link.fragment->isBox() ? link.fragment->layoutObject() : nullptr;
-    bool moves = true;
-    if (object && object->isOutOfFlowPositioned() && !object->isListMarker()) {
-      // CSS Position 3 §4.1: only a block position that comes from the static position goes along.
-      const style::ComputedStyle& s = object->style();
-      moves = own.isHorizontal() ? s.top().isAuto() && s.bottom().isAuto() : s.left().isAuto() && s.right().isAuto();
-    }
-    if (moves) offset.blockOffset += delta;
-    builder.addChild(link.fragment, offset);
-  }
-  const RefPtr<const LayoutResult> fresh = builder.toBoxFragment();
-  std::vector<OutOfFlowCandidate> passedOn = result.outOfFlowDescendants();
-  const LogicalOffset blockDelta{LayoutUnit(), delta};
-  const PhysicalOffset physicalZero = converter.toPhysical(LogicalOffset{}, {});
-  const PhysicalOffset physicalDelta = converter.toPhysical(blockDelta, {}) - physicalZero;
-  for (OutOfFlowCandidate& candidate : passedOn) candidate.staticPosition.physicalOffset += physicalDelta;
-  RefPtr<const LayoutResult> movedResult = LayoutResult::cloneWithFragment(result, *fresh, std::move(passedOn));
-  if (shiftData) shiftData->appliedShift = wantedShift;
-  box.setLayoutResult(movedResult, 0);
-  return movedResult;
-}
-
 RefPtr<const LayoutResult> layoutTableCell(const BlockNode& node, const ConstraintSpace& space, const BlockBreakToken* token) {
   RefPtr<const LayoutResult> result = layoutBlockFlow(node, space, token);
   if (space.cacheSlot() == CacheSlot::Layout) {
-    if (auto* shiftData = dynamic_cast<TableCellAlgorithmData*>(node.box()->algorithmData())) shiftData->appliedShift = LayoutUnit();
+    // The contents are where this layout put them now.
+    if (const LayoutBox* table = tableOfPart(*node.box())) {
+      if (auto* data = dynamic_cast<TableAlgorithmData*>(table->algorithmData())) data->cellShifts.erase(node.box());
+    }
   }
   // CSS 2.1 §17.6.1.1 empty-cells: hide.
   if (result->status() != LayoutResult::Status::Success || !space.hideTableCellIfEmpty() || !result->fragment().children().empty() ||
@@ -1086,12 +1082,9 @@ const LayoutBox* tableOfPart(const LayoutBox& tablePart) {
 }
 
 const TableCellSlot* tableCellSlot(const LayoutBox& cell) {
-  const auto* cellData = dynamic_cast<const TableCellAlgorithmData*>(cell.algorithmData());
   const LayoutBox* table = tableOfPart(cell);
-  const auto* tableData = table ? dynamic_cast<const TableAlgorithmData*>(table->algorithmData()) : nullptr;
-  if (!cellData || !tableData || cellData->slotIndex >= tableData->structure.cells.size()) return nullptr;
-  const TableCellSlot& slot = tableData->structure.cells[cellData->slotIndex];
-  return slot.box == &cell ? &slot : nullptr;
+  const auto* data = table ? dynamic_cast<const TableAlgorithmData*>(table->algorithmData()) : nullptr;
+  return data ? data->structure.findCell(cell) : nullptr;
 }
 
 // Row groups and rows get their fragments from layoutTable. These are for a box that got here anyway: nothing is known of a table
