@@ -347,7 +347,9 @@ TEST(CSSValues, ConsumersAndQuirks) {
   EXPECT_TRUE(pos->to<CSSPairValue>().first().isKeyword(Keyword::Center));
   EXPECT_EQ(setGet("object-position", "bottom 10px right 20%"), "right 20% bottom 10px");
   EXPECT_EQ(setGet("object-position", "left left"), "");
-  EXPECT_EQ(setGet("aspect-ratio", "calc(4 / 2)"), "2 / 1");
+  EXPECT_EQ(setGet("aspect-ratio", "calc(4 / 2)"), "calc(2) / 1");  // Chrome 156 keeps the math function (props-box-display probe)
+  EXPECT_EQ(setGet("aspect-ratio", "calc(1 + 1) / 2"), "calc(2) / 2");
+  EXPECT_EQ(setGet("aspect-ratio", "calc(16 / 9)"), "calc(1.77778) / 1");
   EXPECT_EQ(setGet("transition-timing-function", "steps(2, jump-end)"), "steps(2)");
   EXPECT_EQ(setGet("transition-timing-function", "linear(0, 0.3, 1 80%, 1)"), "linear(0 0%, 0.3 40%, 1 80%, 1 100%)");
   EXPECT_EQ(setGet("font-family", "  Foo   Bar , sans-serif"), "\"Foo Bar\", sans-serif");

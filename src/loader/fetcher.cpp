@@ -5,6 +5,8 @@
 #include "base/string_utils.h"
 #include "encoding/encoding.h"
 #include "loader/cookie_jar.h"
+#include "loader/http/http_loader.h"
+#include "loader/integrity.h"
 #include "loader/memory_cache.h"
 #include "loader/resource_loader.h"
 
@@ -127,6 +129,29 @@ bool isLocallyCacheable(const url::URL& u) { return u.isFileURL() || u.isDataURL
 
 }  // namespace
 
+// SRI §3.3.5 against a cached response: a cache entry that does not match the request's integrity metadata is not served
+// (the request loads again and fails the same check).
+bool ResourceFetcher::integrityHolds(const ResourceRequest& request, const Resource& cached) {
+  return request.integrity.empty() || integrityMatches(request.integrity, cached.dataSpan());
+}
+
+// The http(s) load reads and stores cookies in this fetcher's jar, the one Document::cookie reads (the process-wide default
+// jar of HttpContext is for loads outside any fetcher), so Set-Cookie responses and document.cookie share one store.
+void ResourceFetcher::loadWithOwnCookies(Resource& res) {
+  HttpContext ctx = HttpContext::processDefault();
+  ctx.cookies = &impl_->cookies;
+  HttpContext::Scope scope(ctx);
+  loadLocalResource(res);
+  // Fetch §4.1 main fetch: "if request's integrity metadata is not the empty string, the response's body must match it"
+  // (SRI §3.3.5); a mismatch is a network error and the body is dropped.
+  if (res.status_ == Resource::Status::Finished && !res.request_.integrity.empty() &&
+      !integrityMatches(res.request_.integrity, res.dataSpan())) {
+    res.status_ = Resource::Status::Failed;
+    res.error_ = LoadError::IntegrityMismatch;
+    res.buffer_.clear();
+  }
+}
+
 RefPtr<Resource> ResourceFetcher::makeResource(const ResourceRequest& request) {
   auto res = adoptRef(new Resource());
   res->request_ = request;
@@ -196,7 +221,7 @@ RefPtr<Resource> ResourceFetcher::fetch(const ResourceRequest& request, Resource
   if (request.url.isValid() && request.method == "GET" && !request.body) {
     bool revalidate = false;
     RefPtr<Resource> cached = st.cache.lookup(request.url, request.cache, revalidate, loop_.now());
-    if (cached && !revalidate && cached->status() == Resource::Status::Finished) {
+    if (cached && !revalidate && cached->status() == Resource::Status::Finished && integrityHolds(request, *cached)) {
       cached->addClient(client);
       if (client) {
         ++st.pendingReplays;
@@ -243,7 +268,7 @@ RefPtr<Resource> ResourceFetcher::fetch(const ResourceRequest& request, Resource
       TaskSource::Networking,
       [this, alive, res, key] {
         if (!*alive || res->impl_->cancelled) return;
-        if (res->status_ == Resource::Status::Loading) loadLocalResource(*res);
+        if (res->status_ == Resource::Status::Loading) loadWithOwnCookies(*res);
         if (res->status_ == Resource::Status::Loading || res->status_ == Resource::Status::Pending) {
           res->status_ = Resource::Status::Failed;  // a backend that left the load unfinished
           res->error_ = LoadError::NetworkError;
@@ -272,9 +297,9 @@ RefPtr<Resource> ResourceFetcher::fetchSync(const ResourceRequest& request) {
   bool revalidate = false;
   if (request.method == "GET" && !request.body && request.url.isValid()) {
     RefPtr<Resource> cached = impl_->cache.lookup(request.url, request.cache, revalidate, loop_.now());
-    if (cached && !revalidate && cached->status() == Resource::Status::Finished) return cached;
+    if (cached && !revalidate && cached->status() == Resource::Status::Finished && integrityHolds(request, *cached)) return cached;
   }
-  loadLocalResource(*res);
+  loadWithOwnCookies(*res);
   if (res->status_ == Resource::Status::Loading) {
     res->status_ = Resource::Status::Failed;
     res->error_ = LoadError::NetworkError;

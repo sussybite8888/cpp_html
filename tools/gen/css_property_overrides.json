@@ -101,6 +101,9 @@
     {"name": "-internal-overscroll-position", "value": "none | auto", "initial": "none", "inherited": "no", "appliesTo": "all elements", "animationType": "discrete", "spec": "blink-internal"}
   ],
   "aliases": {
+    "-webkit-column-break-before": "break-before",
+    "-webkit-column-break-after": "break-after",
+    "-webkit-column-break-inside": "break-inside",
     "-webkit-align-content": "align-content",
     "-webkit-align-items": "align-items",
     "-webkit-align-self": "align-self",
@@ -217,9 +220,10 @@
     "font-stretch": "font-width"
   },
   "shorthands": {
+    "text-align": ["text-align-all"],
     "all": [],
     "background": ["background-image", "background-position-x", "background-position-y", "background-size", "background-repeat", "background-attachment", "background-origin", "background-clip", "background-color"],
-    "font": ["font-style", "font-variant-caps", "font-weight", "font-width", "font-size", "line-height", "font-family", "font-size-adjust", "font-kerning", "font-optical-sizing", "font-feature-settings", "font-variation-settings", "font-variant-ligatures", "font-variant-numeric", "font-variant-east-asian", "font-variant-alternates", "font-variant-position", "font-variant-emoji"],
+    "font": ["font-style", "font-variant-caps", "font-weight", "font-width", "font-size", "line-height", "font-family", "font-size-adjust", "font-kerning", "font-optical-sizing", "font-feature-settings", "font-variation-settings", "font-variant-ligatures", "font-variant-numeric", "font-variant-east-asian", "font-variant-alternates", "font-variant-position", "font-variant-emoji", "font-language-override"],
     "margin": ["margin-top", "margin-right", "margin-bottom", "margin-left"],
     "padding": ["padding-top", "padding-right", "padding-bottom", "padding-left"],
     "inset": ["top", "right", "bottom", "left"],
@@ -267,14 +271,14 @@
     "inset-inline": ["inset-inline-start", "inset-inline-end"],
     "background-position": ["background-position-x", "background-position-y"],
     "font-variant": ["font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-emoji"],
-    "font-synthesis": ["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position"],
+    "font-synthesis": ["font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps"],
     "offset": ["offset-position", "offset-path", "offset-distance", "offset-rotate", "offset-anchor"],
     "overscroll-behavior": ["overscroll-behavior-x", "overscroll-behavior-y"],
     "scroll-timeline": ["scroll-timeline-name", "scroll-timeline-axis"],
     "view-timeline": ["view-timeline-name", "view-timeline-axis", "view-timeline-inset"],
     "animation-range": ["animation-range-start", "animation-range-end"],
     "position-try": ["position-try-order", "position-try-fallbacks"],
-    "white-space": ["white-space-collapse", "text-wrap-mode", "white-space-trim"],
+    "white-space": ["white-space-collapse", "text-wrap-mode"],
     "text-wrap": ["text-wrap-mode", "text-wrap-style"],
     "container": ["container-name", "container-type"],
     "-webkit-mask-box-image": ["-webkit-mask-box-image-source", "-webkit-mask-box-image-slice", "-webkit-mask-box-image-width", "-webkit-mask-box-image-outset", "-webkit-mask-box-image-repeat"],
@@ -286,6 +290,8 @@
     "-webkit-tap-highlight-color", "-webkit-user-modify", "-webkit-rtl-ordering", "-webkit-text-security", "-webkit-locale"
   ],
   "keywords": [
+    "after-white-space", "sideways-right", "use-script", "no-change", "reset-size", "-webkit-match-parent", "distribute",
+    "palette-mix", "-webkit-optimize-contrast",
     "initial", "inherit", "unset", "revert", "revert-layer", "auto", "none", "normal", "inline", "block",
     "inline-block", "flex", "inline-flex", "grid", "inline-grid", "table", "inline-table", "table-row",
     "table-cell", "table-row-group", "table-header-group", "table-footer-group", "table-column",

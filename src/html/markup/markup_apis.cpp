@@ -7,8 +7,10 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/execution_context.h"
+#include "dom/node_traversal.h"
 #include "dom/range.h"
 #include "dom/shadow_root.h"
+#include "html/elements/scripting/html_script_element.h"
 #include "html/parser/html_parser.h"
 #include "html/parser/template_content.h"
 #include "html/serializer.h"
@@ -164,7 +166,16 @@ RefPtr<dom::DocumentFragment> createContextualFragment(dom::Range& range, const 
     holder = node->document().createElement(dom::QualifiedName::html(AtomicString("body")), false);
     element = holder.get();
   }
-  return parseMarkup(*element, markup, false, es);
+  RefPtr<dom::DocumentFragment> fragment = parseMarkup(*element, markup, false, es);
+  // DOM Parsing §2.2 step 6: "unmark all scripts in fragment as 'already started' and as 'parser-inserted'", so the scripts
+  // of the returned fragment run when it is inserted.
+  if (fragment)
+    for (dom::Element* e = dom::ElementTraversal::firstWithin(*fragment); e; e = dom::ElementTraversal::next(*e, fragment.get()))
+      if (auto* script = dynamic_cast<HTMLScriptElement*>(e)) {
+        script->setAlreadyStarted(false);
+        script->setParserInserted(false);
+      }
+  return fragment;
 }
 
 RefPtr<dom::Document> parseHTMLUnsafe(dom::ExecutionContext& context, const String& markup) {

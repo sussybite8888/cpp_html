@@ -1,6 +1,7 @@
 {
   "interfaces": {
-    "HTMLElement": {"idl": ["html.idl", "pointerevents.idl", "css-animations.idl", "css-transitions.idl", "touch-events.idl", "selection-api.idl"], "header": "html/elements/html_element.h", "class": "web::html::HTMLElement"},
+    "HTMLElement": {"idl": ["html.idl", "pointerevents.idl", "css-animations.idl", "css-transitions.idl", "touch-events.idl", "selection-api.idl"], "header": "html/elements/html_element.h", "class": "web::html::HTMLElement",
+      "members": {"headingOffset": {"hidden": true}, "headingReset": {"hidden": true}, "accessKeyLabel": {"hidden": true}}},
     "HTMLUnknownElement": {"idl": ["html.idl"], "header": "html/elements/html_element.h", "class": "web::html::HTMLUnknownElement"},
     "HTMLHtmlElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_metadata_elements.h", "class": "web::html::HTMLHtmlElement"},
     "HTMLHeadElement": {"idl": ["html.idl"], "header": "html/elements/metadata/html_metadata_elements.h", "class": "web::html::HTMLHeadElement"},

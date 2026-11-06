@@ -2,6 +2,7 @@
 // prefix generation and the require well-formed flag, and the XMLSerializer interface.
 // Owner: html-serializer.
 #include "html/markup/xml_serializer.h"
+#include "html/xml/xml_parser.h"
 
 #include <memory>
 #include <string_view>
@@ -471,7 +472,22 @@ String serializeXML(const dom::Node& node, bool requireWellFormed, ExceptionStat
   gWork = gCloned = 0;
   XMLSerializerImpl s(requireWellFormed, es);
   s.serializeTop(node);
-  return s.failed() ? String() : s.result();
+  if (s.failed()) return String();
+  // Blink MarkupAccumulator::AppendXMLDeclaration: a Document that was parsed with an XML declaration serializes it first
+  // (version and, when present, encoding and standalone="yes").
+  if (node.nodeType() == dom::NodeType::Document) {
+    const XMLDeclaration& d = xmlDeclaration(static_cast<const dom::Document&>(node));
+    if (d.present) {
+      StringBuilder b;
+      b.append(String("<?xml version=\"") + d.version + "\"");
+      if (!d.encoding.isNull() && !d.encoding.isEmpty()) b.append(String(" encoding=\"") + d.encoding + "\"");
+      if (d.standalone) b.append(String(" standalone=\"yes\""));
+      b.append(String("?>"));
+      b.append(s.result());
+      return b.releaseString();
+    }
+  }
+  return s.result();
 }
 
 String serializeXMLChildren(const dom::Node& node, bool requireWellFormed, ExceptionState& es) {

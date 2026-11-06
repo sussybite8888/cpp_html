@@ -1635,3 +1635,81 @@ TEST(PseudoElements, ElementBackedAndUAHighlightPseudosAsInChrome) {
     EXPECT_EQ(p.value(id, property, pseudo), value) << id << pseudo << " " << property;
   }
 }
+
+// --- w3-followups: style correctness (status-w4 requests 15-19, 22, 27, 28, 30-34) ------------------------------------
+
+TEST(FollowupsStyle, WebkitBoxChildrenAreNotBlockifiedButFlexItemsAre) {
+  // Chrome 156 (props-box-display probe): only flex and grid containers blockify their children.
+  Page p(u"<!DOCTYPE html><div id=wb style='display:-webkit-box'><span id=a>x</span></div>"
+         u"<div id=fx style='display:flex'><span id=b>x</span></div><div id=gr style='display:inline-grid'><span id=c>x</span></div>");
+  EXPECT_EQ(p.value("a", "display"), "inline");
+  EXPECT_EQ(p.value("b", "display"), "block");
+  EXPECT_EQ(p.value("c", "display"), "block");
+}
+
+TEST(FollowupsStyle, OverflowClipStaysClipWhenTheOtherAxisScrolls) {
+  Page p(u"<!DOCTYPE html><div id=a style='overflow-x:hidden;overflow-y:clip'></div>"
+         u"<div id=b style='overflow-x:visible;overflow-y:scroll'></div><div id=c style='overflow-x:clip;overflow-y:auto'></div>"
+         u"<div id=d style='overflow-x:clip;overflow-y:visible'></div>");
+  EXPECT_EQ(p.value("a", "overflow"), "hidden clip");
+  EXPECT_EQ(p.value("b", "overflow"), "auto scroll");
+  EXPECT_EQ(p.value("c", "overflow"), "clip auto");
+  EXPECT_EQ(p.value("d", "overflow"), "clip visible");
+}
+
+TEST(FollowupsStyle, LhAndRlhUseTheParentsLineHeightInFontDeclarations) {
+  Page p(u"<!DOCTYPE html><html style='line-height:30px;font-size:20px'><body style='margin:0'>"
+         u"<div id=a style='font-size:1lh'></div><div id=b style='line-height:2lh'></div>"
+         u"<div id=c style='line-height:10px;width:1lh'><i id=d style='font-size:1rlh;width:1rlh'></i></div></body></html>");
+  EXPECT_EQ(p.value("a", "font-size"), "30px") << "1lh in font-size is the parent's computed line-height";
+  EXPECT_EQ(p.value("b", "line-height"), "60px");
+  EXPECT_EQ(p.value("c", "width"), "10px") << "elsewhere the element's own line-height";
+  EXPECT_EQ(p.value("d", "font-size"), "30px") << "rlh is the root's";
+}
+
+TEST(FollowupsStyle, VarInAFlowRelativeShorthandSurvivesTheLogicalMapping) {
+  Page p(u"<!DOCTYPE html><div id=a style='--x: red; border-block: 3px solid var(--x, blue)'></div>"
+         u"<div id=b style='border-inline-color: var(--missing, green); border-inline-style: solid'></div>"
+         u"<div id=c style='writing-mode: vertical-rl; border-block-width: var(--w, 5px); border-block-style: solid'></div>");
+  EXPECT_EQ(p.value("a", "border-top-color"), "rgb(255, 0, 0)");
+  EXPECT_EQ(p.value("a", "border-bottom-width"), "3px");
+  EXPECT_EQ(p.value("b", "border-left-color"), "rgb(0, 128, 0)");
+  EXPECT_EQ(p.value("c", "border-left-width"), "5px") << "block-start/end are left/right in vertical-rl";
+}
+
+TEST(FollowupsStyle, AttrFunctionStringKeywordAndNamespaces) {
+  Page p(u"<!DOCTYPE html><div id=a title=hello></div><div id=b></div>"
+         u"<style>#a::before { content: attr(title string, 'none') } #b::before { content: attr(title string, \"\") }"
+         u"#a::after { content: attr(title raw-string) } #b::after { content: attr(svg|title) 'x' }</style>");
+  EXPECT_EQ(p.value("a", "content", "::before"), "\"hello\"");
+  EXPECT_EQ(p.value("b", "content", "::before"), "\"\"") << "the fallback of a missing attribute";
+  EXPECT_EQ(p.value("a", "content", "::after"), "\"hello\"");
+  EXPECT_EQ(p.value("b", "content", "::after"), "none") << "attr(ns|name) is not accepted";
+}
+
+TEST(FollowupsStyle, TransformCreatesAStackingContextOnlyWhenItIsNotNone) {
+  Page p(u"<!DOCTYPE html><div id=a style='transform: translateX(1px)'></div><div id=b style='transform: none'></div>"
+         u"<div id=c style='transform: translateX(0px)'></div>");
+  EXPECT_TRUE(p.el("a")->computedStyle()->establishesStackingContext());
+  EXPECT_FALSE(p.el("b")->computedStyle()->establishesStackingContext());
+  EXPECT_TRUE(p.el("c")->computedStyle()->establishesStackingContext());
+}
+
+TEST(FollowupsStyle, ScopeBodiesTakeDeclarationsAndLeadingCombinators) {
+  Page p(u"<!DOCTYPE html><style>@scope (.x) { margin-left: 6px; @scope (> .r) { :scope { margin-top: 7px } } }</style>"
+         u"<div class=x id=a><div class=r id=b></div><div><div class=r id=c></div></div></div><div class=r id=d></div>");
+  EXPECT_EQ(p.value("a", "margin-left"), "6px") << "declarations in a top-level @scope style the scoping root";
+  EXPECT_EQ(p.value("b", "margin-top"), "7px") << "@scope (> .r) is :scope > .r";
+  EXPECT_EQ(p.value("c", "margin-top"), "0px") << "a grandchild is not a child of the root";
+  EXPECT_EQ(p.value("d", "margin-top"), "0px");
+}
+
+TEST(FollowupsStyle, IntegersPrintInFullAndRatiosKeepMathFunctions) {
+  Page p(u"<!DOCTYPE html><div id=a style='z-index: 1000000; order: 2147483647; aspect-ratio: calc(1 + 1) / 2'></div>"
+         u"<div id=b style='clip-path: inset(10px 20px 30px); object-view-box: inset(1px 2px round 3px)'></div>");
+  EXPECT_EQ(p.value("a", "z-index"), "1000000");
+  EXPECT_EQ(p.value("a", "order"), "2147483647");
+  EXPECT_EQ(p.el("a")->getAttribute(dom::QualifiedName::attribute("style")).string().toUtf8().find("calc(1 + 1)") != std::string::npos, true);
+  EXPECT_EQ(p.value("b", "clip-path"), "inset(10px 20px 30px)");
+  EXPECT_EQ(p.value("b", "object-view-box"), "inset(1px 2px round 3px)");
+}

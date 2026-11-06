@@ -4,7 +4,7 @@
     "HTMLFormControlsCollection": {"idl": ["html.idl"], "header": "html/elements/forms/html_form_element.h", "class": "web::html::HTMLFormControlsCollection"},
     "RadioNodeList": {"idl": ["html.idl"], "header": "html/elements/forms/html_form_element.h", "class": "web::html::RadioNodeList"},
     "HTMLLabelElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLLabelElement"},
-    "HTMLInputElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_input_element.h", "class": "web::html::HTMLInputElement", "members": {"valueAsDate": {"custom": true}}, "unimplemented": ["files"]},
+    "HTMLInputElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_input_element.h", "class": "web::html::HTMLInputElement", "members": {"valueAsDate": {"custom": true}, "size": {"get": "size", "set": "setSize"}}, "unimplemented": ["files"]},
     "HTMLButtonElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLButtonElement"},
     "HTMLSelectElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLSelectElement"},
     "HTMLOptionsCollection": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLOptionsCollection"},

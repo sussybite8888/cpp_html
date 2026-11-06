@@ -1077,18 +1077,19 @@ RefPtr<const CSSValue> normalizeFunction(const std::string& name, RefPtr<const C
     return CSSFunctionValue::create(f->name(), std::move(out), Sep::Space);
   }
   if (name == "inset") {
-    CSSValueVector parts = items;
-    CSSValueVector sides = flatSpace(parts.empty() ? nullptr : parts[0]);
+    // CSS Shapes 1 §3.1 inset( <length-percentage>{1,4} [ round <'border-radius'> ]? ): the grammar hands the sides over either
+    // as one list or spread over the items, so flatten first; the written sides are kept (1-4 values, repeats compressed).
+    CSSValueVector flat = flatSpace(listOf(items));
+    CSSValueVector sides, radius;
+    bool afterRound = false;
+    for (const auto& p : flat) {
+      if (isKw(p, Keyword::Round)) afterRound = true;
+      else (afterRound ? radius : sides).push_back(p);
+    }
     CSSValueVector out = compressSides(expandSides(sides));
-    if (parts.size() > 1) {
-      CSSValueVector round = flatSpace(parts[1]);
-      // `round` followed by the radius list.
-      auto radius = parts[1]->is<CSSValueList>() && parts[1]->to<CSSValueList>().size() == 2
-                        ? parts[1]->to<CSSValueList>().items()[1] : nullptr;
-      if (radius) {
-        out.push_back(CSSKeywordValue::get(Keyword::Round));
-        out.push_back(compressRadius(radius));
-      }
+    if (afterRound && !radius.empty()) {
+      out.push_back(CSSKeywordValue::get(Keyword::Round));
+      out.push_back(compressRadius(radius.size() == 1 ? radius[0] : listOf(radius)));
     }
     return CSSFunctionValue::create(f->name(), std::move(out), Sep::Space);
   }

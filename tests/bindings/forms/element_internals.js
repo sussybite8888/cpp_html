@@ -2,8 +2,8 @@
 var doc = document.implementation.createDocument('http://www.w3.org/1999/xhtml', 'legend');
 var ROOT = doc.documentElement;
 
-// HTMLElement is not exposed to scripts until html-elements-core merges, so autonomous custom elements cannot be defined yet;
-// html_unit (forms_test.cpp) covers the same ground through the C++ API.
+// `window.customElements` is null until browser-core installs a CustomElementRegistry per Window, so autonomous custom elements
+// cannot be defined from script yet; html_unit (forms_test.cpp) covers the same ground through the C++ API.
 test(function() {
   assert_equals(typeof ElementInternals, 'function');
   var names = Object.getOwnPropertyNames(ElementInternals.prototype);
@@ -15,7 +15,7 @@ test(function() {
   assert_throws_js(TypeError, function() { new ValidityState(); });
 }, 'ElementInternals and ValidityState interfaces');
 
-test_skip_until('html-elements-core', 'form-associated custom element', function() {
+test_skip_until('browser-core', 'form-associated custom element', function() {
   class FaceElement extends HTMLElement {
     static formAssociated = true;
     constructor() { super(); this.internals = this.attachInternals(); }
@@ -41,7 +41,7 @@ test_skip_until('html-elements-core', 'form-associated custom element', function
   x.remove(); assert_equals(x.internals.form, null);
 });
 
-test_skip_until('html-elements-core', 'ElementInternals of a custom element that is not form-associated', function() {
+test_skip_until('browser-core', 'ElementInternals of a custom element that is not form-associated', function() {
   class PlainElement extends HTMLElement { constructor() { super(); this.internals = this.attachInternals(); } }
   customElements.define('x-plain', PlainElement);
   var p = doc.createElement('x-plain');

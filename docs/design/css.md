@@ -586,3 +586,14 @@ invalid), per Media Queries 4 "general enclosed".
 - **bindings**: CSSOM manifests in `src/css/manifests/`; the generator emits one attribute per enabled property on
   `CSSStyleProperties` (camelCase, `-webkit-` cased `webkitFoo` and dashed names) calling
   `getPropertyValue`/`setProperty`.
+
+## As built (w3-followups)
+
+`css::TokenizedText` is the tokenizer type. `ColorResolveContext` takes a system-colour lookup. `CSSNumericValue::cssText()`
+prints `<integer>` values in full and `CSSRatioValue` keeps a math function operand as `calc(<n>)` (Chrome 156).
+`inset()` keeps the written 1-4 sides. A top-level `@scope` body takes declarations (as `CSSNestedDeclarations` styling
+the scoping root) and `@scope (> .x)` inside it is relative to the outer root. `tools/gen/css_property_overrides.json`
+lists `font-language-override` in the `font` shorthand, `text-align-all` alone for `text-align`, and neither
+`white-space-trim` nor `font-synthesis-position` (Chrome 156 ships neither); `-webkit-column-break-*` are aliases of
+`break-*`. Deliberate deviations from Chrome 155: selector arguments nested deeper than 64 drop the rule, conditions
+nested deeper than 256 are general-enclosed.

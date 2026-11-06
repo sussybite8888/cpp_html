@@ -35,6 +35,7 @@ RefPtr<TestThing> TestThing::create(web::dom::ExecutionContext&, int32_t id, con
 
 TestThing::~TestThing() { --live; }
 
+TestChild& TestThing::reflectedInterface() { return child(); }
 TestChild& TestThing::child() {
   if (!child_) child_ = TestChild::create();
   return *child_;

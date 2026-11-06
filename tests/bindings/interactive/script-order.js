@@ -38,9 +38,9 @@ test(function () {
                 'load fires right after the script runs');
 }, 'nomodule, load and error events');
 
-// document.currentScript is HTMLOrSVGScriptElement?, a union the bindings cannot express until SVGScriptElement has
-// a manifest (svg-dom).
-test_skip_until('svg-dom', function () {
+// document.currentScript is HTMLOrSVGScriptElement?: the generator drops the SVGScriptElement alternative while no manifest
+// implements it (svg-dom), leaving HTMLScriptElement?.
+test(function () {
   assert_array_equals(current, ['i1']);
   assert_equals(document.currentScript, null);
 }, 'document.currentScript');

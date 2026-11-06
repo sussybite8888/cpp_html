@@ -865,8 +865,6 @@ bool parseFontSynthesis(TokenRange& r, const ParserContext&, bool important, std
     }
   }
   for (int i = 0; i < 3; ++i) out.push_back(entry(kSynthesisLonghands[i], kwv(on[i] ? Keyword::Auto : Keyword::None), important));
-  // font-synthesis-position (CSS Fonts 5, not shipped by Chrome 156) is part of the registry's longhand set.
-  out.push_back(entry(PropertyId::FontSynthesisPosition, kwv(k->size() == 1 && (*k)[0] == Keyword::None ? Keyword::None : Keyword::Auto), important));
   finish(r);
   return true;
 }
@@ -1277,8 +1275,7 @@ bool parseWhiteSpace(TokenRange& r, const ParserContext&, bool important, std::v
   }
   out.push_back(entry(PropertyId::WhiteSpaceCollapse, collapse != Keyword::Invalid ? kwv(collapse) : initialWide(), important, collapse == Keyword::Invalid));
   out.push_back(entry(PropertyId::TextWrapMode, mode != Keyword::Invalid ? kwv(mode) : initialWide(), important, mode == Keyword::Invalid));
-  // white-space-trim (CSS Text 4 §3.3, not shipped by Chrome 156) is in the registry's longhand set: reset it.
-  out.push_back(entry(PropertyId::WhiteSpaceTrim, initialWide(), important, true));
+  // white-space-trim (CSS Text 4 §3.3) is not shipped by Chrome 156: it is not a longhand of the white-space shorthand.
   finish(r);
   return true;
 }

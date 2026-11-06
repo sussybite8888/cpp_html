@@ -1,4 +1,14 @@
+# The four pages of the first corpus (blank, boxes, hello, inline). link-01 has its own floors below: its numbers come
+# from the wave-0 layout and move with the layout packages, so it stays out of the area-wide numbers.
+[[!l]*]
 layout_pages >= 0.50
 node_rate >= 0.78
 text_rate >= 0.75
 style_rate >= 0.97
+
+# link-01: <link rel=stylesheet> with @import, an alternate sheet, media=print and a media query, hidden, dir=rtl and a
+# table without cellpadding (w3-followups; measured with the wave-3 style engine and the wave-0 layout).
+[link-*]
+node_rate >= 0.54
+text_rate >= 0.44
+style_rate >= 0.96

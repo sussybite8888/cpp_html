@@ -94,7 +94,8 @@ class Realm {
   void addRoot(ScriptWrappable&);                  // document, location, history, navigator, ...
   void releaseRoots();                             // ScriptHost::documentDetached
   ModuleMap& moduleMap();
-  static Realm* current();                         // realm of the running function (the C function's ctx)
+  static Realm* current();                         // as built: the realm on top of the host execution-context stack,
+                                                   // not the running C function's ctx; null inside microtasks
   static Realm* entry(); static Realm* incumbent();   // section 7, execution-context stack
   static Realm* forDocument(dom::Document&);
   static Realm* relevantFor(const ScriptValue& object);   // realm recorded in the object's WrapperData
@@ -149,7 +150,7 @@ class ValueHandle {            // member storage inside C++ objects; MUST be rep
  private: JSValueSlot slot_;
 };
 // quickjs_interop.h: ScriptValue adopt(JSContext*, JSValue); JSValueConst raw(const ScriptValue&);
-//                    void ValueHandle::set(ScriptWrappable&, JSContext*, JSValueConst);
+//                    void setHandle(ValueHandle&, ScriptWrappable&, JSContext*, JSValueConst);  // a free function (as built)
 ```
 
 Every JSValueSlot created while JS is on is linked into the Runtime's intrusive live list (for teardown). Copying a
@@ -394,13 +395,31 @@ configure, writing `${build}/generated/generated/bindings/sources.cmake` (the pe
 `CMAKE_CONFIGURE_DEPENDS` on every manifest and IDL file so adding a manifest re-runs configure; file contents are
 still generated at build time. Each generated `.cpp` covers one interface to keep compile memory low.
 
+### 6.1 Additions (w3-followups)
+
+- **Trusted Types** are not exposed (ARCHITECTURE.md §19): `TrustedHTML`, `TrustedScript` and `TrustedScriptURL` alternatives
+  of a union drop out, so `(TrustedHTML or DOMString)` is a `DOMString` (keeping `[LegacyNullToEmptyString]`), variadics
+  included. An interface no manifest implements drops out of a union the same way (`HTMLOrSVGScriptElement` becomes
+  `HTMLScriptElement`), which keeps `Document.currentScript` bindable without svg-dom.
+- **`[Reflect]`** (HTML §2.6.1, §2.6.2): strings, booleans and numbers reflect as before; `[ReflectDefault]`, `[ReflectRange]`,
+  `[ReflectPositive]` and `[ReflectPositiveWithFallback]` add the default, the clamp and the zero rules (the class's own
+  C++ member of the IDL name wins when it exists); `Element?` reflects an explicitly set element (stored beside the ARIA
+  element references, `html/elements/sections/aria_reflection.h`); any other type (`DOMTokenList`,
+  `FrozenArray<Element>?`) is a plain accessor served by the module. A manifest `get`, `set` or `impl` on the member
+  replaces the generated reflection, and `"hidden": true` removes a member that webref's IDL has and Chrome lacks.
+- **Mixin claims for one includer**: a `partials` entry naming a mixin may carry `"interface": "Document"`; it then applies
+  to that includer only (Document's GlobalEventHandlers map to `web::html::documentOn<type>`), and the other includers keep
+  the interface claim's own members. `"overrides"` gives per-member overrides without narrowing the claim to those members.
+- **@@iterator**: an interface with an indexed property getter, an integer `length` and no `iterable<>`, `maplike<>` or
+  `setlike<>` gets `%Array.prototype.values%` as its `@@iterator` (WebIDL §3.7.9), generated.
+
 ## 7. Script execution (`script/`)
 
 ```cpp
 struct ModuleSource { std::optional<url::URL> url; String inlineText; url::URL baseURL; };   // url or inline text
 struct ModuleFetchOptions { loader::CredentialsMode credentials; String integrity; String nonce;
                             loader::ReferrerPolicy referrerPolicy; bool parserInserted; };
-class ModuleScript : public RefCounted<ModuleScript> { public: bool hasParseError() const; ScriptValue error() const; };
+class ModuleScript : public RefCounted<ModuleScript> { public: virtual bool hasParseError() const = 0; const JSValueSlot& errorValue() const; };  // as built
 // dom::ScriptHost (wave 0, dom/document.h) after review:
 class ScriptHost {
  public:

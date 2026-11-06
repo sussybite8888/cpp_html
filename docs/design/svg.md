@@ -126,3 +126,9 @@ Document (no scripts, no external resources except data: URLs, animations runnin
 StyleEngine and LayoutView; `intrinsicSize()` from the root's width/height/viewBox; `draw(canvas, dest, src, ...)`
 lays out at the concrete object size and rasterizes into a cached bitmap per size; used by `<img>`, CSS images,
 `<image>`, canvas `drawImage`.
+
+## As built (w3-followups)
+
+`svg::registerSVGModule()` (`svg/registration.h`) is the entry point, called by `browser::initializeEngine`. `LayoutSVGRoot`
+stays `FormattingContextKind::Replaced`. The SVG layout factory returns null for every SVG element except an outermost
+`<svg>`.

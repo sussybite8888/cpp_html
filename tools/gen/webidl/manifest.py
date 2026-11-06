@@ -9,7 +9,8 @@ A manifest is one JSON object per src/<module>/manifests/*.json file:
       header, class  the C++ header and class (not needed with "custom": true)
       members        per-member overrides: get / set / impl (method name, or a qualified free function),
                      throws, custom (hand-written in src/bindings/custom/<module>/), unimplemented,
-                     bufferMode ("copy" | "inPlace" | "transfer"), reflect (html content attribute name)
+                     bufferMode ("copy" | "inPlace" | "transfer"), reflect (html content attribute name),
+                     hidden (the member is not exposed: webref's IDL has it, Chrome does not)
       unimplemented  member names bound as throwing NotSupportedError
       custom         true: the whole interface is hand-written (custom code defines k<Name>WrapperTypeInfo)
       constructorContext  "context" (dom::ExecutionContext&, default) or "realm" (js::Realm&)
@@ -57,7 +58,7 @@ _TOP_KEYS = {"interfaces", "partials", "dictionaries", "enums", "callbacks", "gl
 _CLAIM_KEYS = {"idl", "header", "class", "members", "unimplemented", "custom", "constructorContext", "bufferMode",
                "active", "serializable", "freeFunctions", "strict", "legacyCaller", "htmlDDA", "interface",
                "overrides"}
-_MEMBER_KEYS = {"get", "set", "impl", "throws", "custom", "unimplemented", "bufferMode", "reflect", "static"}
+_MEMBER_KEYS = {"get", "set", "impl", "throws", "custom", "unimplemented", "bufferMode", "reflect", "static", "hidden"}
 BUFFER_MODES = {"copy", "inPlace", "transfer"}
 
 
@@ -248,7 +249,7 @@ def _check_claim(rel, section, name, info):
         for key, value in o.items():
             if key in ("get", "set", "impl") and not (isinstance(value, str) and value):
                 _fail(rel, "%s.%s.members.%s.%s must be a C++ name" % (section, name, m, key))
-            if key in ("throws", "custom", "unimplemented", "static") and not isinstance(value, bool):
+            if key in ("throws", "custom", "unimplemented", "static", "hidden") and not isinstance(value, bool):
                 _fail(rel, "%s.%s.members.%s.%s must be true or false" % (section, name, m, key))
             if key == "reflect" and not (value is True or (isinstance(value, str) and value)):
                 _fail(rel, "%s.%s.members.%s.reflect must be true or a content attribute name" % (section, name, m))

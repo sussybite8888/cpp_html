@@ -122,3 +122,8 @@ class BaseRenderingContext2D {      // everything in the IDL mixins
   only when the canvas is dirty) and emitting `DrawCanvasBitmap` with `image-rendering`/`object-fit` handling.
 - `toDataURL`/`toBlob` (in html's HTMLCanvasElement) encode `bitmap()` with codec PNG (JPEG via codec-jpeg encoder when
   requested and available, else PNG), origin-clean tracking (tainted by cross-origin images -> SecurityError).
+
+## As built (w3-followups)
+
+`canvas2d::registerCanvasContexts()` (`canvas2d/registration.h`) is the entry point, called by `browser::initializeEngine`.
+`CanvasRenderingContext2D::create` takes an optional `gfx::IntSize` (default 300x150).

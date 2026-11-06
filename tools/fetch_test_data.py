@@ -24,9 +24,26 @@ import sys
 import urllib.error
 import urllib.request
 
-UCD_BASE = "https://www.unicode.org/Public/UCD/latest/ucd/"
+import re
 
-# name -> path under UCD_BASE. Keep in sync with third_party/unicode/VERSION (UCD "latest").
+
+def ucd_base():
+    """The UCD directory of the vendored version (third_party/unicode/VERSION starts "Unicode X.Y.Z"), so the downloaded
+    conformance files always match the tables generated from third_party/unicode; `latest` only when no version is found."""
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "third_party", "unicode", "VERSION"), "r", encoding="utf-8") as f:
+            m = re.match(r"\s*Unicode\s+(\d+\.\d+\.\d+)", f.read(256))
+        if m:
+            return "https://www.unicode.org/Public/%s/ucd/" % m.group(1)
+    except OSError:
+        pass
+    return "https://www.unicode.org/Public/UCD/latest/ucd/"
+
+
+UCD_BASE = ucd_base()
+
+# name -> path under UCD_BASE.
 FILES = {
     "LineBreakTest.txt": "auxiliary/LineBreakTest.txt",
     "GraphemeBreakTest.txt": "auxiliary/GraphemeBreakTest.txt",

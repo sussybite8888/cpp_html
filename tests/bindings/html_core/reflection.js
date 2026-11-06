@@ -2,7 +2,7 @@
 // IDL: every [Reflect] attribute of HTMLElement, the metadata, sectioning, text-level, table and obsolete interfaces and
 // ARIAMixin as [tag, IDL name, content attribute, kind], kind = s string, n nullable string, b boolean, l long, u unsigned long.
 var REFLECT = [
-  ['span','title','title','s'],['span','lang','lang','s'],['span','inert','inert','b'],['span','accessKey','accesskey','s'],['span','headingReset','headingreset','b'],
+  ['span','title','title','s'],['span','lang','lang','s'],['span','inert','inert','b'],['span','accessKey','accesskey','s'],
   ['span','autofocus','autofocus','b'],
   ['html','version','version','s'],
   ['base','target','target','s'],
@@ -130,10 +130,10 @@ test(function() {
 }, 'marquee defaults');
 
 test(function() {
+  // webref's IDL has headingOffset, headingReset and accessKeyLabel; Chrome 156 does not: the manifest hides them.
   var e = document.createElement('div');
-  assert_equals(e.headingOffset, 0);
-  e.headingOffset = 3; assert_equals(e.getAttribute('headingoffset'), '3');
-}, 'headingOffset');
+  ['headingOffset', 'headingReset', 'accessKeyLabel'].forEach(function(n) { assert_false(n in e, n); });
+}, 'members Chrome does not ship are hidden');
 
 // The generated setter stores 0, not the default, for an unsigned long above 2147483647 (HTML §2.6.1 stores the default).
 test(function() {
@@ -205,8 +205,7 @@ test(function() {
   var b = document.createElement('button');
   e.nonce = 'abc'; assert_equals(e.nonce, 'abc'); assert_false(e.hasAttribute('nonce'), 'the IDL attribute does not reflect');
   e.setAttribute('nonce', 'xyz'); assert_equals(e.nonce, 'xyz');
-  assert_equals(e.accessKeyLabel, '');
-  e.accessKey = 'k'; assert_equals(e.accessKeyLabel.slice(-1), 'k');
+  e.accessKey = 'k'; assert_equals(e.getAttribute('accesskey'), 'k');
 }, 'tabIndex, nonce and accessKey');
 
 // ARIAMixin

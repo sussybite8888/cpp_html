@@ -154,6 +154,8 @@ class FrameLoader {
  public:
   explicit FrameLoader(Frame&);
   void navigate(NavigationRequest);       // HTML §7.4 navigate, including fragment navigations and javascript:
+                                          // (as built: every document gets a new Window and Realm; HTML §7.4's reuse of the
+                                          // initial about:blank Window is not implemented)
   void loadInitialEmptyDocument();        // about:blank initial document
   void stopAllLoaders(); bool isLoading() const;
   void submitForm(html::FormSubmission);  // from html forms (built by html::HTMLFormElement::submit)

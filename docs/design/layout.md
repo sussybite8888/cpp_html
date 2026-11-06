@@ -826,3 +826,10 @@ Location uses `LayoutBox::offsetInContainerFragment`, `containerFragmentIndex`, 
 (the layout JSON queries every node). Sticky offsets come from layout-positioned's `StickyData`, anchor adjustments
 from `LayoutBox::anchorScrollData()`, scroll offsets from `ScrollableArea`, child-frame offsets from the frame owner's
 content box. Foreign objects delegate to `ForeignGeometryProvider` (§13) for their local quads.
+
+## As built (w3-followups)
+
+`BlockNode::layout`, `computeMinMaxSizes` and `simplifiedLayout` are `const`. `LayoutView` has a `LayoutView(dom::Document&)`
+constructor, `documentRectPhysical()` and `treeBuilder()`. `layout::WritingDirectionMode` (mode, direction) is separate
+from `style::WritingDirectionMode` with an implicit bridge. `layout::ScrollSnapAlign` and `ScrollSnapType` are stand-ins
+until style declares them.

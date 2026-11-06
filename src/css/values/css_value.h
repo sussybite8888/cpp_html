@@ -213,15 +213,21 @@ class CSSPairValue final : public CSSValue {
 class CSSRatioValue final : public CSSValue {
  public:
   static constexpr Kind kKind = Kind::Ratio;
-  static RefPtr<const CSSRatioValue> create(double n, double d) { return makeRef<CSSRatioValue>(n, d); }
+  // `mathN` / `mathD`: the operand was a math function; Chrome 156 keeps it in the specified value, serialized as the
+  // simplified `calc(<number>)` (`calc(1 + 1) / 2` -> `calc(2) / 2`).
+  static RefPtr<const CSSRatioValue> create(double n, double d, bool mathN = false, bool mathD = false) {
+    return makeRef<CSSRatioValue>(n, d, mathN, mathD);
+  }
   double numerator() const { return numerator_; }
   double denominator() const { return denominator_; }
   String cssText() const override;
   bool equals(const CSSValue& o) const override;
-  CSSRatioValue(double n, double d) : CSSValue(kKind), numerator_(n), denominator_(d) {}
+  CSSRatioValue(double n, double d, bool mathN = false, bool mathD = false)
+      : CSSValue(kKind), numerator_(n), denominator_(d), mathN_(mathN), mathD_(mathD) {}
 
  private:
   double numerator_, denominator_;
+  bool mathN_, mathD_;
 };
 
 // Custom property values and values containing var()/env()/attr(): the token

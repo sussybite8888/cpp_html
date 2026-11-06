@@ -327,28 +327,30 @@ RefPtr<const CSSValue> position(TokenRange& range, const ParserContext& ctx, Uni
 
 RefPtr<const CSSValue> ratio(TokenRange& range, const ParserContext& ctx) {
   TokenRange r = range;
-  auto num = [&](TokenRange& c) -> std::optional<double> {
+  bool mathA = false, mathB = false;
+  auto num = [&](TokenRange& c, bool& math) -> std::optional<double> {
     auto v = number(c, ctx, ValueRange{0, INFINITY, false});
     if (!v) return std::nullopt;
     if (v->is<CSSNumericValue>()) return v->to<CSSNumericValue>().value();
     auto x = evaluateContextFree(v->to<CSSCalcValue>().root());
     if (!x) return std::nullopt;
+    math = true;
     return std::max(0.0, *x);
   };
-  auto a = num(r);
+  auto a = num(r, mathA);
   if (!a) return nullptr;
   double b = 1;
   TokenRange c = r;
   c.consumeWhitespace();
   if (c.peek().isDelim('/')) {
     c.consume();
-    auto d = num(c);
+    auto d = num(c, mathB);
     if (!d) return nullptr;
     b = *d;
     r = c;
   }
   range = r;
-  return CSSRatioValue::create(*a, b);
+  return CSSRatioValue::create(*a, b, mathA, mathB);
 }
 
 // --- <easing-function> (CSS Easing 2) ---------------------------------------------------------------------------

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Linked style sheets</title>
+<link rel="stylesheet" href="link-01.css">
+<link rel="alternate stylesheet" title="Alt" href="link-01-alt.css">
+<link rel="stylesheet" media="print" href="link-01-print.css">
+<link rel="stylesheet" media="screen and (min-width: 400px)" href="link-01-screen.css">
+</head>
+<body>
+<div id="box">linked box</div>
+<div id="imported">imported rule</div>
+<p id="alt">alternate sheets stay off</p>
+<p id="print">print sheets stay off</p>
+<p id="hid" hidden>hidden paragraph</p>
+<div id="rtl" dir="rtl"><span id="rtlspan">right to left</span></div>
+<table id="plain"><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>
+</body>
+</html>

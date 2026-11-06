@@ -104,9 +104,9 @@ promise_test(function(t) {
   });
 }, 'whenDefined rejects invalid names with SyntaxError (no throw)');
 
-// Upgrading and lifecycle callbacks need the HTML element classes of html-elements-core (HTMLElement is the
-// [HTMLConstructor] base of every custom element).
-test_skip_until('html-elements-core', function() {
+// Upgrading and lifecycle callbacks need the window's registry (HTMLElement's [HTMLConstructor] looks the definition up
+// through the document, and `window.customElements` is null until browser-core installs a CustomElementRegistry per Window).
+test_skip_until('browser-core', function() {
   var r = new CustomElementRegistry();
   var log = [];
   class MyEl extends HTMLElement {

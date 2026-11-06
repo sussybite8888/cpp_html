@@ -121,6 +121,7 @@ class TestGlobal final : public RefCounted<TestGlobal>, public ScriptWrappable {
   static unsigned reportedErrors;
 
  private:
+  String overridden_, trusted_, trustedEmpty_, written_;
   String name_ = String("global");
 };
 
@@ -194,6 +195,18 @@ class TestThing : public TestBase {
   static void setStaticCounter(int32_t v) { staticCounter_ = v; }
   web::dom::EventListener* onping() const { return onping_.get(); }
   void setOnping(RefPtr<web::dom::EventListener> listener) { onping_ = std::move(listener); }
+  // A manifest get / set takes over from [Reflect]; the TrustedHTML unions are plain strings.
+  String overriddenGetter() const { return "override:" + overridden_; }
+  void setOverriddenGetter(const String& v) { overridden_ = v; }
+  TestChild& reflectedInterface();
+  String trustedString() const { return trusted_; }
+  void setTrustedString(const String& v) { trusted_ = v; }
+  String trustedEmpty() const { return trustedEmpty_; }
+  void setTrustedEmpty(const String& v) { trustedEmpty_ = v; }
+  void writeAll(const std::vector<String>& parts) { written_ = String::number(unsigned(parts.size())); }
+  String written() const { return written_; }
+  int32_t hiddenMember() const { return 1; }
+  void setHiddenMember(int32_t) {}
   // [Reflect] storage (an Element-like attribute map).
   const AtomicString& getAttribute(const AtomicString& name) const;
   void setAttribute(const AtomicString& name, const AtomicString& value, ExceptionState&) { attributes_[name] = value; }
@@ -269,6 +282,7 @@ class TestThing : public TestBase {
 
  private:
   String name_ = String("thing");
+  String overridden_, trusted_, trustedEmpty_, written_;
   int32_t id_ = 0;
   double ratio_ = 0;
   double strictRatio_ = 0;

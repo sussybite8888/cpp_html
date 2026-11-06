@@ -39,8 +39,7 @@ test(function () {
   assert_throws_js(TypeError, function () { s.assign({}); });
 }, 'HTMLSlotElement outside a shadow tree');
 
-// Shadow hosts are plain HTML elements, which have wrappers only once html-elements-core claims HTMLElement.
-test_skip_until('html-elements-core', function () {
+test(function () {
   var host = document.createElement('div');
   document.getElementById('root').appendChild(host);
   var a = document.createElement('span'), b = document.createElement('b');

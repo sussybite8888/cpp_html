@@ -684,8 +684,8 @@ void reflectSetNumber(T& self, const char* attr, double value, const ReflectSpec
     if (spec.mode != ReflectSpec::Plain && !(value > 0)) return;  // §2.6.1: non-positive values are ignored
   } else if (spec.mode == ReflectSpec::PositiveWithFallback && value == 0) {
     value = spec.def;  // §2.6.1 positive-with-fallback: zero stores the default (Chrome does not throw here)
-  } else if (value > spec.hi && spec.hi >= 2147483647.0) {
-    value = spec.def;  // out of the unsigned long range for the content attribute: the default
+  } else if (value > 2147483647.0) {
+    value = spec.def;  // above the content attribute's range (HTML §2.6.1): the default
   } else if (value > spec.hi) {
     value = spec.hi;
   } else if (value < spec.lo) {

@@ -196,6 +196,8 @@ class ResourceFetcher {
  private:
   struct Impl;
   static RefPtr<Resource> makeResource(const ResourceRequest& request);
+  void loadWithOwnCookies(Resource& resource);
+  static bool integrityHolds(const ResourceRequest& request, const Resource& cached);
   static void deliverTo(const RefPtr<Resource>& resource, ResourceClient* client);
   EventLoop& loop_;
   std::unique_ptr<Impl> impl_;

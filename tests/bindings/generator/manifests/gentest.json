@@ -19,7 +19,9 @@
         "customOp": {"custom": true},
         "fillBytes": {"bufferMode": "inPlace"},
         "detach": {"bufferMode": "transfer"},
-        "name": {"get": "name", "set": "setName"}
+        "name": {"get": "name", "set": "setName"},
+        "overriddenReflect": {"get": "overriddenGetter", "set": "setOverriddenGetter"},
+        "hiddenMember": {"hidden": true}
       },
       "unimplemented": ["unimplementedOp"]
     },

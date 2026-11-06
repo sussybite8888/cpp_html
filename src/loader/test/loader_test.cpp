@@ -188,6 +188,36 @@ TEST(Loader, CancelSemantics) {
   EXPECT_EQ(log.size(), before);
 }
 
+// Fetch main fetch + SRI §3.3.5: ResourceRequest::integrity is checked against the body; the SHA-2 digests are FIPS 180-4's.
+TEST(Loader, VerifiesIntegrityMetadata) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  const std::string hello = "sha256-LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=";  // sha256("hello")
+  auto with = [&](const std::string& integrity) {
+    ResourceRequest r = req("data:text/plain,hello");
+    r.integrity = integrity;
+    return fetcher.fetchSync(r);
+  };
+  EXPECT_TRUE(with(hello)->isLoaded());
+  EXPECT_TRUE(with("SHA-256-" + hello.substr(7))->isLoaded()) << "algorithm names are case-insensitive, sha-256- is accepted";
+  EXPECT_TRUE(with("")->isLoaded());
+  EXPECT_TRUE(with("md5-xxxx unknown")->isLoaded()) << "no valid token: no check";
+  auto bad = with("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+  EXPECT_FALSE(bad->isLoaded());
+  EXPECT_EQ(static_cast<int>(bad->error()), static_cast<int>(LoadError::IntegrityMismatch));
+  // The strongest algorithm decides (SRI §3.3.4): a matching sha256 does not rescue a wrong sha512.
+  EXPECT_FALSE(with(hello + " sha512-" + std::string(86, 'A') + "==")->isLoaded());
+  // Asynchronously, the client sees loadFailed.
+  Capture c;
+  ResourceRequest r = req("data:text/plain,hello");
+  r.integrity = "sha384-" + std::string(64, 'B');
+  fetcher.fetch(r, &c);
+  loop.runUntilIdle(1);
+  EXPECT_TRUE(c.failed);
+  EXPECT_EQ(static_cast<int>(c.error), static_cast<int>(LoadError::IntegrityMismatch));
+  EXPECT_TRUE(c.body.empty());
+}
+
 TEST(Loader, FetchSyncAndPolicy) {
   EventLoop loop;
   ResourceFetcher fetcher(loop);

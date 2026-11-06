@@ -101,9 +101,8 @@ test(function() {
   assert_throws_js(TypeError, function() { new PointerEvent('x', {coalescedEvents: [1]}); });
 }, 'PointerEvent');
 
-// touch-events.idl TouchEvent is not claimed yet: the IDL declares `getter boolean getModifierState(DOMString)`, which
-// the generator binds as a named getter calling getModifierState / supportedPropertyNames on dom::TouchEvent, and
-// dom::TouchEvent has neither (contract change request in the bindings-dom report; the owner is followups-w3).
+// touch-events.idl declares `getter boolean getModifierState(DOMString)` on TouchEvent (a named getter with no supported
+// names); dom::TouchEvent carries both members the generated code calls.
 test(function() {
   var t = new Touch({identifier: 7, target: document, clientX: 3});
   var e = new TouchEvent('touchmove', {touches: [t], changedTouches: [t], ctrlKey: true, bubbles: true});

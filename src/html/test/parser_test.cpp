@@ -170,8 +170,7 @@ TEST(HtmlParserChrome, DepthLimitMatchesBlink) {
 
 TEST(HtmlParserChrome, SelectedContentIsClonedFromTheSelectedOption) {
   // The parser calls the option's popping steps (ParserElementEvent::Popped);
-  // "maybe clone an option into selectedcontent" is HTMLOptionElement behaviour.
-  TEST_SKIP_UNTIL("html-forms-dom");
+  // "maybe clone an option into selectedcontent" is HTMLOptionElement behaviour (html-forms-dom, merged).
   checkProbe("selectedcontent:", [](const std::string& m) { return parseDump(String::fromUtf8(m).view()); });
 }
 

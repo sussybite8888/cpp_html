@@ -50,7 +50,11 @@ class JsonValue {
 
   bool asBool(bool fallback = false) const { return isBool() ? bool_ : fallback; }
   double asNumber(double fallback = 0) const { return isNumber() ? number_ : fallback; }
-  int asInt(int fallback = 0) const { return isNumber() ? static_cast<int>(number_) : fallback; }
+  // The number as an int, `fallback` for a non-number, NaN or a value outside the int range (the conversion is undefined
+  // there); fractions truncate toward zero.
+  int asInt(int fallback = 0) const {
+    return isNumber() && number_ >= -2147483648.0 && number_ <= 2147483647.0 ? static_cast<int>(number_) : fallback;
+  }
   const std::string& asString() const { return string_; }
   std::string asString(const std::string& fallback) const { return isString() ? string_ : fallback; }
   const Array& asArray() const { return array_; }

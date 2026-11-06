@@ -38,10 +38,6 @@ struct DocumentParserState final : RefCountedBase {
   std::unique_ptr<HTMLDocumentParser> scriptCreated;
   std::vector<std::unique_ptr<HTMLDocumentParser>> retired;
   bool activeParserWasAborted = false;
-  // The pending parsing-blocking script of a parser that document.open()
-  // detached: ScriptRunner keeps one per document, Blink one per parser, so
-  // the parsers that follow ignore it.
-  RefPtr<PendingScript> abandonedScript;
   int writeRecursionDepth = 0;
   bool writeRecursionTooDeep = false;
 };
@@ -54,21 +50,6 @@ DocumentParserState& parserState(dom::Document& document) {
   DocumentParserState& result = *state;
   document.setSupplement(&kParserStateKey, std::move(state));
   return result;
-}
-
-// HTML §13.2.7 steps 7-8: the load event waits while the async and in-order
-// sets have scripts. ScriptRunner offers no completion callback, so the
-// document polls it from a 1 ms timer of its own task group.
-void pollAsapScripts(dom::Document* document) {
-  document->eventLoop().postDelayedTask(
-      TaskSource::Networking, 0.001,
-      [document] {
-        if (ScriptRunner::of(*document).hasPendingAsapScripts())
-          pollAsapScripts(document);
-        else
-          document->decrementLoadEventDelayCount();
-      },
-      &document->taskGroup());
 }
 
 }  // namespace
@@ -124,12 +105,7 @@ struct HTMLDocumentParser::Impl final : TreeBuilderClient {
   void abort();
   void detach();
   void writeInput(StringView text);
-  // The document's pending parsing-blocking script unless a detached parser
-  // left it behind.
-  PendingScript* pendingScript() const {
-    PendingScript* p = ScriptRunner::of(doc).pendingParsingBlockingScript();
-    return p && p == state->abandonedScript.get() ? nullptr : p;
-  }
+  PendingScript* pendingScript() const { return ScriptRunner::of(doc).pendingParsingBlockingScript(); }
   void performRestart();
   bool sameInterpretation(encoding::EncodingId from, encoding::EncodingId to) const;
 
@@ -522,7 +498,10 @@ void HTMLDocumentParser::Impl::theEnd() {
     // load event waits while the async and in-order-asap lists have scripts.
     if (ScriptRunner::of(*document).hasPendingAsapScripts()) {
       document->incrementLoadEventDelayCount();
-      pollAsapScripts(document);
+      ScriptRunner::of(*document).whenAsapScriptsDone([document] {
+        document->eventLoop().postTask(TaskSource::Networking, [document] { document->decrementLoadEventDelayCount(); },
+                                       &document->taskGroup());
+      });
     }
     // Step 6: DOMContentLoaded from a task (synchronously for documents
     // without a browsing context, whose loop nobody runs).
@@ -554,12 +533,12 @@ void HTMLDocumentParser::Impl::abort() {
 // Document::ImplicitOpen -> DetachParser): parsing stops without the
 // readiness changes of "abort a parser" (the document goes back to
 // "loading" with the new parser), and a pending parsing-blocking script is
-// left behind for the parsers that follow to ignore.
+// dropped (ScriptRunner::abandonPendingParsingBlockingScript).
 void HTMLDocumentParser::Impl::detach() {
   if (aborted || ended) return;
   aborted = true;
   blocked = false;
-  if (PendingScript* p = ScriptRunner::of(doc).pendingParsingBlockingScript()) state->abandonedScript = p;
+  ScriptRunner::of(doc).abandonPendingParsingBlockingScript();
   if (state->active == &self) state->active = nullptr;
   if (doc.parserPointer() == &self) doc.setParserPointer(nullptr);
 }

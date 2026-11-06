@@ -3,10 +3,7 @@
     "XMLSerializer": {
       "idl": ["html.idl"],
       "header": "html/markup/xml_serializer.h",
-      "class": "web::html::XMLSerializer",
-      "members": {
-        "serializeToString": {"unimplemented": true}
-      }
+      "class": "web::html::XMLSerializer"
     }
   },
   "partials": {

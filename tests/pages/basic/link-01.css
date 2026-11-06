@@ -1,0 +1,6 @@
+@import url("link-01-import.css");
+body { margin: 8px; font: 16px/1.4 Helvetica, Arial, sans-serif; }
+#box { width: 200px; height: 40px; background: #3a6; color: #fff; padding: 4px; }
+#alt { color: #00f; }
+#print { color: #080; }
+#plain td { border: 1px solid #333; }

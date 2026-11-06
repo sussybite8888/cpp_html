@@ -115,7 +115,9 @@ RefPtr<const CSSValue> imageRepeatValue(ImageRepeatXY r) {
 }
 
 RefPtr<const CSSValue> cornerValue(float k) {
-  RefPtr<const CSSValue> arg = std::isinf(k) ? kw(k > 0 ? Keyword::Infinity_465 : Keyword::Infinity) : RefPtr<const CSSValue>(css::CSSNumericValue::create(k, css::Unit::Number));
+  // The infinity keywords by name: the generated enumerators carry numeric suffixes that shift with the keyword table.
+  RefPtr<const CSSValue> arg = std::isinf(k) ? kw(css::keywordFromName(k > 0 ? "infinity" : "-infinity"))
+                                              : RefPtr<const CSSValue>(css::CSSNumericValue::create(k, css::Unit::Number));
   return css::CSSFunctionValue::create(css::FunctionName::Superellipse, {arg});
 }
 

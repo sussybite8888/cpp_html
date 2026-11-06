@@ -2,6 +2,8 @@
 // serialization. Owned later by css-values.
 #include "css/values/css_value.h"
 
+#include <cmath>
+
 #include <array>
 
 #include "base/string_utils.h"
@@ -71,6 +73,12 @@ RefPtr<const CSSNumericValue> CSSNumericValue::create(double v, Unit u) { return
 
 String CSSNumericValue::cssText() const {
   StringBuilder b;
+  // CSSOM §6.7.1 / Chrome: an <integer> prints in full (z-index: 1000000, order: 2147483647), where <number> keeps six
+  // significant digits (css.md §7).
+  if (unit_ == Unit::Integer && std::isfinite(value_) && std::fabs(value_) < 9007199254740992.0 && value_ == std::floor(value_)) {
+    b.append(String::number(static_cast<int64_t>(value_)));
+    return b.releaseString();
+  }
   b.append(serializeNumber(value_));
   b.appendLatin1(unitName(unit_));
   return b.releaseString();
@@ -129,7 +137,10 @@ bool CSSPairValue::equals(const CSSValue& o) const {
          valuesEqual(o.to<CSSPairValue>().second_.get(), second_.get());
 }
 
-String CSSRatioValue::cssText() const { return serializeNumber(numerator_) + " / " + serializeNumber(denominator_); }
+String CSSRatioValue::cssText() const {
+  auto part = [](double v, bool math) { return math ? "calc(" + serializeNumber(v) + ")" : serializeNumber(v); };
+  return part(numerator_, mathN_) + " / " + part(denominator_, mathD_);
+}
 
 bool CSSRatioValue::equals(const CSSValue& o) const {
   return o.is<CSSRatioValue>() && o.to<CSSRatioValue>().numerator_ == numerator_ &&

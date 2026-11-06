@@ -690,3 +690,14 @@ class TimingFunction : public RefCounted<TimingFunction> {   // linear(), cubic-
 struct ComputedTiming { std::optional<double> localTime, progress, currentIteration; double endTime, activeDuration;
                         enum class Phase : uint8_t { Before, Active, After, Idle } phase; };
 ```
+
+## As built (w3-followups)
+
+`css::StyleSheetList` is built with `makeRef<StyleSheetList>()` and `setSheets(...)`. `CalcNode::leaf(value, unit)` and
+`CalcNode::create(op, children, rounding, extra)` are the factories; `MatchedDeclarations::importantPriority`;
+`MatchResult::addMatched(set, origin, treeContextOrder, isInline, layerOrder, scopeDistance, linkMatchType, isTryStyle,
+isTryTacticsStyle)`. Field schema keys: converters `integerOrAuto`, `value`; keys `virtual`, `customInherit`,
+`equality:false`, `range`, `externalType`. Adjuster (Chrome 156): only flex and grid containers blockify their children
+(`-webkit-box` does not), `overflow: clip` stays clip beside a scrolling axis, `lh` and `rlh` read the parent's (root's)
+computed line-height inside font-size and line-height declarations, a flow-relative shorthand written with `var()` is
+mapped to physical longhands after substitution, `attr(ns|name)` is invalid and `attr(x string)` is the string form.

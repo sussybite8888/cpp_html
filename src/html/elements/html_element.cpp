@@ -10,6 +10,7 @@
 #include "dom/events/ui_events.h"
 #include "generated/dom/attribute_names.h"
 #include "generated/dom/element_names.h"
+#include "html/elements/interactive/html_dialog_element.h"
 #include "html/elements/interactive/popover.h"
 #include "html/elements/sections/aria_reflection.h"
 #include "html/elements/sections/core_support.h"
@@ -662,6 +663,7 @@ void registerHTMLElements() {
   static bool done = false;
   if (done) return;
   done = true;
+  dom::Element::setInertHook([](const dom::Element& e) { return isBlockedByModalDialog(e); });  // HTML §6.3
   initWellKnownNames();
   ElementClassRegistry& registry = elementClassRegistry();
 #define CALL_HOOK(name) name(registry);

@@ -347,3 +347,9 @@ class ForeignPainter {   // implemented by svg (registered at initializeEngine)
 void registerForeignPainter(const AtomicString& namespaceURI, ForeignPainter*);
 ForeignPainter* foreignPainterFor(const AtomicString& namespaceURI);
 ```
+
+## As built (w3-followups)
+
+The default blend is `gfx::BlendMode::Normal` (gfx has no `SrcOver`). `TransformNode::origin` is a `gfx::Point`, with
+`TransformNode::spaceOrigin`, `PropertyTrees::propertiesFor` and `BoxPaintProperties`. The display-list root space is
+viewport space, and `cullRect` and `LayerParams::bounds` are in that space.

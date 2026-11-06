@@ -465,7 +465,7 @@ class SheetBuilder final : public ParserHandler {
       return q ? group(makeRef<CSSContainerRule>(std::move(q))) : AtRuleBlock::Ignore;
     }
     if (n == "starting-style") return p.atEnd() ? group(makeRef<CSSStartingStyleRule>()) : AtRuleBlock::Ignore;
-    if (n == "scope") return group(scopeRule(p, inStyle || inScope), true);
+    if (n == "scope") return group(scopeRule(p, inStyle, inScope), true);
     if (n == "layer") {
       if (hasBlock) {
         AtomicString name = AtomicString::empty();
@@ -578,18 +578,25 @@ class SheetBuilder final : public ParserHandler {
   }
 
   // @scope [(<scope-start>)]? [to (<scope-end>)]? (CSS Cascade 6 §2.1).
-  RefPtr<CSSRule> scopeRule(TokenRange p, bool nested) {
-    // Inside a style rule the scope selectors are relative to it: `@scope (.b)` serializes as `@scope (& .b)`.
-    SelectorParserContext sc{ctx_.mode, ctx_.namespaces, nested, false, false, false};
+  RefPtr<CSSRule> scopeRule(TokenRange p, bool nested, bool inScope) {
+    // Inside a style rule the scope selectors are relative to it: `@scope (.b)` serializes as `@scope (& .b)`. Inside an
+    // outer @scope (outside style rules) only a selector with a leading combinator is relative, to the outer root:
+    // Chrome reads `@scope (.s) { @scope (> .r) {} }` as `:scope > .r`.
+    auto selectors = [&](TokenRange block) {
+      TokenRange t = block.trimmed();
+      const bool leading = inScope && !t.atEnd() && (t.peek().isDelim('>') || t.peek().isDelim('+') || t.peek().isDelim('~'));
+      SelectorParserContext sc{ctx_.mode, ctx_.namespaces, nested || leading, false, false, false};
+      return parseSelectorList(block, sc);
+    };
     RefPtr<const SelectorList> start, end;
     if (p.peek().type == TokenType::LeftParen) {
-      if (!(start = parseSelectorList(p.consumeBlock(), sc))) return nullptr;
+      if (!(start = selectors(p.consumeBlock()))) return nullptr;
       p.consumeWhitespace();
     }
     if (isIdent(p.peek(), "to")) {
       p.consumeIncludingWhitespace();
       if (p.peek().type != TokenType::LeftParen) return nullptr;
-      if (!(end = parseSelectorList(p.consumeBlock(), sc))) return nullptr;
+      if (!(end = selectors(p.consumeBlock()))) return nullptr;
       p.consumeWhitespace();
     }
     return p.atEnd() ? makeRef<CSSScopeRule>(std::move(start), std::move(end)) : nullptr;

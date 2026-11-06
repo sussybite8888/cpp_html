@@ -273,7 +273,8 @@ class Element : public ContainerNode {
   ShadowRoot* shadowRoot() const;          // open roots only (IDL); null for closed
   ShadowRoot* authorShadowRoot() const;    // any author root
   ShadowRoot* userAgentShadowRoot() const; // UA root for form controls etc.
-  ShadowRoot& ensureUserAgentShadowRoot();
+  // The user agent shadow root (closed); `mode` is its slot assignment mode (<details> needs Manual, as Blink).
+  ShadowRoot& ensureUserAgentShadowRoot(SlotAssignmentMode mode = SlotAssignmentMode::Named);
   bool isShadowHost() const { return authorShadowRoot() || userAgentShadowRoot(); }
   // A slot (DOM §4.2.2.1) is an HTML `slot` element; HTMLSlotElement may
   // override. Slot state lives here so dom implements assignment.
@@ -353,6 +354,10 @@ class Element : public ContainerNode {
   virtual bool matchesValidityPseudo(bool valid) const { return false; }
   virtual bool isLink() const { return false; }  // :link/:visited candidates
   virtual bool isInert() const;
+  // HTML §6.3 "blocked by a modal dialog" is html's: it installs this hook, which isInert() consults after the `inert`
+  // attribute, so focus and hit testing skip the rest of the document while a modal dialog is open.
+  using InertHook = bool (*)(const Element&);
+  static void setInertHook(InertHook hook);
 
   // --- geometry entry points: implemented by layout (free functions in
   // layout/cssom_view.h) and mapped by the bindings manifest; nothing here.

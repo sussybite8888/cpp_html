@@ -3,10 +3,7 @@
     "DOMParser": {
       "idl": ["html.idl"],
       "header": "html/xml/dom_parser.h",
-      "class": "web::html::DOMParser",
-      "members": {
-        "parseFromString": {"unimplemented": true}
-      }
+      "class": "web::html::DOMParser"
     }
   },
   "enums": {

@@ -199,6 +199,39 @@ test(() => {
   assert_false(t.reflectedFlag);
 }, '[Reflect] attributes');
 
+// HTML section 2.6.1 numeric reflection: [ReflectDefault], [ReflectRange], [ReflectPositiveWithFallback], [ReflectPositive].
+test(() => {
+  const t = new TestThing();
+  assert_equals(t.reflectedClamped, 7, 'the default for an absent attribute');
+  t.reflectedClamped = 20; assert_equals(t.reflectedClamped, 9, 'clamped to the range maximum');
+  t.reflectedClamped = 0; assert_equals(t.reflectedClamped, 2, 'clamped to the minimum');
+  t.reflectedClamped = 4294967295; assert_equals(t.reflectedClamped, 7, 'above the unsigned long range: the default');
+  assert_equals(t.reflectedFallback, 3);
+  t.reflectedFallback = 0; assert_equals(t.reflectedFallback, 3, 'zero stores the default');
+  t.reflectedFallback = 5; assert_equals(t.reflectedFallback, 5);
+  assert_equals(t.reflectedSigned, -4);
+  t.reflectedSigned = -9; assert_equals(t.reflectedSigned, -9);
+  assert_equals(t.reflectedPositive, 1.5);
+  t.reflectedPositive = 2.5; assert_equals(t.reflectedPositive, 2.5);
+  t.reflectedPositive = -1; assert_equals(t.reflectedPositive, 2.5, 'a non-positive value is ignored');
+}, 'numeric reflection with default, range and positive modes');
+
+test(() => {
+  const t = new TestThing();
+  assert_equals(t.overriddenReflect, 'override:', 'a manifest get replaces the generated reflection');
+  t.overriddenReflect = 'x'; assert_equals(t.overriddenReflect, 'override:x');
+  assert_true(t.reflectedInterface instanceof TestChild, '[Reflect] on an interface type is a plain accessor');
+  assert_equals(t.reflectedInterface, t.child);
+}, 'a manifest override beats [Reflect]; interface types are not reflected');
+
+test(() => {
+  const t = new TestThing();
+  t.trustedString = '<b>'; assert_equals(t.trustedString, '<b>');
+  t.trustedEmpty = null; assert_equals(t.trustedEmpty, '', '[LegacyNullToEmptyString] survives the union collapse');
+  t.writeAll('a', 'b', 'c'); assert_equals(t.writeAll.length, 0);
+  assert_false('hiddenMember' in t, 'a manifest "hidden" member is not exposed');
+}, 'Trusted Types unions are strings; hidden members');
+
 test(() => {
   const t = new TestThing();
   assert_equals(t.onping, null);

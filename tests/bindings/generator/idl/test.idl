@@ -116,6 +116,16 @@ interface TestThing : TestBase {
   [Reflect] attribute DOMString reflected;
   [Reflect=data-count] attribute long reflectedCount;
   [Reflect] attribute boolean reflectedFlag;
+  [Reflect, ReflectDefault=7, ReflectRange=(2, 9)] attribute unsigned long reflectedClamped;
+  [ReflectPositiveWithFallback, ReflectDefault=3] attribute unsigned long reflectedFallback;
+  [Reflect, ReflectDefault=-4] attribute long reflectedSigned;
+  [ReflectPositive, ReflectDefault=1.5] attribute double reflectedPositive;
+  [Reflect] attribute DOMString overriddenReflect;
+  [Reflect] readonly attribute TestChild reflectedInterface;
+  attribute (TrustedHTML or DOMString) trustedString;
+  attribute (TrustedScript or [LegacyNullToEmptyString] DOMString) trustedEmpty;
+  undefined writeAll((TrustedHTML or DOMString)... parts);
+  attribute long hiddenMember;
   attribute EventHandler onping;
 
   const unsigned short CONST_A = 1;

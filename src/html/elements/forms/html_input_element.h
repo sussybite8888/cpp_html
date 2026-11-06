@@ -102,6 +102,17 @@ class HTMLInputElement final : public HTMLFormControlElement {
   bool hasRangeLimitation() const;
   bool isOutOfRange() const;
   bool isDefaultButton() const;  // :default for submit buttons
+  // HTML §3.2.6.1 "auto directionality form-associated elements": dir=auto reads the value of the text-like input states.
+  bool autoDirectionalityControlValue(String& out) const override {
+    switch (type_) {
+      case forms::InputType::Hidden: case forms::InputType::Text: case forms::InputType::Search: case forms::InputType::Tel:
+      case forms::InputType::Url: case forms::InputType::Email: case forms::InputType::Password: case forms::InputType::Submit:
+      case forms::InputType::Reset: case forms::InputType::Button:
+        out = value();
+        return true;
+      default: return false;
+    }
+  }
   bool matchesCheckedPseudo() const { return checked_ && (type_ == forms::InputType::Checkbox || type_ == forms::InputType::Radio); }
   bool matchesIndeterminatePseudo() const;
   bool matchesDefaultPseudo() const;

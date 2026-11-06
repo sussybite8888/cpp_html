@@ -40,13 +40,16 @@ test(function() {
   assert_true(r.delegatesFocus); assert_equals(r.slotAssignment, 'manual'); assert_true(r.clonable); assert_true(r.serializable);
 }, 'ShadowRootInit options');
 
-// dom::Element::attachShadow checks the local name only: DOM section 4.9 also requires the HTML namespace.
-test_skip_until('followups-w3', function() {
-  // Only valid shadow hosts: the check uses the element namespace and local name
-  assert_throws_dom('NotSupportedError', function() { document.createElementNS('urn:other', 'div').attachShadow({mode: 'open'}); });
-  assert_throws_dom('NotSupportedError', function() { document.createElementNS('urn:other', 'a-b').attachShadow({mode: 'open'}); },
-                    'custom element names outside the HTML namespace are not hosts');
-}, 'attachShadow on invalid hosts');
+// DOM section 4.9 also requires the HTML namespace for a valid shadow host name, but Chrome 156 checks the local name only
+// (an element of another namespace named div may host: behaviors.chrome.json shadowHosts.svg), and Chrome parity wins.
+test(function() {
+  var other = document.createElementNS('urn:other', 'div');
+  assert_equals(other.attachShadow({mode: 'open'}).host, other, 'Chrome: the namespace is not checked');
+  var custom = document.createElementNS('urn:other', 'a-b');
+  assert_equals(custom.attachShadow({mode: 'open'}).host, custom);
+  assert_throws_dom('NotSupportedError', function() { document.createElementNS('urn:other', 'input').attachShadow({mode: 'open'}); });
+  assert_throws_dom('NotSupportedError', function() { document.createElementNS('urn:other', 'a').attachShadow({mode: 'open'}); });
+}, 'attachShadow host names (Chrome parity)');
 
 test(function() {
   var host = mkHost(), sr = host.attachShadow({mode: 'open'});

@@ -13,6 +13,7 @@
 #include "html/elements/forms/form_associated_custom.h"
 #include "html/elements/forms/html_controls.h"
 #include "html/elements/forms/html_form_element.h"
+#include "html/elements/interactive/popover.h"
 #include "html/elements/forms/html_input_element.h"
 #include "html/elements/forms/html_select_element.h"
 #include "html/elements/forms/html_textarea_element.h"
@@ -560,41 +561,40 @@ std::vector<std::string>& hookLog() {
   return log;
 }
 void closeDialog(dom::Element& dialog, const String& result) { hookLog().push_back("close:" + u8(dialog.getAttribute(qa(AtomicString("id"))).string()) + ":" + u8(result)); }
-void runCommand(dom::Element& target, const String& command, dom::Element& source) {
-  hookLog().push_back("command:" + u8(target.getAttribute(qa(AtomicString("id"))).string()) + ":" + u8(command) + ":" + u8(source.getAttribute(qa(AtomicString("id"))).string()));
-}
 }  // namespace
 
 TEST(FormsSubmission, DialogMethodAndCommandInvokers) {
   Fixture f;
   f.parse(uR"(<dialog id=dlg><form id=f method=dialog><input name=x value=1><button id=ok value=done>ok</button></form></dialog>
-    <div id=target></div><button id=inv command=toggle-popover commandfor=target></button><button id=none command=show-modal commandfor=missing></button>
+    <dialog id=target open></dialog><button id=inv command=close commandfor=target></button><button id=none command=show-modal commandfor=missing></button>
     <form id=g><button id=inv2 type=button command="--custom" commandfor=target></button></form>)");
   hookLog().clear();
   setDialogCloser(&closeDialog);
-  setCommandHandler(&runCommand);
   f.click(*f.doc->getElementById(AtomicString("ok")));
   EXPECT_EQ(hookLog(), (std::vector<std::string>{"close:dlg:done"}));
   EXPECT_TRUE(f.catcher.submissions.empty()) << "a dialog form never navigates";
   hookLog().clear();
   std::vector<std::string> commandEvents;
-  f.doc->getElementById(AtomicString("target"))->addEventListener(AtomicString("command"), makeRef<dom::NativeEventListener>([&](dom::Event& e) {
+  dom::Element* target = f.doc->getElementById(AtomicString("target"));
+  target->addEventListener(AtomicString("command"), makeRef<dom::NativeEventListener>([&](dom::Event& e) {
     commandEvents.push_back(u8(static_cast<dom::CommandEvent&>(e).command()));
   }));
+  // The invoker steps are html/elements/interactive/invokers.cpp's (HTML §4.10.6): the command event, then the command steps
+  // (popovers need a document host, so a dialog is the target here).
+  const AtomicString open("open");
   f.click(*f.doc->getElementById(AtomicString("inv")));
-  EXPECT_EQ(commandEvents, (std::vector<std::string>{"toggle-popover"}));
-  EXPECT_EQ(hookLog(), (std::vector<std::string>{"command:target:toggle-popover:inv"}));
-  hookLog().clear();
+  EXPECT_EQ(commandEvents, (std::vector<std::string>{"close"}));
+  EXPECT_FALSE(target->hasAttribute(dom::QualifiedName::attribute(open))) << "the close command closes the dialog";
+  target->setAttribute(open, AtomicString(""), f.es);
   f.click(*f.doc->getElementById(AtomicString("none")));
-  EXPECT_TRUE(hookLog().empty()) << "no commandfor target, no command";
-  f.doc->getElementById(AtomicString("target"))->addEventListener(AtomicString("command"), makeRef<dom::NativeEventListener>([](dom::Event& e) { e.preventDefault(); }));
+  EXPECT_EQ(commandEvents.size(), 1u) << "no commandfor target, no command";
+  target->addEventListener(AtomicString("command"), makeRef<dom::NativeEventListener>([](dom::Event& e) { e.preventDefault(); }));
   f.click(*f.doc->getElementById(AtomicString("inv")));
-  EXPECT_TRUE(hookLog().empty()) << "a canceled command event skips the command steps";
+  EXPECT_TRUE(target->hasAttribute(dom::QualifiedName::attribute(open))) << "a canceled command event skips the command steps";
   f.click(*f.doc->getElementById(AtomicString("inv2")));
-  EXPECT_TRUE(hookLog().empty());
+  EXPECT_TRUE(target->hasAttribute(dom::QualifiedName::attribute(open)));
   EXPECT_EQ(commandEvents.back(), "--custom") << "a custom command still fires the event";
   setDialogCloser(nullptr);
-  setCommandHandler(nullptr);
 }
 
 TEST(FormsSubmission, FormDataEventLetsListenersEditEntries) {
@@ -1055,4 +1055,20 @@ TEST(FormsFace, ElementInternalsFormAssociation) {
   dom::Element* plain = f.doc->getElementById(AtomicString("y"));
   ASSERT_TRUE(plain != nullptr);
   EXPECT_TRUE(isFormAssociatedCustomElement(*plain));
+}
+
+// HTML §3.2.6.1 "auto directionality form-associated elements": dir=auto reads the value of a textarea and of the text-like
+// input states (and not the descendant text of anything else).
+TEST(FormsDirection, AutoDirectionalityReadsTheControlValue) {
+  Fixture f;
+  f.parse(u"<textarea id=t dir=auto></textarea><input id=i dir=auto><input id=d type=date dir=auto><input id=l dir=auto>");
+  const String hebrew = String::fromUtf8("\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d");
+  EXPECT_TRUE(f.get<HTMLElement>("t")->directionality() == gfx::TextDirection::Ltr) << "an empty value is ltr";
+  f.get<HTMLTextAreaElement>("t")->setValue(hebrew);
+  EXPECT_TRUE(f.get<HTMLElement>("t")->directionality() == gfx::TextDirection::Rtl);
+  f.input("i")->setValue(hebrew, f.es);
+  EXPECT_TRUE(f.get<HTMLElement>("i")->directionality() == gfx::TextDirection::Rtl);
+  f.input("l")->setValue(String("abc"), f.es);
+  EXPECT_TRUE(f.get<HTMLElement>("l")->directionality() == gfx::TextDirection::Ltr);
+  EXPECT_TRUE(f.get<HTMLElement>("d")->directionality() == gfx::TextDirection::Ltr) << "a date input reads descendants, none here";
 }

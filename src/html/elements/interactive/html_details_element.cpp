@@ -54,7 +54,7 @@ dom::Element* HTMLDetailsElement::summaryForDetails() const {
 void HTMLDetailsElement::buildShadowTree() {
   if (summarySlot_) return;
   dom::Document& doc = document();
-  dom::ShadowRoot& root = ensureUserAgentShadowRoot();
+  dom::ShadowRoot& root = ensureUserAgentShadowRoot(dom::SlotAssignmentMode::Manual);
   RefPtr<dom::Element> defaultSummary = doc.createElement(dom::QualifiedName::html(AtomicString("summary")), false);
   defaultSummary->appendChildInternal(dom::Text::create(doc, "Details"));
   summarySlot_ = doc.createElement(dom::QualifiedName::html(AtomicString("slot")), false);
@@ -79,21 +79,6 @@ void HTMLDetailsElement::assignSlots() {
   }
   summarySlot_->assign(summaryNodes);
   contentSlot_->assign(contentNodes);
-  // dom creates every UA shadow root in named slot assignment mode (Element::ensureUserAgentShadowRoot), where
-  // assign() records the manual assignment without using it; apply the assignment to the slot state directly.
-  if (dom::ShadowRoot* root = userAgentShadowRoot(); root && root->slotAssignment() == dom::SlotAssignmentMode::Named) {
-    auto apply = [](dom::Element& slot, const std::vector<RefPtr<dom::Node>>& nodes) {
-      std::vector<dom::Node*> raw;
-      for (const RefPtr<dom::Node>& n : nodes) {
-        raw.push_back(n.get());
-        n->setAssignedSlotInternal(&slot);
-      }
-      slot.setAssignedNodesInternal(std::move(raw));
-      slot.setNeedsStyleRecalc(dom::StyleChangeType::Reattach);
-    };
-    apply(*summarySlot_, summaryNodes);
-    apply(*contentSlot_, contentNodes);
-  }
 }
 
 // Blink HTMLDetailsElement::ParseAttribute(open): the content slot is content-visibility: hidden while closed.

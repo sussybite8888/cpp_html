@@ -1,5 +1,6 @@
-// SHA-2 (FIPS 180-4) and SRI metadata matching (W3C SRI §3.3) for classic scripts.
-#include "html/elements/scripting/subresource_integrity.h"
+// SHA-2 (FIPS 180-4) and SRI metadata matching (W3C SRI §3.3): the one implementation, used by the fetcher's main fetch
+// (ResourceRequest::integrity) and by html's script elements.
+#include "loader/integrity.h"
 
 #include <array>
 #include <cstring>
@@ -8,7 +9,7 @@
 
 #include "base/base64.h"
 
-namespace web::html {
+namespace web::loader {
 
 namespace {
 
@@ -117,7 +118,7 @@ std::string sha2(IntegrityAlgorithm algorithm, ByteSpan data) {
   return bigEndian(compress<uint64_t, 80>(data, is384 ? h384 : h512, kK512, kSig512), is384 ? 48 : 64);
 }
 
-bool scriptIntegrityMatches(std::string_view metadata, ByteSpan body) {
+bool integrityMatches(std::string_view metadata, ByteSpan body) {
   struct Token {
     IntegrityAlgorithm algorithm;
     std::string digest;
@@ -159,4 +160,4 @@ bool scriptIntegrityMatches(std::string_view metadata, ByteSpan body) {
   return false;
 }
 
-}  // namespace web::html
+}  // namespace web::loader

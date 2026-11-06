@@ -58,7 +58,9 @@ cpp_html_add_generator(gen_css_properties gen_css_properties.py
 
 # --- HTML/SVG/MathML element and attribute name tables ---------------------
 # Packages add well-known attribute names in src/<module>/<dir>/attribute_names_<area>.txt.
-file(GLOB _attr_fragments CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*/*/attribute_names_*.txt")
+# One and two directories below the module (src/html/elements/<area>/ packages own nothing shallower).
+file(GLOB _attr_fragments CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*/*/attribute_names_*.txt"
+     "${CMAKE_SOURCE_DIR}/src/*/*/*/attribute_names_*.txt")
 cpp_html_add_generator(gen_element_tables gen_element_tables.py
   INPUTS third_party/webref/elements/html.json third_party/webref/elements/SVG2.json
          third_party/webref/elements/mathml-core.json "${CPP_HTML_GEN_DIR}/attribute_names.txt"

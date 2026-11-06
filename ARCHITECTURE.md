@@ -1687,3 +1687,36 @@ Layout/Animation worklets, Houdini custom layout, paged media layout, extensions
 (deterministic, `webapi-device-stubs`): Permissions (`query` -> denied), Geolocation (error PERMISSION_DENIED),
 Notifications (`permission` "denied"), Clipboard read (rejects; write works in-process), `navigator.vibrate` (false),
 `requestFullscreen` / `requestPointerLock` / `screen.orientation.lock` (reject).
+
+## Appendix: contracts as built (waves 0-3, aligned by w3-followups)
+
+The wave-0 headers differ from the text above in these places; the code is authoritative and `docs/STATUS.md`
+("Contract changes") has the history.
+
+- **dom (§3).** `Document::eventLoop()` and `fetcher()` return references. `RenderingHost` has the pure virtuals
+  `nodeWillBeRemoved`, `childrenChanged`, `idChanged`, and `pseudoStateChanged(Element&, PseudoState)`; Element pseudo
+  accessors take a `PseudoKey`. `ScriptHost` gained `fetchModuleGraph`, `evaluateModuleScript`, `registerImportMap`;
+  `runClassicScript` takes `startLine`, and `dom::ModuleSource` carries an inline module's `startLine`.
+  `scriptBlockingStyleSheetCount()` and `renderBlockingResourceCount()` replace `pendingStylesheetCount()` and
+  `haveRenderBlockingResourcesLoaded()`. `AbortSignal::create(ExecutionContext&)`. Event JS values are `JSValueSlot`;
+  `JSTracer` has no `traceWrapper`; `wrapperTypeKey()` is pure virtual (every concrete wrapper uses
+  `DEFINE_WRAPPERTYPEINFO`). `Element::ensureUserAgentShadowRoot(SlotAssignmentMode)` and `Element::setInertHook` are
+  how html's `<details>` and modal dialogs plug in. `HTMLCollection::setReorder` orders `table.rows`.
+  `dom::PseudoId` lists the `::-webkit-scrollbar*`, `::-webkit-resizer` and `::search-text` pseudo-elements.
+- **css (§2.4).** `css::TokenizedText` is the tokenizer type (no `CSSTokenizer`). `ColorResolveContext` has a
+  system-colour lookup. Deliberate deviations from Chrome 155: selector arguments nested deeper than 64 drop the rule,
+  and media, supports and container conditions nested deeper than 256 are general-enclosed.
+  `CSSNumericValue::cssText()` prints an `<integer>` in full; `aspect-ratio` keeps math functions as `calc(<n>)`.
+- **generator (§19).** `(TrustedHTML or DOMString)` and the other Trusted Types unions are plain strings (Trusted Types are
+  not exposed), and a union alternative whose interface no manifest implements drops out
+  (`HTMLOrSVGScriptElement` is `HTMLScriptElement`). `[Reflect]` supports numeric `[ReflectDefault]`, `[ReflectRange]`,
+  `[ReflectPositive*]`, `Element?` (explicit element references) and plain accessors for interface types
+  (`DOMTokenList`); a manifest `get`/`set`/`impl` overrides it; `"hidden": true` removes a member Chrome lacks. A mixin
+  `partials` entry takes `"interface"` to apply to one includer (Document's GlobalEventHandlers) and `"overrides"` for
+  per-member overrides that do not narrow the claim.
+- **browser (§8).** `PageSettings::deterministic`. A new Window and Realm is made for every document (HTML §7.4 reuses the
+  initial `about:blank` Window; this engine does not).
+- **layout JSON (§14.1-§14.2).** `--fonts` follows `CSS.getPlatformFontsForNode`: it covers the element's whole flat subtree
+  including pseudo text. `::first-letter` fragments sit under the Text node's entry. Frame documents use top-document
+  coordinates. `scroll` is emitted only for boxed elements that are not inline, contents, none or internal table boxes.
+  Coordinates are rounded with `Math.round(v*64)/64`. Text directly inside a shadow root has no owner (warned, dropped).

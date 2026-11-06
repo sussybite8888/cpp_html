@@ -31,6 +31,11 @@ class HTMLTextAreaElement final : public HTMLFormControlElement {
   String defaultValue() const;
   void setDefaultValue(const String& v);
   String value() const;  // the API value: the raw value with newlines normalized to LF
+  // HTML §3.2.6.1: dir=auto on a textarea reads its value.
+  bool autoDirectionalityControlValue(String& out) const override {
+    out = value();
+    return true;
+  }
   void setValue(const String& v);
   unsigned textLength() const { return static_cast<unsigned>(value().length()); }
   void select();

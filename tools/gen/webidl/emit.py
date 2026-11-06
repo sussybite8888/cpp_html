@@ -298,6 +298,8 @@ class InterfaceEmitter:
             if self.model.member_exposure(self.it, m) == 0:
                 continue
             key = member_key(m)
+            if claim.override(key).get("hidden"):
+                continue  # in webref's IDL, not in Chrome (HTMLElement.headingOffset, headingReset, accessKeyLabel)
             if m.kind == "operation":
                 gk = ("op", m.static, m.name) if m.name else ("special", key)
             elif m.kind == "constructor":

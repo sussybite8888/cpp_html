@@ -539,10 +539,12 @@ ShadowRoot* Element::shadowRootForSlotting() const {
   return rareData_->shadowRoot ? rareData_->shadowRoot.get() : rareData_->uaShadowRoot.get();
 }
 
-ShadowRoot& Element::ensureUserAgentShadowRoot() {
+ShadowRoot& Element::ensureUserAgentShadowRoot(SlotAssignmentMode mode) {
   ElementRareData& rd = ensureRareData();
   if (!rd.uaShadowRoot) {
-    rd.uaShadowRoot = ShadowRoot::create(document(), *this, ShadowRootInit{ShadowRootMode::Closed}, true);
+    ShadowRootInit init{ShadowRootMode::Closed};
+    init.slotAssignment = mode;
+    rd.uaShadowRoot = ShadowRoot::create(document(), *this, init, true);
     web::notifyWrapperOwnerChanged(*rd.uaShadowRoot);
   }
   return *rd.uaShadowRoot;
@@ -785,10 +787,15 @@ int Element::tabIndex() const {
   return supportsFocus() ? 0 : -1;
 }
 
+namespace {
+Element::InertHook gInertHook = nullptr;
+}
+void Element::setInertHook(InertHook hook) { gInertHook = hook; }
+
 bool Element::isInert() const {
   for (const Element* e = this; e; e = e->parentElement())
     if (e->hasAttribute(QualifiedName::attribute(attr_names::kInert))) return true;
-  return false;
+  return gInertHook && gInertHook(*this);
 }
 
 RefPtr<Node> Element::cloneNodeSelf(Document& document) const {
