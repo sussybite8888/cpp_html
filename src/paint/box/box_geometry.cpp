@@ -162,9 +162,11 @@ BoxGeometry computeBoxGeometry(const layout::PhysicalBoxFragment& f, layout::Phy
     g.border = gfx::BoxEdges(s.borderTopWidth(), s.borderRightWidth(), s.borderBottomWidth(), s.borderLeftWidth());
   }
   for (float* w : {&g.border.top, &g.border.right, &g.border.bottom, &g.border.left}) *w = std::max(0.0f, finiteOr(*w, 0));
-  // The two borders on an axis never exceed the box (a smaller box drops the second border as Blink does).
-  if (g.border.left + g.border.right > g.borderBox.width) g.border.right = std::max(0.0f, g.borderBox.width - g.border.left);
-  if (g.border.top + g.border.bottom > g.borderBox.height) g.border.bottom = std::max(0.0f, g.borderBox.height - g.border.top);
+  // The two borders on an axis never exceed the box (a smaller box drops what does not fit, as Blink does).
+  g.border.left = std::min(g.border.left, g.borderBox.width);
+  g.border.right = std::min(g.border.right, g.borderBox.width - g.border.left);
+  g.border.top = std::min(g.border.top, g.borderBox.height);
+  g.border.bottom = std::min(g.border.bottom, g.borderBox.height - g.border.top);
   g.outer = borderRoundedRect(s, g.borderBox, g.sides);
   g.paddingBox = g.outer.inset(g.border);
   g.contentBox = g.paddingBox.inset(g.padding);

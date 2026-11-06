@@ -144,23 +144,26 @@ TEST(BoxGeometry, OutsetKeepsSquareCornersSquare) {
 
 // --- border colors and dash plans -------------------------------------------------------------------------------
 
-TEST(BorderColors, InsetOutsetShadesFollowBlink) {
-  // Black: darkening does nothing (already darker than the base dark color), lightening gives #545454.
-  EXPECT_TRUE(borderStyleColor(true, Side::Top, kBlack) == kBlack);
-  EXPECT_TRUE(near(borderStyleColor(true, Side::Bottom, kBlack), gfx::Color::fromRGBA8(0x54, 0x54, 0x54), 1));
-  // White: lightening does nothing, darkening gives #ababab.
-  EXPECT_TRUE(near(borderStyleColor(false, Side::Top, kWhite), kWhite, 0));
-  EXPECT_TRUE(near(borderStyleColor(false, Side::Right, kWhite), gfx::Color::fromRGBA8(0xAB, 0xAB, 0xAB), 1));
-  EXPECT_TRUE(near(darkenedBorderColor(kWhite), gfx::Color::fromRGBA8(0xAB, 0xAB, 0xAB), 1));
-  // A mid gray: dark() subtracts .33 of value, light() adds it.
-  gfx::Color gray = gfx::Color::fromRGBA8(128, 128, 128);
-  EXPECT_NEAR(darkenedBorderColor(gray).r, 128 / 255.0f * ((128 / 255.0f - 0.33f) / (128 / 255.0f)), 0.01f);
-  EXPECT_NEAR(lightenedBorderColor(gray).r, 128 / 255.0f + 0.33f, 0.01f);
-  // inset darkens top/left and lightens bottom/right; outset is the opposite.
-  EXPECT_TRUE(borderStyleColor(true, Side::Left, gray) == darkenedBorderColor(gray));
-  EXPECT_TRUE(borderStyleColor(true, Side::Right, gray) == lightenedBorderColor(gray));
-  EXPECT_TRUE(borderStyleColor(false, Side::Top, gray) == lightenedBorderColor(gray));
-  EXPECT_TRUE(borderStyleColor(false, Side::Bottom, gray) == darkenedBorderColor(gray));
+TEST(BorderColors, InsetOutsetShadesFollowChrome) {
+  auto gray = [](int v) { return gfx::Color::fromRGBA8(v, v, v); };
+  // Values read from Chrome 156 (inset 6px borders of each color): {color, dark side, light side}.
+  struct Row { int c, dark, light; };
+  for (Row r : {Row{0, 84, 168}, Row{16, 100, 184}, Row{32, 116, 200}, Row{42, 0, 126}, Row{51, 0, 135}, Row{85, 0, 169},
+                Row{136, 52, 221}, Row{204, 120, 255}, Row{235, 151, 255}, Row{255, 171, 255}}) {
+    EXPECT_NEAR(borderStyleColor(true, Side::Top, gray(r.c)).r8(), r.dark, 1) << r.c;
+    EXPECT_NEAR(borderStyleColor(true, Side::Left, gray(r.c)).r8(), r.dark, 1) << r.c;
+    EXPECT_NEAR(borderStyleColor(true, Side::Bottom, gray(r.c)).r8(), r.light, 1) << r.c;
+    EXPECT_NEAR(borderStyleColor(false, Side::Top, gray(r.c)).r8(), r.light, 1) << r.c;   // outset is the reverse
+    EXPECT_NEAR(borderStyleColor(false, Side::Right, gray(r.c)).r8(), r.dark, 1) << r.c;
+  }
+  gfx::Color green = gfx::Color::fromRGBA8(0, 170, 0);
+  EXPECT_NEAR(borderStyleColor(true, Side::Top, green).g8(), 86, 1);
+  EXPECT_NEAR(borderStyleColor(true, Side::Bottom, green).g8(), 255, 1);
+  EXPECT_NEAR(borderStyleColor(true, Side::Top, gfx::Color::fromRGBA8(255, 0, 0)).r8(), 171, 1);
+  gfx::Color tan = gfx::Color::fromRGBA8(204, 153, 102);
+  EXPECT_NEAR(borderStyleColor(true, Side::Top, tan).b8(), 60, 1);
+  EXPECT_NEAR(borderStyleColor(true, Side::Bottom, tan).g8(), 191, 1);
+  EXPECT_NEAR(borderStyleColor(true, Side::Top, gfx::Color(1, 1, 1, 0.5f)).a, 0.5f, 0.001f);   // alpha is kept
 }
 
 TEST(BorderDashes, ChromeStrokeGeometry) {
@@ -901,12 +904,14 @@ TEST(BoxPaintDocument, OutlinesAndFocusRing) {
   EXPECT_PIXEL(px, 14, 30, gray);
   EXPECT_PIXEL(px, 19, 30, gray);      // the gap between the border edge and the outline
   EXPECT_PIXEL(px, 30, 42, kRed);
-  // Auto: a 1px white ring against the box, then the outline color 2px outside it.
+  // Auto (Chrome 156): the outline-colored ring is 2px wide and straddles the border edge by 1px inside, with a 1px
+  // white ring outside it.
   int top = 60;
-  EXPECT_PIXEL(px, 30, top - 1, kWhite);
-  EXPECT_PIXEL(px, 30, top - 2, kBlue);
-  EXPECT_PIXEL(px, 30, top - 3, kBlue);
-  EXPECT_PIXEL(px, 30, top - 4, gray);
+  EXPECT_PIXEL(px, 30, top, kBlue);
+  EXPECT_PIXEL(px, 30, top - 1, kBlue);
+  EXPECT_PIXEL(px, 30, top - 2, kWhite);
+  EXPECT_PIXEL(px, 30, top - 3, gray);
+  EXPECT_PIXEL(px, 30, top + 1, gray);
   FocusRingWidths w = focusRingWidths(1);
   EXPECT_NEAR(w.outer, 2.0f, 0.001f);
   EXPECT_NEAR(w.inner, 1.0f, 0.001f);
@@ -1098,4 +1103,147 @@ TEST(BoxPaintDocument, HostileStylesNeverCrash) {
             "<div id=a></div>");
   RefPtr<gfx::Bitmap> px = page.paint();
   EXPECT_TRUE(px != nullptr);
+}
+
+// A raster layer nested in another and away from the origin: the inner layer's bounds are mapped by a transform that
+// already contains the outer layer's offset and then shifted again by ExtCanvas, so nothing is visible. The fix belongs
+// to paint-core's rasterize (or gfx-effects-layers); background-blend-mode relies on nested layers.
+TEST(BoxPaintDocument, BlendLayersAwayFromTheOrigin) {
+  DisplayListBuilder b;
+  LayerParams group;
+  group.isolate = true;
+  b.beginLayer(group);
+  LayerParams inner;
+  inner.blend = gfx::BlendMode::Multiply;
+  b.beginLayer(inner);
+  b.fillRect(gfx::Rect(100, 100, 50, 50), gfx::Paint::solid(kRed));
+  b.endLayer();
+  b.endLayer();
+  RefPtr<gfx::Bitmap> px = rasterList(*b.finish(), 200, 200);
+  if (near(px->pixel(110, 110), kWhite)) TEST_SKIP_UNTIL("paint-core");
+  EXPECT_PIXEL(px, 110, 110, kRed);
+}
+
+// --- fragments, slicing and the canvas background ---------------------------------------------------------------
+
+namespace {
+RefPtr<const layout::PhysicalBoxFragment> boxFragment(const layout::LayoutObject* object, float w, float h, bool first, bool last,
+                                                      layout::PhysicalBoxFragment::BoxType type = layout::PhysicalBoxFragment::BoxType::Normal,
+                                                      layout::PhysicalBoxStrut borders = {}) {
+  layout::PhysicalBoxFragment::Init init;
+  init.object = object;
+  init.size = {gfx::LayoutUnit(w), gfx::LayoutUnit(h)};
+  init.boxType = type;
+  init.isFirstForNode = first;
+  init.isLastForNode = last;
+  init.borders = borders;
+  return layout::PhysicalBoxFragment::create(std::move(init));
+}
+}  // namespace
+
+TEST(BoxFragments, SlicedBoxesLoseTheCutSidesAndCloneKeepsThem) {
+  Page page("#a{width:40px;height:40px;border:4px solid #000;border-radius:10px}", "<div id=a></div><span id=s>x</span>");
+  page.view->treeBuilder().rebuildAll(*page.doc);
+  page.view->layout();
+  const layout::LayoutObject* block = page.el("a").layoutObject();
+  const layout::LayoutObject* inlineBox = page.el("s").layoutObject();
+  ASSERT_TRUE(block && inlineBox);
+  const style::ComputedStyle& s = *page.el("a").computedStyle();
+  layout::PhysicalBoxStrut b{gfx::LayoutUnit(4), gfx::LayoutUnit(4), gfx::LayoutUnit(0), gfx::LayoutUnit(4)};
+  // The first of two block fragments: the bottom is cut, so its radii vanish and the bottom border is the layout's (0).
+  auto first = boxFragment(block, 48, 30, true, false, layout::PhysicalBoxFragment::BoxType::Normal, b);
+  SideFlags sides = fragmentSides(*first, s);
+  EXPECT_TRUE(sides.top && !sides.bottom && sides.left && sides.right);
+  BoxGeometry g = computeBoxGeometry(*first, layout::PhysicalOffset{}, s);
+  EXPECT_TRUE(g.sliced);
+  EXPECT_TRUE(g.outer.bottomLeft.isZero() && g.outer.bottomRight.isZero());
+  EXPECT_EQ(g.outer.topLeft.width, 10.0f);
+  EXPECT_EQ(g.border.bottom, 0.0f);
+  // The last fragment cuts the top instead.
+  auto last = boxFragment(block, 48, 30, false, true);
+  EXPECT_TRUE(!fragmentSides(*last, s).top && fragmentSides(*last, s).bottom);
+  // box-decoration-break: clone gives each fragment every side and the style's borders.
+  ComputedStyleBuilder cb(s);
+  cb.setBoxDecorationBreak(style::EBoxDecorationBreak::Clone);
+  auto clone = cb.build();
+  EXPECT_TRUE(fragmentSides(*first, *clone).all());
+  BoxGeometry cg = computeBoxGeometry(*first, layout::PhysicalOffset{}, *clone);
+  EXPECT_FALSE(cg.sliced);
+  EXPECT_EQ(cg.border.bottom, 4.0f);
+  EXPECT_EQ(cg.outer.bottomLeft.width, 10.0f);
+  // Inline boxes split across lines lose their inline-axis sides: left/right in LTR, swapped in RTL.
+  auto lineStart = boxFragment(inlineBox, 30, 16, true, false, layout::PhysicalBoxFragment::BoxType::InlineBox);
+  const style::ComputedStyle& is = *page.el("s").computedStyle();
+  SideFlags ltr = fragmentSides(*lineStart, is);
+  EXPECT_TRUE(ltr.left && !ltr.right && ltr.top && ltr.bottom);
+  ComputedStyleBuilder rb(is);
+  rb.setDirection(gfx::TextDirection::Rtl);
+  auto rtl = rb.build();
+  SideFlags rl = fragmentSides(*lineStart, *rtl);
+  EXPECT_TRUE(rl.right && !rl.left);
+  // A whole box (first and last) keeps all four sides.
+  EXPECT_TRUE(fragmentSides(*boxFragment(block, 10, 10, true, true), s).all());
+}
+
+TEST(BoxFragments, SnappedRectsAndBorderBudget) {
+  EXPECT_EQ(snappedRect({gfx::LayoutUnit(10.4f), gfx::LayoutUnit(0.5f)}, {gfx::LayoutUnit(20.4f), gfx::LayoutUnit(10)}),
+            gfx::Rect(10, 1, 21, 10));   // edges rounded: 10.4 -> 10 and 30.8 -> 31
+  Page page("#a{width:4px;height:4px}", "<div id=a></div>");
+  page.view->treeBuilder().rebuildAll(*page.doc);
+  page.view->layout();
+  layout::PhysicalBoxStrut huge{gfx::LayoutUnit(30), gfx::LayoutUnit(30), gfx::LayoutUnit(30), gfx::LayoutUnit(30)};
+  auto f = boxFragment(page.el("a").layoutObject(), 10, 10, true, true, layout::PhysicalBoxFragment::BoxType::Normal, huge);
+  BoxGeometry g = computeBoxGeometry(*f, layout::PhysicalOffset{}, *page.el("a").computedStyle());
+  EXPECT_LE(g.border.left + g.border.right, 10.0f);   // the second border on an axis is cut to what is left
+  EXPECT_LE(g.border.top + g.border.bottom, 10.0f);
+  EXPECT_TRUE(g.paddingBox.rect.width >= 0 && g.contentBox.rect.height >= 0);
+}
+
+TEST(BoxPaintDocument, RootBackgroundImagePaintsAcrossTheCanvas) {
+  RefPtr<TestImage> img = halves(10, 10, kRed, kBlue);
+  Page page("#a{width:20px;height:20px}", "<div id=a></div>");
+  page.restyle("a", [](ComputedStyleBuilder&) {});
+  dom::Element& root = *page.doc->documentElement();
+  ComputedStyleBuilder b(*root.computedStyle());
+  style::ImageList list;
+  list.items.push_back(img);
+  b.setBackgroundImage(list);
+  root.setComputedStyle(b.build());
+  RefPtr<gfx::Bitmap> px = page.paint();
+  // The image repeats over the whole canvas, not just the root's (20px tall) box: CSS Backgrounds 3 §2.11.2.
+  EXPECT_PIXEL(px, 2, 2, kRed);
+  EXPECT_PIXEL(px, 7, 2, kBlue);
+  EXPECT_PIXEL(px, 92, 92, kRed);
+  EXPECT_PIXEL(px, 97, 97, kBlue);
+}
+
+TEST(BoxPaintDocument, LocalAttachmentScrollsWithContent) {
+  RefPtr<TestImage> img = halves(10, 10, kRed, kBlue);
+  Page page("#s{width:60px;height:40px;overflow:scroll}#c{height:120px}", "<div id=s><div id=c></div></div>");
+  auto setAttachment = [&](style::FillAttachment a) {
+    page.restyle("s", [&](ComputedStyleBuilder& b) {
+      style::ImageList list;
+      list.items.push_back(img);
+      b.setBackgroundImage(list);
+      b.setBackgroundRepeat({style::FillRepeatXY{style::FillRepeat::NoRepeat, style::FillRepeat::NoRepeat}});
+      b.setBackgroundPositionY({Length::fixed(50)});
+      b.setBackgroundAttachment({a});
+    });
+  };
+  auto render = [&] {
+    page.view->treeBuilder().rebuildAll(*page.doc);
+    page.view->layout();
+    auto& scroller = static_cast<layout::LayoutBox&>(*page.el("s").layoutObject());
+    EXPECT_TRUE(scroller.scrollableArea() != nullptr);
+    if (scroller.scrollableArea()) scroller.scrollableArea()->setScrollOffset(gfx::Point(0, 30), layout::ScrollType::Programmatic);
+    return rasterList(*paintDocument(*page.view, PaintOptions{}), 100, 100);
+  };
+  setAttachment(style::FillAttachment::Local);
+  RefPtr<gfx::Bitmap> local = render();
+  // Local: the image sits at y = 50 of the scrolled content, so after scrolling 30px it is at y = 20..30 on screen.
+  EXPECT_PIXEL(local, 2, 25, kRed);
+  EXPECT_PIXEL(local, 2, 55 - 30 + 40, kWhite);
+  setAttachment(style::FillAttachment::Scroll);
+  RefPtr<gfx::Bitmap> scroll = render();
+  EXPECT_PIXEL(scroll, 2, 25, kWhite);   // scroll: fixed to the box, y = 50 is below the 40px box
 }

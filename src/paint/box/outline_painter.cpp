@@ -9,6 +9,8 @@ namespace web::paint::box {
 
 namespace {
 
+constexpr float kFocusRingInsideBorder = 1;   // Blink: the ring may overlap 1px of the border
+
 css::Keyword outlineKeyword(style::EOutlineStyle s) {
   using S = style::EOutlineStyle;
   switch (s) {
@@ -45,7 +47,7 @@ float outlineReach(const style::ComputedStyle& s) {
   float offset = std::isfinite(s.outlineOffset()) ? s.outlineOffset() : 0;
   if (s.outlineStyle() == style::EOutlineStyle::Auto) {
     FocusRingWidths w = focusRingWidths(s.effectiveZoom());
-    return std::max(0.0f, offset + std::ceil(w.inner) + w.outer);
+    return std::max(0.0f, offset - kFocusRingInsideBorder + w.outer + std::ceil(w.inner));
   }
   float width = std::isfinite(s.outlineWidth()) ? s.outlineWidth() : 0;
   return width > 0 ? std::max(0.0f, offset + width) : 0;
@@ -60,11 +62,15 @@ void paintOutline(PaintContext& ctx, const style::ComputedStyle& s, const gfx::R
   DisplayListBuilder& b = ctx.builder();
   if (os == style::EOutlineStyle::Auto) {
     if (!ctx.options().paintFocusRings) return;
-    // Blink PaintFocusRing: a white inner ring against the element and the outline color outside it.
+    // Blink PaintFocusRing, as Chrome 156 draws it: the ring in the outline color is `outer` wide and starts a pixel
+    // inside the outline offset (kMaxInsideBorderWidth), with a white ring of `inner` width outside it. A box with square
+    // corners gets a 3px base radius, which is why the ring has softly rounded corners.
     FocusRingWidths w = focusRingWidths(s.effectiveZoom());
-    gfx::RoundedRect edge = outsetRoundedRect(borderEdge, offset);
-    fillOutlineBand(b, edge, std::ceil(w.inner), gfx::Color::white());
-    fillOutlineBand(b, outsetRoundedRect(edge, std::ceil(w.inner)), w.outer, color);
+    gfx::RoundedRect base = borderEdge;
+    if (!base.isRounded() && !base.rect.isEmpty()) base.topLeft = base.topRight = base.bottomRight = base.bottomLeft = gfx::Size(3, 3);
+    gfx::RoundedRect ringInner = outsetRoundedRect(base, offset - kFocusRingInsideBorder);
+    fillOutlineBand(b, ringInner, w.outer, color);
+    fillOutlineBand(b, outsetRoundedRect(ringInner, w.outer), std::ceil(w.inner), gfx::Color::white());
     return;
   }
   float width = s.outlineWidth();

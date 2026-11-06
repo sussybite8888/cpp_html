@@ -11,6 +11,7 @@ namespace {
 
 using css::Keyword;
 
+constexpr float kRoundDotMinWidth = 4;   // thinner dotted borders are drawn as squares
 constexpr int kMaxDashes = 4096;   // a side longer than this many dashes is drawn solid (untrusted lengths stay bounded)
 
 int differenceSquared(gfx::Color a, gfx::Color b) {
@@ -174,28 +175,38 @@ void addDot(gfx::Path& path, gfx::Point center, float diameter) {
   path.addEllipse(gfx::Rect(center.x - r, center.y - r, diameter, diameter));
 }
 
-// One straight side, from outer corner to outer corner.
+// One straight side, from outer corner to outer corner. Chrome draws every side over its full outer length, so the corner
+// dots and dashes of two sides drawn the same coincide and there is no diagonal cut. When a neighbour is drawn in another
+// style or color the two meet on the usual diagonal join instead: the side is then clipped to its polygon (`clip`).
 void paintDashedStraightSide(DisplayListBuilder& b, const BorderRing& ring, int s, const gfx::Path* clip) {
   const BorderEdge& e = ring.edges[s];
   const gfx::Rect& o = ring.outer.rect;
   float t = e.width;
   bool horizontal = s == 0 || s == 2;
-  float length = horizontal ? o.width : o.height;
+  gfx::Rect band;
+  switch (s) {
+    case 0: band = gfx::Rect(o.x, o.y, o.width, t); break;
+    case 2: band = gfx::Rect(o.x, o.bottom() - t, o.width, t); break;
+    case 3: band = gfx::Rect(o.x, o.y, t, o.height); break;
+    default: band = gfx::Rect(o.right() - t, o.y, t, o.height); break;
+  }
+  float length = horizontal ? band.width : band.height;
+  if (!(length > 0)) return;
   DashPlan plan = planDashes(e.style == Keyword::Dotted, t, length, false);
   gfx::Path path;
-  gfx::Rect band = s == 0 ? gfx::Rect(o.x, o.y, o.width, t)
-                 : s == 2 ? gfx::Rect(o.x, o.bottom() - t, o.width, t)
-                 : s == 3 ? gfx::Rect(o.x, o.y, t, o.height)
-                          : gfx::Rect(o.right() - t, o.y, t, o.height);
   if (plan.solid) {
     path.addRect(band);
   } else {
     float step = plan.dash + plan.gap;
     for (int i = 0; i < plan.count; ++i) {
       float start = i * step;
-      if (e.style == Keyword::Dotted) {
+      if (e.style == Keyword::Dotted && t >= kRoundDotMinWidth) {
         float c = start + plan.dash / 2;
         addDot(path, horizontal ? gfx::Point(band.x + c, band.y + t / 2) : gfx::Point(band.x + t / 2, band.y + c), t);
+      } else if (e.style == Keyword::Dotted) {
+        // Chrome draws dots up to 3px wide as crisp squares on the pixel grid.
+        float at = std::round(start);
+        path.addRect(horizontal ? gfx::Rect(band.x + at, band.y, t, t) : gfx::Rect(band.x, band.y + at, t, t));
       } else {
         path.addRect(horizontal ? gfx::Rect(band.x + start, band.y, plan.dash, t) : gfx::Rect(band.x, band.y + start, t, plan.dash));
       }
@@ -255,10 +266,19 @@ void paintDashedSides(DisplayListBuilder& b, const BorderRing& ring) {
   for (int s = 0; s < 4; ++s) {
     const BorderEdge& e = ring.edges[s];
     if (!visibleEdge(e) || !isDashLike(e.style)) continue;
-    gfx::Path poly = sideRunPolygon(ring, static_cast<Side>(s), 1);
-    bool neighbours = ring.edges[(s + 1) & 3].isPresent() || ring.edges[(s + 3) & 3].isPresent();
-    if (rounded) paintDashedRoundedSide(b, ring, s, &poly);
-    else paintDashedStraightSide(b, ring, s, neighbours ? &poly : nullptr);
+    if (rounded) {
+      gfx::Path poly = sideRunPolygon(ring, static_cast<Side>(s), 1);
+      paintDashedRoundedSide(b, ring, s, &poly);
+    } else {
+      auto joinsDiagonally = [&](int n) {
+        const BorderEdge& o = ring.edges[n & 3];
+        return o.isPresent() && !(o.style == e.style && o.color == e.color && o.width == e.width);
+      };
+      bool diagonal = joinsDiagonally(s + 1) || joinsDiagonally(s + 3);
+      gfx::Path poly;
+      if (diagonal) poly = sideRunPolygon(ring, static_cast<Side>(s), 1);
+      paintDashedStraightSide(b, ring, s, diagonal ? &poly : nullptr);
+    }
   }
 }
 
@@ -266,7 +286,7 @@ void paintDashedSides(DisplayListBuilder& b, const BorderRing& ring) {
 
 gfx::Color darkenedBorderColor(gfx::Color c) {
   // Blink Color::Dark().
-  if (c.r8() == 255 && c.g8() == 255 && c.b8() == 255) return gfx::Color::fromRGBA8(0xAB, 0xAB, 0xAB, c.a8());
+  if (c.r8() == 255 && c.g8() == 255 && c.b8() == 255) return gfx::Color(0xAB / 255.0f, 0xAB / 255.0f, 0xAB / 255.0f, c.a);
   float v = std::max({c.r, c.g, c.b});
   float multiplier = v > 0 ? std::max(0.0f, (v - 0.33f) / v) : 0.0f;
   return gfx::Color(c.r * multiplier, c.g * multiplier, c.b * multiplier, c.a);
@@ -275,24 +295,24 @@ gfx::Color darkenedBorderColor(gfx::Color c) {
 gfx::Color lightenedBorderColor(gfx::Color c) {
   // Blink Color::Light().
   float v = std::max({c.r, c.g, c.b});
-  if (v <= 0) return gfx::Color::fromRGBA8(0x54, 0x54, 0x54, c.a8());
+  if (v <= 0) return gfx::Color(0x54 / 255.0f, 0x54 / 255.0f, 0x54 / 255.0f, c.a);
   float multiplier = std::min(1.0f, v + 0.33f) / v;
   return gfx::Color(c.r * multiplier, c.g * multiplier, c.b * multiplier, c.a);
 }
 
 gfx::Color borderStyleColor(bool inset, Side side, gfx::Color color) {
-  // Blink CalculateBorderStyleColor: inset darkens the top and left, outset lightens them; the other sides do the
-  // opposite. A color already darker (lighter) than the base dark (light) color is left alone.
+  // Blink CalculateBorderStyleColor as Chrome 156 renders it (verified against a sweep of grays and colors): inset
+  // darkens the top and left and lightens the bottom and right, outset the reverse. A color no brighter than #202020
+  // cannot be darkened, so its whole pair is shifted up instead: the dark side is color.Light(), the light side
+  // color.Light().Light() (black gives #545454 and #a8a8a8).
   bool topLeft = side == Side::Top || side == Side::Left;
-  bool darken = topLeft == inset;
-  if (darken) {
-    if (differenceSquared(color, gfx::Color::black()) > differenceSquared(gfx::Color::fromRGBA8(0x20, 0x20, 0x20), gfx::Color::black()))
-      return darkenedBorderColor(color);
-  } else {
-    if (differenceSquared(color, gfx::Color::white()) > differenceSquared(gfx::Color::fromRGBA8(0xEB, 0xEB, 0xEB), gfx::Color::white()))
-      return lightenedBorderColor(color);
+  bool darkSide = topLeft == inset;
+  bool nearBlack = differenceSquared(color, gfx::Color::black()) <= differenceSquared(gfx::Color::fromRGBA8(0x20, 0x20, 0x20), gfx::Color::black());
+  if (nearBlack) {
+    gfx::Color base = lightenedBorderColor(color);
+    return darkSide ? base : lightenedBorderColor(base);
   }
-  return color;
+  return darkSide ? darkenedBorderColor(color) : lightenedBorderColor(color);
 }
 
 DashPlan planDashes(bool dotted, float thickness, float length, bool closedPath) {
@@ -342,12 +362,43 @@ DashPlan planDashes(bool dotted, float thickness, float length, bool closedPath)
 }
 
 gfx::Path sideRunPolygon(const BorderRing& ring, Side first, int count) {
+  // Blink's ClipBorderSidePolygon: the quad of a side runs from the outer corners along the diagonal join lines to the
+  // inner corners. A rounded inner corner puts part of the ring inside the inner rectangle's corner, so the join line
+  // is extended until it passes the end of the arc (or, at a corner interior to the run, the polygon takes in the
+  // arc's whole bounding square).
+  auto radiusAt = [&](int c) {
+    switch (c & 3) {
+      case 0: return ring.inner.topLeft;
+      case 1: return ring.inner.topRight;
+      case 2: return ring.inner.bottomRight;
+      default: return ring.inner.bottomLeft;
+    }
+  };
+  auto inwardX = [](int c) { return (c & 3) == 0 || (c & 3) == 3 ? 1.0f : -1.0f; };
+  auto inwardY = [](int c) { return (c & 3) == 0 || (c & 3) == 1 ? 1.0f : -1.0f; };
+  auto innerPoint = [&](int c, bool interior, bool horizontalSide) {
+    gfx::Point oc = outerCorner(ring, c), ic = innerCorner(ring, c);
+    gfx::Size r = radiusAt(c);
+    if (r.isZero()) return ic;
+    if (interior) return gfx::Point(ic.x + inwardX(c) * r.width, ic.y + inwardY(c) * r.height);
+    gfx::Point dir(ic.x - oc.x, ic.y - oc.y);
+    float t = 1;
+    if (horizontalSide && std::fabs(dir.x) > 1e-4f) t = (ic.x + inwardX(c) * r.width - oc.x) / dir.x;
+    else if (!horizontalSide && std::fabs(dir.y) > 1e-4f) t = (ic.y + inwardY(c) * r.height - oc.y) / dir.y;
+    if (!(t >= 1) || !std::isfinite(t)) t = 1;
+    return gfx::Point(oc.x + dir.x * t, oc.y + dir.y * t);
+  };
   gfx::Path p;
   int s = static_cast<int>(first);
   count = std::clamp(count, 1, 3);
   p.moveTo(outerCorner(ring, s));
   for (int k = 1; k <= count; ++k) p.lineTo(outerCorner(ring, s + k));
-  for (int k = count; k >= 0; --k) p.lineTo(innerCorner(ring, s + k));
+  for (int k = count; k >= 0; --k) {
+    // Sides 0 and 2 (top, bottom) are horizontal; the side before corner k is s + k - 1, the one after is s + k.
+    bool atStart = k == 0, atEnd = k == count;
+    int sideIndex = atStart ? s : s + k - 1;
+    p.lineTo(innerPoint(s + k, !atStart && !atEnd, (sideIndex & 1) == 0));
+  }
   p.close();
   return p;
 }
@@ -366,10 +417,41 @@ BorderRing straightSideRing(const gfx::Rect& rect, Side side, css::Keyword style
   return r;
 }
 
+namespace {
+
+// CSS Borders 4 §5.3: the inner edge of a border with a corner-shape other than round is the outer edge offset inward by
+// the border width, which is not the same shape with radii reduced (a bevel's inner edge stays parallel to the outer, a
+// scoop's inner curve is the concentric larger circle). A uniform solid border is therefore the outer shape's own
+// stroke, twice the width, clipped to the shape.
+bool hasShapedCorner(const gfx::RoundedRect& r) {
+  const gfx::Size radii[4] = {r.topLeft, r.topRight, r.bottomRight, r.bottomLeft};
+  for (int i = 0; i < 4; ++i)
+    if (!radii[i].isZero() && r.cornerShape[i] != 1) return true;
+  return false;
+}
+
+bool paintShapedUniformBorder(DisplayListBuilder& b, const BorderRing& ring) {
+  const BorderEdge& e0 = ring.edges[0];
+  if (!hasShapedCorner(ring.outer) || e0.style != Keyword::Solid) return false;
+  for (const BorderEdge& e : ring.edges)
+    if (!e.isPresent() || e.style != Keyword::Solid || !(e.color == e0.color) || e.width != e0.width) return false;
+  gfx::Path shape = ring.outer.toPath();
+  gfx::StrokeStyle stroke;
+  stroke.width = e0.width * 2;
+  b.save();
+  b.clipPath(shape, gfx::FillRule::NonZero);
+  b.strokePath(std::move(shape), stroke, gfx::Paint::solid(e0.color));
+  b.restore();
+  return true;
+}
+
+}  // namespace
+
 void paintBorderRing(DisplayListBuilder& b, const BorderRing& ring) {
   bool any = false;
   for (const BorderEdge& e : ring.edges) any = any || visibleEdge(e);
   if (!any || ring.outer.rect.isEmpty()) return;
+  if (paintShapedUniformBorder(b, ring)) return;
   // Everything but dashed and dotted is painted as runs of cyclically adjacent sides that share color and style, so
   // equal neighbours meet without a diagonal seam and a translucent color is not drawn twice at a corner.
   auto fillable = [&](int i) { i &= 3; return visibleEdge(ring.edges[i]) && !isDashLike(ring.edges[i].style); };
