@@ -105,6 +105,20 @@ AltTextLayout layoutAltTextBox(const BlockNode& node, const ConstraintSpace& spa
   return {{inlineSize, blockSize}, bp.blockStart + metrics.ascent};
 }
 
+// Blink's LayoutListMarkerImage::DefaultSize: a marker image without a natural size or ratio (a gradient) is a square
+// of half the font's ascent. Measured in Chrome 156 (tests/probes/layout-replaced-forms/marker.chrome.json): the text
+// after an inside marker starts at 14, 22, 12 and 30.5 px for 16, 32, 10 and 50px Helvetica, i.e. ascent / 2 + the 7px
+// gap of the marker.
+std::optional<LayoutUnit> markerImageDefaultSize(const LayoutReplaced& box) {
+  const LayoutObject* parent = box.parent();
+  if (!parent || !box.isAnonymous()) return std::nullopt;
+  const bool inMarker = parent->isListMarker() || (parent->isPseudoElement() && parent->pseudoKey().id == dom::PseudoId::Marker);
+  if (!inMarker) return std::nullopt;
+  const gfx::IntrinsicSize natural = box.intrinsicSize();
+  if (natural.width || natural.height || natural.aspectRatio) return std::nullopt;
+  return LayoutUnit::fromFloatRound(box.style().primaryFontMetrics().ascent / 2.f);
+}
+
 }  // namespace
 
 RefPtr<const LayoutResult> layoutReplaced(const BlockNode& node, const ConstraintSpace& space, const BlockBreakToken*) {
@@ -126,8 +140,10 @@ RefPtr<const LayoutResult> layoutReplaced(const BlockNode& node, const Constrain
   }
   // CSS 2.1 §10.3.2, §10.6.2: sizes from the natural size and ratio; a replaced box's baseline is its bottom margin edge
   // (CSS 2.1 §10.8.1), which an unset baseline gives.
-  const LayoutUnit inlineSize = computeInlineSizeForFragment(space, node, bp);
-  const LayoutUnit blockSize = computeBlockSizeForFragment(space, node, bp, kIndefiniteSize, inlineSize);
+  const std::optional<LayoutUnit> markerSide = replaced ? markerImageDefaultSize(*replaced) : std::nullopt;
+  const LayoutUnit inlineSize = markerSide ? *markerSide + bp.inlineSum() : computeInlineSizeForFragment(space, node, bp);
+  const LayoutUnit blockSize =
+      markerSide ? *markerSide + bp.blockSum() : computeBlockSizeForFragment(space, node, bp, kIndefiniteSize, inlineSize);
   builder.setInlineSize(inlineSize);
   builder.setFragmentBlockSize(blockSize);
   builder.setIntrinsicBlockSize(blockSize);
@@ -142,6 +158,8 @@ MinMaxSizesResult computeMinMaxSizesReplaced(const BlockNode& node, const Constr
     const AltTextSizes widths = altTextContentWidths(*replaced);
     return {{widths.minContent + bp.inlineSum(), widths.maxContent + bp.inlineSum()}, false};
   }
+  if (replaced)
+    if (const std::optional<LayoutUnit> side = markerImageDefaultSize(*replaced)) return {{*side + bp.inlineSum(), *side + bp.inlineSum()}, false};
   const LayoutUnit inlineSize = computeReplacedSize(node, space, bp).inlineSize;
   return {{inlineSize, inlineSize}, false};
 }

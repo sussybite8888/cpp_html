@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "dom/document.h"
+#include "layout/fragment/physical_fragment.h"
 #include "html/canvas/html_canvas_element.h"
 #include "html/elements/embedded/embedded_support.h"
 #include "html/elements/embedded/html_embedded_object.h"
@@ -99,24 +100,16 @@ gfx::IntrinsicSize replacedNaturalSize(const LayoutReplaced& box) {
     }
     case Kind::Embed: case Kind::Object: {
       // HTML §4.8.6/§4.8.7: an image resource shows as an image; a document or an unsupported type has the default
-      // object size and no natural ratio (like an iframe).
+      // object size (300x150, applied by computeReplacedSize) and no natural ratio, like an iframe.
       if (const auto* object = dynamic_cast<const html::HTMLEmbeddedObjectBase*>(node)) {
         if (object->contentType() == html::EmbeddedContent::Image) {
           const gfx::IntrinsicSize s = object->intrinsicSize();
           if (s.hasAnyDimension() || s.aspectRatio) return scaled(s, zoom);
         }
       }
-      gfx::IntrinsicSize s;
-      s.width = kDefaultObjectWidth * zoom;
-      s.height = kDefaultObjectHeight * zoom;
-      return s;
+      return {};
     }
-    case Kind::IFrame: case Kind::Frame: {
-      gfx::IntrinsicSize s;
-      s.width = kDefaultObjectWidth * zoom;
-      s.height = kDefaultObjectHeight * zoom;
-      return s;
-    }
+    case Kind::IFrame: case Kind::Frame: return {};  // CSS 2.1 §10.3.2 default 300x150 without a ratio (Blink: LayoutIFrame)
     case Kind::FormControl: case Kind::Other: break;
   }
   return {};
@@ -222,5 +215,30 @@ PhysicalRect objectFitRect(const style::ComputedStyle& s, PhysicalSize content, 
   const style::LengthPoint& pos = s.objectPosition();
   return {{positionAlong(pos.x, content.width - size.width), positionAlong(pos.y, content.height - size.height)}, size};
 }
+
+}  // namespace web::layout
+
+namespace web::layout {
+
+// HTMLImageElement.width / .height, x and y report the used content box of the element's box (html-elements-embedded
+// installs nothing itself: its change request asks layout to). The provider sees the box laid out last; an element
+// without a box gets the attribute or natural size.
+namespace {
+[[maybe_unused]] const bool kRenderedSizeProviderInstalled = [] {
+  html::HTMLImageElement::setRenderedSizeProvider([](const dom::Element& element) -> std::optional<gfx::IntSize> {
+    const dom::Node& node = element;
+    const auto* box = node.layoutObject() && node.layoutObject()->isBox() ? static_cast<const LayoutBox*>(node.layoutObject()) : nullptr;
+    const PhysicalBoxFragment* fragment = box ? box->firstFragment() : nullptr;
+    if (!fragment) return std::nullopt;
+    const PhysicalBoxStrut& b = fragment->borders();
+    const PhysicalBoxStrut& p = fragment->padding();
+    const float zoom = box->style().effectiveZoom() > 0 ? box->style().effectiveZoom() : 1.f;
+    const LayoutUnit w = fragment->size().width - b.horizontalSum() - p.horizontalSum();
+    const LayoutUnit h = fragment->size().height - b.verticalSum() - p.verticalSum();
+    return gfx::IntSize{static_cast<int>(std::lround(w.toFloat() / zoom)), static_cast<int>(std::lround(h.toFloat() / zoom))};
+  });
+  return true;
+}();
+}  // namespace
 
 }  // namespace web::layout

@@ -25,7 +25,7 @@ inline constexpr float kRangeHeight = 16;        // thumb height
 inline constexpr float kColorWidth = 50, kColorHeight = 27;
 // input[type=file]: the "Choose File" button, 4px, and the file name label at the default width, 253x21 at 13.3333px;
 // scales with the font size (FileUploadControlIntrinsicInlineSize).
-inline constexpr float kFileInputWidth = 253, kFileInputHeight = 21, kFileInputFontSize = 13.3333f;
+inline constexpr float kFileInputWidth = 253, kFileInputHeight = 21, kFileInputFontSize = 13.333333f;
 // <select> menulist (LayoutThemeMac::AdjustMenuListStyle): the label's width plus 20 px of inner padding (4 px before,
 // the popup arrow after) plus the 1px borders; the block size is the line height plus 2 px of padding above and below.
 inline constexpr float kMenuListInlinePadding = 20, kMenuListBlockPadding = 4;  // block: 2 + 2 (borders count apart)

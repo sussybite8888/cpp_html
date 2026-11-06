@@ -98,10 +98,10 @@ RefPtr<const LayoutResult> layoutFieldset(const BlockNode& node, const Constrain
     legendMargins = computeMarginsInContainer(parts.legend->style(), contentInline, wd);
     // Auto inline margins center or end-align the legend; otherwise `justify-self` does.
     const LayoutUnit autoStart = legendMargins.inlineStart;
+    const LayoutUnit free = (contentInline - legendSize.inlineSize - legendMargins.inlineSum()).clampNegativeToZero();
     resolveInlineAutoMargins(parts.legend->style(), style, wd, contentInline, legendSize.inlineSize, legendMargins);
     LayoutUnit offset = legendMargins.inlineStart;
     if (legendMargins.inlineStart == autoStart) {
-      const LayoutUnit free = (contentInline - legendSize.inlineSize - legendMargins.inlineSum()).clampNegativeToZero();
       const int alignment = legendAlignment(parts.legend->style(), wd);
       offset += alignment == 1 ? free / 2 : alignment == 2 ? free : LayoutUnit();
     }

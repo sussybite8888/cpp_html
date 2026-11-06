@@ -13,6 +13,7 @@
 #include "layout/fragment/box_fragment_builder.h"
 #include "layout/forms/form_control_layout.h"
 #include "layout/forms/metrics.h"
+#include "layout/geometry/writing_mode_converter.h"
 #include "layout/inline/items/text_shaping.h"
 #include "layout/layout_algorithm.h"
 #include "layout/length_utils.h"
@@ -131,12 +132,11 @@ float widestOptionLabel(const html::HTMLSelectElement& select, const style::Comp
 // The height one row of a list box takes (Blink LayoutListBox::ItemHeight): the first option's box (line height or
 // min-height, whichever is more, plus its padding and border), else the font's line spacing plus 1px of padding.
 LayoutUnit listBoxItemHeight(const LayoutBox& select) {
-  for (const LayoutObject* c = select.firstChild(); c; c = c->nextSibling()) {
+  for (const LayoutObject* c = select.firstChild(); c; c = c->nextInPreOrder(&select)) {
     if (!c->isBox() || c->isAnonymousBox()) continue;
     const dom::Element* e = elementOf(static_cast<const LayoutBox&>(*c));
-    if (!e || !(e->localName() == "option" || e->localName() == "optgroup")) continue;
+    if (!e || e->localName() != "option") continue;
     const style::ComputedStyle& os = c->style();
-    if (e->localName() == "optgroup") continue;
     LayoutUnit content = computedLineHeight(os);
     const style::Length& minHeight = os.minHeight();
     if (minHeight.isSpecified()) content = gfx::layoutMax(content, minHeight.resolve(LayoutUnit()));
@@ -171,7 +171,7 @@ std::optional<LogicalSize> formControlIntrinsicSize(const LayoutBox& box) {
   if (kind == FormControlKind::None) return std::nullopt;
   const style::ComputedStyle& s = box.style();
   const dom::Element& e = *elementOf(box);
-  const auto size = [](float w, float h) { return LogicalSize{LayoutUnit::fromFloatCeil(w), LayoutUnit::fromFloatCeil(h)}; };
+  const auto size = [](float w, float h) { return LogicalSize{LayoutUnit::fromFloatRound(w), LayoutUnit::fromFloatRound(h)}; };
   const LogicalSize unknown{kIndefiniteSize, kIndefiniteSize};
   switch (kind) {
     case FormControlKind::TextField: {
@@ -247,19 +247,70 @@ ConstraintSpace spaceWithUsedSizes(const BlockNode& node, const ConstraintSpace&
 
 }  // namespace
 
+// Blink's `-internal-align-content-block: center` (html.css: buttons and every input but file, image, checkbox and radio):
+// the content of a control taller than its content is centered in the block axis, as in a flexbox with a single item.
+bool centersContentBlock(FormControlKind kind) {
+  return kind == FormControlKind::Button || kind == FormControlKind::TextField || kind == FormControlKind::DateTime ||
+         kind == FormControlKind::Range || kind == FormControlKind::Color;
+}
+
+// The result with its in-flow children moved `delta` along the block axis. The fragment is rebuilt from the old one, the
+// way BlockNode::simplifiedLayout does; nothing is done for boxes with out-of-flow descendants or in fragmentation.
+RefPtr<const LayoutResult> shiftedContent(const BlockNode& node, const ConstraintSpace& space,
+                                          const RefPtr<const LayoutResult>& result, LayoutUnit delta) {
+  const PhysicalBoxFragment& old = result->fragment();
+  if (!result->outOfFlowDescendants().empty() || old.breakToken()) return result;
+  for (const LayoutObject* c = node.box()->firstChild(); c; c = c->nextSibling())
+    if (c->isOutOfFlowPositioned()) return result;  // static positions would have to move too
+  const WritingDirectionMode wd = space.writingDirection();
+  BoxFragmentBuilder builder(node, space, wd);
+  const LogicalSize size = toLogicalSize(old.size(), wd.mode);
+  builder.setInlineSize(size.inlineSize);
+  builder.setFragmentBlockSize(size.blockSize);
+  builder.setIntrinsicBlockSize(result->intrinsicBlockSize());
+  builder.setBorders(old.borders().toLogical(wd));
+  builder.setPadding(old.padding().toLogical(wd));
+  const auto shifted = [&](std::optional<LayoutUnit> v) { return v ? std::optional<LayoutUnit>(*v + delta) : std::nullopt; };
+  builder.setBaselines(shifted(old.firstBaseline()), shifted(old.lastBaseline()));
+  builder.setExclusionSpace(result->exclusionSpace());
+  builder.setIsMonolithic(old.isMonolithic());
+  builder.setIsHiddenForPaint(old.isHiddenForPaint());
+  builder.setBoxType(old.boxType());
+  const WritingModeConverter converter(wd, old.size());
+  for (const PhysicalFragmentLink& link : old.children()) {
+    LogicalOffset offset = converter.toLogical(link.offset, link.fragment->size());
+    offset.blockOffset += delta;
+    builder.addChild(link.fragment, offset);
+  }
+  const RefPtr<const LayoutResult> fresh = builder.toBoxFragment();
+  return LayoutResult::cloneWithFragment(*result, *fresh, result->outOfFlowDescendants());
+}
+
 // A form control is a block container over its shadow tree; the sizes Chrome's theme and font metrics dictate replace
 // the ones the shadow tree alone would give. The block algorithm runs with those sizes as fixed.
 RefPtr<const LayoutResult> layoutFormControl(const BlockNode& node, const ConstraintSpace& space, const BlockBreakToken* token) {
   const LayoutBox& box = *node.box();
+  const FormControlKind kind = formControlKindOf(box);
   const std::optional<LogicalSize> intrinsic = formControlIntrinsicSize(box);
-  if (!intrinsic || intrinsic->blockSize == kIndefiniteSize || space.isFixedBlockSize()) return layoutBlockFlow(node, space, token);
   const BoxStrut bp = computeBorders(space, node) + computePadding(space, node.style());
-  const LayoutUnit inlineSize = computeInlineSizeForFragment(space, node, bp);
-  const LayoutUnit blockSize = computeBlockSizeForFragment(space, node, bp, intrinsic->blockSize + bp.blockSum(), inlineSize);
-  if (blockSize == kIndefiniteSize) return layoutBlockFlow(node, space, token);
-  const ConstraintSpace used = spaceWithUsedSizes(node, space, inlineSize, blockSize);
-  RefPtr<const LayoutResult> result = layoutBlockFlow(node, used, token);
-  return result && result->status() == LayoutResult::Status::Success ? LayoutResult::cloneWithSpace(*result, space) : result;
+  RefPtr<const LayoutResult> result;
+  if (!intrinsic || intrinsic->blockSize == kIndefiniteSize || space.isFixedBlockSize()) {
+    result = layoutBlockFlow(node, space, token);
+  } else {
+    const LayoutUnit inlineSize = computeInlineSizeForFragment(space, node, bp);
+    const LayoutUnit blockSize = computeBlockSizeForFragment(space, node, bp, intrinsic->blockSize + bp.blockSum(), inlineSize);
+    if (blockSize == kIndefiniteSize) return layoutBlockFlow(node, space, token);
+    const ConstraintSpace used = spaceWithUsedSizes(node, space, inlineSize, blockSize);
+    result = layoutBlockFlow(node, used, token);
+    if (result && result->status() == LayoutResult::Status::Success) result = LayoutResult::cloneWithSpace(*result, space);
+  }
+  if (!result || result->status() != LayoutResult::Status::Success || !centersContentBlock(kind)) return result;
+  // The content's block size is what the shadow tree needed; the rest of the box is split above and below it.
+  const WritingDirectionMode wd = space.writingDirection();
+  const LayoutUnit blockSize = toLogicalSize(result->fragment().size(), wd.mode).blockSize;
+  const LayoutUnit contentExtent = (result->intrinsicBlockSize() - bp.blockSum()).clampNegativeToZero();
+  const LayoutUnit free = blockSize - bp.blockSum() - contentExtent;
+  return free > LayoutUnit() && contentExtent > LayoutUnit() ? shiftedContent(node, space, result, free / 2) : result;
 }
 
 // CSS Sizing 3 §5: the intrinsic inline sizes of a control (border box, as the algorithm entry points return them).

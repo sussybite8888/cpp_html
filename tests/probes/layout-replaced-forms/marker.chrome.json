@@ -1,0 +1,26 @@
+{
+  "a": {
+    "textLeft": 14,
+    "textRight": 39.796875,
+    "liHeight": 18,
+    "fontSize": 16
+  },
+  "b": {
+    "textLeft": 22,
+    "textRight": 73.578125,
+    "liHeight": 37,
+    "fontSize": 32
+  },
+  "c": {
+    "textLeft": 12,
+    "textRight": 28.125,
+    "liHeight": 12,
+    "fontSize": 10
+  },
+  "d": {
+    "textLeft": 30.5,
+    "textRight": 111.09375,
+    "liHeight": 58,
+    "fontSize": 50
+  }
+}

@@ -81,8 +81,9 @@ LayoutBox* arrangeFieldsetChildren(LayoutTreeBuilder& builder, LayoutBox& fields
   for (LayoutObject* o : order)
     if (o != legend) rest.push_back(o);
   if (rest.empty()) {
+    // Only a legend is left: it must leave the content box before that goes.
+    if (legend && legend->parent() != &fieldset) moveBefore(*legend, fieldset, content);
     if (content) fieldset.removeChild(*content);
-    if (legend && legend->parent() != &fieldset) moveBefore(*legend, fieldset, nullptr);
     return nullptr;
   }
   if (!content) {
