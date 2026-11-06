@@ -1,5 +1,5 @@
-# Raised by props-fonts-text (the `font` shorthand parses, FontBuilder resolves real fonts).
-layout_pages >= 0
-node_rate >= 0.3
-text_rate >= 0.08
+# Raised by layout-table.
+layout_pages >= 1
+node_rate >= 1
+text_rate >= 1
 style_rate >= 0.96

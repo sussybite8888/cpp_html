@@ -779,6 +779,32 @@ TEST(TableFragments, ColumnsAndRowsForPaintAndResolvedValues) {
   EXPECT_NEAR(data->rowOffsets[0].toDouble(), 10, 0.02);
 }
 
+TEST(TableFragments, GridRectLeavesTheCaptionsOut) {
+  Page p("<table id=t style=\"border:3px solid;border-spacing:0\"><caption style=\"height:10px;margin:2px 0 3px\"></caption><caption style=\"height:7px;caption-side:bottom\"></caption><tr><td id=c style=height:20px>a</td></tr></table>"
+         "<table id=v style=\"writing-mode:vertical-rl;border-spacing:0\"><caption style=width:10px></caption><tr><td style=width:20px>a</td></tr></table><table id=n></table>");
+  PhysicalRect r = tableGridRect(*p.box("t").firstFragment());
+  EXPECT_NEAR(r.y().toDouble(), 15, 0.01);
+  EXPECT_NEAR(r.height().toDouble(), 26, 0.01);
+  EXPECT_NEAR(r.width().toDouble(), p.rect("t").width, 0.01);
+  r = tableGridRect(*p.box("v").firstFragment());
+  EXPECT_NEAR(r.x().toDouble(), 0, 0.01);
+  EXPECT_NEAR(r.width().toDouble(), 20, 0.01);
+  EXPECT_NEAR(tableGridRect(*p.box("n").firstFragment()).height().toDouble(), 0, 0.01);
+}
+
+TEST(TableFragments, WhereACellIs) {
+  Page p("<table id=t><tr><td rowspan=2>a</td><td id=c>b</td></tr><tr><td id=d colspan=2>c</td></tr></table><div id=e style=display:table-cell></div>");
+  EXPECT_TRUE(tableOfPart(p.box("c")) == &p.box("t"));
+  const TableCellSlot* slot = tableCellSlot(p.box("d"));
+  ASSERT_TRUE(slot != nullptr);
+  EXPECT_EQ(slot->row, 1u);
+  EXPECT_EQ(slot->column, 1u);
+  EXPECT_EQ(slot->colspan, 2u);
+  EXPECT_TRUE(tableOfPart(p.box("t")) == nullptr);
+  ASSERT_TRUE(tableCellSlot(p.box("e")) != nullptr);  // its anonymous table
+  EXPECT_EQ(tableCellSlot(p.box("e"))->column, 0u);
+}
+
 TEST(TableFragments, ChildrenInPaintOrder) {
   // CSS 2.1 §17.5.1: columns come before the row groups, the top caption above the grid.
   Page p("<table id=t><caption id=c>c</caption><col id=l><thead id=h><tr><td>a</td></tr></thead></table>");

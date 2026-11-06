@@ -721,6 +721,14 @@ RefPtr<const LayoutResult> TableLayouter::layoutFinalCell(const TableCellSlot& c
   const auto* shiftData = dynamic_cast<const TableCellAlgorithmData*>(cell.box->algorithmData());
   const LayoutUnit shift = shiftData ? shiftData->appliedShift : LayoutUnit();
   const CellMetrics finalMetrics = cellMetricsFrom(*result, *cell.box, wd_, std::nullopt, shift);
+  // tableCellSlot() goes by this.
+  auto* cellData = dynamic_cast<TableCellAlgorithmData*>(cell.box->algorithmData());
+  if (!cellData) {
+    auto created = std::make_unique<TableCellAlgorithmData>();
+    cellData = created.get();
+    cell.box->setAlgorithmData(std::move(created));
+  }
+  cellData->slotIndex = static_cast<uint32_t>(&cell - grid_.cells.data());
   metrics.blockSize = finalMetrics.blockSize;
   metrics.baseline = finalMetrics.baseline;
   metrics.intrinsic = finalMetrics.intrinsic;
@@ -1050,12 +1058,7 @@ RefPtr<const LayoutResult> moveTableCellContents(const BlockNode& node, const La
   const PhysicalOffset physicalDelta = converter.toPhysical(blockDelta, {}) - physicalZero;
   for (OutOfFlowCandidate& candidate : passedOn) candidate.staticPosition.physicalOffset += physicalDelta;
   RefPtr<const LayoutResult> movedResult = LayoutResult::cloneWithFragment(result, *fresh, std::move(passedOn));
-  if (!shiftData) {
-    auto created = std::make_unique<TableCellAlgorithmData>();
-    shiftData = created.get();
-    box.setAlgorithmData(std::move(created));
-  }
-  shiftData->appliedShift = wantedShift;
+  if (shiftData) shiftData->appliedShift = wantedShift;
   box.setLayoutResult(movedResult, 0);
   return movedResult;
 }
@@ -1101,6 +1104,42 @@ RefPtr<const LayoutResult> layoutTable(const BlockNode& node, const ConstraintSp
 MinMaxSizesResult computeMinMaxSizesTable(const BlockNode& node, const ConstraintSpace& space, MinMaxSizesType) {
   TableAlgorithmData& data = ensureTableData(node, space);
   return {tableMinMaxInlineSizes(data, node, space, true), false};
+}
+
+PhysicalRect tableGridRect(const PhysicalBoxFragment& table) {
+  const PhysicalSize size = table.size();
+  const LayoutObject* object = table.layoutObject();
+  if (!object) return {{}, size};
+  const WritingDirectionMode wd(object->style().writingDirection());
+  const LogicalSize logical = toLogicalSize(size, wd.mode);
+  LayoutUnit top, bottom;
+  for (const PhysicalFragmentLink& link : table.children()) {
+    const LayoutObject* child = link.fragment->layoutObject();
+    if (!child || child->style().display() != EDisplay::TableCaption) continue;
+    const LayoutUnit taken = toLogicalSize(link.fragment->size(), wd.mode).blockSize + computeMarginsInContainer(child->style(), logical.inlineSize, wd).blockSum();
+    (child->style().captionSide() == style::ECaptionSide::Bottom ? bottom : top) += taken;
+  }
+  return WritingModeConverter(wd, size).toPhysical(LogicalRect{{LayoutUnit(), top}, {logical.inlineSize, (logical.blockSize - top - bottom).clampNegativeToZero()}});
+}
+
+const LayoutBox* tableOfPart(const LayoutBox& tablePart) {
+  for (const LayoutBox* box = tablePart.parentBox(); box; box = box->parentBox()) {
+    if (box->formattingContextKind() == FormattingContextKind::Table) return box;
+    if (box->formattingContextKind() != FormattingContextKind::TableRowGroup && box->formattingContextKind() != FormattingContextKind::TableRow &&
+        box->formattingContextKind() != FormattingContextKind::TableColumn) {
+      return nullptr;
+    }
+  }
+  return nullptr;
+}
+
+const TableCellSlot* tableCellSlot(const LayoutBox& cell) {
+  const auto* cellData = dynamic_cast<const TableCellAlgorithmData*>(cell.algorithmData());
+  const LayoutBox* table = tableOfPart(cell);
+  const auto* tableData = table ? dynamic_cast<const TableAlgorithmData*>(table->algorithmData()) : nullptr;
+  if (!cellData || !tableData || cellData->slotIndex >= tableData->structure.cells.size()) return nullptr;
+  const TableCellSlot& slot = tableData->structure.cells[cellData->slotIndex];
+  return slot.box == &cell ? &slot : nullptr;
 }
 
 // Row groups and rows get their fragments from layoutTable. These are for a box that got here anyway: nothing is known of a table

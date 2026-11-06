@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "layout/fragment/physical_fragment.h"
 #include "layout/layout_algorithm.h"
 #include "layout/layout_input_node.h"
 #include "layout/layout_object.h"
@@ -32,14 +33,24 @@ class TableAlgorithmData final : public LayoutAlgorithmData {
   bool isFixedLayout = false;
 };
 
-// On a cell: how far its contents have been moved for vertical-align after the layout that made the current result.
+// On a cell that has been through a table's layout.
 class TableCellAlgorithmData final : public LayoutAlgorithmData {
  public:
-  LayoutUnit appliedShift;
+  LayoutUnit appliedShift;  // how far its contents have been moved for vertical-align after the layout that made its result
+  uint32_t slotIndex = 0;   // in TableStructure::cells of its table
 };
 
 // CSS 2.1 §17.5.3: the result of a cell with its contents `wantedShift` from where its layout put them, replacing the box's
 // layout result when that is not where they are now.
 RefPtr<const LayoutResult> moveTableCellContents(const BlockNode&, const LayoutResult&, LayoutUnit wantedShift);
+
+// For paint and hit testing. CSS Tables 3 §3: the table grid box of a table's fragment, in the coordinates of that fragment: the
+// fragment also holds the captions, the table's background and borders go around the grid only.
+PhysicalRect tableGridRect(const PhysicalBoxFragment& table);
+// The table around a table part, and where a laid out cell is in its grid (columns [column, endColumn(columnCount)), the columns
+// being TableAlgorithmData::columns): CSS 2.1 §17.5.1 paints the backgrounds of column groups, columns, row groups and rows in
+// the cells. Null when it has not been through a table's layout.
+const LayoutBox* tableOfPart(const LayoutBox& tablePart);
+const TableCellSlot* tableCellSlot(const LayoutBox& cell);
 
 }  // namespace web::layout
