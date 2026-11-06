@@ -21,6 +21,36 @@ Symbol symbolOf(const style::ComputedStyle& s) {
   return Symbol::None;
 }
 
+// The disclosure triangle of `<details>` (list-style-type: disclosure-open | disclosure-closed). Chrome 156 draws an
+// equilateral triangle with a base of 2 * bullet + 1 px (7, 11 and 21 px at 11, 16 and 32 px; `bullet` is the disc's
+// size) and an altitude of 0.866 of it, flush with the marker's start edge and centered one pixel above the disc
+// (measured on a `<details>` page at 11, 16 and 32 px, tests/probes/paint-text/disclosure.html: closed 6x7, 9x11,
+// 18x21 px, open 7x6, 11x9, 21x18 px). Open points down, closed to the end side (left in right-to-left text).
+gfx::Path disclosureTriangle(bool open, bool rtl, const gfx::Rect& bullet, float markerWidth, float markerLeft) {
+  const float base = 2 * bullet.width + 1;
+  const float altitude = std::floor(base * 0.866f + 0.3f);
+  const float centerY = bullet.y + bullet.height / 2 - 1;
+  const float top = std::round(centerY - (open ? altitude : base) / 2);
+  const float extentX = open ? base : altitude;
+  const float left = rtl ? markerLeft + markerWidth - extentX : markerLeft;
+  gfx::Path p;
+  if (open) {
+    p.moveTo({left, top});
+    p.lineTo({left + base, top});
+    p.lineTo({left + base / 2, top + altitude});
+  } else if (rtl) {
+    p.moveTo({left + altitude, top});
+    p.lineTo({left, top + base / 2});
+    p.lineTo({left + altitude, top + base});
+  } else {
+    p.moveTo({left, top});
+    p.lineTo({left + altitude, top + base / 2});
+    p.lineTo({left, top + base});
+  }
+  p.close();
+  return p;
+}
+
 }  // namespace
 
 bool paintSymbolMarker(const layout::PhysicalTextFragment& f, layout::PhysicalOffset offset, PaintContext& ctx) {
@@ -41,6 +71,11 @@ bool paintSymbolMarker(const layout::PhysicalTextFragment& f, layout::PhysicalOf
   float y = static_cast<float>(3 * (ascent - ascent * 2 / 3) / 2);
   gfx::Rect rect(offset.left.toFloat() + x, offset.top.toFloat() + y, static_cast<float>(bullet), static_cast<float>(bullet));
   if (rect.isEmpty()) return true;
+  if (symbol == Symbol::DisclosureOpen || symbol == Symbol::DisclosureClosed) {
+    ctx.builder().fillPath(disclosureTriangle(symbol == Symbol::DisclosureOpen, rtl, rect, width, offset.left.toFloat()),
+                           gfx::FillRule::NonZero, gfx::Paint::solid(color));
+    return true;
+  }
   switch (symbol) {
     case Symbol::Disc: {
       gfx::Path p;
@@ -60,25 +95,7 @@ bool paintSymbolMarker(const layout::PhysicalTextFragment& f, layout::PhysicalOf
       ctx.builder().fillRect(rect, gfx::Paint::solid(color));
       break;
     case Symbol::DisclosureOpen:
-    case Symbol::DisclosureClosed: {
-      gfx::Path p;
-      if (symbol == Symbol::DisclosureOpen) {
-        p.moveTo({rect.x, rect.y});
-        p.lineTo({rect.right(), rect.y});
-        p.lineTo({rect.x + rect.width / 2, rect.bottom()});
-      } else if (rtl) {
-        p.moveTo({rect.right(), rect.y});
-        p.lineTo({rect.x, rect.y + rect.height / 2});
-        p.lineTo({rect.right(), rect.bottom()});
-      } else {
-        p.moveTo({rect.x, rect.y});
-        p.lineTo({rect.right(), rect.y + rect.height / 2});
-        p.lineTo({rect.x, rect.bottom()});
-      }
-      p.close();
-      ctx.builder().fillPath(std::move(p), gfx::FillRule::NonZero, gfx::Paint::solid(color));
-      break;
-    }
+    case Symbol::DisclosureClosed:
     case Symbol::None: break;
   }
   return true;

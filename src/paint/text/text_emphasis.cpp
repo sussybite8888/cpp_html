@@ -72,7 +72,12 @@ void paintEmphasisMarks(const layout::PhysicalTextFragment& f, const GlyphRun& r
   item.font = markFont;
   item.paint = gfx::Paint::solid(color);
   uint32_t lastCluster = UINT32_MAX;
+  // Marks, like the glyphs they sit on, stay out while the web font is in its block period.
+  std::vector<int8_t> hidden(run.fonts.size(), -1);
   for (const PositionedGlyph& g : run.glyphs) {
+    int8_t& h = hidden[g.fontIndex];
+    if (h < 0) h = inBlockPeriod(s, *run.fonts[g.fontIndex]) ? 1 : 0;
+    if (h) continue;
     if (g.isHyphen || g.cluster == lastCluster || g.cluster >= content.length() || g.advance <= 0) continue;
     lastCluster = g.cluster;
     if (!takesMark(content[g.cluster])) continue;

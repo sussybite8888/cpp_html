@@ -21,14 +21,17 @@ using Interval = std::pair<float, float>;
 constexpr float kMaxDilation = 13;     // Blink kDecorationClipMaxDilation
 constexpr size_t kMaxMarks = 4096;     // dots, dashes and wave segments per line: hostile widths stay bounded
 
-// The box that applied decoration `index` of `own`'s list (CSS Text Decoration 3 §2.1: the decorating box): the
-// topmost ancestor whose list still has that many entries. Its font sets the thickness and the underline position,
-// so a smaller span inside an underlined paragraph keeps the paragraph's line (Text Decoration 3 §2.1 note).
+// The box whose font decorates line `index` of `own`'s list. CSS Text Decoration 3 §2.1 names the box that applied the
+// decoration, but Blink (and so Chrome) uses the font of the block that holds the line: the inline ancestors up to
+// and including the containing block. A decoration propagated into a block from an ancestor therefore takes that
+// block's font (`<a underline><h2 32px>` gets the heading's 3 px line), while a smaller span inside an underlined
+// paragraph keeps the paragraph's line.
 const style::ComputedStyle& decoratingStyle(const layout::LayoutObject& text, size_t index, const style::ComputedStyle& own) {
   const style::ComputedStyle* best = nullptr;
   for (const layout::LayoutObject* o = text.parent(); o; o = o->parent()) {
     if (o->style().appliedTextDecorations().list().size() <= index) break;
     best = &o->style();
+    if (!o->isInline()) break;
   }
   return best ? *best : own;
 }
@@ -156,18 +159,30 @@ void addDashes(gfx::Path& out, float x0, float x1, float cy, float thickness, bo
   }
 }
 
-// CSS Text Decoration 3 §3.1 wavy: a sine-like wave; half a period is `thickness + 1` wide, peak-to-peak twice the
-// thickness (Blink's WavyStrokeParameters: step = thickness + 1, control point distance = thickness).
+// Wavy geometry, fitted on Chrome 156 renderings of `text-decoration: underline wavy` at thickness 1 to 4 (the probe
+// tests/probes/paint-text/wavy.html): the line is a chain of cubic curves, each `2t + 1.5` wide (period 4t + 3: 7, 11,
+// 15, 19 px), starting at the line's left edge on its center line and going down first; both control points sit near the middle of
+// the curve (0.45 and 0.55 of its width), `1.2t + 0.5` off the center line (so the wave peaks 0.75 of that off center); the center
+// line is `t + 1.5` below the top of the solid line that the same decoration would draw.
+float wavyHalfPeriod(float t) { return 2 * t + 1.5f; }
+float wavyControlOffset(float t) { return 1.2f * t + 0.5f; }
+float wavyCenterBelowTop(float t) { return t + 1.5f; }
+// Half the peak-to-peak height of the stroked wave: what an ink-skipping wave must clear.
+// A 1 px wave is drawn about 0.88 px wide in Chrome (its thin strokes carry less ink than the nominal width gives).
+float wavyStrokeWidth(float t) { return t - 0.12f * std::clamp(2.0f - t, 0.0f, 1.0f); }
+float wavyReach(float t) { return 0.75f * wavyControlOffset(t) + t / 2; }
+
 gfx::Path wavyPath(float x0, float x1, float cy, float thickness) {
   gfx::Path path;
-  float step = thickness + 1, ctrl = std::max(1.0f, thickness);   // a quad's peak is half its control offset
+  const float step = wavyHalfPeriod(thickness), ctrl = wavyControlOffset(thickness);
   if (x1 <= x0 || (x1 - x0) / step > kMaxMarks) return path;
   path.moveTo(gfx::Point(x0, cy));
-  bool up = true;
+  float sign = 1;
   for (float x = x0; x < x1; x += step) {
-    float xe = std::min(x + step, x1);
-    path.quadTo(gfx::Point((x + xe) / 2, cy + (up ? -ctrl : ctrl)), gfx::Point(xe, cy));
-    up = !up;
+    // The last curve is cut at x1 by shrinking it, which keeps the wave's slope at the cut.
+    float w = std::min(step, x1 - x);
+    path.cubicTo(gfx::Point(x + w * 0.45f, cy + sign * ctrl), gfx::Point(x + w * 0.55f, cy + sign * ctrl), gfx::Point(x + w, cy));
+    sign = -sign;
   }
   return path;
 }
@@ -210,7 +225,7 @@ struct Painter {
   void strokeWave(gfx::Path path, float thickness, gfx::Color color) {
     if (path.isEmpty() || color.isTransparent()) return;
     gfx::StrokeStyle stroke;
-    stroke.width = thickness;
+    stroke.width = wavyStrokeWidth(thickness);
     stroke.cap = gfx::LineCap::Butt;
     stroke.join = gfx::LineJoin::Round;
     if (paint.blurSigma > 0) {
@@ -257,26 +272,34 @@ void paintDecorations(const layout::PhysicalTextFragment& f, const GlyphRun& run
     const float painted = snappedThickness(thickness);
     const gfx::Color color = painter.colorOf(d);
     const float x0 = run.x, x1 = run.x + width;
+    const float fragmentTop = run.baseline - f.metrics().ascent.toFloat();
     struct Placed { uint8_t line; float top; };
     std::vector<Placed> placed;
     // Text Decoration 3 §2.2: underline then overline below the text, line-through above it.
     if (pass == DecorationPass::UnderAndOver) {
       if (d.lines & Line::kUnderline) placed.push_back({Line::kUnderline, run.baseline + underlineOffset(d, s, font, thickness)});
-      if (d.lines & Line::kOverline) placed.push_back({Line::kOverline, run.baseline - font.metrics().ascent});
+      // Blink places the overline just above the top of the fragment's box (its bottom edge on that top: Chrome 156
+      // draws a 3 px overline of a 32 px fragment at -3..0 from the box top), not at the decorating font's ascent line:
+      // with mixed font sizes the line follows the box (Chrome parity over the CSS wording).
+      if (d.lines & Line::kOverline) placed.push_back({Line::kOverline, fragmentTop - painted});
     } else if (d.lines & Line::kLineThrough) {
-      // Blink: the line-through is centered a third of the ascent above the baseline (2/3 of the way down the
-      // text box from its top).
-      float center = run.baseline - font.metrics().ascent / 3.0f;
-      placed.push_back({Line::kLineThrough, std::round(center - painted / 2.0f)});
+      // Blink: the line-through is centered 2/3 of the decorating font's ascent below the top of the fragment's box
+      // (the same spot as a third of the ascent above the baseline when the fragment uses that font; a fragment of
+      // another size gets a line that follows the box, not the baseline).
+      float center = fragmentTop + font.metrics().ascent * (2.0f / 3.0f);
+      placed.push_back({Line::kLineThrough, std::round(center - thickness / 2.0f)});
     }
     for (const Placed& p : placed) {
-      // CSS Text Decoration 4 §3.5: `auto` interrupts underline and overline at glyph ink (not wavy lines), `all` every
-      // line including the line-through, `none` never.
+      // CSS Text Decoration 4 §3.5: `auto` interrupts underline and overline at glyph ink (wavy ones too: Chrome breaks
+      // them at descenders over the wave's whole height), `all` every line including the line-through, `none` never.
       const auto skip = s.textDecorationSkipInk();
       const bool inkSkippable = skip == style::ETextDecorationSkipInk::All ||
-                                (skip == style::ETextDecorationSkipInk::Auto && p.line != Line::kLineThrough && d.style != css::Keyword::Wavy);
+                                (skip == style::ETextDecorationSkipInk::Auto && p.line != Line::kLineThrough);
+      const bool wavy = d.style == css::Keyword::Wavy;
+      const float bandTop = wavy ? p.top + wavyCenterBelowTop(thickness) - wavyReach(thickness) : p.top;
+      const float bandBottom = wavy ? p.top + wavyCenterBelowTop(thickness) + wavyReach(thickness) : p.top + painted;
       std::vector<Interval> segments;
-      if (inkSkippable && !run.empty()) segments = skipInk(run, x0, x1, p.top, p.top + painted, thickness);
+      if (inkSkippable && !run.empty()) segments = skipInk(run, x0, x1, bandTop, bandBottom, thickness);
       else segments.push_back({x0, x1});
       const float top = p.top;
       for (const Interval& seg : segments) {
@@ -289,7 +312,7 @@ void paintDecorations(const layout::PhysicalTextFragment& f, const GlyphRun& run
           addDashes(dashes, seg.first, seg.second, top + rounded / 2, rounded, d.style == css::Keyword::Dotted);
           painter.fillPath(std::move(dashes), color);
         } else if (d.style == css::Keyword::Wavy) {
-          painter.strokeWave(wavyPath(seg.first, seg.second, top + thickness, thickness), thickness, color);
+          painter.strokeWave(wavyPath(seg.first, seg.second, top + wavyCenterBelowTop(thickness), thickness), thickness, color);
         } else if (d.style == css::Keyword::Double) {
           // Blink: the second line `thickness + 1` away, below an underline and above an overline.
           float other = p.line == Line::kOverline ? top - (painted + 1) : top + painted + 1;

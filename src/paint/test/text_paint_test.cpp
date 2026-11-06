@@ -150,8 +150,22 @@ TEST(TextPaint, TextStrokeAndPaintOrder) {
   ASSERT_EQ(items.size(), 2u);   // fill, then stroke on top (paint-order: normal)
   EXPECT_FALSE(items[0]->stroke.has_value());
   ASSERT_TRUE(items[1]->stroke.has_value());
-  EXPECT_NEAR(items[1]->stroke->width, 2.0f, 0.001f);
+  // Chrome 156 strokes glyphs thinner than the nominal width: a 2 px text stroke carries the ink of a 1.54 px one, 1 px
+  // 0.62 px, and a hairline half its width (tests/probes/paint-text/stroke.html, ink within 3 percent of Chrome).
+  EXPECT_NEAR(items[1]->stroke->width, 1.54f, 0.001f);
   EXPECT_TRUE(isColor(items[1]->paint.color, 0, 0x66, 0xcc));
+}
+
+TEST(TextPaint, TextStrokeInkFollowsChromeBelowAndAboveOnePixel) {
+  const float widths[] = {0.25f, 0.5f, 1.0f, 1.5f, 3.0f, 4.0f, 6.0f};
+  const float expected[] = {0.12f, 0.26f, 0.62f, 1.06f, 2.55f, 3.55f, 6.0f - 0.45f};
+  for (size_t i = 0; i < std::size(widths); ++i) {
+    Page page("<p style=\"color:transparent;-webkit-text-stroke:" + std::to_string(widths[i]) + "px #000\">Ab</p>");
+    auto items = glyphItems(*page.paint());
+    ASSERT_EQ(items.size(), 1u) << widths[i];
+    ASSERT_TRUE(items[0]->stroke.has_value());
+    EXPECT_NEAR(items[0]->stroke->width, expected[i], 0.001f) << widths[i];
+  }
 }
 
 TEST(TextPaint, PaintOrderStrokeFillPutsTheStrokeFirst) {
@@ -364,8 +378,10 @@ TEST(TextShadow, BlurredShadowIsAPathShadowWithSigmaHalfTheRadius) {
   Page page("<p style=\"text-shadow:1px 2px 8px #06c\">Hi</p>");
   auto list = page.paint();
   auto shadows = itemsOf<DrawPathShadowItem>(*list);
-  ASSERT_EQ(shadows.size(), 1u);
+  ASSERT_EQ(shadows.size(), 2u);   // the outline, then the same outline again at part of the alpha (Chrome's heavier mask)
   EXPECT_NEAR(shadows[0]->shadow.blurSigma, 4.0f, 0.001f);
+  EXPECT_LT(shadows[1]->shadow.color.a, shadows[0]->shadow.color.a);
+  EXPECT_GT(shadows[1]->shadow.color.a, 0.0f);
   EXPECT_NEAR(shadows[0]->shadow.offset.x, 1, 0.001f);
   EXPECT_NEAR(shadows[0]->shadow.offset.y, 2, 0.001f);
   EXPECT_TRUE(isColor(shadows[0]->shadow.color, 0, 0x66, 0xcc));
@@ -565,10 +581,27 @@ TEST(ListMarker, DiscCircleSquareAreShapesWithBlinkGeometry) {
     EXPECT_EQ(rects[0]->rect, gfx::Rect(11, 27, 5, 5));
   }
   {
+    // Chrome 156 `<details>` markers at 16 px (ascent 14, bullet 5): an equilateral triangle with a base of
+    // 2 * 5 + 1 = 11 px flush with the marker's start edge, centered a pixel above the disc (closed 9 x 11, open 11 x 9).
     auto list = paintMarker(page, "disclosure-closed", false, at).finish();
-    ASSERT_EQ(itemsOf<FillPathItem>(*list).size(), 1u);
+    auto closed = itemsOf<FillPathItem>(*list);
+    ASSERT_EQ(closed.size(), 1u);
+    gfx::Rect c = closed[0]->path.bounds();
+    EXPECT_NEAR(c.x, 10, 0.01f);
+    EXPECT_NEAR(c.y, 23, 0.01f);
+    EXPECT_NEAR(c.width, 9, 0.01f);
+    EXPECT_NEAR(c.height, 11, 0.01f);
     auto open = paintMarker(page, "disclosure-open", false, at).finish();
-    ASSERT_EQ(itemsOf<FillPathItem>(*open).size(), 1u);
+    auto opened = itemsOf<FillPathItem>(*open);
+    ASSERT_EQ(opened.size(), 1u);
+    gfx::Rect o = opened[0]->path.bounds();
+    EXPECT_NEAR(o.x, 10, 0.01f);
+    EXPECT_NEAR(o.y, 24, 0.01f);
+    EXPECT_NEAR(o.width, 11, 0.01f);
+    EXPECT_NEAR(o.height, 9, 0.01f);
+    auto rtl = paintMarker(page, "disclosure-closed", true, at).finish();   // points left, flush with the marker's end
+    gfx::Rect r = itemsOf<FillPathItem>(*rtl)[0]->path.bounds();
+    EXPECT_NEAR(r.right(), 10 + 18, 0.01f);
   }
   {
     auto list = paintMarker(page, "disc", true, at).finish();   // right-to-left: mirrored inside the marker box
@@ -623,18 +656,21 @@ TEST(ColorGlyph, SbixAndCbdtBitmapStrikesAreDrawnAtTheStrikeScale) {
   }
 }
 
-TEST(TextPaint, SyntheticBoldFillsAndStrokesTheSameColor) {
-  // A face without a bold: the web font declares weight 400 only, so `bold` is synthesized (CSS Fonts 4 §5.4).
+TEST(TextPaint, SyntheticBoldFillsAndStrokesTheSameColorAsPaths) {
+  // A face without a bold: the web font declares weight 400 only, so `bold` is synthesized (CSS Fonts 4 §5.4). Chrome
+  // draws fake bold as a plain path fill plus an outline of the extra width less 0.43 px, without the contrast boost
+  // of glyph runs (ink within 2 percent of Chrome 156, tests/probes/paint-text/bold.html).
   Page page("<p>HI</p>", "@font-face{font-family:Reg;src:url(geist-latin.woff2);font-weight:400}p{font:bold 24px Reg;color:#036}", 200, 80, true);
   reloadAfterFontLoad(page);
-  auto items = glyphItems(*page.paint());
-  ASSERT_GE(items.size(), 1u);
-  if (!items[0]->font->syntheticBold()) return;   // the face the font cache chose has a real bold: nothing to check
-  ASSERT_EQ(items.size(), 2u);
-  EXPECT_FALSE(items[0]->stroke.has_value());
-  ASSERT_TRUE(items[1]->stroke.has_value());
-  EXPECT_NEAR(items[1]->stroke->width, items[1]->font->syntheticBoldExtra(), 0.001f);
-  EXPECT_TRUE(items[1]->paint.color == items[0]->paint.color);
+  auto list = page.paint();
+  if (!glyphItems(*list).empty()) return;   // the face the font cache chose has a real bold: nothing to check
+  auto fills = itemsOf<FillPathItem>(*list);
+  auto strokes = itemsOf<StrokePathItem>(*list);
+  ASSERT_EQ(fills.size(), 1u);
+  ASSERT_EQ(strokes.size(), 1u);
+  // 24 px: Skia's factor interpolates 1/24 at 9 px to 1/32 at 36 px, so the outline grows by 0.861 px.
+  EXPECT_NEAR(strokes[0]->stroke.width, 0.861f - 0.43f, 0.01f);
+  EXPECT_TRUE(strokes[0]->paint.color == fills[0]->paint.color);
 }
 
 TEST(FontBlockPeriod, TextIsNotDrawnWhileTheWebFontLoadsAndShowsAfterwards) {
@@ -770,4 +806,229 @@ TEST(TextPaintRobust, VerticalWritingModeDrawsRotatedRuns) {
   for (const DisplayItem& i : list->items()) transformed = transformed || std::holds_alternative<TransformItem>(i);
   EXPECT_TRUE(transformed);
   EXPECT_GE(glyphItems(*list).size(), 1u);
+}
+
+// --- Chrome-parity fixes (verifier round 1) -----------------------------------------------------------------------
+
+namespace {
+float inkOf(const gfx::Bitmap& bitmap) {
+  float total = 0;
+  for (int y = 0; y < bitmap.height(); ++y)
+    for (int x = 0; x < bitmap.width(); ++x) total += 1.0f - bitmap.pixel(x, y).r;
+  return total;
+}
+}  // namespace
+
+TEST(TextDecoration, PropagatedLineTakesTheFontOfTheBlockHoldingTheLine) {
+  // Chrome 156: `<div 12px underline><div 32px>` and a link wrapping a 32 px heading draw the 32 px (3 px) line.
+  Page nested("<div style=\"font-size:12px;text-decoration:underline;text-decoration-skip-ink:none\"><div style=\"font-size:32px\">Big</div></div>");
+  auto rects = itemsOf<FillRectItem>(*nested.paint());
+  ASSERT_EQ(rects.size(), 1u);
+  EXPECT_NEAR(rects[0]->rect.height, 3, 0.001f);
+  Page link("<a href=\"#\" style=\"text-decoration:underline;text-decoration-skip-ink:none\"><h2 style=\"font-size:32px;margin:0\">Head</h2></a>");
+  auto linkRects = itemsOf<FillRectItem>(*link.paint());
+  ASSERT_EQ(linkRects.size(), 1u);
+  EXPECT_NEAR(linkRects[0]->rect.height, 3, 0.001f);
+  // A big block in a small underlined paragraph keeps nothing of the outer font; the reverse gets the thin line.
+  Page reverse("<div style=\"font-size:32px;text-decoration:line-through\"><div style=\"font-size:12px\">small</div></div>");
+  auto thin = itemsOf<FillRectItem>(*reverse.paint());
+  ASSERT_EQ(thin.size(), 1u);
+  EXPECT_NEAR(thin[0]->rect.height, 1, 0.001f);
+  // A span inside the underlined block still takes the block's font (the inline ancestors up to the block).
+  Page span("<div style=\"font-size:32px;text-decoration:underline;text-decoration-skip-ink:none\"><span style=\"font-size:12px\">tiny</span></div>");
+  auto spanRects = itemsOf<FillRectItem>(*span.paint());
+  ASSERT_EQ(spanRects.size(), 1u);
+  EXPECT_NEAR(spanRects[0]->rect.height, 3, 0.001f);
+}
+
+TEST(TextDecoration, OverlineSitsAboveTheBoxAndLineThroughFollowsTheBox) {
+  // Chrome 156: the overline's bottom edge is on the top of the fragment's box (a 3 px line of a 32 px fragment at
+  // -3..0 from it); the line-through is centered 2/3 of the ascent below that top with the unsnapped thickness.
+  for (float size : {12.0f, 16.0f, 20.0f, 32.0f}) {
+    std::string css = "font-size:" + std::to_string(static_cast<int>(size)) + "px;margin:0;";
+    Page over("<p style=\"" + css + "text-decoration:overline;text-decoration-skip-ink:none\">Hxg</p>");
+    auto list = over.paint();
+    auto glyphs = glyphItems(*list);
+    ASSERT_GE(glyphs.size(), 1u);
+    auto rects = itemsOf<FillRectItem>(*list);
+    ASSERT_EQ(rects.size(), 1u) << size;
+    const float ascent = glyphs[0]->font->metrics().ascent;
+    EXPECT_NEAR(rects[0]->rect.bottom(), baselineOf(*glyphs[0]) - ascent, 1.01f) << size;
+    EXPECT_LE(rects[0]->rect.bottom(), baselineOf(*glyphs[0]) - ascent + 0.01f) << size;
+    Page through("<p style=\"" + css + "text-decoration:line-through\">Hxg</p>");
+    auto t = itemsOf<FillRectItem>(*through.paint());
+    ASSERT_EQ(t.size(), 1u) << size;
+    const float thickness = std::max(1.0f, size / 10.0f);
+    EXPECT_NEAR(t[0]->rect.y, std::round(baselineOf(*glyphs[0]) - ascent + ascent * (2.0f / 3.0f) - thickness / 2), 1.01f) << size;
+  }
+  // Chrome 156 rows for 12, 16, 20 and 32 px text in a 60 px box: line-through at 7, 9, 11-12 and 18-20.
+  const int expectedTop[] = {7, 9, 11, 18};
+  const float sizes[] = {12, 16, 20, 32};
+  for (size_t i = 0; i < 4; ++i) {
+    Page through("<p style=\"margin:0;font-size:" + std::to_string(static_cast<int>(sizes[i])) + "px;text-decoration:line-through\">Hxg</p>");
+    auto t = itemsOf<FillRectItem>(*through.paint());
+    ASSERT_EQ(t.size(), 1u);
+    EXPECT_NEAR(t[0]->rect.y, static_cast<float>(expectedTop[i]), 0.001f) << sizes[i];
+  }
+}
+
+TEST(TextDecoration, WavyLineMatchesChromeGeometry) {
+  // Chrome 156 (tests/probes/paint-text/wavy.html): period 4t + 3, a stroke of t (0.88 for 1 px) on a center line
+  // t + 1.5 below the solid line's top, peaks 0.75 * (1.2t + 0.5) off the center line.
+  for (float t : {1.0f, 2.0f, 3.0f, 4.0f}) {
+    std::string thick = std::to_string(static_cast<int>(t));
+    Page page("<p style=\"margin:0;font-size:40px;text-decoration:underline wavy red;text-decoration-thickness:" + thick +
+              "px;text-decoration-skip-ink:none\">xxxxxxxx</p>");
+    auto list = page.paint();
+    auto strokes = itemsOf<StrokePathItem>(*list);
+    ASSERT_EQ(strokes.size(), 1u) << t;
+    EXPECT_NEAR(strokes[0]->stroke.width, t < 2 ? 0.88f : t, 0.001f) << t;
+    const auto& el = strokes[0]->path.elements();
+    ASSERT_GE(el.size(), 3u);
+    EXPECT_EQ(el[1].verb, gfx::Path::Verb::Cubic);
+    EXPECT_NEAR(el[1].points[2].x - el[0].points[0].x, 2 * t + 1.5f, 0.01f) << t;   // half a period
+    gfx::Rect b = strokes[0]->path.bounds();
+    EXPECT_NEAR(b.height, 2 * 0.75f * (1.2f * t + 0.5f), 0.15f) << t;
+    auto glyphs = glyphItems(*list);
+    const float baseline = baselineOf(*glyphs[0]);
+    const float top = baseline + std::max(1.0f, std::ceil(std::max(1.0f, t) / 2));
+    EXPECT_NEAR(b.y + b.height / 2, top + t + 1.5f, 0.01f) << t;
+  }
+}
+
+TEST(TextDecoration, WavyLinesAreInterruptedAtDescenders) {
+  Page page("<p style=\"margin:0;font-size:32px;text-decoration:underline wavy\">gjpqy gjpqy</p>");
+  auto strokes = itemsOf<StrokePathItem>(*page.paint());
+  EXPECT_GE(strokes.size(), 3u);   // Chrome breaks wavy underlines at descenders like solid ones
+  Page none("<p style=\"margin:0;font-size:32px;text-decoration:underline wavy;text-decoration-skip-ink:none\">gjpqy gjpqy</p>");
+  EXPECT_EQ(itemsOf<StrokePathItem>(*none.paint()).size(), 1u);
+}
+
+TEST(TextPaint, TextStrokeInkRatiosFollowChrome) {
+  // Chrome 156 ink of Hamburgefons at 40 px: 1 px stroke 916, 2 px 2292, 4 px 5111 (ratios 0.40 and 2.23 of the 2 px).
+  auto ink = [](const char* width) {
+    Page page(std::string("<p style=\"margin:0;font-size:40px;color:transparent;-webkit-text-stroke:") + width + " #000\">Hamburgefons</p>", "", 400, 60);
+    return inkOf(*rasterOf(*page.paint(), 400, 60));
+  };
+  const float one = ink("1px"), two = ink("2px"), four = ink("4px");
+  EXPECT_NEAR(one / two, 0.40f, 0.05f);
+  EXPECT_NEAR(four / two, 2.23f, 0.2f);
+}
+
+TEST(TextPaint, SyntheticBoldAddsOnlyTheChromeShareOfInk) {
+  // Chrome 156, regular-only static face at 40 px: bold ink is 1.25 times the regular outline coverage (the nominal
+  // Skia extra would give about 1.6).
+  Page regular("<p style=\"margin:0\">Hamburgefons</p>", "@font-face{font-family:Reg;src:url(geist-latin.woff2);font-weight:400}p{font:40px Reg}", 400, 60, true);
+  reloadAfterFontLoad(regular);
+  Page bold("<p style=\"margin:0\">Hamburgefons</p>", "@font-face{font-family:Reg;src:url(geist-latin.woff2);font-weight:400}p{font:bold 40px Reg}", 400, 60, true);
+  reloadAfterFontLoad(bold);
+  if (glyphItems(*bold.paint()).size() > 0) return;   // a real bold face was chosen
+  const float a = inkOf(*rasterOf(*regular.paint(), 400, 60)), b = inkOf(*rasterOf(*bold.paint(), 400, 60));
+  EXPECT_GT(b / a, 1.05f);
+  EXPECT_LT(b / a, 1.45f);
+}
+
+TEST(ColorGlyph, SbixImageSitsBelowTheBaselineLikeChrome) {
+  // Chrome 156 ink rows of U+1F600 at 16..64 px (tests/probes/paint-text/emoji-sizes.html): the image's bottom edge is
+  // 0.11 em plus 0.56 of the stretch excess below the baseline, 4 px at 16 px up to 8 px at 64 px.
+  const struct { int size; float low, high; } cases[] = {{16, 3.0f, 5.0f}, {24, 2.0f, 4.5f}, {32, 3.0f, 5.5f}, {48, 5.0f, 7.5f}, {64, 7.0f, 9.5f}};
+  for (const auto& c : cases) {
+    Page page("<p style=\"margin:0;font-size:" + std::to_string(c.size) + "px\">a\xf0\x9f\x98\x80</p>", "", 300, 120);
+    auto list = page.paint();
+    auto bitmaps = itemsOf<DrawCanvasBitmapItem>(*list);
+    auto glyphs = glyphItems(*list);
+    ASSERT_EQ(bitmaps.size(), 1u) << c.size;
+    ASSERT_GE(glyphs.size(), 1u) << c.size;
+    const float below = bitmaps[0]->dest.bottom() - baselineOf(*glyphs[0]);
+    EXPECT_GE(below, c.low) << c.size;
+    EXPECT_LE(below, c.high) << c.size;
+    EXPECT_GE(bitmaps[0]->dest.height, static_cast<float>(c.size) * 0.9f) << c.size;
+  }
+}
+
+TEST(ColorGlyph, BitmapGlyphsTakeTheTextAlphaAndCastColoredSilhouetteShadows) {
+  Page faded("<p style=\"color:rgba(0,0,0,.3)\">\xf0\x9f\x98\x80</p>");
+  auto list = faded.paint();
+  bool layered = false;
+  for (const DisplayItem& i : list->items())
+    if (const auto* begin = std::get_if<BeginLayerItem>(&i)) layered = layered || std::fabs(begin->params.opacity - 0.3f) < 0.01f;
+  EXPECT_TRUE(layered);
+  EXPECT_EQ(itemsOf<DrawCanvasBitmapItem>(*list).size(), 1u);
+  // The `color: transparent` + text-shadow technique: the emoji is gone, a red silhouette of it remains.
+  Page shadow("<p style=\"color:transparent;text-shadow:2px 2px 0 #f00\">\xf0\x9f\x98\x80</p>");
+  auto bitmaps = itemsOf<DrawCanvasBitmapItem>(*shadow.paint());
+  ASSERT_EQ(bitmaps.size(), 1u);
+  int opaque = 0;
+  for (int y = 0; y < bitmaps[0]->bitmap->height(); ++y)
+    for (int x = 0; x < bitmaps[0]->bitmap->width(); ++x) {
+      gfx::Color c = bitmaps[0]->bitmap->pixel(x, y);
+      if (c.a > 0.9f) {
+        ++opaque;
+        EXPECT_TRUE(isColor(c, 255, 0, 0));
+      }
+    }
+  EXPECT_GT(opaque, 50);
+  // A blurred shadow of the emoji is a blurred layer around the silhouette.
+  Page blurred("<p style=\"color:transparent;text-shadow:0 0 4px #f00\">\xf0\x9f\x98\x80</p>");
+  bool blur = false;
+  for (const DisplayItem& i : blurred.paint()->items())
+    if (const auto* begin = std::get_if<BeginLayerItem>(&i)) blur = blur || !begin->params.filters.empty();
+  EXPECT_TRUE(blur);
+}
+
+TEST(ColorGlyph, ColrCacheKeepsPalettesWithEqualOverrideCountsApart) {
+  const std::string css =
+      "@font-face{font-family:CppHtmlTest;src:url(colr-test.ttf)}"
+      "@font-palette-values --a{font-family:CppHtmlTest;override-colors:0 #f00}"
+      "@font-palette-values --b{font-family:CppHtmlTest;override-colors:0 #00f}"
+      "p{font:40px CppHtmlTest}#a{font-palette:--a}#b{font-palette:--b}";
+  Page page("<p id=a>A</p><p id=b>A</p>", css, 200, 160, true);
+  reloadAfterFontLoad(page);
+  auto bitmaps = itemsOf<DrawCanvasBitmapItem>(*page.paint());
+  ASSERT_EQ(bitmaps.size(), 2u);
+  EXPECT_TRUE(bitmaps[0]->bitmap.get() != bitmaps[1]->bitmap.get());   // one bitmap per palette, not one for both
+}
+
+TEST(FontBlockPeriod, ShadowsAndEmphasisMarksStayOutToo) {
+  Page page("<p id=p>Hello</p>", "@font-face{font-family:Slow;src:url(colr-test.ttf)}p{font:20px Slow;text-shadow:0 0 4px #000,2px 2px #f00;"
+            "text-emphasis:circle}", 200, 80, true);
+  auto list = page.paint();
+  EXPECT_EQ(glyphItems(*list).size(), 0u);                       // no glyphs, sharp shadows, or emphasis marks
+  EXPECT_EQ(itemsOf<DrawPathShadowItem>(*list).size(), 0u);      // the blurred shadow's smudge of fallback text is gone
+  // Decoration lines are not part of the font's run: they stay.
+  Page underlined("<p id=p>Hello</p>", "@font-face{font-family:Slow;src:url(colr-test.ttf)}p{font:20px Slow;text-decoration:underline}", 200, 80, true);
+  EXPECT_GE(itemsOf<FillRectItem>(*underlined.paint()).size(), 1u);
+  reloadAfterFontLoad(page);
+  EXPECT_GE(glyphItems(*page.paint()).size() + itemsOf<DrawPathShadowItem>(*page.paint()).size(), 2u);
+}
+
+TEST(TextPaintRobust, SidewaysLrRotatesCounterClockwiseAndHighlightsPaintInTheRotatedSpace) {
+  Page page("<p id=p style=\"writing-mode:sideways-lr\">Vertical</p>");
+  auto list = page.paint();
+  float angleSign = 0;
+  for (const DisplayItem& i : list->items())
+    if (const auto* t = std::get_if<TransformItem>(&i)) angleSign = t->transform.b;   // sin of the rotation
+  EXPECT_LT(angleSign, 0);   // -90 degrees: the text reads bottom to top
+  Page rl("<p id=p style=\"writing-mode:vertical-rl\">Vertical</p>");
+  float rlSign = 0;
+  for (const DisplayItem& i : rl.paint()->items())
+    if (const auto* t = std::get_if<TransformItem>(&i)) rlSign = t->transform.b;
+  EXPECT_GT(rlSign, 0);
+}
+
+TEST(TextHighlight, VerticalTextSelectionBackgroundIsPaintedInTheRotatedSpace) {
+  Page page("<p id=p style=\"writing-mode:vertical-rl\">Hello world</p>");
+  RefPtr<dom::Range> range = selectRange(page, "p", 1, 4);
+  PaintOptions options;
+  options.selection = range.get();
+  auto list = page.paint(options);
+  bool found = false;
+  for (auto* r : itemsOf<FillRectItem>(*list)) {
+    if (!isColor(r->paint.color, 179, 215, 255)) continue;
+    found = true;
+    EXPECT_GT(r->rect.width, 10);   // along the line (the rotated x axis)
+    EXPECT_LT(r->rect.width, 25);
+    EXPECT_GT(r->rect.height, 12);  // across it: the full ascent + descent
+  }
+  EXPECT_TRUE(found);
 }

@@ -56,6 +56,14 @@ float inkMargin(const style::ComputedStyle& s, const TextPaintStyle& paint) {
   return std::isfinite(margin) ? margin : em * 1.6f;
 }
 
+// Chrome blurs the heavier mask of its smoothed text, not the bare outline: the ink of `color: transparent;
+// text-shadow: 0 0 Bpx #000` is 1.25 to 1.45 times that of the bare outline's blur at 16 to 40 px and blurs of 1 to 10
+// px (the factor falls as the glyphs grow, their edges being a smaller share of the ink, and as the blur widens). The
+// blurred outline is drawn a second time, with that share of the shadow's alpha (tests/probes/paint-text/shadow-blur.html).
+float blurredShadowExtraAlpha(float fontSize, float blurRadius) {
+  return std::clamp(0.7f / (1.0f + blurRadius / 4.0f) * (1.0f + 6.0f / std::max(fontSize, 1.0f)), 0.0f, 0.9f);
+}
+
 gfx::Rect snapRect(float x1, float y1, float x2, float y2) {
   return gfx::Rect::fromEdges(std::round(x1), std::round(y1), std::round(x2), std::round(y2));
 }
@@ -97,22 +105,33 @@ void TextPainter::paint(const layout::PhysicalTextFragment& f, layout::PhysicalO
     baseline = 0;
     runWidth = height;
     ctx.builder().save();
-    ctx.builder().transform(gfx::AffineTransform::translation(left + f.metrics().descent.toFloat(), top) *
-                            gfx::AffineTransform::rotation(1.5707963267948966));
+    if (s.writingMode() == gfx::WritingMode::SidewaysLr) {
+      // sideways-lr reads bottom to top with the glyph tops to the left: rotate counter-clockwise about the bottom of
+      // the box, the baseline an ascent from its left edge.
+      ctx.builder().transform(gfx::AffineTransform::translation(left + f.metrics().ascent.toFloat(), top + height) *
+                              gfx::AffineTransform::rotation(-1.5707963267948966));
+    } else {
+      ctx.builder().transform(gfx::AffineTransform::translation(left + f.metrics().descent.toFloat(), top) *
+                              gfx::AffineTransform::rotation(1.5707963267948966));
+    }
   }
   GlyphRun run = buildGlyphRun(f, originX, baseline);
   const std::vector<HighlightOverlay> overlays = collectOverlays(f, ctx);
 
   // 1. Highlight backgrounds, full line height (CSS Pseudo 4 §3: highlights paint under the text).
-  if (!rotated) {
-    for (const HighlightOverlay& o : overlays) {
-      if (o.background.isTransparent() || !run.result) continue;
-      float x1 = run.x + caretXForOffset(run, o.begin), x2 = run.x + caretXForOffset(run, o.end);
-      if (x1 > x2) std::swap(x1, x2);
+  for (const HighlightOverlay& o : overlays) {
+    if (o.background.isTransparent() || !run.result) continue;
+    float x1 = run.x + caretXForOffset(run, o.begin), x2 = run.x + caretXForOffset(run, o.end);
+    if (x1 > x2) std::swap(x1, x2);
+    gfx::Rect r;
+    if (rotated) {
+      // In the rotated space the line runs along x and the box spans its ascent above and descent below the baseline.
+      r = snapRect(x1, -f.metrics().ascent.toFloat(), x2, f.metrics().descent.toFloat());
+    } else {
       auto [lineTop, lineHeight] = lineExtent(f, offset);
-      gfx::Rect r = snapRect(x1, lineTop, x2, lineTop + lineHeight);
-      if (!r.isEmpty()) ctx.builder().fillRect(r, gfx::Paint::solid(o.background));
+      r = snapRect(x1, lineTop, x2, lineTop + lineHeight);
     }
+    if (!r.isEmpty()) ctx.builder().fillRect(r, gfx::Paint::solid(o.background));
   }
 
   const std::vector<Segment> segments = segmentGlyphs(run, overlays);
@@ -131,20 +150,25 @@ void TextPainter::paint(const layout::PhysicalTextFragment& f, layout::PhysicalO
       how.blurSigma = sh.blur / 2;
       if (withDecorations && decorated) paintDecorations(f, run, runWidth, DecorationPass::UnderAndOver, how, ctx);
       if (!flowControl && gEnd > gBegin) {   // a shadow shows even when the text itself is transparent
+        GlyphPaintSpec spec;
+        spec.fill = sh.color;
+        spec.silhouette = true;   // color glyphs cast a shadow of their shape in the shadow's color
         if (sh.blur > 0) {
-          gfx::Path outline = glyphOutlines(run, gBegin, gEnd);
+          // Glyphs in their font's block period cast no shadow (Blink skips the whole draw).
+          gfx::Path outline = glyphOutlines(run, gBegin, gEnd, &s);
           if (!outline.isEmpty()) {
             gfx::Shadow shadow;
             shadow.color = sh.color;
             shadow.offset = gfx::Point(sh.x, sh.y);
             shadow.blurSigma = sh.blur / 2;   // paint.md §4 blur table: sigma = radius / 2
+            ctx.builder().drawPathShadow({outline, shadow});
+            shadow.color.a *= blurredShadowExtraAlpha(s.fontDescription().computedSize, sh.blur);
             ctx.builder().drawPathShadow({std::move(outline), shadow});
           }
-        } else {
-          GlyphPaintSpec spec;
-          spec.fill = sh.color;
-          emitGlyphs(ctx, f, run, gBegin, gEnd, spec, gfx::Point(sh.x, sh.y));
+          spec.colorOnly = true;
+          spec.blurSigma = sh.blur / 2;
         }
+        emitGlyphs(ctx, f, run, gBegin, gEnd, spec, gfx::Point(sh.x, sh.y));
       }
       if (withDecorations && decorated) paintDecorations(f, run, runWidth, DecorationPass::LineThrough, how, ctx);
     }
@@ -186,7 +210,7 @@ void TextPainter::paint(const layout::PhysicalTextFragment& f, layout::PhysicalO
 gfx::Path TextPainterTools::glyphOutline(const layout::PhysicalTextFragment& f, layout::PhysicalOffset offset) {
   float baseline = std::round(offset.top.toFloat() + f.metrics().ascent.toFloat());
   GlyphRun run = buildGlyphRun(f, offset.left.toFloat(), baseline);
-  return glyphOutlines(run, 0, run.glyphs.size());
+  return glyphOutlines(run, 0, run.glyphs.size(), &f.style());
 }
 
 std::optional<gfx::Rect> TextPainterTools::caretRect(const layout::PhysicalTextFragment& f, layout::PhysicalOffset offset,

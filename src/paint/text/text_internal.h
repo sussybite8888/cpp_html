@@ -71,15 +71,25 @@ struct GlyphPaintSpec {
   gfx::Color stroke;
   float strokeWidth = 0;
   bool strokeFirst = false;
+  // A text-shadow layer: color glyphs (emoji, COLR) become a silhouette of `fill`, blurred by `blurSigma` (a shadow's
+  // outline glyphs are drawn through DrawPathShadow instead, so a blurred layer sets `colorOnly`).
+  bool silhouette = false;
+  bool colorOnly = false;
+  float blurSigma = 0;
 };
 void emitGlyphs(PaintContext&, const layout::PhysicalTextFragment&, const GlyphRun&, size_t begin, size_t end,
                 const GlyphPaintSpec&, gfx::Point shift);
-// The union of the outlines of glyphs [begin, end) (a blurred text-shadow's shape, background-clip: text).
-gfx::Path glyphOutlines(const GlyphRun&, size_t begin, size_t end);
+// CSS Fonts 4 §5.3.1 font-display: the glyphs drawn from `font` are invisible while the style's web font is in its block
+// period (Blink Font::ShouldSkipDrawing: the fill, the shadows and the emphasis marks of the run all stay out). A
+// stand-in primary font hides the whole fragment; one further down the stack hides only its own glyphs.
+bool inBlockPeriod(const style::ComputedStyle&, const fonts::Font&);
+// The union of the outlines of glyphs [begin, end) (a blurred text-shadow's shape, background-clip: text); the glyphs
+// in their font's block period are left out when `style` is given.
+gfx::Path glyphOutlines(const GlyphRun&, size_t begin, size_t end, const style::ComputedStyle* style = nullptr);
 
 // Records a color glyph (sbix/CBDT bitmap or COLR layers) as a bitmap draw; false when `id` has none.
 bool emitColorGlyph(PaintContext&, const layout::PhysicalTextFragment&, const fonts::Font&, fonts::GlyphId, gfx::Point pos,
-                    float advance, gfx::Color foreground, gfx::Point shift);
+                    float advance, const GlyphPaintSpec&, gfx::Point shift);
 bool fontHasColorGlyphs(const fonts::Font&);
 
 }  // namespace web::paint::text

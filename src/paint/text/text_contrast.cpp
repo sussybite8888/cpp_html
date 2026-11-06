@@ -17,6 +17,10 @@ namespace {
 // which no coverage curve reproduces. Chrome's text gets heavier as the text gets lighter: black text wants gamma 1.0
 // with stems 0.010 em thicker per side, mid greys 1.3-1.7 with less thickening, light text gamma 2.6-2.8 with none.
 // `textContrastFor` interpolates linearly between these knots by the luminance of the text color.
+// The glyph rasterizer's other Chrome calibrations are recorded where they are applied (text_glyphs.cpp): the effective
+// -webkit-text-stroke width (w - 0.45 px beyond 1.5 px, half of w below 0.5 px), the fake-bold extra (Skia's extra less
+// 0.43 px, drawn as a path without this LUT), and the sbix emoji placement; text_painter.cpp: the blurred text-shadow's
+// heavier mask. Probes: tests/probes/paint-text/{stroke,bold,emoji-sizes,shadow-blur}.html with Chrome 156 references.
 struct Knot {
   float luminance, gamma, emboldenPerEm;
 };
