@@ -334,18 +334,26 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::finishInflow(LayoutBox& child
   const bool normalChildHadClearance = !isSelfCollapsing && result->isPushedByFloats();
 
   // A self-collapsing child that we collapsed through, so its clearance has to be found here: when the border edge it
-  // would have without its own margins is above the floats it clears (CSS 2.1 §9.5.2), its offset is the clearance.
-  bool selfCollapsingChildHadClearance = false;
-  if (isSelfCollapsing && childSpace.hasClearanceOffset() && hasClearance(child.style())) {
-    if (nextBorderEdge(previous) < childSpace.clearanceOffset()) {
+  // would have without its own margins is above the floats it clears (CSS 2.1 §9.5.2). As measured, Chrome also counts it
+  // as cleared when the floats reach further below this box's own start than the margins the child collapsed with,
+  // wherever the content above has got to: that is how a clearfix (`.cf::after{display:block;clear:both}` with a taller
+  // float) holds the end margin of its last child. Either way it stays where the margins put it unless that is above the
+  // floats, and those margins are separated from what comes after. A position it was told counts as where the margins put it.
+  bool selfCollapsingChildHadClearance = isSelfCollapsing && clearancePast;
+  if (isSelfCollapsing && !clearancePast && childSpace.hasClearanceOffset() && hasClearance(child.style())) {
+    const LayoutUnit clearance = childSpace.clearanceOffset();
+    const LayoutUnit collapsed = result->endMarginStrut().sum();
+    if (childBfc ? *childBfc < clearance : clearance - bfcBlockOffset() > collapsed) {
       selfCollapsingChildHadClearance = true;
-      childBfc = childSpace.clearanceOffset();
-      // The margins so far are in front of it: they decide where we are.
-      if (!resolveBfcBlockOffset(previous)) return Status::Abort;
-      MarginStrut own;
-      own.append(data.margins.blockStart, marginBlockStartLength(child.style(), wd_).isQuirky());
-      data.marginStrut = own;
+      childBfc = gfx::layoutMax(clearance, childBfc.value_or(data.bfcOffsetEstimate.blockOffset + collapsed));
     }
+  }
+  if (selfCollapsingChildHadClearance) {
+    // The margins so far are in front of it: they decide where we are.
+    if (!resolveBfcBlockOffset(previous)) return Status::Abort;
+    MarginStrut own;
+    own.append(data.margins.blockStart, marginBlockStartLength(child.style(), wd_).isQuirky());
+    data.marginStrut = own;
   }
 
   // The child has found a position in the BFC, so we have one: its start margin collapsed with ours, unless clearance
@@ -355,7 +363,7 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::finishInflow(LayoutBox& child
     LayoutUnit offset = *childBfc;
     if (normalChildHadClearance) {
       if (space_.clearanceOffset() == childSpace.clearanceOffset()) builder_.setIsPushedByFloats();
-      else offset = nextBorderEdge(previous);
+      else offset = space_.forcedBfcBlockOffset().value_or(nextBorderEdge(previous));  // what it was told still goes
     }
     if (!resolveBfcBlockOffset(previous, offset, std::nullopt)) return Status::Abort;
   }
@@ -393,7 +401,11 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::finishInflow(LayoutBox& child
   // position still unknown it goes at our start, as Blink does.
   LayoutUnit blockOffset;
   if (childBfc && isBfcResolved()) blockOffset = *childBfc - *builder_.bfcBlockOffset();
-  else if (isBfcResolved()) blockOffset = previous.logicalBlockOffset + result->endMarginStrut().sum();
+  else if (isBfcResolved()) {
+    blockOffset = previous.logicalBlockOffset + result->endMarginStrut().sum();
+    // Not above the floats it or a parent clears (Blink's PositionSelfCollapsingChildWithParentBfc).
+    if (childSpace.hasClearanceOffset()) blockOffset = gfx::layoutMax(blockOffset, childSpace.clearanceOffset() - *builder_.bfcBlockOffset());
+  }
 
   if (!finalSelfCollapsing && !positionListMarkerAtChild(*result, blockOffset, previous)) return Status::Abort;
   if (!isPastLineClamp()) propagateBaselineFromBlockChild(child, fragment, blockOffset);
@@ -440,7 +452,9 @@ BlockLayoutAlgorithm::PreviousInflowPosition BlockLayoutAlgorithm::computeInflow
   const style::ComputedStyle& s = child.style();
   const bool quirky = (selfCollapsing && marginBlockStartLength(s, wd_).isQuirky()) || marginBlockEndLength(s, wd_).isQuirky();
   strut.append(data.margins.blockEnd, quirky);
-  return {logical, strut, selfCollapsingChildHadClearance};
+  // A self-collapsing sibling after the cleared one goes by the same rule: the end margins stay inside this box (Blink's
+  // self_or_sibling_self_collapsing_child_had_clearance).
+  return {logical, strut, selfCollapsingChildHadClearance || (previous.selfCollapsingChildHadClearance && selfCollapsing)};
 }
 
 // CSS 2.1 §10.8.1 and CSS Align 3 §9.1: first and last baselines of the block's content.
@@ -531,7 +545,7 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleNewFormattingContext(La
     const bool clearancePast = space_.ancestorHasClearancePastAdjoiningFloats() ||
                                hasClearancePastAdjoiningFloats(builder_.adjoiningObjectTypes(), s);
     if (clearancePast) {
-      estimate = nonAdjoiningEstimate;
+      estimate = space_.forcedBfcBlockOffset().value_or(nonAdjoiningEstimate);
       marginSeparated = true;
     } else if (space_.forcedBfcBlockOffset()) {
       // We have been here: the offset was decided, and with it whether the margin stayed in.
@@ -737,11 +751,14 @@ bool BlockLayoutAlgorithm::isBlockDeltaBelowShapes(const LineOpportunityBand& ba
 }
 
 std::optional<LineLayoutOpportunity> BlockLayoutAlgorithm::placeFloatOnLine(LayoutBox& child, LayoutUnit,
-                                                                           const LineLayoutOpportunity&) {
-  // CSS 2.1 §9.5.1 rule 5 and §9.5.2: if it would go lower than this line anyway, it goes after it.
+                                                                           const LineLayoutOpportunity& current) {
+  // CSS 2.1 §9.5.1 rule 5 and §9.5.2: if it would go lower than this line anyway, it goes after it. Where a block in an
+  // inline may be what is next there is no such thing as after the line (InlineLinesLayouter leaves the floats of that line
+  // alone), so it goes now, where it would go anyway, without narrowing anything.
   const LayoutUnit lineTop = fragmentBfcBlockOffset() + currentLineTop_;
-  if (exclusion_.lastFloatBlockStart() > lineTop) return std::nullopt;
-  if (exclusion_.clearanceOffset(resolvedClear(child.style(), wd_.direction)) > lineTop) return std::nullopt;
+  const bool goesLower = exclusion_.lastFloatBlockStart() > lineTop ||
+                         exclusion_.clearanceOffset(resolvedClear(child.style(), wd_.direction)) > lineTop;
+  if (goesLower && !inlineHasBlocks_) return std::nullopt;
   if (!isBfcResolved()) {
     builder_.addAdjoiningObjectTypes(resolvedFloat(child.style(), wd_.direction) == style::EFloat::Right ? kAdjoiningFloatRight
                                                                                                         : kAdjoiningFloatLeft);
@@ -750,6 +767,7 @@ std::optional<LineLayoutOpportunity> BlockLayoutAlgorithm::placeFloatOnLine(Layo
   const LayoutUnit left = contentLineLeft();
   placeFloat(child, {left, lineTop});
   floatPlacedOnLine_ = true;
+  if (goesLower) return current;
   LineOpportunityBand band;
   band.blockStart = currentLineTop_;
   return lineOpportunityIn(band, currentLineBlockSize_, LayoutUnit());
@@ -821,12 +839,25 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleInlineChildren(InlineNo
   const RefPtr<const InlineItemsData>& data = node.itemsData();
   if (!data) return Status::Success;
   // A formatting context with something on its lines ends the collapsing of margins through this box. An empty one only
-  // has floats and out-of-flow boxes in it, which go by the expected offset (CSS 2.1 §9.4.2, §8.3.1).
-  if (!data->isEmptyInline && !isBfcResolved()) {
-    if (!resolveBfcBlockOffset(previous)) return Status::Abort;
-    previous.logicalBlockOffset = bsp_.blockStart;
+  // has floats and out-of-flow boxes in it, which go by the expected offset (CSS 2.1 §9.4.2, §8.3.1). Blocks in inlines
+  // that come first are not on lines: their margins collapse through this box as for any block child (CSS Display 3 §2.2,
+  // `<a><h1>Title</h1></a>`), until what comes after them has to know where it is. Clearance of this box comes between its
+  // margins and theirs (as measured; a clearance it only inherits from a parent does not).
+  size_t leadingBlocks = 0;
+  bool contentAfterLeadingBlocks = false;
+  for (const InlineItem& item : data->items) {
+    if (item.type == InlineItem::Type::BlockInInline) {
+      ++leadingBlocks;
+    } else if (!item.isEmptyItem && item.type != InlineItem::Type::ListMarker) {
+      contentAfterLeadingBlocks = true;
+      break;
+    }
   }
+  const bool hasOwnClearance = hasClearance(style_) && space_.hasClearanceOffset() && !space_.forcedBfcBlockOffset() &&
+                               nextBorderEdge(previous) < space_.clearanceOffset();
+  if (!data->isEmptyInline && (!leadingBlocks || hasOwnClearance) && !resolveBfcBlockOffset(previous)) return Status::Abort;
   inlineHasFloats_ = data->hasFloats;
+  inlineHasBlocks_ = data->hasBlockInInline;
   LayoutUnit trim;
   if (trimStart_ && !data->isEmptyInline) trim = firstLineTrim(node);
   // A formatting context with nothing on its lines and no floats has nothing to ask the block flow. Empty inline boxes in
@@ -851,6 +882,8 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleInlineChildren(InlineNo
       if (handleBlockChild(child, previous) != Status::Success) return Status::Abort;
       lines.placedBlockInInline(child, lastChildRect_);
       if (placedInflowContent_) firstLine = false;
+      else if (hasOwnClearance) previous.selfCollapsingChildHadClearance = true;  // its margins stay inside, as measured
+      if (leadingBlocks && !--leadingBlocks && contentAfterLeadingBlocks && !resolveBfcBlockOffset(previous)) return Status::Abort;
       continue;
     }
     if (line.isEmptyLine) continue;
@@ -873,6 +906,7 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleInlineChildren(InlineNo
     trimStart_ = false;
     previous.logicalBlockOffset = line.blockEnd();
     previous.marginStrut = MarginStrut();
+    previous.selfCollapsingChildHadClearance = false;
     // As measured, the lines still count for what a scroll container can scroll to as if the first one had not moved up.
     if (trim != LayoutUnit()) builder_.setUntrimmedLinesBlockEnd(previous.logicalBlockOffset + trim);
     const bool lastShown = linesUntilClamp_ && static_cast<int>(lines.linesPlaced()) == *linesUntilClamp_;
@@ -1047,7 +1081,8 @@ RefPtr<const LayoutResult> BlockLayoutAlgorithm::finishLayout(PreviousInflowPosi
     intrinsicBlockSize_ = gfx::layoutMax(intrinsicBlockSize_, exclusion_.initialLetterClearance());
   }
   // CSS 2.1 §8.3.1: the end margin strut stays inside when something separates it from the parent's end margin (border,
-  // padding, clearance of a self-collapsing child) or this is a new formatting context.
+  // padding, clearance of a self-collapsing child and the self-collapsing siblings after it) or this is a new formatting
+  // context.
   if (bsp_.blockEnd != LayoutUnit() || previous.selfCollapsingChildHadClearance || space_.isNewFormattingContext()) {
     const LayoutUnit strutSum = isQuirkyContainer(*box_) ? endStrut.quirkyContainerSum() : endStrut.sum();
     if (!isBfcResolved()) {

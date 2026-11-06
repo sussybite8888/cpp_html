@@ -184,9 +184,10 @@ RefPtr<const LayoutResult> BlockNode::layout(const ConstraintSpace& given, const
       }
     }
     if (result->status() != LayoutResult::Status::Success) {
-      // The pass took the dirty bits off the children it got to, and this box still has the result from before the change:
-      // the next pass has to know, or it would find nothing to do.
-      if (wasDirty && !box->needsLayout()) box->setNeedsLayout();
+      // The pass took the dirty bits off the children it got to and left them with results of its own, while this box still
+      // has the result from before: the next pass has to know, or it would find nothing to do. That goes for a box that was
+      // clean as well, which an ancestor's new size or position made run again.
+      if (!box->needsLayout()) box->setNeedsLayout();
       return result;
     }
   }

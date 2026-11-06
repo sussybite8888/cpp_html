@@ -127,7 +127,7 @@ class BlockLayoutAlgorithm final : public InlineLayoutClient {
   // Line in progress, for the client calls that do not say.
   LayoutUnit currentLineTop_, currentLineBlockSize_;
   size_t exclusionCountAtQuery_ = 0;
-  bool floatPlacedOnLine_ = false, inlineHasFloats_ = false;
+  bool floatPlacedOnLine_ = false, inlineHasFloats_ = false, inlineHasBlocks_ = false;
   // line-clamp: lines left to show; at 0 the rest is hidden and this box ends where the last one shown did.
   bool isPastLineClamp() const { return linesUntilClamp_ && *linesUntilClamp_ <= 0; }
   std::optional<int> linesUntilClamp_;

@@ -4,10 +4,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
+#include <memory>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
+#include "base/json.h"
+#include "dom/character_data.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "framework/test.h"
@@ -416,6 +422,78 @@ TEST(BlockFlowFloats, ClearanceOfSelfCollapsingBoxes) {
   Page inner(f + "<div style='height:10px;margin-bottom:10px'></div><div class=f></div><div id=z style='clear:left;margin:5px 0 15px'><div id=y style='margin:7px 0'></div></div><div id=i style='margin-top:3px;height:10px'></div>");
   EXPECT_RECT(inner.rect("z"), 0, 70, 1280, 0);
   EXPECT_RECT(inner.rect("i"), 0, 78, 1280, 10);
+}
+
+// Chrome: the end margin before a clearing child that collapses through stays in the box exactly when the floats reach
+// further below the box's start than that margin. A clearfix is short by the last margin otherwise.
+TEST(BlockFlowClearance, EndMarginStaysInsideWhenTheFloatsReachPastIt) {
+  struct Row {
+    int margin, floatHeight, height;
+  };
+  for (const Row& row : {Row{10, 10, 20}, Row{10, 11, 30}, Row{10, 30, 30}, Row{30, 29, 20}, Row{30, 31, 50}, Row{2, 1, 20}, Row{2, 3, 22}}) {
+    const std::string body = "<div id=c><div style='float:left;width:10px;height:" + std::to_string(row.floatHeight) +
+                             "px'></div><div style='height:20px;margin-bottom:" + std::to_string(row.margin) +
+                             "px'></div><div id=z style='clear:both'></div></div><div id=n style='height:5px'></div>";
+    for (const std::string& prefix : {std::string(), std::string("<div style='height:70px'></div>")}) {
+      Page p(prefix + body);
+      const double top = prefix.empty() ? 0 : 70;
+      EXPECT_RECT(p.rect("c"), 0, top, 1280, row.height);
+      EXPECT_RECT(p.rect("z"), 0, top + 20 + row.margin, 1280, 0);
+      EXPECT_RECT(p.rect("n"), 0, top + 20 + row.margin, 1280, 5);
+    }
+  }
+  Page clearfix("<style>.cf::after{content:'';display:block;clear:both}p{margin:16px 0}</style><div id=c class=cf>"
+                "<div style='float:left;width:10px;height:100px'></div><p>a</p></div><div id=n style='height:5px'></div>");
+  EXPECT_RECT(clearfix.rect("c"), 0, 16, 1280, 100);
+  EXPECT_RECT(clearfix.rect("n"), 0, 116, 1280, 5);
+}
+
+// Everything in tests/probes/layout-block-sizing/clearance_block_in_inline: what comes around that rule, and blocks in
+// inlines at the start of their parent (`<a><h1>Title</h1></a>`), whose margins collapse through it as any block child's.
+TEST(BlockFlowClearance, ProbeOfClearanceAndBlocksInInlinesAsChrome) {
+  std::ifstream in(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/layout-block-sizing/clearance_block_in_inline.chrome.json");
+  std::stringstream buffer;
+  buffer << in.rdbuf();
+  std::string error;
+  const std::optional<JsonValue> probe = JsonValue::parse(buffer.str(), &error);
+  ASSERT_OR_RETURN(probe.has_value());
+  EXPECT_GT(probe->asArray().size(), 70u);
+  for (const JsonValue& entry : probe->asArray()) {
+    Page p(entry["c"].asString());
+    for (const auto& [id, rect] : entry["r"].asObject()) {
+      const LayoutObject* box = p.el(id.c_str()).layoutObject();
+      // The inline boxes around a block report what layout-inline-lines gives them.
+      if (!box || !box->isBox()) continue;
+      const gfx::DoubleRect ours = p.rect(id.c_str());
+      const JsonValue::Array& r = rect.asArray();
+      const bool same = std::abs(ours.x - r[0].asNumber()) < 0.02 && std::abs(ours.y - r[1].asNumber()) < 0.02 &&
+                        std::abs(ours.width - r[2].asNumber()) < 0.02 && std::abs(ours.height - r[3].asNumber()) < 0.02;
+      if (!same) {
+        printf("%s: %s ours [%g %g %g %g] chrome [%g %g %g %g]\n", entry["c"].asString().c_str(), id.c_str(), ours.x, ours.y, ours.width,
+               ours.height, r[0].asNumber(), r[1].asNumber(), r[2].asNumber(), r[3].asNumber());
+      }
+      EXPECT_TRUE(same);
+    }
+  }
+}
+
+TEST(BlockInInline, FirstThingInAParentCollapsesThroughIt) {
+  // Chrome.
+  Page link("<body id=body><a href=x><h1 id=h style='margin:21.44px 0;font-size:32px'>Title</h1></a>");
+  EXPECT_NEAR(link.rect("body").y, 21.4375, 0.02);
+  EXPECT_NEAR(link.rect("h").y, 21.4375, 0.02);
+  Page wrapped("<div id=c style='margin-top:30px'><a><h1 style='margin:21.44px 0;height:20px'>T</h1></a></div><div id=n></div>");
+  EXPECT_RECT(wrapped.rect("c"), 0, 30, 1280, 20);
+  EXPECT_NEAR(wrapped.rect("n").y, 71.4375, 0.02);
+  Page span("<div id=c><span><div style='margin:10px 0'>x</div></span></div>");
+  EXPECT_RECT(span.rect("c"), 0, 10, 1280, 20);
+  // Collapsing through is over when something on a line comes next, and goes on when that is nothing either.
+  Page tail("<div id=c style='margin-top:3px'><span><div id=h style='margin:10px 0'></div></span>tail</div>");
+  EXPECT_RECT(tail.rect("c"), 0, 10, 1280, 20);
+  EXPECT_RECT(tail.rect("h"), 0, 10, 1280, 0);
+  Page empty("<div id=c><span><div style='margin:10px 0'></div></span></div><div id=n style='height:5px'></div>");
+  EXPECT_RECT(empty.rect("c"), 0, 10, 1280, 0);
+  EXPECT_RECT(empty.rect("n"), 0, 10, 1280, 5);
 }
 
 TEST(BlockFlowFloats, ShapeOutside) {
@@ -1418,10 +1496,23 @@ std::string randomStyle(Random& r) {
 
 }  // namespace
 
+// An aborted pass over a box that was clean left a child with the intermediate result, and nothing told the next pass.
+TEST(BlockCaching, AbortedPassOverACleanBoxIsDoneAgain) {
+  Page p("<div id=n1 style='width:60px'><div id=n3><div id=n4 style='float:right;width:60px;height:10px'></div>"
+         "<div id=n6 style='margin-top:20px'>text</div></div></div>");
+  EXPECT_RECT(p.rect("n6"), 0, 20, 60, 30);
+  p.view->setViewportSize({LayoutUnit(500), LayoutUnit(720)});
+  p.view->layout();
+  EXPECT_RECT(p.rect("n6"), 0, 20, 60, 30);
+  EXPECT_RECT(p.rect("n1"), 0, 20, 60, 30);
+}
+
 TEST(BlockCaching, IncrementalEqualsFresh) {
   const char* const fromEnvironment = std::getenv("BLOCK_INCREMENTAL_SEEDS");
   const int seeds = fromEnvironment ? std::atoi(fromEnvironment) : 150;
   static const char* const kTexts[] = {"", "", "text", "two words"};
+  static const char* const kNewTexts[] = {"x", "text", "several words that take more than one line in a narrow box"};
+  static const int kWidths[] = {1280, 500, 800, 90};
   for (int seed = 1; seed <= seeds; ++seed) {
     Random r{static_cast<uint32_t>(seed) * 2654435761u + 1};
     IncrementalCase c;
@@ -1431,12 +1522,26 @@ TEST(BlockCaching, IncrementalEqualsFresh) {
       c.texts[i] = r.pick(kTexts);
     }
     Page incremental(c.markup());
+    int width = 1280;
     for (int step = 0; step < 3; ++step) {
       const int node = r.below(IncrementalCase::kNodes);
-      c.styles[node] = randomStyle(r);
       const std::string id = "n" + std::to_string(node);
-      incremental.setStyle(id.c_str(), c.styles[node].c_str());
-      Page fresh(c.markup());
+      const int change = r.below(4);
+      dom::Node* first = incremental.el(id.c_str()).firstChild();
+      if (change == 0) {
+        width = kWidths[r.below(4)];
+        incremental.view->setViewportSize({LayoutUnit(width), LayoutUnit(720)});
+        incremental.relayout();
+      } else if (change == 1 && first && first->isTextNode()) {
+        // A node of the case with text has it as its first child.
+        c.texts[node] = r.pick(kNewTexts);
+        static_cast<dom::Text*>(first)->setData(String(StringView(widen(c.texts[node]))));
+        incremental.relayout();
+      } else {
+        c.styles[node] = randomStyle(r);
+        incremental.setStyle(id.c_str(), c.styles[node].c_str());
+      }
+      Page fresh(c.markup(), false, width);
       for (int i = 0; i < IncrementalCase::kNodes; ++i) {
         const std::string name = "n" + std::to_string(i);
         const LayoutObject* a = incremental.el(name.c_str()).layoutObject();
@@ -1446,7 +1551,7 @@ TEST(BlockCaching, IncrementalEqualsFresh) {
         const gfx::DoubleRect x = incremental.rect(name.c_str()), y = fresh.rect(name.c_str());
         const bool same = std::abs(x.x - y.x) < 0.02 && std::abs(x.y - y.y) < 0.02 && std::abs(x.width - y.width) < 0.02 && std::abs(x.height - y.height) < 0.02;
         if (!same) {
-          printf("seed %d step %d changed n%d, n%d: incremental [%g %g %g %g] fresh [%g %g %g %g]\n  %s\n", seed, step, node, i, x.x, x.y,
+          printf("seed %d step %d width %d changed n%d, n%d: incremental [%g %g %g %g] fresh [%g %g %g %g]\n  %s\n", seed, step, width, node, i, x.x, x.y,
                  x.width, x.height, y.x, y.y, y.width, y.height, c.markup().c_str());
         }
         EXPECT_TRUE(same);
