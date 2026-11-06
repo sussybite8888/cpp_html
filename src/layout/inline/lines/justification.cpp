@@ -43,8 +43,9 @@ namespace {
 
 bool treatAsSpace(uint32_t c) { return c == ' ' || c == '\t' || c == '\n' || c == 0xA0; }
 
-// Blink's ShapeResultSpacing with an expansion: the opportunities of the line's text, and what each one adds as glyphs ask
-// in visual order. The count and the walk treat CJK alike, so the whole space gets used even in mixed direction lines.
+// Blink's ShapeResultSpacing with an expansion: the opportunities of the line's text, and what each one adds as glyphs
+// ask in visual order. The count and the walk treat CJK alike, so the whole space gets used even in mixed direction
+// lines.
 class Expansion {
  public:
   Expansion(StringView text, float space, TextDirection direction, style::ETextJustify justify)
@@ -122,8 +123,8 @@ class Expansion {
   style::ETextJustify justify_;
 };
 
-// The view with `expansion` applied, as a result of its own: the shared one stays as it is. Glyphs are in visual order, the
-// spacing goes after each cluster.
+// The view with `expansion` applied, as a result of its own: the shared one stays as it is. Glyphs are in visual order,
+// the spacing goes after each cluster.
 ShapeResultView expandedView(const ShapeResultView& view, Expansion& expansion, uint32_t lineStart) {
   auto own = std::make_shared<fonts::ShapeResult>();
   const fonts::ShapeResult& source = *view.result;

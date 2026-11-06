@@ -1,6 +1,6 @@
-// Turns the results of one line into its flat list of items in visual order: open and close tags go through the box stack,
-// text, atomic inlines and the rest become items (CSS 2.1 §10.8, UAX #9 L2; Blink's LogicalLineBuilder).
-// Owned by layout-inline-lines.
+// Turns the results of one line into its flat list of items in visual order: open and close tags go through the box
+// stack, text, atomic inlines and the rest become items (CSS 2.1 §10.8, UAX #9 L2; Blink's LogicalLineBuilder). Owned
+// by layout-inline-lines.
 #pragma once
 
 #include <unordered_set>

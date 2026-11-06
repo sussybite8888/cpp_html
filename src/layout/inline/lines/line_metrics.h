@@ -1,5 +1,5 @@
-// Font and line metrics of inline layout (CSS 2.1 §10.8, CSS Inline 3 §2-§3, CSS Writing Modes 4 §4): the baseline a line
-// aligns on, the ascent and descent a style gives an inline box, leading, and what `vertical-align` asks for.
+// Font and line metrics of inline layout (CSS 2.1 §10.8, CSS Inline 3 §2-§3, CSS Writing Modes 4 §4): the baseline a
+// line aligns on, the ascent and descent a style gives an inline box, leading, and what `vertical-align` asks for.
 // Owned by layout-inline-lines.
 #pragma once
 
@@ -31,7 +31,8 @@ inline void addLeading(FontHeight& h, const FontHeight& leading) {
 // The primary font of a style, null when the machine has no font at all.
 const fonts::Font* primaryFontOf(const style::ComputedStyle&);
 FontBaseline fontBaselineOf(const style::ComputedStyle&);
-// Ascent and descent of a font on a baseline, in whole pixels as text boxes have them (Blink's FontMetrics::GetFontHeight).
+// Ascent and descent of a font on a baseline, in whole pixels as text boxes have them (Blink's
+// FontMetrics::GetFontHeight).
 FontHeight fontHeightOf(const fonts::Font&, FontBaseline);
 // The same without rounding the central baseline to whole pixels (Blink's FixedAscent and FixedDescent).
 LayoutUnit fixedAscentOf(const fonts::Font&, FontBaseline);
@@ -39,11 +40,13 @@ LayoutUnit fixedDescentOf(const fonts::Font&, FontBaseline);
 LayoutUnit fixedLineSpacingOf(const fonts::Font&);
 // CSS 2.1 §10.8.1 half-leading, flooring the line-over half as Blink's CalculateLeadingSpace does.
 FontHeight leadingSpaceFor(LayoutUnit lineHeight, const FontHeight& current);
-inline LayoutUnit fontSizeAsFixed(const style::ComputedStyle& s) { return LayoutUnit::fromFloatRound(s.computedFontSize()); }
+inline LayoutUnit fontSizeAsFixed(const style::ComputedStyle& s) { return LayoutUnit::fromFloatRound(
+    s.computedFontSize()); }
 
 // CSS Inline 3 §3.2 / CSS 2.1 §10.8.1 vertical-align. Blink's EVerticalAlign, recovered from the alignment-baseline and
 // baseline-shift pair the property expands to (css/properties/fonts_text_parsers.cpp).
-enum class VerticalAlign : uint8_t { Baseline, Sub, Super, TextTop, TextBottom, Middle, BaselineMiddle, Top, Bottom, Length };
+enum class VerticalAlign : uint8_t { Baseline, Sub, Super, TextTop, TextBottom, Middle, BaselineMiddle, Top, Bottom,
+    Length };
 VerticalAlign verticalAlignOf(const style::ComputedStyle&);
 // The <length-percentage> of VerticalAlign::Length; percentages against `percentBase`.
 LayoutUnit verticalAlignLength(const style::ComputedStyle&, LayoutUnit percentBase);

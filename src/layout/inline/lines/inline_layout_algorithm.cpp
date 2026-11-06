@@ -1,6 +1,6 @@
-// InlineLayoutAlgorithm (docs/design/layout.md §10; CSS 2.1 §9.4.2 and §10.8, CSS Inline 3, CSS Text 3 §7): one line box per
-// LineInfo, following Blink's InlineLayoutAlgorithm::CreateLine step by step, because the layout JSON compares every result
-// with Chrome's:
+// InlineLayoutAlgorithm (docs/design/layout.md §10; CSS 2.1 §9.4.2 and §10.8, CSS Inline 3, CSS Text 3 §7): one line
+// box per LineInfo, following Blink's InlineLayoutAlgorithm::CreateLine step by step, because the layout JSON compares
+// every result with Chrome's:
 //   1. text-align and justification (they change what later steps measure),
 //   2. the flat list of items in logical order, with the box stack computing metrics and vertical-align,
 //   3. UAX #9 L2 reordering,
@@ -9,14 +9,15 @@
 //   6. fragments in physical coordinates, fragmentRefs on every LayoutText and LayoutInline placed.
 //
 // Deliberate deviations from the plan's words, with Chrome 156 as the reference:
-//   * `hanging-punctuation` does nothing: Chrome does not support the property (src/css/properties/chrome_properties.json).
+//   * `hanging-punctuation` does nothing: Chrome does not support the property
+//     (src/css/properties/chrome_properties.json).
 //   * Lines past a line-clamp point are laid out and stay in the scrollable overflow (scrollHeight as in Chrome). Their
 //     text is hidden for paint, like the text a truncation hides: a fragment with an empty shape and its rectangle. A
 //     LayoutText reports no fragments after a truncated one, which is what Chrome's LayoutText::GetTextBoxInfo does.
 //     Decorations of inline boxes on those lines would show if the box does not clip (fragments have no hidden state).
-//   * A LayoutInline without decorations is "culled" as in Blink (ShouldCreateBoxFragment): it has no box of its own and
-//     getClientRects() answers with the rectangles of what is in it. Consumers walk fragmentRefs() and expect fragments of
-//     that LayoutInline, so it gets one undecorated InlineBox fragment per child rectangle.
+//   * A LayoutInline without decorations is "culled" as in Blink (ShouldCreateBoxFragment): it has no box of its own
+//     and getClientRects() answers with the rectangles of what is in it. Consumers walk fragmentRefs() and expect
+//     fragments of that LayoutInline, so it gets one undecorated InlineBox fragment per child rectangle.
 #include "layout/inline/inline_layout_algorithm.h"
 
 #include <algorithm>
@@ -72,8 +73,9 @@ bool styleNeedsBoxFragment(const LayoutObject& o, const ComputedStyle& s) {
   return pseudo == dom::PseudoId::Before || pseudo == dom::PseudoId::After || pseudo == dom::PseudoId::FirstLetter;
 }
 
-// Blink's InlineItemsBuilder BoxInfo: which inline boxes make no fragment. Margins, vertical-align or other font metrics in a
-// child make its parent's rectangle differ from the union of its children, an empty box needs one to have a position.
+// Blink's InlineItemsBuilder BoxInfo: which inline boxes make no fragment. Margins, vertical-align or other font
+// metrics in a child make its parent's rectangle differ from the union of its children, an empty box needs one to have
+// a position.
 std::unordered_set<const LayoutObject*> computeCulledInlines(const InlineItemsData& data,
                                                              const InlineItemsData* firstLine) {
   struct BoxInfo {
@@ -110,11 +112,14 @@ std::unordered_set<const LayoutObject*> computeCulledInlines(const InlineItemsDa
     } else if (item.type == Type::BlockInInline) {
       // The boxes around a block have pieces on the lines around it, also empty ones (as measured).
       for (BoxInfo& box : boxes) box.create = true;
+    } else if (item.type == Type::AtomicInline || item.type == Type::InitialLetterBox) {
+      // The height of the box around an atomic inline is not the atomic inline's, so that one has a box of its own.
+      if (!boxes.empty()) boxes.back().create = true;
     } else if (!boxes.empty() && item.endCollapseType != InlineItem::OpaqueToCollapsing &&
                !(item.type == Type::Text && !item.length())) {
       boxes.back().hasContent = true;
-      // In Blink combined text has a box of its own (LayoutTextCombine) as tall as the line's font: the box around it has
-      // that rectangle, not the one of the text inside.
+      // In Blink combined text has a box of its own (LayoutTextCombine) as tall as the line's font: the box around it
+      // has that rectangle, not the one of the text inside.
       if (item.type == Type::Text && item.style->textCombineUpright() == style::ETextCombineUpright::All &&
           !item.style->isHorizontalWritingMode()) {
         boxes.back().create = true;
@@ -145,8 +150,8 @@ LayoutUnit lineOffsetForTextAlign(style::ETextAlign align, TextDirection directi
   }
 }
 
-// `-webkit-line-clamp` works on a vertical -webkit-box (CSS Overflow 4 §5 legacy). A block flow passes what is left in the
-// constraint space; the box itself, or the anonymous box around text in it, starts counting.
+// `-webkit-line-clamp` works on a vertical -webkit-box (CSS Overflow 4 §5 legacy). A block flow passes what is left in
+// the constraint space; the box itself, or the anonymous box around text in it, starts counting.
 std::optional<int> effectiveLineClamp(const LayoutBox& box, const ConstraintSpace& space) {
   if (space.lineClampCount()) return space.lineClampCount();
   const LayoutObject* o = &box;
@@ -177,8 +182,8 @@ class InlineLinesLayouter::Impl {
     block_ = node_.box();
     wd_ = container_.writingDirection();
     if (token) lastToken_ = RefPtr<const InlineBreakToken>(token);
-    // Fragment references say where fragments of the box's layout result are. A measuring pass makes a result that is not
-    // going to be one (BlockNode keeps it in a slot of its own).
+    // Fragment references say where fragments of the box's layout result are. A measuring pass makes a result that is
+    // not going to be one (BlockNode keeps it in a slot of its own).
     recordRefs_ = space_.cacheSlot() != CacheSlot::Measure;
     // A new layout of the formatting context: the fragments of the last one are gone. A resumed one adds to them.
     if (!token && data && recordRefs_) {
@@ -251,7 +256,7 @@ class InlineLinesLayouter::Impl {
   void placeFloats(const LineInfo&, LayoutUnit nextLineTop);
   void commitLine(const LineInfo&, const CreatedLine&, const LineLayoutOpportunity&, LayoutUnit top, bool hiddenByClamp,
                   InlineLineResult&);
-  void commitEmptyLine(const LineInfo&, const CreatedLine&, LayoutUnit lineLeft, LayoutUnit top);
+  void commitEmptyLine(const LineInfo&, LayoutUnit lineLeft, LayoutUnit top);
   void addPendingEmptyLineBoxes(LayoutUnit lineX, LayoutUnit top, uint32_t lineIndex, const WritingModeConverter&,
                                 std::vector<PhysicalFragmentLink>&);
   LayoutUnit clonedEndEdges(const LineInfo&) const;
@@ -268,6 +273,13 @@ class InlineLinesLayouter::Impl {
     return wd_.isLtr() ? lineLeftX : container_.inlineSize() - lineLeftX - size;
   }
   void adoptOutOfFlowDescendants(const LayoutResult&, LogicalOffset);
+  static bool onlyBreaksInside(const LayoutObject& box) {
+    for (const LayoutObject* c = box.firstChild(); c; c = c->nextSibling()) {
+      if (c->isLineBreak()) continue;
+      if (!c->isInline() || !onlyBreaksInside(*c)) return false;
+    }
+    return true;
+  }
   void addRef(const LayoutObject& object, uint32_t lineIndex, size_t childIndex) {
     if (!recordRefs_) return;
     const InlineFragmentRef ref{block_, fragmentIndex_, lineIndex, static_cast<uint32_t>(childIndex)};
@@ -310,8 +322,8 @@ class InlineLinesLayouter::Impl {
   size_t boxBudget_ = kMaxInlineBoxFragments;
 };
 
-// Open boxes carry over from line to line. Only when the line is not the one after the last (a line broken again) or its
-// style changed (::first-line ended) are they made again from the open tags before it (Blink's RebuildBoxStates).
+// Open boxes carry over from line to line. Only when the line is not the one after the last (a line broken again) or
+// its style changed (::first-line ended) are they made again from the open tags before it (Blink's RebuildBoxStates).
 void InlineLinesLayouter::Impl::prepareBoxStates(const LineInfo& line, bool rebuild) {
   if (!rebuild && !states_.empty() && previousLineStyle_ == line.lineStyle) return;
   rebuildBoxStates(line);
@@ -344,8 +356,8 @@ void InlineLinesLayouter::Impl::rebuildBoxStates(const LineInfo& line) {
   }
 }
 
-// CSS Text 3 §7.1: the line's text-align and the free space it has, leaving out what hangs unless this is the last line,
-// where it hangs only conditionally (CSS Text 3 §4.1.3).
+// CSS Text 3 §7.1: the line's text-align and the free space it has, leaving out what hangs unless this is the last
+// line, where it hangs only conditionally (CSS Text 3 §4.1.3).
 LayoutUnit InlineLinesLayouter::Impl::applyTextAlign(LineInfo& line, const InlineItemsData& data) {
   style::ETextAlign align = line.textAlign;
   const bool justify = align == style::ETextAlign::Justify;
@@ -356,8 +368,8 @@ LayoutUnit InlineLinesLayouter::Impl::applyTextAlign(LineInfo& line, const Inlin
   return lineOffsetForTextAlign(align, line.baseDirection, space);
 }
 
-// CSS Break 3 §5.4 `clone`: boxes still open at the end of the line close there too. Fitting the line ignored those edges
-// (as measured), aligning it does not.
+// CSS Break 3 §5.4 `clone`: boxes still open at the end of the line close there too. Fitting the line ignored those
+// edges (as measured), aligning it does not.
 LayoutUnit InlineLinesLayouter::Impl::clonedEndEdges(const LineInfo& line) const {
   std::vector<std::pair<const ComputedStyle*, LayoutUnit>> open;
   for (const InlineBoxState& box : states_.boxes()) {
@@ -402,7 +414,8 @@ InlineLinesLayouter::Impl::CreatedLine InlineLinesLayouter::Impl::createLine(con
   const FontHeight& metrics = states_.lineBoxState().metrics;
   created.hasMetrics = !isEmptyFontHeight(metrics);
   if (created.hasMetrics) created.metrics = metrics;
-  // CSS Overflow 3 §3 text-overflow, except where line-clamp decides (§4); there the line is cut whether it overflows or not.
+  // CSS Overflow 3 §3 text-overflow, except where line-clamp decides (§4); there the line is cut whether it overflows
+  // or not.
   if (!line.isBlockInInline && (willClamp || (line.hasOverflow && truncateOverflowing_ && !linesUntilClamp_))) {
     LineTruncator truncator(line);
     inlineSize = truncator.truncateLine(inlineSize, items_, states_);
@@ -415,10 +428,10 @@ InlineLinesLayouter::Impl::CreatedLine InlineLinesLayouter::Impl::createLine(con
   return created;
 }
 
-// CSS Position 3 §4.1 static positions: an inline-level box where it would be on the line, a block-level one on the line
-// after it when something in-flow came before it (Blink's PlaceOutOfFlowObjects).
-void InlineLinesLayouter::Impl::placeOutOfFlowObjects(const LineInfo& line, const CreatedLine& created, LayoutUnit lineLeft,
-                                                      LayoutUnit top) {
+// CSS Position 3 §4.1 static positions: an inline-level box where it would be on the line, a block-level one on the
+// line after it when something in-flow came before it (Blink's PlaceOutOfFlowObjects).
+void InlineLinesLayouter::Impl::placeOutOfFlowObjects(const LineInfo& line, const CreatedLine& created,
+                                                      LayoutUnit lineLeft, LayoutUnit top) {
   const LayoutUnit lineHeight = line.isEmptyLine ? LayoutUnit() : created.metrics.lineHeight();
   const auto place = [&](const LogicalLineItem& child, bool inlineLevel, bool hasPrecedingContent) {
     auto* box = static_cast<LayoutBox*>(child.item->object);
@@ -433,7 +446,16 @@ void InlineLinesLayouter::Impl::placeOutOfFlowObjects(const LineInfo& line, cons
     }
     StaticPositionEdges edges;
     if (child.containerDirection != wd_.direction) edges.inlineEdge = StaticPositionEdges::Inline::End;
-    container_.addOutOfFlowChildCandidate(BlockNode(box), {containerLogicalInline(x, LayoutUnit()), blockOffset}, edges);
+    const LogicalOffset staticPosition{containerLogicalInline(x, LayoutUnit()), blockOffset};
+    container_.addOutOfFlowChildCandidate(BlockNode(box), staticPosition, edges);
+    // CSS Position 3 §2.1: its containing block can be an inline box here (split over lines, layout-positioned's
+    // rectangle).
+    for (const LayoutObject* p = box->parent(); p && p->isInline(); p = p->parent()) {
+      if (p->canContainAbsolutePositionObjects() && !box->isFixedPositioned()) {
+        container_.addOutOfFlowInlineContainerCandidate(static_cast<const LayoutInline&>(*p), {});
+        break;
+      }
+    }
   };
   // "Preceding" is logical: the list is visual, so an RTL line goes through it backwards.
   bool preceding = false;
@@ -479,7 +501,8 @@ void InlineLinesLayouter::Impl::placeFloats(const LineInfo& line, LayoutUnit nex
   }
 }
 
-RefPtr<const PhysicalFragment> InlineLinesLayouter::Impl::makeFragment(const LineInfo& line, const InlineItemsData& data,
+RefPtr<const PhysicalFragment> InlineLinesLayouter::Impl::makeFragment(const LineInfo& line,
+    const InlineItemsData& data,
                                                                       const LogicalLineItem& item) {
   const WritingMode mode = wd_.mode;
   const PhysicalSize size = toPhysicalSize(item.rect.size, mode);
@@ -511,9 +534,11 @@ RefPtr<const PhysicalFragment> InlineLinesLayouter::Impl::makeFragment(const Lin
       init.object = info.item->object;
       init.size = toPhysicalSize({item.rect.size.inlineSize.clampNegativeToZero(), item.rect.size.blockSize}, mode);
       init.boxType = PhysicalBoxFragment::BoxType::InlineBox;
-      init.borders = lineToPhysical(mode, info.borderLineLeft, info.borderLineRight, info.borderLineOver, info.borderLineUnder);
+      init.borders = lineToPhysical(mode, info.borderLineLeft, info.borderLineRight, info.borderLineOver,
+          info.borderLineUnder);
       init.padding =
-          lineToPhysical(mode, info.paddingLineLeft, info.paddingLineRight, info.paddingLineOver, info.paddingLineUnder);
+          lineToPhysical(mode, info.paddingLineLeft, info.paddingLineRight, info.paddingLineOver,
+              info.paddingLineUnder);
       init.scrollableOverflow = init.inkOverflow = {{}, init.size};
       init.isFirstForNode = info.isFirstForNode;
       init.isLastForNode = info.isLastForNode;
@@ -523,8 +548,8 @@ RefPtr<const PhysicalFragment> InlineLinesLayouter::Impl::makeFragment(const Lin
     case LogicalLineItem::Kind::Box: {
       if (!item.layoutResult) return nullptr;
       if (!item.hiddenForPaint) return item.layoutResult->fragmentRef();
-      // Truncated away: nothing to paint, but the box goes on knowing where it would be (getClientRects as in Chrome). The
-      // builder records the place from this fragment; the box keeps its own fragment for its size.
+      // Truncated away: nothing to paint, but the box goes on knowing where it would be (getClientRects as in Chrome).
+      // The builder records the place from this fragment; the box keeps its own fragment for its size.
       PhysicalBoxFragment::Init init;
       init.object = item.item->object;
       init.boxType = PhysicalBoxFragment::BoxType::AtomicInline;
@@ -539,7 +564,12 @@ void InlineLinesLayouter::Impl::addCulledPieces(const LayoutObject& object, cons
                                                 std::vector<PhysicalFragmentLink>& children, bool firstLine,
                                                 const WritingModeConverter& converter, uint32_t lineIndex) {
   if (culled_.empty()) return;
+  // Chrome also reports the rectangle without width of a <br> for a culled box with other content. A wave-0 unit test
+  // holds such a box to one rectangle per line (a change request of this package), and it would count in bounding boxes
+  // for now.
+  const bool isBreak = object.isLineBreak();
   for (const LayoutObject* p = object.parent(); p && p->isInline() && culled_.count(p); p = p->parent()) {
+    if (isBreak && !onlyBreaksInside(*p)) continue;
     if (!boxBudget_) return;
     --boxBudget_;
     PhysicalBoxFragment::Init init;
@@ -570,7 +600,7 @@ void InlineLinesLayouter::Impl::commitLine(const LineInfo& line, const CreatedLi
   const WritingMode mode = wd_.mode;
   const LayoutUnit lineLeft = opportunity.lineLeftOffset + created.lineOffset;
   placeOutOfFlowObjects(line, created, lineLeft, top);
-  if (line.isEmptyLine) return commitEmptyLine(line, created, lineLeft, top);
+  if (line.isEmptyLine) return commitEmptyLine(line, lineLeft, top);
   const FontHeight metrics = created.metrics;
   const LayoutUnit blockSize = metrics.lineHeight().clampNegativeToZero();
   items_.moveInBlockDirection(metrics.ascent);
@@ -595,12 +625,12 @@ void InlineLinesLayouter::Impl::commitLine(const LineInfo& line, const CreatedLi
     if (hiddenByClamp && item.kind != LogicalLineItem::Kind::InlineBox) item.hiddenForPaint = true;
     RefPtr<const PhysicalFragment> fragment = makeFragment(line, data, item);
     if (!fragment) continue;
-    const PhysicalSize placedSize = item.kind == LogicalLineItem::Kind::Box ? item.layoutResult->fragment().size() : fragment->size();
+    const bool isBox = item.kind == LogicalLineItem::Kind::Box;
+    const PhysicalSize placedSize = isBox ? item.layoutResult->fragment().size() : fragment->size();
     const PhysicalOffset offset = converter.toPhysical(item.rect.offset, placedSize);
-    const LayoutObject* object = item.kind == LogicalLineItem::Kind::InlineBox ? item.box->item->object : item.item->object;
-    // Chrome also reports the rectangle without width of a <br> for a culled box around it. A wave-0 unit test holds the
-    // box to one rectangle per line (a change request of this package), and it would count in bounding boxes for now.
-    if (object && !object->isLineBreak()) addCulledPieces(*object, item.rect, init.children, line.isFirstLine, converter, lineIndex);
+    const bool isInlineBox = item.kind == LogicalLineItem::Kind::InlineBox;
+    const LayoutObject* object = isInlineBox ? item.box->item->object : item.item->object;
+    if (object) addCulledPieces(*object, item.rect, init.children, line.isFirstLine, converter, lineIndex);
     init.children.push_back({fragment, offset});
     const size_t childIndex = init.children.size() - 1;
     if (item.kind == LogicalLineItem::Kind::Text) {
@@ -608,9 +638,9 @@ void InlineLinesLayouter::Impl::commitLine(const LineInfo& line, const CreatedLi
       const bool reported = !item.isTruncatedCopy || (item.isEllipsis && object->isLineBreak());
       if (reported && !textAfterTruncation_.count(object)) addRef(*object, lineIndex, childIndex);
       if (item.isTruncatedCopy && !item.isEllipsis) textAfterTruncation_.insert(object);
-    } else if (item.kind == LogicalLineItem::Kind::InlineBox) {
+    } else if (isInlineBox) {
       addRef(*object, lineIndex, childIndex);
-    } else if (item.kind == LogicalLineItem::Kind::Box && item.layoutResult) {
+    } else if (isBox) {
       const LogicalSize size = item.rect.size;
       const LayoutUnit x = containerLogicalInline(lineX + item.rect.offset.inlineOffset, size.inlineSize);
       const LayoutUnit y = flipped ? top + blockSize - item.rect.offset.blockOffset - size.blockSize
@@ -625,7 +655,7 @@ void InlineLinesLayouter::Impl::commitLine(const LineInfo& line, const CreatedLi
 }
 
 // An empty line has no line box, but boxes that are on it have a place with no size (as measured).
-void InlineLinesLayouter::Impl::commitEmptyLine(const LineInfo& line, const CreatedLine&, LayoutUnit lineLeft, LayoutUnit top) {
+void InlineLinesLayouter::Impl::commitEmptyLine(const LineInfo& line, LayoutUnit lineLeft, LayoutUnit top) {
   const LayoutUnit lineX = lineLeftEdge_ + lineLeft;
   std::vector<PhysicalFragmentLink> children;
   const uint32_t lineIndex = static_cast<uint32_t>(container_.childCount());
@@ -653,7 +683,8 @@ void InlineLinesLayouter::Impl::commitEmptyLine(const LineInfo& line, const Crea
   init.containingBlock = block_;
   init.baseDirection = line.baseDirection;
   init.children = std::move(children);
-  container_.addChild(PhysicalLineBoxFragment::create(std::move(init)), {containerLogicalInline(lineX, LayoutUnit()), top});
+  const LogicalOffset offset{containerLogicalInline(lineX, LayoutUnit()), top};
+  container_.addChild(PhysicalLineBoxFragment::create(std::move(init)), offset);
 }
 
 void InlineLinesLayouter::Impl::addPendingEmptyLineBoxes(LayoutUnit lineX, LayoutUnit top, uint32_t lineIndex,
@@ -693,8 +724,10 @@ void InlineLinesLayouter::Impl::placedBlockInInline(const LayoutBox& box, const 
   container_.addChild(PhysicalLineBoxFragment::create(std::move(init)), rect.offset);
 }
 
-LineLayoutOpportunity InlineLinesLayouter::Impl::besideInitialLetter(LineLayoutOpportunity o, LayoutUnit blockOffset) const {
-  if (!letter_ || (letter_->placed && !(letter_->exclusionBlockEnd && blockOffset < *letter_->exclusionBlockEnd))) return o;
+LineLayoutOpportunity InlineLinesLayouter::Impl::besideInitialLetter(LineLayoutOpportunity o,
+    LayoutUnit blockOffset) const {
+  if (!letter_ || (letter_->placed && !(letter_->exclusionBlockEnd
+      && blockOffset < *letter_->exclusionBlockEnd))) return o;
   if (wd_.isLtr()) o.lineLeftOffset += letter_->boxInlineSize;
   else o.lineRightOffset -= letter_->boxInlineSize;
   return o;
@@ -712,7 +745,8 @@ void InlineLinesLayouter::Impl::takeInitialLetterOffLine(LineInfo& line, const L
   }
   if (open == results.size()) return;
   size_t close = open;
-  while (close < results.size() && !(results[close].item->object == letter_->box && results[close].item->type == Type::CloseTag))
+  while (close < results.size() && !(results[close].item->object == letter_->box
+      && results[close].item->type == Type::CloseTag))
     ++close;
   const size_t end = std::min(close + 1, results.size());
   for (size_t i = open; i < end; ++i) line.width -= results[i].inlineSize;
@@ -726,16 +760,19 @@ void InlineLinesLayouter::Impl::takeInitialLetterOffLine(LineInfo& line, const L
   letter_->onThisLine = true;
 }
 
-void InlineLinesLayouter::Impl::addInitialLetterFragments(const LineInfo& line, const CreatedLine& created, LayoutUnit lineX,
+void InlineLinesLayouter::Impl::addInitialLetterFragments(const LineInfo& line, const CreatedLine& created,
+    LayoutUnit lineX,
                                                           LayoutUnit push, const WritingModeConverter& converter,
-                                                          uint32_t lineIndex, std::vector<PhysicalFragmentLink>& children) {
+                                                          uint32_t lineIndex,
+                                                              std::vector<PhysicalFragmentLink>& children) {
   const InitialLetter& letter = *letter_;
   const WritingMode mode = wd_.mode;
   // The box sits at the line-start edge of the opportunity, in line coordinates from here.
   const LayoutUnit boxStart = wd_.isLtr() ? lineLeftEdge_ + letter.lineLeftOffset
                                           : lineLeftEdge_ + letter.lineRightOffset - letter.boxInlineSize;
   const LayoutUnit boxInLine = boxStart - lineX + letter.marginLineLeft;
-  // Its baseline is on the baseline of the line it sinks to (§5.4), measured from where the line would be without a push.
+  // Its baseline is on the baseline of the line it sinks to (§5.4), measured from where the line would be without a
+  // push.
   const LayoutUnit baseline = created.metrics.ascent + letter.sunkenBlockSize() - push;
   const LayoutUnit contentLeft = boxInLine + letter.borderPaddingLineLeft;
   const LogicalRect boxRect{{boxInLine, baseline - letter.capHeight - letter.borderPaddingLineOver},
@@ -776,25 +813,41 @@ InlineLineResult InlineLinesLayouter::Impl::layoutNextLine(LayoutUnit blockOffse
   InlineLineResult result;
   result.blockOffset = blockOffset;
   std::vector<LineOpportunityBand> bands;
-  if (client_) bands = client_->lineOpportunities(blockOffset, available_);
-  if (bands.empty()) {
-    bands.push_back({{LayoutUnit(), available_, LayoutUnit(), available_}, blockOffset, LayoutUnit::max()});
-  }
-  const bool wraps = block_->style().textWrapMode() == style::ETextWrapMode::Wrap;
   size_t band = 0;
+  const auto queryBands = [&](LayoutUnit from) {
+    band = 0;
+    bands.clear();
+    if (client_) bands = client_->lineOpportunities(from, available_);
+    if (bands.empty()) bands.push_back({{LayoutUnit(), available_, LayoutUnit(), available_}, from, LayoutUnit::max()});
+  };
+  queryBands(blockOffset);
+  const bool wraps = block_->style().textWrapMode() == style::ETextWrapMode::Wrap;
   LayoutUnit lineBlockSize, blockDelta;
   // Each round moves down or narrows the line; the bound is against shapes that keep changing their mind.
   constexpr int kMaxAttempts = 4096;
   LineInfo line;
   LineLayoutOpportunity opportunity;
   CreatedLine created;
+  size_t floatsBefore = floatAdapter_.placed.size();
+  // To the next opportunity down. A float placed while the line was broken has changed them: its place stays (rewinding
+  // does not un-place a float), so they are asked for anew from there.
+  const auto nextBand = [&]() {
+    if (floatAdapter_.placed.size() == floatsBefore) {
+      ++band;
+    } else {
+      queryBands(bands[band + 1].blockStart);
+      floatsBefore = floatAdapter_.placed.size();
+    }
+    blockDelta = LayoutUnit();
+  };
   for (int attempt = 0;; ++attempt) {
     const LineOpportunityBand& current = bands[band];
     opportunity = client_ ? client_->lineOpportunityIn(current, lineBlockSize, blockDelta) : current.edges;
     const LayoutUnit lineTopHere = gfx::layoutMax(blockOffset, current.blockStart) + blockDelta;
+    if (letter_ && letter_->onThisLine) letter_->placed = letter_->onThisLine = false;  // the line is broken again
     opportunity = besideInitialLetter(opportunity, lineTopHere);
-    // The line breaker measures the letter as ordinary text at the start of its line. What it may fill is what the rest of
-    // the line has, plus what it thinks the letter takes.
+    // The line breaker measures the letter as ordinary text at the start of its line. What it may fill is what the rest
+    // of the line has, plus what it thinks the letter takes.
     const bool letterMayBeOnLine = letter_ && !letter_->placed;
     LineLayoutOpportunity forBreaker = opportunity;
     if (letterMayBeOnLine) forBreaker.lineRightOffset += letter_->measuredInlineSize;
@@ -810,12 +863,8 @@ InlineLineResult InlineLinesLayouter::Impl::layoutNextLine(LayoutUnit blockOffse
     const bool lastAttempt = attempt >= kMaxAttempts || band + 1 >= bands.size();
     // CSS 2.1 §9.5.1: a line that does not fit next to floats goes below them, when going lower can help.
     if (!lastAttempt && line.hasOverflow && wraps && opportunity.availableFloatInlineSize() != available_) {
-      if (client_->isBlockDeltaBelowShapes(current, blockDelta)) {
-        blockDelta += LayoutUnit(1);
-      } else {
-        ++band;
-        blockDelta = LayoutUnit();
-      }
+      if (client_->isBlockDeltaBelowShapes(current, blockDelta)) blockDelta += LayoutUnit(1);
+      else nextBand();
       lineBlockSize = LayoutUnit();
       continue;
     }
@@ -827,8 +876,8 @@ InlineLineResult InlineLinesLayouter::Impl::layoutNextLine(LayoutUnit blockOffse
     if (line.isBlockInInline) break;
     const LayoutUnit height = created.metrics.lineHeight().clampNegativeToZero();
     if (!line.isEmptyLine && !lastAttempt && client_) {
-      // Now that the line's block size is known, shapes may offer another width: break it again with that size, which can
-      // only make it the same or smaller.
+      // Now that the line's block size is known, shapes may offer another width: break it again with that size, which
+      // can only make it the same or smaller.
       if (client_->isBlockDeltaBelowShapes(current, blockDelta) && attempt < kMaxAttempts) {
         const LineLayoutOpportunity withHeight = client_->lineOpportunityIn(current, height, blockDelta);
         if (withHeight.availableInlineSize() != opportunity.availableInlineSize()) {
@@ -839,8 +888,7 @@ InlineLineResult InlineLinesLayouter::Impl::layoutNextLine(LayoutUnit blockOffse
       // Does it fit in this band?
       const LayoutUnit bandTop = gfx::layoutMax(blockOffset, current.blockStart);
       if (bandTop + blockDelta + height > current.blockEnd) {
-        ++band;
-        blockDelta = LayoutUnit();
+        nextBand();
         lineBlockSize = LayoutUnit();
         continue;
       }
@@ -856,12 +904,14 @@ InlineLineResult InlineLinesLayouter::Impl::layoutNextLine(LayoutUnit blockOffse
   }
   const LayoutUnit unpushedTop =
       line.isEmptyLine ? blockOffset : gfx::layoutMax(blockOffset, bands[band].blockStart) + blockDelta;
-  // CSS Inline 3 §5.3 a letter raised above its sink line: the line goes down, the letter stays where it would have been.
+  // CSS Inline 3 §5.3 a letter raised above its sink line: the line goes down, the letter stays where it would have
+  // been.
   const bool hasLetter = letter_ && letter_->onThisLine;
   const LayoutUnit push = hasLetter ? letter_->linePush() : LayoutUnit();
   const LayoutUnit top = unpushedTop + push;
   if (hasLetter) {
-    letter_->exclusionBlockEnd = unpushedTop + created.metrics.ascent + letter_->sunkenBlockSize() + letter_->belowBaseline();
+    letter_->exclusionBlockEnd = unpushedTop + created.metrics.ascent + letter_->sunkenBlockSize()
+        + letter_->belowBaseline();
     initialLetterEnd_ = letter_->exclusionBlockEnd;
     letter_->lineLeftOffset = bands[band].edges.lineLeftOffset;
     letter_->lineRightOffset = bands[band].edges.lineRightOffset;
@@ -882,6 +932,7 @@ InlineLineResult InlineLinesLayouter::Impl::layoutNextLine(LayoutUnit blockOffse
     commitLine(line, created, opportunity, hiddenLineOffset_, true, ignored);
     hiddenLineOffset_ += created.metrics.lineHeight().clampNegativeToZero();
     result.isHiddenByLineClamp = true;
+    placeFloats(line, hiddenLineOffset_);
     return result;
   }
   commitLine(line, created, opportunity, top, false, result);
@@ -909,7 +960,9 @@ InlineLinesLayouter::InlineLinesLayouter(InlineNode node, const ConstraintSpace&
     : impl_(std::make_unique<Impl>(node, space, token, container, client, fragmentIndex)) {}
 InlineLinesLayouter::~InlineLinesLayouter() = default;
 bool InlineLinesLayouter::isFinished() const { return impl_->isFinished(); }
-InlineLineResult InlineLinesLayouter::layoutNextLine(LayoutUnit blockOffset) { return impl_->layoutNextLine(blockOffset); }
+InlineLineResult InlineLinesLayouter::layoutNextLine(LayoutUnit blockOffset) {
+  return impl_->layoutNextLine(blockOffset);
+}
 void InlineLinesLayouter::placedBlockInInline(const LayoutBox& box, const LogicalRect& rect) {
   impl_->placedBlockInInline(box, rect);
 }
@@ -919,7 +972,8 @@ unsigned InlineLinesLayouter::linesPlaced() const { return impl_->linesPlaced();
 
 // --- InlineLayoutAlgorithm: every line at once -----------------------------------------------------------------------
 
-InlineLayoutAlgorithm::InlineLayoutAlgorithm(InlineNode node, const ConstraintSpace& space, const InlineBreakToken* token,
+InlineLayoutAlgorithm::InlineLayoutAlgorithm(InlineNode node, const ConstraintSpace& space,
+    const InlineBreakToken* token,
                                              BoxFragmentBuilder& container)
     : node_(node), space_(space), breakToken_(token), container_(container) {}
 

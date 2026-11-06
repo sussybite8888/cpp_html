@@ -122,8 +122,8 @@ bool sameRect(const JsonValue& a, const JsonValue& b) {
 }
 
 // The differences between the page's Chrome reference and what we do, for paths not in `skip`. Offsets of text are the
-// layout JSON's business (layout-cssom-view-json), so only rectangles count. With `firstFragmentIsLetter`, Chrome's first
-// fragment of a Text is its ::first-letter text, which ours dumps elsewhere for now (same owner).
+// layout JSON's business (layout-cssom-view-json), so only rectangles count. With `firstFragmentIsLetter`, Chrome's
+// first fragment of a Text is its ::first-letter text, which ours dumps elsewhere for now (same owner).
 std::vector<std::string> compareWithChrome(const std::string& name, const std::set<std::string>& skip = {},
                                            bool firstFragmentIsLetter = false) {
   std::vector<std::string> out;
@@ -219,7 +219,8 @@ class FakeBlockFlow final : public InlineLayoutClient {
     bands.push_back({{LayoutUnit(), available, LayoutUnit(), available}, top, LayoutUnit::max()});
     return bands;
   }
-  void placeFloatAfterLine(LayoutBox& box, LayoutUnit blockOffset) override { placedAfterLine.push_back({&box, blockOffset}); }
+  void placeFloatAfterLine(LayoutBox& box, LayoutUnit blockOffset) override { placedAfterLine.push_back({&box,
+      blockOffset}); }
   LayoutUnit floatInlineSize(LayoutBox&) override { return LayoutUnit(30); }
   std::optional<LineLayoutOpportunity> placeFloatOnLine(LayoutBox& box, LayoutUnit,
                                                         const LineLayoutOpportunity& current) override {
@@ -238,7 +239,9 @@ struct DrivenLines {
   InlineLinesLayouter lines;
   std::vector<InlineLineResult> results;
   DrivenLines(LayoutBox& box, LayoutUnit width, InlineLayoutClient* client, WritingDirectionMode wd = {})
-      : space(spaceFor(width, wd)), builder(BlockNode(&box), space, wd), lines((builder.setInlineSize(width), InlineNode(&box)), space, nullptr, builder, client) {}
+      : space(spaceFor(width, wd)),
+        builder(BlockNode(&box), space, wd),
+        lines((builder.setInlineSize(width), InlineNode(&box)), space, nullptr, builder, client) {}
   void run(LayoutUnit blockOffset = LayoutUnit()) {
     LayoutUnit at = blockOffset;
     while (!lines.isFinished() && results.size() < 10000) {
@@ -264,7 +267,8 @@ TEST(InlineLinesProbe, InlineBoxesAndBidi) { expectNoDifferences(compareWithChro
 TEST(InlineLinesProbe, BoxMetricsForTopAndBottomAlign) { expectNoDifferences(compareWithChrome("box-metrics")); }
 
 TEST(InlineLinesProbe, TextAlignJustifyIndentAndHanging) {
-  // div[7]: one ideograph more or less per line, because PingFang cannot be loaded and a font of other widths stands in.
+  // div[7]: one ideograph more or less per line, because PingFang cannot be loaded and a font of other widths stands
+  // in.
   expectNoDifferences(compareWithChrome("alignment", {"/div[7]"}));
 }
 
@@ -278,7 +282,8 @@ TEST(InlineLinesProbe, RelativePositioningBlocksInInlinesAndClamping) {
   expectNoDifferences(compareWithChrome(
       "positioned-clamp",
       {"/div[6]/div[1]",   // TEST_SKIP_UNTIL below: the static position's inline edge is layout-positioned's
-       "/div[10]/span[1]", "/div[11]/span[1]",  // decorated boxes have no fragment for the block inside them (see below)
+       // decorated boxes have no fragment for the block inside them (see below)
+       "/div[10]/span[1]", "/div[11]/span[1]",
        "/", "/div[10]", "/div[11]", "/div[12]"}));
 }
 
@@ -296,8 +301,8 @@ TEST(InlineLinesProbe, TextCombine) {
 }
 
 TEST(InlineLinesProbe, InitialLetterLinesBesideTheLetter) {
-  // After a letter that overhangs its paragraph the next block clears it (layout-block-sizing), which is all p[9] to p[11]
-  // differ by; those paragraphs are on their own in InitialLetter tests below.
+  // After a letter that overhangs its paragraph the next block clears it (layout-block-sizing), which is all p[9] to
+  // p[11] differ by; those paragraphs are on their own in InitialLetter tests below.
   expectNoDifferences(compareWithChrome(
       "initial-letter", {"/", "/p[9]", "/p[10]", "/p[11]", "/p[10]/", "/p[11]/"}, true));
 }
@@ -358,8 +363,10 @@ TEST(InlineLines, MetricsOfBaselines) {
   ASSERT_OR_RETURN(font != nullptr);
   EXPECT_EQ(fontHeightOf(*font, FontBaseline::Alphabetic), (FontHeight{LayoutUnit(14), LayoutUnit(4)}));
   EXPECT_EQ(fontHeightOf(*font, FontBaseline::Central), (FontHeight{LayoutUnit(9), LayoutUnit(9)}));
-  EXPECT_EQ(leadingSpaceFor(LayoutUnit(19), {LayoutUnit(14), LayoutUnit(4)}), (FontHeight{LayoutUnit(0), LayoutUnit(1)}));
-  EXPECT_EQ(leadingSpaceFor(LayoutUnit(17), {LayoutUnit(14), LayoutUnit(4)}), (FontHeight{LayoutUnit(-1), LayoutUnit(0)}));
+  EXPECT_EQ(leadingSpaceFor(LayoutUnit(19), {LayoutUnit(14), LayoutUnit(4)}), (FontHeight{LayoutUnit(0), LayoutUnit(
+      1)}));
+  EXPECT_EQ(leadingSpaceFor(LayoutUnit(17), {LayoutUnit(14), LayoutUnit(4)}), (FontHeight{LayoutUnit(-1), LayoutUnit(
+      0)}));
 }
 
 TEST(InlineLines, VerticalAlignOfAStyle) {
@@ -407,7 +414,8 @@ TEST(InlineLines, FragmentRefsOfTextAndInlineBoxes) {
   }
   // The box slices over the lines: edges on the first and last piece only.
   const auto boxAt = [&](size_t i) {
-    return static_cast<const PhysicalBoxFragment*>(resolveInlineFragmentRef(p.inlineBox("s").fragmentRefs()[i], nullptr));
+    return static_cast<const PhysicalBoxFragment*>(resolveInlineFragmentRef(p.inlineBox("s").fragmentRefs()[i],
+        nullptr));
   };
   const size_t last = p.inlineBox("s").fragmentRefs().size() - 1;
   EXPECT_TRUE(boxAt(0)->isFirstForNode());
@@ -422,7 +430,8 @@ TEST(InlineLines, SliceAndCloneEdges) {
          u".c{box-decoration-break:clone}</style><div id=a><span id=s>first second third</span></div>"
          u"<div id=b><span id=c class=c>first second third</span></div>");
   const auto piece = [&](const char* id, size_t i) {
-    return static_cast<const PhysicalBoxFragment*>(resolveInlineFragmentRef(p.inlineBox(id).fragmentRefs()[i], nullptr));
+    return static_cast<const PhysicalBoxFragment*>(resolveInlineFragmentRef(p.inlineBox(id).fragmentRefs()[i],
+        nullptr));
   };
   ASSERT_OR_RETURN(p.inlineBox("s").fragmentRefs().size() >= 2);
   EXPECT_EQ(piece("s", 0)->borders().left, LayoutUnit(2));
@@ -445,10 +454,10 @@ TEST(InlineLines, BoxWithoutDecorationsIsCulled) {
          u"<div id=e><span id=f style='background:red'>one<b>two</b>three</span></div>");
   EXPECT_EQ(p.rects("a").size(), 3u);
   EXPECT_EQ(p.rects("f").size(), 1u);
-  // A link around an image: the rectangle of the image, not a font box on the baseline.
+  // Around an atomic inline a box has a rectangle of its own: the font's height, on the baseline.
   ASSERT_OR_RETURN(p.rects("l").size() == 1);
   const PhysicalRect link = p.rects("l")[0];
-  EXPECT_EQ(link.size.height, LayoutUnit(40));
+  EXPECT_EQ(link.size.height, LayoutUnit(18));
   EXPECT_EQ(link.size.width, LayoutUnit(30));
   // A child with other metrics: the parent has a box of its own.
   EXPECT_EQ(p.rects("m").size(), 1u);
@@ -462,9 +471,17 @@ TEST(InlineLines, BoxWithoutDecorationsIsCulled) {
   EXPECT_EQ(list->length(), 3u);
 }
 
+TEST(InlineLines, CulledBoxWithOnlyABreak) {
+  // Chrome: a rectangle without width where the <br> is.
+  Page p(u"<!doctype html><style>div{font:16px Helvetica}</style><div id=a><span id=s><br></span></div>");
+  ASSERT_OR_RETURN(p.rects("s").size() == 1);
+  EXPECT_EQ(p.rects("s")[0].size.width, LayoutUnit());
+  EXPECT_EQ(p.rects("s")[0].size.height, LayoutUnit(18));
+}
+
 TEST(InlineLines, BidiReordersFragmentsPerLine) {
-  // UAX #9 L2: logical "abc DEF ghi" with DEF right-to-left stays visually abc DEF ghi at level 0/1/0; in an RTL paragraph the
-  // runs go right to left.
+  // UAX #9 L2: logical "abc DEF ghi" with DEF right-to-left stays visually abc DEF ghi at level 0/1/0; in an RTL
+  // paragraph the runs go right to left.
   Page p(u"<!doctype html><style>div{font:16px Helvetica;width:400px}</style><div id=a>abc אבג ghi</div>"
          u"<div id=b dir=rtl>abc אבג ghi</div>"
          u"<div id=c dir=rtl>abc <b id=i>אבג def</b> ghi</div>");
@@ -550,8 +567,10 @@ TEST(InlineLines, RelativeOffsets) {
          u"<div id=c style='position:relative;left:5px;right:9px;top:7px;bottom:9px'></div>"
          u"<div id=d style='position:relative;left:10%;top:10%'></div><div id=e></div>");
   const LogicalSize available{LayoutUnit(100), LayoutUnit(200)};
-  const WritingDirectionMode ltr(WritingMode::HorizontalTb, TextDirection::Ltr), rtl(WritingMode::HorizontalTb, TextDirection::Rtl);
-  const WritingDirectionMode vrl(WritingMode::VerticalRl, TextDirection::Ltr), vlr(WritingMode::VerticalLr, TextDirection::Ltr);
+  const WritingDirectionMode ltr(WritingMode::HorizontalTb, TextDirection::Ltr), rtl(WritingMode::HorizontalTb,
+      TextDirection::Rtl);
+  const WritingDirectionMode vrl(WritingMode::VerticalRl, TextDirection::Ltr), vlr(WritingMode::VerticalLr,
+      TextDirection::Ltr);
   const WritingDirectionMode slr(WritingMode::SidewaysLr, TextDirection::Ltr);
   const auto offset = [&](const char* id, WritingDirectionMode wd) {
     return relativeOffsetForInline(p.box(id).style(), wd, available);
@@ -609,7 +628,8 @@ TEST(InlineLines, JustifyCountsCjkAndAtomicInlines) {
   EXPECT_FALSE(isCjkIdeographOrSymbol(0x5D0));
   // A line of one word has no opportunity and aligns to the start.
   Page p(u"<!doctype html><style>div{font:16px Helvetica;width:200px;text-align:justify}</style>"
-         u"<div id=a>word<br>word word</div><div id=b style='text-justify:none'>none none none none none none none none "
+         u"<div id=a>word<br>word word</div><div id=b style='text-justify:none'>none none none none none none none "
+             u"none "
          u"none none none none</div>");
   const auto a = p.textFragments("a");
   ASSERT_OR_RETURN(a.size() >= 2);
@@ -703,7 +723,8 @@ TEST(InlineLines, LineClampCutsTheLastLineAndKeepsTheOthersInTheOverflow) {
     for (const PhysicalFragmentLink& link : f->children()) {
       if (!link.fragment->isLineBox()) continue;
       for (const PhysicalFragmentLink& c : static_cast<const PhysicalLineBoxFragment&>(*link.fragment).children()) {
-        if (c.fragment->isText() && static_cast<const PhysicalTextFragment&>(*c.fragment).isEllipsis()) hasEllipsis = true;
+        if (c.fragment->isText() && static_cast<const PhysicalTextFragment&>(*c.fragment).isEllipsis(
+            )) hasEllipsis = true;
       }
     }
   }
@@ -771,14 +792,17 @@ TEST(InlineLines, CombinedTextTakesOneEmAcrossTheLine) {
 // --- initial-letter --------------------------------------------------------------------------------------------------
 
 TEST(InitialLetter, ScalesToTheLinesItSpansAndLinesWrapAroundIt) {
-  Page p(u"<!doctype html><style>p{font:16px/20px Helvetica;width:200px;margin:0}p::first-letter{initial-letter:3}</style>"
-         u"<p id=a>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et "
+  Page p(u"<!doctype html><style>p{font:16px/20px "
+      u"Helvetica;width:200px;margin:0}p::first-letter{initial-letter:3}</style>"
+         u"<p id=a>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut "
+             u"labore et "
          u"dolore magna aliqua.</p>");
   const auto fragments = p.textFragments("a");
   ASSERT_OR_RETURN(fragments.size() >= 6);
   const PhysicalTextFragment* letter = fragments[0];
   EXPECT_EQ(letter->endOffset() - letter->startOffset(), 1u);
-  // CSS Inline 3 §5.2: from the cap height of the first line to the baseline of the third: (2 x 20 + capHeight) / capHeight.
+  // CSS Inline 3 §5.2: from the cap height of the first line to the baseline of the third: (2 x 20 + capHeight) /
+  // capHeight.
   ASSERT_OR_RETURN(letter->shape().result);
   EXPECT_NEAR(letter->shape().result->font->size(), 71.8f, 0.6f);
   // Its text box as Chrome's: the ink width, the height of the unscaled font.
@@ -795,7 +819,8 @@ TEST(InitialLetter, ScalesToTheLinesItSpansAndLinesWrapAroundIt) {
 
 TEST(InitialLetter, RaisedLetterMovesTheLinesDown) {
   Page p(u"<!doctype html><style>p{font:16px/20px Helvetica;width:200px;margin:0}#a::first-letter{initial-letter:3 2}"
-         u"#b::first-letter{initial-letter:3 1}#c::first-letter{initial-letter:3 raise}#d::first-letter{initial-letter:2.5}"
+         u"#b::first-letter{initial-letter:3 1}#c::first-letter{initial-letter:3 "
+             u"raise}#d::first-letter{initial-letter:2.5}"
          u"</style><p id=a>Lorem ipsum dolor sit amet, consectetur adipiscing elit</p>"
          u"<p id=b>Lorem ipsum dolor sit amet, consectetur adipiscing elit</p>"
          u"<p id=c>Lorem ipsum dolor sit amet, consectetur adipiscing elit</p>"
@@ -810,7 +835,8 @@ TEST(InitialLetter, RaisedLetterMovesTheLinesDown) {
 TEST(InitialLetter, DecorationsWidenTheBoxLinesWrapAround) {
   Page p(u"<!doctype html><style>p{font:16px/20px Helvetica;width:200px;margin:0}"
          u"p::first-letter{initial-letter:3;margin-right:5px;padding-left:3px;border-left:2px solid}</style>"
-         u"<p id=a dir=rtl>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt</p>"
+         u"<p id=a dir=rtl>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor "
+             u"incididunt</p>"
          u"<p id=b>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt</p>");
   EXPECT_NEAR(p.rects("b")[0].offset.left.toFloat(), 43.06f, 0.1f);
   const PhysicalRect first = p.rects("a")[0];
@@ -828,7 +854,8 @@ TEST(InitialLetter, OnlyOnFirstLetter) {
 
 TEST(InlineLinesClient, LinesTakeTheOpportunityAtTheirBlockOffset) {
   Page p(u"<!doctype html><style>div{font:16px Helvetica;width:200px}</style>"
-         u"<div id=a>The quick brown fox jumps over the lazy dog and keeps running through the wide green meadow.</div>");
+         u"<div id=a>The quick brown fox jumps over the lazy dog and keeps running through the wide green "
+             u"meadow.</div>");
   FakeBlockFlow flow;
   flow.exclusions.push_back({LayoutUnit(), LayoutUnit(30), LayoutUnit(100)});
   DrivenLines driven(p.box("a"), LayoutUnit(200), &flow);
@@ -851,7 +878,8 @@ TEST(InlineLinesClient, LinesTakeTheOpportunityAtTheirBlockOffset) {
 }
 
 TEST(InlineLinesClient, ALineThatDoesNotFitBesideAFloatMovesBelowIt) {
-  Page p(u"<!doctype html><style>div{font:16px Helvetica;width:200px}</style><div id=a>Incomprehensibilities one</div>");
+  Page p(
+      u"<!doctype html><style>div{font:16px Helvetica;width:200px}</style><div id=a>Incomprehensibilities one</div>");
   FakeBlockFlow flow;
   flow.exclusions.push_back({LayoutUnit(), LayoutUnit(50), LayoutUnit(150)});
   DrivenLines driven(p.box("a"), LayoutUnit(200), &flow);
@@ -893,6 +921,44 @@ TEST(InlineLinesClient, AFloatIsAskedForOnceWhenALineIsBrokenAgain) {
   EXPECT_EQ(flow.placedOnLine.size(), 1u);
 }
 
+TEST(InlineLinesClient, AFloatPlacedOnABrokenLineMakesItAskForOpportunitiesAgain) {
+  // Beside a left float the word does not fit once another float went on the line: the line moves down, and the first
+  // float's opportunities are out of date there.
+  class FlowWithFloat final : public InlineLayoutClient {
+   public:
+    int queries = 0;
+    std::vector<LineOpportunityBand> lineOpportunities(LayoutUnit from, LayoutUnit available) override {
+      ++queries;
+      std::vector<LineOpportunityBand> bands;
+      if (from < LayoutUnit(30)) {
+        bands.push_back({{LayoutUnit(120), available, LayoutUnit(120), available}, from, LayoutUnit::max()});
+        from = LayoutUnit(30);
+      }
+      bands.push_back({{LayoutUnit(), available, LayoutUnit(), available}, from, LayoutUnit::max()});
+      return bands;
+    }
+    void placeFloatAfterLine(LayoutBox&, LayoutUnit) override {}
+    LayoutUnit floatInlineSize(LayoutBox&) override { return LayoutUnit(20); }
+    std::optional<LineLayoutOpportunity> placeFloatOnLine(LayoutBox&, LayoutUnit,
+                                                          const LineLayoutOpportunity& o) override {
+      return o;
+    }
+  };
+  Page p(u"<!doctype html><style>div{font:16px Helvetica;width:200px}i{float:left}</style>"
+         u"<div id=a><span><i id=f></i></span>Incomprehensibilities</div>");
+  FlowWithFloat flow;
+  DrivenLines driven(p.box("a"), LayoutUnit(200), &flow);
+  driven.run();
+  EXPECT_EQ(flow.queries, 2);
+  size_t nonEmpty = 0;
+  for (const InlineLineResult& r : driven.results) {
+    if (r.isEmptyLine) continue;
+    ++nonEmpty;
+    EXPECT_EQ(r.blockOffset, LayoutUnit(30));
+  }
+  EXPECT_EQ(nonEmpty, 1u);
+}
+
 TEST(InlineLinesClient, EmptyLinesTakeNoRoomAndHaveBoxesWithoutSize) {
   Page p(u"<!doctype html><style>div{font:16px Helvetica}</style><div id=a><span id=s></span></div><div id=b> </div>");
   {
@@ -912,7 +978,8 @@ TEST(InlineLinesClient, EmptyLinesTakeNoRoomAndHaveBoxesWithoutSize) {
 }
 
 TEST(InlineLinesClient, BlockInInlineIsTheCallersToLayOut) {
-  Page p(u"<!doctype html><style>div{font:16px Helvetica}</style><div id=a>before<span>in<p id=p>para</p>after</span>end</div>");
+  Page p(u"<!doctype html><style>div{font:16px Helvetica}</style><div id=a>before<span>in<p "
+      u"id=p>para</p>after</span>end</div>");
   FakeBlockFlow flow;
   DrivenLines driven(p.box("a"), LayoutUnit(200), &flow);
   driven.run();
@@ -926,7 +993,8 @@ TEST(InlineLinesClient, BlockInInlineIsTheCallersToLayOut) {
 }
 
 TEST(InlineLinesClient, ReportsBaselineAndClearOfAForcedBreak) {
-  Page p(u"<!doctype html><style>div{font:16px Helvetica}</style><div id=a>one<br style='clear:left'>two<br>three</div>");
+  Page p(u"<!doctype html><style>div{font:16px Helvetica}</style><div id=a>one<br "
+      u"style='clear:left'>two<br>three</div>");
   FakeBlockFlow flow;
   DrivenLines driven(p.box("a"), LayoutUnit(200), &flow);
   driven.run();
@@ -940,7 +1008,8 @@ TEST(InlineLinesClient, ReportsBaselineAndClearOfAForcedBreak) {
 }
 
 TEST(InlineLinesClient, AMeasuringPassLeavesTheFragmentRefsAlone) {
-  Page p(u"<!doctype html><style>div{font:16px Helvetica;width:100px}</style><div id=a>one two three four five six</div>");
+  Page p(u"<!doctype html><style>div{font:16px Helvetica;width:100px}</style><div id=a>one two three four five "
+      u"six</div>");
   const size_t before = p.text("a").fragmentRefs().size();
   ConstraintSpaceBuilder b(WritingMode::HorizontalTb, {}, true);
   b.setAvailableSize({LayoutUnit(1000), kIndefiniteSize});
@@ -955,7 +1024,8 @@ TEST(InlineLinesClient, AMeasuringPassLeavesTheFragmentRefsAlone) {
 }
 
 TEST(InlineLinesClient, ALaterLayoutReplacesTheFragmentRefs) {
-  Page p(u"<!doctype html><style>div{font:16px Helvetica;width:100px}</style><div id=a>one two three four five six</div>");
+  Page p(u"<!doctype html><style>div{font:16px Helvetica;width:100px}</style><div id=a>one two three four five "
+      u"six</div>");
   const size_t before = p.text("a").fragmentRefs().size();
   EXPECT_GT(before, 1u);
   FakeBlockFlow flow;
@@ -989,7 +1059,8 @@ TEST(InlineLinesHostile, DeepNesting) {
   layOut(u"<!doctype html><div style='width:50px;direction:rtl'>" +
          repeat(u"<span style='padding:1px;unicode-bidi:isolate;direction:ltr'>", depth / 2) + u"abc אב def" +
          repeat(u"</span>", depth / 2) + u"</div>");
-  layOut(u"<!doctype html><div>" + repeat(u"<span style='vertical-align:top'>", depth) + u"x" + repeat(u"</span>", depth) +
+  layOut(u"<!doctype html><div>" + repeat(u"<span style='vertical-align:top'>", depth) + u"x" + repeat(u"</span>",
+      depth) +
          u"</div>");
   layOut(u"<!doctype html><div>" + repeat(u"<span style='vertical-align:text-bottom;font-size:150%'>", 30) + u"x" +
          repeat(u"</span>", 30) + u"</div>");
@@ -1002,17 +1073,20 @@ TEST(InlineLinesHostile, ManyBoxesOnOneBidiLine) {
 }
 
 TEST(InlineLinesHostile, ManyBoxesOnOneLine) {
-  layOut(u"<!doctype html><div style='white-space:nowrap'>" + repeat(u"<b style='padding:1px'>a</b>", 20000) + u"</div>");
+  layOut(u"<!doctype html><div style='white-space:nowrap'>" + repeat(u"<b style='padding:1px'>a</b>", 20000) + u"</div"
+      u">");
 }
 
 TEST(InlineLinesHostile, ExtremeValues) {
   for (const char16_t* css : {u"line-height:1e30px", u"line-height:0", u"font-size:0", u"font-size:1e6px",
-                              u"letter-spacing:1e30px", u"word-spacing:-1e30px", u"text-indent:1e30px", u"text-indent:-1e30px",
+                              u"letter-spacing:1e30px", u"word-spacing:-1e30px", u"text-indent:1e30px", u"text-indent:"
+                                  u"-1e30px",
                               u"vertical-align:1e30px", u"vertical-align:-1e30%", u"text-align:justify;width:0",
                               u"text-align:justify;width:1e30px", u"padding:0 1e30px", u"margin:0 -1e30px",
                               u"white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:0",
                               u"white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:0",
-                              u"position:relative;left:1e30px;top:-1e30px", u"box-decoration-break:clone;padding:1e30px"}) {
+                              u"position:relative;left:1e30px;top:-1e30px", u"box-decoration-break:clone;padding:1e30p"
+                                  u"x"}) {
     const std::u16string style(css);
     layOut(u"<!doctype html><div style='" + style + u"'>some <span style='" + style +
            u"'>text <i style='display:inline-block;" + style + u"'>x</i></span> אב here<br>and more</div>");
@@ -1022,9 +1096,11 @@ TEST(InlineLinesHostile, ExtremeValues) {
 }
 
 TEST(InlineLinesHostile, InitialLetterValues) {
-  for (const char16_t* value : {u"1", u"1000000", u"1e30", u"0.5", u"1 1000000", u"1000 1", u"3 raise", u"2147483647 2147483647"}) {
+  for (const char16_t* value : {u"1", u"1000000", u"1e30", u"0.5", u"1 1000000", u"1000 1", u"3 raise", u"2147483647 "
+      u"2147483647"}) {
     const std::u16string v(value);
-    layOut(u"<!doctype html><style>p::first-letter{initial-letter:" + v + u"}</style><p>Lorem ipsum dolor sit amet</p>");
+    layOut(u"<!doctype html><style>p::first-letter{initial-letter:" + v
+        + u"}</style><p>Lorem ipsum dolor sit amet</p>");
     layOut(u"<!doctype html><style>p::first-letter{initial-letter:" + v + u";padding:1e30px}</style><p dir=rtl>L</p>");
     layOut(u"<!doctype html><style>p::first-letter{initial-letter:" + v +
            u"}p{writing-mode:vertical-lr;font-size:0}</style><p>Lorem</p>");
@@ -1033,8 +1109,8 @@ TEST(InlineLinesHostile, InitialLetterValues) {
 
 TEST(InlineLinesHostile, RtlOverrideOfFallbackTextInVerticalMode) {
   TEST_SKIP_UNTIL("layout-inline-breaking");
-  // Glyphs of a vertical run come in logical order with the direction saying RTL: TextPositions::create writes past the end
-  // of positions_ and flags_ (heap-buffer-overflow, found by RandomMarkup below under AddressSanitizer).
+  // Glyphs of a vertical run come in logical order with the direction saying RTL: TextPositions::create writes past the
+  // end of positions_ and flags_ (heap-buffer-overflow, found by RandomMarkup below under AddressSanitizer).
   layOut(u"<!doctype html><p style='font:16px Helvetica;writing-mode:vertical-rl'><s style='unicode-bidi:bidi-override;"
          u"direction:rtl'>\u672C\u8A9E</s></p>");
 }
@@ -1052,12 +1128,16 @@ TEST(InlineLinesHostile, RandomMarkup) {
   const std::vector<std::u16string> leaves = {
       u"word ", u"two words ", u"  ", u"אבג ", u"ابت ", u"日本語", u"<br>", u"<wbr>",
       u"a­b", u"\t", u"<img style='width:10px;height:10px'>", u"<x style='display:inline-block;width:10px'>y</x>",
-      u"<f style='float:left;width:5px;height:5px'></f>", u"<o style='position:absolute'>z</o>", u"<d style='display:block'>d</d>",
+      u"<f style='float:left;width:5px;height:5px'></f>", u"<o style='position:absolute'>z</o>", u"<d "
+          u"style='display:block'>d</d>",
       u"\U0001F600", u"<x style='text-combine-upright:all'>12</x>", u"\n"};
   const std::vector<std::u16string> blocks = {
-      u"", u"text-align:justify", u"text-align:center", u"direction:rtl", u"white-space:nowrap;overflow:hidden;text-overflow:ellipsis",
-      u"writing-mode:vertical-rl;height:100px", u"writing-mode:vertical-lr;height:100px", u"writing-mode:sideways-lr;height:100px",
-      u"text-indent:20px hanging", u"display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden"};
+      u"", u"text-align:justify", u"text-align:center", u"direction:rtl", u"white-space:nowrap;overflow:hidden;text-ov"
+          u"erflow:ellipsis",
+      u"writing-mode:vertical-rl;height:100px", u"writing-mode:vertical-lr;height:100px", u"writing-mode:sideways-lr;h"
+          u"eight:100px",
+      u"text-indent:20px hanging", u"display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hid"
+          u"den"};
   std::mt19937 random(12345);
   for (int round = 0; round < 200; ++round) {
     std::u16string body;
@@ -1086,7 +1166,8 @@ TEST(InlineLinesHostile, RandomMarkup) {
       for (size_t at; (at = body.find(u"bidi-override")) != std::u16string::npos;) body.replace(at, 13, u"embed");
     }
     const int width = static_cast<int>(random() % 300);
-    std::u16string markup = u"<!doctype html><style>p::first-line{font-size:20px}</style><p id=p style='font:16px Helvetica;width:";
+    std::u16string markup = u"<!doctype html><style>p::first-line{font-size:20px}</style><p id=p style='font:16px "
+        u"Helvetica;width:";
     for (char c : std::to_string(width)) markup.push_back(static_cast<char16_t>(c));
     markup += u"px;" + block + u"'>" + body + u"</p>";
     Page p(markup);

@@ -1,5 +1,5 @@
-// Font and line metrics of inline layout. The rounding follows Blink's FontMetrics and ComputedStyle line-height helpers,
-// because line positions depend on it: Chrome rounds ascents and descents to whole pixels.
+// Font and line metrics of inline layout. The rounding follows Blink's FontMetrics and ComputedStyle line-height
+// helpers, because line positions depend on it: Chrome rounds ascents and descents to whole pixels.
 #include "layout/inline/lines/line_metrics.h"
 
 #include <cmath>
@@ -28,13 +28,15 @@ struct VerticalMetrics {
   float ascent, descent, lineSpacing;
 };
 
-// As Blink's FontMetrics on macOS, from Font::metrics(), except for Apple Color Emoji: CoreText draws that font larger at
-// small sizes and reports its metrics for the size it draws (shaper.cpp's applyCoreTextAdvances has the same for advances),
-// in a sweep of Chrome 156 from 8 to 160 px. A change request of this package asks to move it into Font::metrics().
+// As Blink's FontMetrics on macOS, from Font::metrics(), except for Apple Color Emoji: CoreText draws that font larger
+// at small sizes and reports its metrics for the size it draws (shaper.cpp's applyCoreTextAdvances has the same for
+// advances), in a sweep of Chrome 156 from 8 to 160 px. A change request of this package asks to move it into
+// Font::metrics().
 VerticalMetrics verticalMetricsOf(const fonts::Font& font) {
   const fonts::ScaledMetrics& m = font.metrics();
   const String& name = font.data().styleInfo().postScriptName;
-  if (name != String("AppleColorEmoji") && name != String(".AppleColorEmojiUI")) return {m.ascent, m.descent, m.lineSpacing};
+  if (name != String("AppleColorEmoji") && name != String(".AppleColorEmojiUI")) return {m.ascent, m.descent,
+      m.lineSpacing};
   const float size = font.size();
   const float em = size <= 16 ? size * 1.25f : size < 24 ? (size + 24) / 2 : size;
   const float ascent = std::floor(em + 0.5f), descent = std::floor(em * 0.3125f + 0.5f);
@@ -63,7 +65,8 @@ LayoutUnit fixedDescentOf(const fonts::Font& font, FontBaseline baseline) {
   return LayoutUnit::fromFloatRound((m.ascent + m.descent) / 2);
 }
 
-LayoutUnit fixedLineSpacingOf(const fonts::Font& font) { return LayoutUnit::fromFloatRound(verticalMetricsOf(font).lineSpacing); }
+LayoutUnit fixedLineSpacingOf(const fonts::Font& font) { return LayoutUnit::fromFloatRound(verticalMetricsOf(
+    font).lineSpacing); }
 
 FontHeight leadingSpaceFor(LayoutUnit lineHeight, const FontHeight& current) {
   const LayoutUnit total = lineHeight - current.lineHeight();
@@ -126,7 +129,8 @@ LayoutUnit verticalAlignLength(const style::ComputedStyle& s, LayoutUnit percent
       return LayoutUnit(percentBase.toFloat() * static_cast<float>(n.value()) / 100.0f);
     }
     if (n.unit() == css::Unit::Em) return LayoutUnit(static_cast<float>(n.value()) * s.computedFontSize());
-    return LayoutUnit(static_cast<float>(css::isAbsolute(n.unit()) ? css::toCanonical(n.value(), n.unit()) : n.value()));
+    return LayoutUnit(static_cast<float>(css::isAbsolute(n.unit()) ? css::toCanonical(n.value(), n.unit()) : n.value(
+        )));
   }
   if (shift->is<css::CSSCalcValue>()) {
     const auto& calc = shift->to<css::CSSCalcValue>();

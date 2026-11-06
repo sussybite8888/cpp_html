@@ -1,7 +1,8 @@
-// CSS Inline 3 §5.2 "Initial Letter Size": the font is scaled for the cap height of the letter to reach from the cap height
-// line of the first line to the baseline of line `size`. As measured in Chrome 156: the box takes the ink width of the
-// glyphs, the glyphs' side bearing sticks out of it, its baseline is `size - 1` lines below the first line's and stays there
-// while the lines go down for a raised letter (sink < size). An omitted sink is the size rounded up, `raise` is 1.
+// CSS Inline 3 §5.2 "Initial Letter Size": the font is scaled for the cap height of the letter to reach from the cap
+// height line of the first line to the baseline of line `size`. As measured in Chrome 156: the box takes the ink width
+// of the glyphs, the glyphs' side bearing sticks out of it, its baseline is `size - 1` lines below the first line's and
+// stays there while the lines go down for a raised letter (sink < size). An omitted sink is the size rounded up,
+// `raise` is 1.
 #include "layout/inline/lines/initial_letter.h"
 
 #include <algorithm>
@@ -15,9 +16,10 @@ namespace web::layout {
 
 namespace {
 
-// Blink's ComputeInitialLetterFont: scaled from the letter's own font, then down in half pixels while the rounding of the
-// metrics leaves the cap height too tall.
-std::shared_ptr<const style::ComputedStyle> scaledLetterStyle(const style::ComputedStyle& letter, float desiredCapHeight) {
+// Blink's ComputeInitialLetterFont: scaled from the letter's own font, then down in half pixels while the rounding of
+// the metrics leaves the cap height too tall.
+std::shared_ptr<const style::ComputedStyle> scaledLetterStyle(const style::ComputedStyle& letter,
+    float desiredCapHeight) {
   const fonts::Font* font = primaryFontOf(letter);
   if (!font || font->metrics().capHeight <= 0) return nullptr;
   constexpr float kMaxSize = 10000;  // `initial-letter: 1e9` is not a font size any font engine wants to see
@@ -126,8 +128,10 @@ std::optional<InitialLetter> findInitialLetter(const InlineItemsData& data, cons
   letter.inkShift = LayoutUnit::fromFloatRound(-inkLeft);
   const bool rtl = ownWd.direction == TextDirection::Rtl;
   letter.marginLineLeft = rtl ? margins.inlineEnd : margins.inlineStart;
-  letter.borderPaddingLineLeft = rtl ? borders.inlineEnd + padding.inlineEnd : borders.inlineStart + padding.inlineStart;
-  letter.borderPaddingLineRight = rtl ? borders.inlineStart + padding.inlineStart : borders.inlineEnd + padding.inlineEnd;
+  letter.borderPaddingLineLeft = rtl ? borders.inlineEnd + padding.inlineEnd : borders.inlineStart
+      + padding.inlineStart;
+  letter.borderPaddingLineRight = rtl ? borders.inlineStart + padding.inlineStart : borders.inlineEnd
+      + padding.inlineEnd;
   letter.marginLineOver = margins.blockStart;
   letter.marginLineUnder = margins.blockEnd;
   letter.borderPaddingLineOver = borders.blockStart + padding.blockStart;

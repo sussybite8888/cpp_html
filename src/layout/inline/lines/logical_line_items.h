@@ -1,7 +1,7 @@
-// The flat list of one line's children while it is being built (Blink's LogicalLineItems). Coordinates are logical in the
-// line: inline offsets grow from line-left whatever the direction, because bidi reordering has made the list visual, and
-// block offsets grow towards line-under from the baseline at 0, until the line's ascent moves them to the line top.
-// Owned by layout-inline-lines.
+// The flat list of one line's children while it is being built (Blink's LogicalLineItems). Coordinates are logical in
+// the line: inline offsets grow from line-left whatever the direction, because bidi reordering has made the list
+// visual, and block offsets grow towards line-under from the baseline at 0, until the line's ascent moves them to the
+// line top. Owned by layout-inline-lines.
 #pragma once
 
 #include <memory>
@@ -14,8 +14,8 @@
 
 namespace web::layout {
 
-// What the box fragment of an inline box is made from. Sides are line-relative: bidi reordering can split a box, and the
-// pieces share its edges by where they are on the line.
+// What the box fragment of an inline box is made from. Sides are line-relative: bidi reordering can split a box, and
+// the pieces share its edges by where they are on the line.
 struct InlineBoxInfo {
   const InlineItem* item = nullptr;  // the open tag
   LayoutUnit borderLineLeft, borderLineRight, borderLineOver, borderLineUnder;
@@ -79,7 +79,8 @@ class LogicalLineItems {
     items_.push_back(std::move(item));
     return items_.back();
   }
-  void insert(size_t index, LogicalLineItem item) { items_.insert(items_.begin() + static_cast<long>(index), std::move(item)); }
+  void insert(size_t index, LogicalLineItem item) { items_.insert(items_.begin() + static_cast<long>(index), std::move(
+      item)); }
   void swap(Items& other) { items_.swap(other); }
   void moveInBlockDirection(LayoutUnit delta) { moveInBlockDirection(delta, 0, items_.size()); }
   void moveInBlockDirection(LayoutUnit delta, size_t start, size_t end) {

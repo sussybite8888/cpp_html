@@ -79,7 +79,8 @@ class InlineLayoutStateStack {
   void updateAfterReorder(LogicalLineItems&);
   // Walks the visual list from `position`, returns the end position, and places the boxes around their children.
   LayoutUnit computeInlinePositions(LogicalLineItems&, LayoutUnit position);
-  // CSS 2.1 §9.4.3 relative positioning of inline boxes and what is in them. `available` is the containing block's size.
+  // CSS 2.1 §9.4.3 relative positioning of inline boxes and what is in them. `available` is the containing block's
+  // size.
   void applyRelativePositioning(LogicalLineItems&, WritingDirectionMode, LogicalSize available);
   // Inserted a child at `index`: ranges after it move.
   void childInserted(size_t index);

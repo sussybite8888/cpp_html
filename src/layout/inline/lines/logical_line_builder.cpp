@@ -1,5 +1,6 @@
 // CSS 2.1 §10.8 line boxes and UAX #9 L2 reordering, following Blink's LogicalLineBuilder: first every item in logical
-// order with the box stack open and closing around them, then bidi reordering, which leaves the boxes to be found again.
+// order with the box stack open and closing around them, then bidi reordering, which leaves the boxes to be found
+// again.
 #include "layout/inline/lines/logical_line_builder.h"
 
 #include <algorithm>
@@ -45,8 +46,9 @@ LayoutUnit lineLeftOf(const PhysicalBoxStrut& s, WritingMode mode) {
 }  // namespace
 
 bool isOriginallyInlineLevel(const LayoutObject& object) {
-  // ComputedStyle does not keep the display from before blockification (a change request of this package asks for Blink's
-  // OriginalDisplay). An element's author seldom changes this for an out-of-flow box, so its usual display stands in.
+  // ComputedStyle does not keep the display from before blockification (a change request of this package asks for
+  // Blink's OriginalDisplay). An element's author seldom changes this for an out-of-flow box, so its usual display
+  // stands in.
   if (object.style().isInlineLevel()) return true;
   const dom::Node* node = object.node();
   if (!node || !node->isElementNode()) return false;
@@ -73,10 +75,12 @@ void LogicalLineBuilder::createLine(LineInfo& line, LogicalLineItems& out) {
       case Type::OpenTag: box = handleOpenTag(item, r, out); break;
       case Type::CloseTag: box = handleCloseTag(item, out, box); break;
       case Type::AtomicInline:
-      // Only ::first-letter has an initial letter in Chrome, not an inline-block ::before: this one is an atomic inline.
+      // Only ::first-letter has an initial letter in Chrome, not an inline-block ::before: this one is an atomic
+      // inline.
       case Type::InitialLetterBox: box = placeAtomicInline(item, r, out); break;
       case Type::ListMarker:
-        // The outside marker sits on the first line box (positioned by the block flow), and makes one in quirks mode too.
+        // The outside marker sits on the first line box (positioned by the block flow), and makes one in quirks mode
+        // too.
         if (p_.lineHeightQuirk) states.lineBoxState().ensureTextMetrics(*line.lineStyle, p_.baseline);
         break;
       case Type::OutOfFlowPositioned: {
@@ -198,8 +202,8 @@ void LogicalLineBuilder::placeControl(const InlineItem& item, const InlineItemRe
   out.add(std::move(t));
 }
 
-// CSS Writing Modes 4 §9.1.3: combined text takes 1em in the inline direction of the line and sits across it, horizontally
-// in the middle of the line's central baseline.
+// CSS Writing Modes 4 §9.1.3: combined text takes 1em in the inline direction of the line and sits across it,
+// horizontally in the middle of the line's central baseline.
 void LogicalLineBuilder::placeTextCombine(const InlineItem& item, const InlineItemResult& r, LogicalLineItems& out,
                                           InlineBoxState* box) {
   if (p_.lineHeightQuirk) box->ensureTextMetrics(*box->style, p_.baseline);
@@ -211,8 +215,8 @@ void LogicalLineBuilder::placeTextCombine(const InlineItem& item, const InlineIt
   t.shape = r.shape;
   t.startOffset = r.startOffset;
   t.endOffset = r.endOffset;
-  // Across the line the text box has the width of the text, not squeezed: as Chrome's text boxes report it. A text wider
-  // than the line's font box starts at the line-under side of that box and overflows on the other.
+  // Across the line the text box has the width of the text, not squeezed: as Chrome's text boxes report it. A text
+  // wider than the line's font box starts at the line-under side of that box and overflows on the other.
   const LayoutUnit natural = LayoutUnit::fromFloatCeil(r.shape.width);
   const LayoutUnit top = box->currentTextTop(p_.baseline);
   const LayoutUnit bottom = top + box->textHeight;
@@ -259,8 +263,8 @@ void LogicalLineBuilder::placeLayoutResult(const InlineItem& item, const InlineI
   out.add(std::move(b));
 }
 
-// UAX #9 L2 over the items of the line. L1 is done: the items' levels come from adjusted levels and the line breaker splits
-// trailing spaces off (Blink's BidiReorder).
+// UAX #9 L2 over the items of the line. L1 is done: the items' levels come from adjusted levels and the line breaker
+// splits trailing spaces off (Blink's BidiReorder).
 void LogicalLineBuilder::bidiReorder(TextDirection base, LogicalLineItems& line) {
   if (line.empty()) return;
   constexpr uint8_t kOpaque = LogicalLineItem::kOpaqueBidiLevel;

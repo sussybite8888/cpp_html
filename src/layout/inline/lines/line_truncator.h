@@ -1,5 +1,5 @@
-// CSS Overflow 3 §3 text-overflow: ellipsis and §4 line-clamp: replaces what does not fit at the end of a line by an ellipsis
-// (Blink's LineTruncator). Owned by layout-inline-lines.
+// CSS Overflow 3 §3 text-overflow: ellipsis and §4 line-clamp: replaces what does not fit at the end of a line by an
+// ellipsis (Blink's LineTruncator). Owned by layout-inline-lines.
 #pragma once
 
 #include "layout/inline/lines/inline_box_state.h"

@@ -1,5 +1,6 @@
 // CSS Text 3 §7.3 text-align: justify, §8.4 expansion opportunities: spreads free space over a line's opportunities by
-// giving its text results new advances (Blink's ApplyJustification and ShapeResultSpacing). Owned by layout-inline-lines.
+// giving its text results new advances (Blink's ApplyJustification and ShapeResultSpacing). Owned by
+// layout-inline-lines.
 #pragma once
 
 #include "layout/inline/line_info.h"

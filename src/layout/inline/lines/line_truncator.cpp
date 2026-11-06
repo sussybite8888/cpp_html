@@ -1,7 +1,7 @@
 // CSS Overflow 3 §3 text-overflow: "the first character or atomic inline-level element on a line must be clipped rather
-// than ellipsed", everything else that does not fit leaves room for the ellipsis. Follows Blink's LineTruncator, including
-// the choice to keep the full text (hidden) next to the visible rest: scrollWidth, getClientRects and the layout JSON see
-// the whole text as if nothing was cut.
+// than ellipsed", everything else that does not fit leaves room for the ellipsis. Follows Blink's LineTruncator,
+// including the choice to keep the full text (hidden) next to the visible rest: scrollWidth, getClientRects and the
+// layout JSON see the whole text as if nothing was cut.
 #include "layout/inline/lines/line_truncator.h"
 
 #include "layout/inline/items/text_shaping.h"
@@ -57,11 +57,13 @@ LineTruncator::LineTruncator(const LineInfo& line)
       availableWidth_(line.availableWidth - line.textIndent),
       lineDirection_(line.baseDirection) {}
 
-// The ellipsis is styled according to the line (CSS Overflow 3 §3): U+2026 when the primary font has it, else three dots.
+// The ellipsis is styled according to the line (CSS Overflow 3 §3): U+2026 when the primary font has it, else three
+// dots.
 void LineTruncator::setupEllipsis() {
   const fonts::Font* primary = primaryFontOf(*lineStyle_);
   const bool hasGlyph = primary && primary->data().hasGlyphFor(0x2026);
-  const ShapedText shaped = shapeGeneratedText(*lineStyle_, lineDirection_, StringView(hasGlyph ? kEllipsis : kThreeDots));
+  const ShapedText shaped = shapeGeneratedText(*lineStyle_, lineDirection_, StringView(hasGlyph ? kEllipsis
+      : kThreeDots));
   ellipsisShape_ = viewOf(shaped, 0, static_cast<uint32_t>(shaped.result->glyphs.size()));
   ellipsisWidth_ = LayoutUnit::fromFloatCeil(ellipsisShape_.width);
   if (primary) ellipsisMetrics_ = fontHeightOf(*primary, fontBaselineOf(*lineStyle_));
@@ -127,11 +129,12 @@ LayoutUnit LineTruncator::placeEllipsisNextTo(LogicalLineItems& line, size_t ind
   return offset;
 }
 
-bool LineTruncator::ellipsizeChild(LayoutUnit lineWidth, bool isFirstChild, LogicalLineItem& child, LogicalLineItems& line,
+bool LineTruncator::ellipsizeChild(LayoutUnit lineWidth, bool isFirstChild, LogicalLineItem& child,
+    LogicalLineItems& line,
                                    std::optional<LogicalLineItem>& truncated) {
   if (!child.hasInFlowFragment() || child.isInlineBox() || child.hiddenForPaint) return false;
-  // Can't place an ellipsis next to a child completely outside the box. It is hidden all the same: with padding it could
-  // still show.
+  // Can't place an ellipsis next to a child completely outside the box. It is hidden all the same: with padding it
+  // could still show.
   const LayoutUnit childOffset = lineDirection_ == TextDirection::Ltr
                                      ? child.rect.offset.inlineOffset
                                      : lineWidth - (child.rect.offset.inlineOffset + child.inlineSize);

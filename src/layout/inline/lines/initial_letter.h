@@ -1,5 +1,5 @@
-// CSS Inline 3 §5 `initial-letter` on ::first-letter. Chrome's letter box is taken off the line and placed by itself, so
-// what is here is the measures it needs (Blink's ComputeInitialLetterFont and initial_letter_utils). Owned by
+// CSS Inline 3 §5 `initial-letter` on ::first-letter. Chrome's letter box is taken off the line and placed by itself,
+// so what is here is the measures it needs (Blink's ComputeInitialLetterFont and initial_letter_utils). Owned by
 // layout-inline-lines.
 #pragma once
 
@@ -20,7 +20,8 @@ struct InitialLetter {
   float sink = 0;                  // the line whose baseline it sits on
   LayoutUnit lineHeight;           // of the paragraph
   LayoutUnit capHeight;            // of the scaled font
-  FontHeight scaledMetrics;        // alphabetic ascent and descent of the scaled font: where the painter puts the baseline
+  // alphabetic ascent and descent of the scaled font: where the painter puts the baseline
+  FontHeight scaledMetrics;
   LayoutUnit ownFontHeight;        // of the box's own font: the height Chrome gives the text box
   LayoutUnit inkInlineSize;        // CSS Inline 3 §5.5: the ink of the glyphs is what lines wrap around
   LayoutUnit inkShift;             // of the text from the box's content edge: the glyph's side bearing goes outside
@@ -33,7 +34,8 @@ struct InitialLetter {
   LayoutUnit lineLeftOffset, lineRightOffset;    // of the opportunity it went in
   std::optional<LayoutUnit> exclusionBlockEnd;   // lines above this are beside it
 
-  // How far below the first line's baseline the letter's baseline is: size - 1 lines (CSS Inline 3 §5.3), and its margin.
+  // How far below the first line's baseline the letter's baseline is: size - 1 lines (CSS Inline 3 §5.3), and its
+  // margin.
   LayoutUnit sunkenBlockSize() const { return LayoutUnit(lineHeight.toFloat() * (size - 1)) + marginLineOver; }
   // How far below its baseline the letter's box reaches, margin included: lines above that are beside it.
   LayoutUnit belowBaseline() const { return borderPaddingLineUnder + marginLineUnder; }
@@ -41,8 +43,8 @@ struct InitialLetter {
   LayoutUnit linePush() const { return size > sink ? LayoutUnit(lineHeight.toFloat() * (size - sink)) : LayoutUnit(); }
 };
 
-// The initial letter of the formatting context: its first text must be inside a ::first-letter box with `initial-letter`.
-// A float or out-of-flow ::first-letter is a block and has none (Blink's IsInitialLetterBox).
+// The initial letter of the formatting context: its first text must be inside a ::first-letter box with
+// `initial-letter`. A float or out-of-flow ::first-letter is a block and has none (Blink's IsInitialLetterBox).
 std::optional<InitialLetter> findInitialLetter(const InlineItemsData&, const style::ComputedStyle& paragraph,
                                                LayoutUnit percentBase);
 

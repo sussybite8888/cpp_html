@@ -1,6 +1,6 @@
-// CSS 2.1 §10.8 "Line height calculations", CSS Inline 3 §3: Blink's InlineBoxState and InlineLayoutStateStack, whose order
-// of operations decides where boxes end up (the metrics of a box are complete when it closes, `top` and `bottom` wait for
-// the whole line, `text-top` and `text-bottom` for the parent's strut).
+// CSS 2.1 §10.8 "Line height calculations", CSS Inline 3 §3: Blink's InlineBoxState and InlineLayoutStateStack, whose
+// order of operations decides where boxes end up (the metrics of a box are complete when it closes, `top` and `bottom`
+// wait for the whole line, `text-top` and `text-bottom` for the parent's strut).
 #include "layout/inline/lines/inline_box_state.h"
 
 #include <algorithm>
@@ -113,8 +113,8 @@ void InlineLayoutStateStack::onEndPlaceItems(LogicalLineItems& line, FontBaselin
       box.hasEndEdge = true;
     endBoxState(box, line, baseline, mode);
   }
-  // Up to here the offsets of inline boxes were in their placeholders, so that vertical-align could move them with their
-  // children. The final ones go to the box data.
+  // Up to here the offsets of inline boxes were in their placeholders, so that vertical-align could move them with
+  // their children. The final ones go to the box data.
   for (BoxData& data : boxData_) data.rect.offset.blockOffset = line[data.fragmentStart].rect.offset.blockOffset;
 }
 
@@ -127,16 +127,18 @@ void InlineLayoutStateStack::endBoxState(InlineBoxState& box, LogicalLineItems& 
   if (pending == PositionPending::No) (&box)[-1].metrics.unite(box.metrics);
 }
 
-// The box fragment comes around a flat list of children, which suits vertical-align better than a tree; this marks where
-// it goes. Block offset and size are those of the font without line-height, extended by borders and padding (CSS Inline 3
-// §3.1 "inline box" content area).
-void InlineLayoutStateStack::addBoxFragmentPlaceholder(InlineBoxState& box, LogicalLineItems& line, FontBaseline baseline,
+// The box fragment comes around a flat list of children, which suits vertical-align better than a tree; this marks
+// where it goes. Block offset and size are those of the font without line-height, extended by borders and padding (CSS
+// Inline 3 §3.1 "inline box" content area).
+void InlineLayoutStateStack::addBoxFragmentPlaceholder(InlineBoxState& box, LogicalLineItems& line,
+    FontBaseline baseline,
                                                        WritingMode mode) {
   box.fragmentStart = line.size();
   FontHeight font;
   if (box.font) font = fontHeightOf(*box.font, baseline);
   const bool flipped = isFlippedLines(mode);
-  const LayoutUnit over = flipped ? box.borders.blockEnd + box.padding.blockEnd : box.borders.blockStart + box.padding.blockStart;
+  const LayoutUnit over = flipped ? box.borders.blockEnd + box.padding.blockEnd : box.borders.blockStart
+      + box.padding.blockStart;
   LogicalLineItem placeholder;
   placeholder.rect.offset.blockOffset = -font.ascent - over;
   placeholder.rect.size.blockSize = font.lineHeight() + box.borders.blockSum() + box.padding.blockSum();
@@ -168,8 +170,10 @@ void InlineLayoutStateStack::addBoxData(InlineBoxState& box, LogicalLineItems& l
   data.hasLineRightEdge = rtl ? box.hasStartEdge : box.hasEndEdge;
   data.marginLineLeft = rtl ? endMargin : startMargin;
   data.marginLineRight = rtl ? startMargin : endMargin;
-  data.marginBorderPaddingLineLeft = rtl ? endMargin + endBorder + endPadding : startMargin + startBorder + startPadding;
-  data.marginBorderPaddingLineRight = rtl ? startMargin + startBorder + startPadding : endMargin + endBorder + endPadding;
+  data.marginBorderPaddingLineLeft = rtl ? endMargin + endBorder + endPadding : startMargin + startBorder
+      + startPadding;
+  data.marginBorderPaddingLineRight = rtl ? startMargin + startBorder + startPadding : endMargin + endBorder
+      + endPadding;
   InlineBoxInfo& info = data.info;
   info.item = box.item;
   info.borderLineLeft = rtl ? endBorder : startBorder;
@@ -266,8 +270,8 @@ InlineLayoutStateStack::PositionPending InlineLayoutStateStack::applyBaselineShi
       break;
     case VerticalAlign::Top:
     case VerticalAlign::Bottom: {
-      // These align to the line box, or to the nearest ancestor that aligns to the line itself (CSS 2.1 §10.8.1 "aligned
-      // subtree").
+      // These align to the line box, or to the nearest ancestor that aligns to the line itself (CSS 2.1 §10.8.1
+      // "aligned subtree").
       InlineBoxState* ancestor = &parent;
       for (; ancestor != stack_.data(); --ancestor) {
         const VerticalAlign a = verticalAlignOf(*ancestor->style);
@@ -400,7 +404,8 @@ size_t InlineLayoutStateStack::updateBoxDataFragmentRange(LogicalLineItems& line
 // positions below rely on. The line-right edge moves to the last piece (CSS Break 3 §5.4 "slice" along the line).
 void InlineLayoutStateStack::updateFragmentedBoxDataEdges(std::vector<BoxData>& fragmentedBoxes) {
   std::stable_sort(fragmentedBoxes.begin(), fragmentedBoxes.end(), [](const BoxData& a, const BoxData& b) {
-    if (a.fragmentedBoxDataIndex != b.fragmentedBoxDataIndex) return a.fragmentedBoxDataIndex < b.fragmentedBoxDataIndex;
+    if (a.fragmentedBoxDataIndex != b.fragmentedBoxDataIndex)
+      return a.fragmentedBoxDataIndex < b.fragmentedBoxDataIndex;
     return a.fragmentStart < b.fragmentStart;
   });
   std::vector<BoxData> merged;
@@ -444,6 +449,7 @@ LayoutUnit InlineLayoutStateStack::computeInlinePositions(LogicalLineItems& line
   // boxes as children.
   std::vector<LayoutUnit> moves(line.size() + 1);
   for (const BoxData& data : boxData_) {
+    if (data.fragmentEnd <= data.fragmentStart) continue;
     if (data.marginBorderPaddingLineLeft != LayoutUnit()) {
       moves[data.fragmentStart] += data.marginBorderPaddingLineLeft;
       position += data.marginBorderPaddingLineLeft;
@@ -458,13 +464,14 @@ LayoutUnit InlineLayoutStateStack::computeInlinePositions(LogicalLineItems& line
     moved += moves[i];
     line[i].rect.offset.inlineOffset += moved;
   }
-  // Positions and sizes of the boxes: nested boxes come first in the list, so what they need around a shared first or last
-  // child accumulates for the boxes around them.
+  // Positions and sizes of the boxes: nested boxes come first in the list, so what they need around a shared first or
+  // last child accumulates for the boxes around them.
   struct LinePadding {
     LayoutUnit lineLeft, lineRight;
   };
   std::vector<LinePadding> accumulated(line.size());
   for (BoxData& data : boxData_) {
+    if (data.fragmentEnd <= data.fragmentStart) continue;
     const LogicalLineItem& first = line[data.fragmentStart];
     LayoutUnit left = first.rect.offset.inlineOffset - first.marginLineLeft;
     LinePadding& startPadding = accumulated[data.fragmentStart];
@@ -513,7 +520,8 @@ LogicalOffset relativeOffsetForInline(const style::ComputedStyle& s, WritingDire
   return offset;
 }
 
-void InlineLayoutStateStack::applyRelativePositioning(LogicalLineItems& line, WritingDirectionMode wd, LogicalSize available) {
+void InlineLayoutStateStack::applyRelativePositioning(LogicalLineItems& line, WritingDirectionMode wd,
+    LogicalSize available) {
   // A box's rectangle is in the box data and has no way from a child to it: accumulate what moved its first child.
   std::vector<LogicalOffset> accumulated;
   for (BoxData& data : boxData_) {
@@ -532,7 +540,8 @@ void InlineLayoutStateStack::applyRelativePositioning(LogicalLineItems& line, Wr
   // Atomic inlines and boxes that are finished already move by themselves.
   for (LogicalLineItem& child : line) {
     if (child.kind == LogicalLineItem::Kind::Box || child.kind == LogicalLineItem::Kind::InlineBox) {
-      const LayoutObject* object = child.kind == LogicalLineItem::Kind::Box ? child.item->object : child.box->item->object;
+      const LayoutObject* object = child.kind == LogicalLineItem::Kind::Box ? child.item->object
+          : child.box->item->object;
       child.rect.offset += relativeOffsetForInline(object->style(), wd, available);
     }
   }
@@ -549,12 +558,13 @@ void InlineLayoutStateStack::childInserted(size_t index) {
 
 void InlineLayoutStateStack::createBoxFragments(LogicalLineItems& line, size_t& budget) {
   if (boxData_.empty()) return;
-  // Reordering may have moved the placeholder away: then the box goes in as a new item before its first child. Those wait
-  // until the end, so that a line with many of them stays linear. Outer boxes come after inner ones in the list and go
-  // in front of them.
+  // Reordering may have moved the placeholder away: then the box goes in as a new item before its first child. Those
+  // wait until the end, so that a line with many of them stays linear. Outer boxes come after inner ones in the list
+  // and go in front of them.
   std::vector<std::pair<size_t, LogicalLineItem>> inserts;
   for (BoxData& data : boxData_) {
     if (!budget) break;
+    if (data.fragmentEnd <= data.fragmentStart) continue;
     --budget;
     LogicalLineItem& child = line[data.fragmentStart];
     auto info = std::make_shared<const InlineBoxInfo>(data.info);
