@@ -1,0 +1,484 @@
+{
+  "window": {
+    "innerWidth": 1280,
+    "innerHeight": 720,
+    "outerWidth": 1280,
+    "outerHeight": 720,
+    "scrollX": 0,
+    "scrollY": 0,
+    "pageXOffset": 0,
+    "pageYOffset": 0,
+    "screenX": 22,
+    "screenY": 22,
+    "screenLeft": 22,
+    "screenTop": 22,
+    "devicePixelRatio": 1,
+    "name": "",
+    "status": "",
+    "closed": false,
+    "length": 0,
+    "opener": null,
+    "frameElement": null,
+    "origin": "null",
+    "isSecureContext": false,
+    "crossOriginIsolated": false,
+    "originAgentCluster": true,
+    "event": "undefined"
+  },
+  "windowTypes": {
+    "atob": "function",
+    "btoa": "function",
+    "alert": "function",
+    "confirm": "function",
+    "prompt": "function",
+    "print": "function",
+    "open": "function",
+    "close": "function",
+    "stop": "function",
+    "focus": "function",
+    "blur": "function",
+    "postMessage": "function",
+    "captureEvents": "function",
+    "releaseEvents": "function",
+    "moveTo": "function",
+    "moveBy": "function",
+    "resizeTo": "function",
+    "resizeBy": "function",
+    "scroll": "function",
+    "scrollTo": "function",
+    "scrollBy": "function",
+    "getSelection": "function",
+    "matchMedia": "function",
+    "requestIdleCallback": "function",
+    "cancelIdleCallback": "function",
+    "requestAnimationFrame": "function",
+    "cancelAnimationFrame": "function",
+    "setTimeout": "function",
+    "setInterval": "function",
+    "clearTimeout": "function",
+    "clearInterval": "function",
+    "queueMicrotask": "function",
+    "structuredClone": "function",
+    "reportError": "function",
+    "scheduler": "object",
+    "performance": "object",
+    "crypto": "object",
+    "customElements": "object",
+    "visualViewport": "object",
+    "screen": "object",
+    "navigator": "object",
+    "clientInformation": "object",
+    "history": "object",
+    "location": "object",
+    "external": "object",
+    "locationbar": "object",
+    "menubar": "object",
+    "personalbar": "object",
+    "scrollbars": "object",
+    "statusbar": "object",
+    "toolbar": "object",
+    "ontouchstart": "undefined",
+    "onload": "object",
+    "onerror": "object",
+    "onclick": "object",
+    "onpointerdown": "object",
+    "onanimationend": "object",
+    "ontransitionend": "object",
+    "onselectstart": "object",
+    "onselectionchange": "object",
+    "onbeforeunload": "object",
+    "onpagereveal": "object",
+    "onpageswap": "object",
+    "onsnapchanged": "undefined",
+    "onsnapchanging": "undefined",
+    "navigation": "object",
+    "TaskController": "function",
+    "TaskSignal": "function",
+    "Scheduler": "function",
+    "TaskPriorityChangeEvent": "function",
+    "IdleDeadline": "function",
+    "MediaQueryList": "function",
+    "MediaQueryListEvent": "function",
+    "Screen": "function",
+    "VisualViewport": "function",
+    "BarProp": "function",
+    "Navigator": "function",
+    "NavigatorUAData": "function",
+    "UserActivation": "function",
+    "PluginArray": "function",
+    "Plugin": "function",
+    "MimeTypeArray": "function",
+    "MimeType": "function",
+    "External": "function",
+    "Crypto": "function",
+    "Performance": "function"
+  },
+  "descriptors": {
+    "window": {
+      "own": true,
+      "enumerable": true,
+      "configurable": false,
+      "kind": "accessor",
+      "writable": null
+    },
+    "self": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "document": {
+      "own": true,
+      "enumerable": true,
+      "configurable": false,
+      "kind": "accessor",
+      "writable": null
+    },
+    "location": {
+      "own": true,
+      "enumerable": true,
+      "configurable": false,
+      "kind": "accessor",
+      "writable": null
+    },
+    "top": {
+      "own": true,
+      "enumerable": true,
+      "configurable": false,
+      "kind": "accessor",
+      "writable": null
+    },
+    "frames": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "parent": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "name": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "innerWidth": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "setTimeout": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "data",
+      "writable": true
+    },
+    "requestAnimationFrame": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "data",
+      "writable": true
+    },
+    "onload": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "navigator": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "event": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "origin": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "performance": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    },
+    "scheduler": {
+      "own": true,
+      "enumerable": true,
+      "configurable": true,
+      "kind": "accessor",
+      "writable": null
+    }
+  },
+  "scrollReturn": "[object Promise]",
+  "navigator": {
+    "appCodeName": "Mozilla",
+    "appName": "Netscape",
+    "platform": "MacIntel",
+    "product": "Gecko",
+    "productSub": "20030107",
+    "vendor": "Google Inc.",
+    "vendorSub": "",
+    "language": "en-US",
+    "onLine": true,
+    "cookieEnabled": true,
+    "pdfViewerEnabled": true,
+    "hardwareConcurrency": 8,
+    "webdriver": true,
+    "maxTouchPoints": 0,
+    "oscpu": "undefined",
+    "taintEnabled": "undefined",
+    "registerProtocolHandler": "undefined",
+    "unregisterProtocolHandler": "undefined",
+    "javaEnabled": "function",
+    "sendBeacon": "function",
+    "userActivation": {}
+  },
+  "languages": [
+    "en-US",
+    "en"
+  ],
+  "languagesFrozen": true,
+  "languagesSame": true,
+  "javaEnabled": false,
+  "userActivation": {
+    "hasBeenActive": false,
+    "isActive": false
+  },
+  "plugins": {
+    "length": 5,
+    "names": [
+      [
+        "PDF Viewer",
+        "Portable Document Format",
+        "internal-pdf-viewer",
+        2
+      ],
+      [
+        "Chrome PDF Viewer",
+        "Portable Document Format",
+        "internal-pdf-viewer",
+        2
+      ],
+      [
+        "Chromium PDF Viewer",
+        "Portable Document Format",
+        "internal-pdf-viewer",
+        2
+      ],
+      [
+        "Microsoft Edge PDF Viewer",
+        "Portable Document Format",
+        "internal-pdf-viewer",
+        2
+      ],
+      [
+        "WebKit built-in PDF",
+        "Portable Document Format",
+        "internal-pdf-viewer",
+        2
+      ]
+    ],
+    "str": "[object PluginArray]",
+    "namedPdf": "PDF Viewer",
+    "ownKeys": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "PDF Viewer",
+      "Chrome PDF Viewer",
+      "Chromium PDF Viewer",
+      "Microsoft Edge PDF Viewer",
+      "WebKit built-in PDF"
+    ]
+  },
+  "mimeTypes": {
+    "length": 2,
+    "list": [
+      [
+        "application/pdf",
+        "Portable Document Format",
+        "pdf",
+        "PDF Viewer"
+      ],
+      [
+        "text/pdf",
+        "Portable Document Format",
+        "pdf",
+        "PDF Viewer"
+      ]
+    ]
+  },
+  "uaData": null,
+  "screen": {
+    "width": 1280,
+    "height": 720,
+    "availWidth": 1280,
+    "availHeight": 720,
+    "availLeft": 0,
+    "availTop": 0,
+    "colorDepth": 24,
+    "pixelDepth": 24,
+    "isExtended": "undefined",
+    "onchange": "undefined"
+  },
+  "screenEventTarget": true,
+  "visualViewport": {
+    "offsetLeft": 0,
+    "offsetTop": 0,
+    "pageLeft": 0,
+    "pageTop": 0,
+    "width": 1280,
+    "height": 720,
+    "scale": 1,
+    "onresize": null,
+    "onscroll": null,
+    "onscrollend": null
+  },
+  "bars": {
+    "locationbar": true,
+    "menubar": true,
+    "personalbar": true,
+    "scrollbars": true,
+    "statusbar": true,
+    "toolbar": true
+  },
+  "mql": {
+    "media": "(min-width: 100px)",
+    "matches": true,
+    "invalidMedia": "not all",
+    "invalidMatches": false,
+    "onchange": null,
+    "str": "[object MediaQueryList]",
+    "emptyMedia": "",
+    "emptyMatches": true,
+    "normalized": "(min-width: 100px), print"
+  },
+  "mqlEvent": [
+    "x",
+    true,
+    true,
+    "change"
+  ],
+  "base64": {
+    "btoa": "aGVsbG8=",
+    "atob": "hello",
+    "atobSpace": "hello",
+    "atobNoPad": "hello",
+    "btoaBad": "InvalidCharacterError: Failed to execute 'btoa' on 'Window': The string to be encoded contains characters outside of the Latin1 range.",
+    "atobBad": "InvalidCharacterError: Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded.",
+    "atobBad2": "InvalidCharacterError: Failed to execute 'atob' on 'Window': The string to be decoded is not correctly encoded."
+  },
+  "memory": {
+    "str": "[object MemoryInfo]",
+    "keys": [
+      "totalJSHeapSize",
+      "usedJSHeapSize",
+      "jsHeapSizeLimit"
+    ],
+    "limitType": "number"
+  },
+  "visibility": {
+    "state": "visible",
+    "hidden": false,
+    "hasFocus": true
+  },
+  "idle": {
+    "didTimeout": false,
+    "positive": true,
+    "atMost50": true,
+    "str": "[object IdleDeadline]"
+  },
+  "order": [
+    "micro",
+    "micro2",
+    "blk",
+    "timeout0",
+    "vis",
+    "bg",
+    "raf"
+  ],
+  "postTask": {
+    "result": 42,
+    "thenable": 7,
+    "thrown": "RangeError:r",
+    "delay": "d",
+    "yieldResult": "undefined",
+    "badPriority": "TypeError",
+    "aborted": "AbortError",
+    "abortLater": "why"
+  },
+  "postMessage": {
+    "data": {
+      "a": [
+        1,
+        2
+      ],
+      "s": "x"
+    },
+    "origin": "null",
+    "sourceIsWindow": true,
+    "lastEventId": "",
+    "isTrusted": true,
+    "bubbles": false,
+    "cancelable": false
+  },
+  "postMessageClone": "DataCloneError",
+  "postMessageOrigin": "SyntaxError: Failed to execute 'postMessage' on 'Window': Invalid target origin 'not a url' in a call to 'postMessage'.",
+  "timers": {
+    "ids": "number",
+    "clearUnknown": "undefined",
+    "strHandler": true,
+    "args": [
+      1,
+      "two"
+    ],
+    "lenST": 1,
+    "lenSI": 1,
+    "nameST": "setTimeout"
+  },
+  "handlers": {
+    "same": true,
+    "str": null,
+    "refl": true
+  },
+  "selection": {
+    "type": "object",
+    "same": true
+  },
+  "customElements": {
+    "same": true,
+    "get": "undefined"
+  },
+  "pseudo": {
+    "scrollbar": true,
+    "search": true,
+    "garbage": 0
+  }
+}

@@ -4,23 +4,41 @@
   },
   "interfaces": {
     "Window": {
-      "idl": ["html.idl"],
+      "idl": ["html.idl", "cssom-view.idl", "requestidlecallback.idl", "selection-api.idl", "dom.idl", "pointerevents.idl",
+              "css-animations.idl", "css-transitions.idl"],
       "header": "browser/window.h",
       "class": "web::browser::Window",
       "members": {
-        "window": {"get": "window"},
-        "self": {"get": "self"},
-        "document": {"get": "document"},
-        "location": {"get": "location"},
-        "top": {"get": "top"},
-        "parent": {"get": "parent"},
         "frames": {"get": "window"},
-        "requestAnimationFrame": {"impl": "requestAnimationFrame"},
-        "cancelAnimationFrame": {"impl": "cancelAnimationFrame"}
+        "clientInformation": {"get": "navigator"},
+        "menubar": {"get": "locationbar"},
+        "personalbar": {"get": "locationbar"},
+        "scrollbars": {"get": "locationbar"},
+        "statusbar": {"get": "locationbar"},
+        "toolbar": {"get": "locationbar"},
+        "top": {"custom": true},
+        "parent": {"custom": true},
+        "opener": {"custom": true},
+        "getSelection": {"custom": true},
+        "navigation": {"hidden": true}
       }
-    }
+    },
+    "IdleDeadline": {"strict": true, "idl": ["requestidlecallback.idl"], "header": "browser/animation_frame.h", "class": "web::browser::IdleDeadline"},
+    "Scheduler": {"strict": true, "idl": ["scheduling-apis.idl"], "header": "browser/animation_frame.h", "class": "web::browser::Scheduler",
+                  "members": {"yield": {"impl": "yield"}}},
+    "External": {"idl": ["html.idl"], "custom": true, "header": "browser/bar_prop.h", "class": "web::browser::External"},
+    "Performance": {"strict": true, "idl": ["hr-time.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::Performance"},
+    "Crypto": {"strict": true, "idl": ["webcrypto.idl"], "header": "webapi/crypto/crypto.h", "class": "web::webapi::Crypto",
+               "members": {"subtle": {"hidden": true}, "getRandomValues": {"custom": true}}}
   },
   "partials": {
+    "Document": {
+      "strict": true,
+      "idl": ["html.idl"],
+      "header": "browser/window.h",
+      "freeFunctions": "web::browser",
+      "members": {"defaultView": {}}
+    },
     "Window": {
       "idl": ["cssom.idl"],
       "header": "browser/window.h",
@@ -29,21 +47,44 @@
       }
     },
     "WindowOrWorkerGlobalScope": {
-      "idl": ["html.idl"],
+      "strict": true,
+      "idl": ["html.idl", "hr-time.idl", "webcrypto.idl", "scheduling-apis.idl"],
       "header": "browser/window.h",
-      "class": "web::browser::Window",
+      "freeFunctions": "web::browser",
       "members": {
-        "setTimeout": {"impl": "setTimeout"},
-        "setInterval": {"impl": "setInterval"},
-        "clearTimeout": {"impl": "clearTimeout"},
-        "clearInterval": {"impl": "clearInterval"}
+        "origin": {},
+        "isSecureContext": {},
+        "crossOriginIsolated": {},
+        "btoa": {},
+        "atob": {},
+        "setTimeout": {"custom": true},
+        "setInterval": {"custom": true},
+        "clearTimeout": {},
+        "clearInterval": {},
+        "performance": {"custom": true},
+        "crypto": {},
+        "scheduler": {}
       }
     }
+  },
+  "dictionaries": {
+    "IdleRequestOptions": {"header": "browser/animation_frame.h", "struct": "web::browser::IdleRequestOptions"},
+    "SchedulerPostTaskOptions": {"header": "browser/animation_frame.h", "struct": "web::browser::SchedulerPostTaskOptions"},
+    "ScrollToOptions": {"header": "browser/scroll/scroll_manager.h", "struct": "web::browser::ScrollToOptions"},
+    "WindowPostMessageOptions": {"header": "browser/window.h", "struct": "web::browser::WindowPostMessageOptions"}
+  },
+  "enums": {
+    "TaskPriority": {"header": "browser/animation_frame.h", "enum": "web::browser::TaskPriority",
+                     "values": {"user-blocking": "UserBlocking", "user-visible": "UserVisible", "background": "Background"}},
+    "ScrollBehavior": {"header": "browser/scroll/scroll_manager.h", "enum": "web::browser::ScrollBehavior",
+                       "values": {"auto": "Auto", "instant": "Instant", "smooth": "Smooth"}}
   },
   "callbacks": {
     "FrameRequestCallback": {"header": "browser/animation_frame.h", "class": "web::browser::FrameRequestCallback",
                              "method": "call"},
     "IdleRequestCallback": {"header": "browser/animation_frame.h", "class": "web::browser::IdleRequestCallback",
-                            "method": "call"}
+                            "method": "call"},
+    "SchedulerPostTaskCallback": {"header": "browser/animation_frame.h", "class": "web::browser::SchedulerPostTaskCallback",
+                                  "method": "call"}
   }
 }

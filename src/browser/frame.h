@@ -7,8 +7,9 @@
 // Owner after wave 0: browser-core.
 //
 // Deviation (ARCHITECTURE.md §6.9): every document gets a new Window and realm, including the replacement of the
-// initial about:blank document (HTML §7.4 reuses that Window); the retired Windows stay alive until the Frame is
-// destroyed so that stale references behave as detached windows.
+// initial about:blank document (HTML §7.4 reuses that Window); a child frame's retired Windows stay alive until the Frame
+// is destroyed so that stale references behave as detached windows. A main frame's can have no reference from any live
+// realm, so the Page destroys them right after the navigation commits.
 #pragma once
 
 #include <memory>
@@ -18,6 +19,7 @@
 #include "browser/page.h"
 #include "css/conditional/media_query.h"
 #include "dom/document.h"
+#include "html/elements/forms/html_form_element.h"
 #include "html/frame_owner.h"
 
 namespace web::style {
@@ -47,7 +49,7 @@ enum class DocumentLifecycle : uint8_t {
   InPrePaint, PrePaintClean, InPaint, PaintClean
 };
 
-class Frame final : public dom::DocumentHost, public html::FrameOwnerHost {
+class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, public html::FormSubmitHost {
  public:
   Frame(Page& page, Frame* parent, html::HTMLFrameOwnerElement* owner);
   ~Frame() override;
@@ -85,7 +87,7 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost {
   // Media features of this frame's viewport (ARCHITECTURE.md §15 defaults, settings overrides).
   css::MediaEnvironment mediaEnvironment() const;
   void viewportChanged();  // page viewport/DSF changed: new media environment, relayout
-  gfx::IntSize frameViewportSize() const;  // CSS px (a child frame: its owner's content box; 300x150 by default)
+  gfx::IntSize frameViewportSize() const;  // CSS px (a child frame: its owner's content box; 300x150 before layout)
   bool needsRendering() const;  // dirty style/layout, pending rAF callbacks or running animations
   double timeOriginMs() const { return timeOriginSeconds_ * 1000.0; }  // loop time of the document's time origin
   double timelineTimeMs() const;  // ms since the document's time origin (rAF timestamps, animations)
@@ -93,6 +95,19 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost {
   uint64_t animationFrameCount() const { return animationFrames_; }
   bool reveal();                // true the first time (§8.4 step 2)
   bool takeViewportResized();   // true once after the viewport size changed (§8.4 step 4)
+  // Anything painted changed outside style and layout (a scroll, a repaint request): the next Paint repaints.
+  void invalidatePaint();
+  // Where this child frame's document origin lies in its parent's document (the owner's content box); (0, 0) without one.
+  gfx::Point ownerContentOrigin() const;
+  // HTML §7.3 the browsing context's target name; survives navigations (from the owner's `name` when created).
+  const String& browsingContextName() const { return name_; }
+  void setBrowsingContextName(const String& name) { name_ = name; }
+  // HTML §7.3.5 "the rules for choosing a navigable" over this page's frames: _self, _parent, _top and existing
+  // names; null for _blank and for a name nothing has.
+  Frame* findFrameForTarget(const String& target);
+  // HTML §7.1.1 "same origin" of the two active documents. Opaque origins serialize alike, so identity is decided by
+  // where the document's origin came from: an about:blank or about:srcdoc child inherits its parent's.
+  bool isSameOrigin(Frame& other);
 
   // dom::DocumentHost
   EventLoop& eventLoop() override;
@@ -103,7 +118,7 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost {
   bool isTopLevel() const override { return parent_ == nullptr; }
   bool hasFocus() const override;
   void scheduleRenderingUpdate() override;
-  void updateStyleAndLayout() override { updateLifecycle(LifecycleTarget::Layout); }
+  void updateStyleAndLayout() override;
   void navigate(const url::URL&, const String& target, bool replace) override;
   String userAgent() const override;
   void didChangeTitle(const String&) override;
@@ -118,12 +133,28 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost {
   void navigateFrameOwner(html::HTMLFrameOwnerElement& owner, const html::FrameNavigation& navigation) override;
   dom::Document* contentDocument(const html::HTMLFrameOwnerElement& owner) override;
   dom::EventTarget* contentWindow(const html::HTMLFrameOwnerElement& owner) override;
+  unsigned frameDepth(const html::HTMLFrameOwnerElement& owner) override;
+  bool ancestorHasURL(const html::HTMLFrameOwnerElement& owner, const url::URL& url) override;
   Frame* childFor(const html::HTMLFrameOwnerElement& owner) const;
+
+  // html::FormSubmitHost (HTML §4.10.21.3 "plan to navigate"): the frame loader takes the finished submission.
+  void submitForm(dom::Document& document, html::FormSubmission submission) override;
+
+  // The Window and realm of the current and earlier documents of a frame being destroyed (Page::retireFrame).
+  using WindowAndRealm = std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>;
+  void takeWindows(std::vector<WindowAndRealm>& out);
 
  private:
   void teardownDocument();  // the current document's hosts and rendering objects (navigation or detach)
   void runStyle();
   void runLayoutTree();
+  void runLayout();
+  void runPrePaint(LifecycleTarget target);
+  void runPaint();
+  bool styleIsDirty() const;
+  void updateChildFrameSizes();  // after layout: each child's viewport is its owner's content box
+  // HTML §7.4: a retired document's Window and realm, for one navigation (see the deviation note above).
+  void retireWindow();
 
   Page& page_;
   Frame* parent_;
@@ -146,6 +177,8 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost {
   bool delayingParentLoad_ = false, revealed_ = false, viewportResized_ = false;
   uint64_t animationFrames_ = 0;
   double timeOriginSeconds_ = 0;  // loop time when the document was installed
+  String name_ = String::emptyString();
+  gfx::IntSize ownerContentSize_{300, 150};  // the replaced-element default until the parent has laid out
 };
 
 }  // namespace web::browser

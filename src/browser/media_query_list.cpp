@@ -1,6 +1,7 @@
 // MediaQueryList (CSSOM View §4.2). Owner after wave 0: browser-core.
 #include "browser/media_query_list.h"
 
+#include "browser/frame.h"
 #include "browser/window.h"
 
 namespace web::browser {
@@ -18,12 +19,18 @@ MediaQueryList::~MediaQueryList() {
 
 String MediaQueryList::media() const { return queries_ ? queries_->serialize() : String::emptyString(); }
 
+bool MediaQueryList::matches() const {
+  if (!window_ || !window_->frame() || !queries_) return matches_;
+  return queries_->evaluate(window_->frame()->mediaEnvironment());
+}
+
+// §4.2 addListener(callback): "if callback is null, return"; an event listener for `change`, capture false.
 void MediaQueryList::addListener(RefPtr<dom::EventListener> listener) {
   if (listener) addEventListener(AtomicString("change"), std::move(listener), false);
 }
 
-void MediaQueryList::removeListener(const dom::EventListener& listener) {
-  removeEventListener(AtomicString("change"), listener, false);
+void MediaQueryList::removeListener(dom::EventListener* listener) {
+  if (listener) removeEventListener(AtomicString("change"), *listener, false);
 }
 
 bool MediaQueryList::evaluate(const css::MediaEnvironment& env) {

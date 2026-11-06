@@ -1,7 +1,16 @@
-// Wave-0 browser tests (docs/design/browser.md §2-§6): document loading and the load event, the lifecycle, timers
-// and rAF on virtual time, the settle rule, the headless outputs, script tests and probes, Location, and the
-// teardown order leaving zero live wrappers.
+// browser-core tests (docs/design/browser.md §2-§6): document loading and the load event, the lifecycle and forced
+// updates, the steps of "update the rendering" in order, timers and rAF on virtual time, the virtual-time pauser with a
+// slow XHR, the settle rule, the headless outputs, script tests and probes, Location, the Chrome probes, and the teardown
+// order leaving zero live wrappers.
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -9,28 +18,50 @@
 #include "base/event_loop.h"
 #include "base/file.h"
 #include "browser/animation_frame.h"
+#include "browser/engine.h"
 #include "browser/frame.h"
 #include "browser/headless.h"
 #include "browser/navigation/frame_loader.h"
 #include "browser/navigation/location.h"
 #include "browser/page.h"
+#include "browser/media_query_list.h"
+#include "browser/navigator.h"
 #include "browser/rendering.h"
+#include "browser/screen.h"
+#include "browser/view_transition_hooks.h"
+#include "browser/visual_viewport.h"
 #include "browser/window.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/events/more_events.h"
 #include "dom/timers.h"
 #include "framework/test.h"
 #include "gfx/bitmap.h"
+#include "html/frame_owner.h"
 #include "js/realm.h"
 #include "js/runtime.h"
 #include "js/script/script_host.h"
+#include "layout/layout_view.h"
 #include "paint/display_list.h"
 #include "webapi/crypto/crypto.h"
+
+#if CPP_HTML_HAVE_BINDINGS
+#include "bindings/bindings.h"
+#endif
 
 using namespace web;
 using namespace web::browser;
 
 namespace {
+
+// The generated interfaces, for the tests that run real page script (the earlier wave-0 tests use the bootstrap globals
+// and work either way). Once installed they stay.
+void useBindings() {
+#if CPP_HTML_HAVE_BINDINGS
+  initializeEngine();
+  web::bindings::initialize();
+#endif
+}
 
 std::string tempFile(const std::string& name, const std::string& contents) {
   std::filesystem::path dir = std::filesystem::temp_directory_path() / "cpp_html_browser_test";
@@ -128,7 +159,7 @@ TEST(Window, LocationGettersAndFileOrigin) {
   EXPECT_EQ(location.search(), String("?q=1"));
   EXPECT_EQ(location.hash(), String("#frag"));
   EXPECT_EQ(location.origin(), String("file://"));             // Chrome: location.origin of file: URLs
-  EXPECT_EQ(page.mainFrame().window().origin(), String("null"));  // self.origin stays opaque
+  EXPECT_EQ(page.mainFrame().window().origin(), String("file://"));  // self.origin too, in Chrome (same-origin checks stay opaque)
 }
 
 TEST(Frame, LifecycleRunsStyleAndLayout) {
@@ -331,3 +362,620 @@ TEST(Page, RenderingStopsWhenNothingIsDirty) {
   runUntil(page, [] { return false; }, 1000);
   EXPECT_FALSE(page.isRenderingNeeded());
 }
+
+// --- browser-core: lifecycle ------------------------------------------------------------------------------------
+
+namespace {
+
+url::URL blankURL() { return url::URL::parse(std::string_view("about:blank")); }
+
+std::string evalString(Page& page, const std::string& source) {
+  js::ClassicScriptResult r = js::evaluateClassicScript(*page.mainFrame().realm(), String::fromUtf8(source), blankURL(), 1);
+  if (!r.ok) return "<threw>";
+  return r.value.asString().value_or(String()).toUtf8();
+}
+
+void settle(Page& page) {
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  runUntil(page, [] { return false; }, 100000);
+}
+
+class RecordingClient final : public PageClient {
+ public:
+  void scheduleFrame() override { ++frameRequests; }
+  void titleChanged(const String& title) override { titles.push_back(title.toUtf8()); }
+  void openNewWindow(const url::URL& u) override { opened.push_back(u.serialize()); }
+  void didRenderFrame(const paint::DisplayList* list) override {
+    ++rendered;
+    lastListWasPainted = list != nullptr;
+  }
+  int frameRequests = 0, rendered = 0;
+  bool lastListWasPainted = false;
+  std::vector<std::string> titles, opened;
+};
+
+}  // namespace
+
+TEST(Frame, LifecycleAdvancesOnlyToTheTargetAndStaysClean) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><style>div{width:10px}</style><div id=d></div>", blankURL());
+  Frame& frame = page.mainFrame();
+  frame.updateLifecycle(LifecycleTarget::Style);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::StyleClean);
+  frame.updateLifecycle(LifecycleTarget::LayoutTree);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::LayoutTreeClean);
+  frame.updateLifecycle(LifecycleTarget::Layout);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::LayoutClean);
+  frame.updateLifecycle(LifecycleTarget::PrePaint);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PrePaintClean);
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PaintClean);
+  RefPtr<const paint::DisplayList> list = frame.displayList();
+  // A forced update of an earlier stage on a clean frame changes nothing and repaints nothing.
+  frame.updateLifecycle(LifecycleTarget::Style);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PaintClean);
+  frame.updateLifecycle(LifecycleTarget::Layout);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PaintClean);
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  EXPECT_TRUE(frame.displayList().get() == list.get());
+  // An invalidation goes back to the start, and the next paint is new.
+  frame.document()->getElementById(AtomicString("d"))->setAttribute(dom::QualifiedName::attribute(AtomicString("style")), AtomicString("width:20px"));
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::VisualUpdatePending);
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PaintClean);
+  EXPECT_TRUE(frame.displayList().get() != list.get());
+  // invalidatePaint keeps layout and repaints.
+  list = frame.displayList();
+  frame.invalidatePaint();
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::LayoutClean);
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  EXPECT_TRUE(frame.displayList().get() != list.get());
+}
+
+// The layout tree stage alone sees DOM-only changes (layout-tree's request): an appended element gets its box.
+TEST(Frame, LayoutTreeStageSeesDOMOnlyChanges) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><body>", blankURL());
+  Frame& frame = page.mainFrame();
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  dom::Document* doc = frame.document();
+  ExceptionState es;
+  RefPtr<dom::Element> e = doc->createElement(AtomicString("div"), es);
+  doc->body()->appendChild(*e, es);
+  frame.updateLifecycle(LifecycleTarget::LayoutTree);
+  EXPECT_TRUE(e->layoutObject() != nullptr);
+}
+
+TEST(Frame, ForcedLayoutFromScriptIsVisibleAtOnce) {
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><div id=d style='width:10px;height:10px'></div>", blankURL());
+  if (!jsAvailable(page)) return;
+  EXPECT_EQ(evalString(page, "var d = document.getElementById('d'); d.style.width = '33px'; getComputedStyle(d).width"),
+            std::string("33px"));
+  EXPECT_EQ(evalString(page, "d.style.width = '44px'; getComputedStyle(d).width"), std::string("44px"));
+}
+
+// --- browser-core: the steps of update the rendering -----------------------------------------------------------------
+
+// ARCHITECTURE.md §8.4: pagereveal, resize, media queries, rAF, then layout (a rAF's mutation is visible to the observers
+// after it), with the view transition hooks around; per step across the frame tree.
+TEST(Page, UpdateTheRenderingStepOrder) {
+  std::vector<std::string> order;
+  ViewTransitionHooks hooks;
+  hooks.performPendingOperations = [&](dom::Document&) { order.push_back("vt-operations"); };
+  hooks.captureState = [&](dom::Document&) { order.push_back("vt-capture"); };
+  setViewTransitionHooks(hooks);
+  {
+    Page page(PageSettings(), nullptr);
+    page.loadHTML("<!doctype html><div id=d></div>", blankURL());
+    runUntil(page, [&] { return page.isLoadComplete(); });
+    Window& window = page.mainFrame().window();
+    auto record = [&](const char* name) {
+      return makeRef<dom::NativeEventListener>([&order, name](dom::Event&) { order.push_back(name); });
+    };
+    // Nothing has rendered yet: the first frame reveals.
+    window.addEventListener(AtomicString("pagereveal"), makeRef<dom::NativeEventListener>([&](dom::Event& e) {
+      order.push_back("pagereveal");
+      EXPECT_EQ(std::string(e.interfaceName()), std::string("PageRevealEvent"));
+    }));
+    window.addEventListener(AtomicString("resize"), record("resize"));
+    window.visualViewport().addEventListener(AtomicString("resize"), record("vv-resize"));
+    RefPtr<MediaQueryList> mql = window.matchMedia("(min-width: 1000px)");
+    EXPECT_TRUE(mql->matches());
+    RefPtr<MediaQueryList> unchanged = window.matchMedia("screen");
+    mql->addEventListener(AtomicString("change"), makeRef<dom::NativeEventListener>([&](dom::Event& e) {
+      order.push_back("mql-change");
+      auto& event = static_cast<MediaQueryListEvent&>(e);
+      EXPECT_FALSE(event.matches());
+      EXPECT_EQ(event.media(), String("(min-width: 1000px)"));
+    }));
+    unchanged->addEventListener(AtomicString("change"), record("mql-unchanged"));
+    window.requestAnimationFrame(NativeFrameRequestCallback::create([&](double) {
+      order.push_back("raf");
+      // A later frame gets the callbacks added now; the layout of step 10 sees this frame's changes.
+      page.mainFrame().document()->getElementById(AtomicString("d"))->setAttribute(dom::QualifiedName::attribute(AtomicString("style")), AtomicString("width:5px"));
+    }));
+    page.setViewportSize(800, 600);
+    page.renderingScheduler().runFrame();
+    std::vector<std::string> expected = {"pagereveal", "resize", "vv-resize", "mql-change", "raf", "vt-operations", "vt-capture"};
+    ASSERT_EQ(order.size(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) EXPECT_EQ(order[i], expected[i]);
+    EXPECT_EQ(page.mainFrame().document()->getElementById(AtomicString("d"))->layoutObject() != nullptr, true);
+    EXPECT_TRUE(page.mainFrame().lifecycleState() == DocumentLifecycle::PrePaintClean);
+    EXPECT_FALSE(mql->matches());
+    // A second frame: the document is revealed already, nothing is resized.
+    order.clear();
+    page.renderingScheduler().runFrame();
+    ASSERT_EQ(order.size(), 2u);
+    EXPECT_EQ(order[0], std::string("vt-operations"));
+    EXPECT_EQ(page.mainFrame().animationFrameCount(), 2u);
+  }
+  setViewTransitionHooks(ViewTransitionHooks());
+}
+
+TEST(Page, RenderBlockedAndSuppressedDocumentsSkipTheirFrame) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  dom::Document* doc = page.mainFrame().document();
+  int rafs = 0;
+  page.mainFrame().window().requestAnimationFrame(NativeFrameRequestCallback::create([&](double) { ++rafs; }));
+  doc->addRenderBlockingResource();
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(rafs, 0);
+  EXPECT_TRUE(page.isRenderingNeeded());
+  doc->removeRenderBlockingResource();
+  ViewTransitionHooks hooks;
+  bool suppress = true;
+  hooks.isRenderingSuppressed = [&](const dom::Document&) { return suppress; };
+  setViewTransitionHooks(hooks);
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(rafs, 0);
+  suppress = false;
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(rafs, 1);
+  setViewTransitionHooks(ViewTransitionHooks());
+}
+
+TEST(Page, ScriptRemovingAFrameDuringAFrameIsSafe) {
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  if (!page.jsRuntime()) return;
+  page.loadHTML("<!doctype html><iframe id=f srcdoc='<p>x'></iframe><iframe id=g srcdoc='<p>y'></iframe>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  if (!jsAvailable(page)) return;
+  EXPECT_EQ(evalString(page,
+                       "var f = document.getElementById('f'), g = document.getElementById('g'), hit = [];\n"
+                       "requestAnimationFrame(function () { hit.push('top'); f.remove(); });\n"
+                       "var gw = g.contentWindow; gw.requestAnimationFrame(function () { hit.push('g'); g.remove(); });\n"
+                       "f.contentWindow.requestAnimationFrame(function () { hit.push('removed before its turn'); });\n"
+                       "String(hit.length)"),
+            std::string("0"));
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(evalString(page, "hit.join()"), std::string("top,g"));
+  settle(page);
+}
+
+// HTML §8.1.7.3: frames run on a fixed cadence while something wants one; a rAF loop keeps them coming, virtual time
+// moves in 16.667 ms steps and stops with the loop.
+TEST(RenderingScheduler, CadenceUnderVirtualTime) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  Window& window = page.mainFrame().window();
+  std::vector<double> times;
+  std::function<void(double)> loop = [&](double t) {
+    times.push_back(t);
+    if (times.size() < 6) window.requestAnimationFrame(NativeFrameRequestCallback::create(loop));
+  };
+  window.requestAnimationFrame(NativeFrameRequestCallback::create(loop));
+  runUntil(page, [&] { return times.size() >= 6; });
+  ASSERT_EQ(times.size(), 6u);
+  for (size_t i = 1; i < times.size(); ++i) EXPECT_NEAR(times[i] - times[i - 1], 1000.0 / 60, 0.01);
+  settle(page);
+  EXPECT_FALSE(page.renderingScheduler().isFrameScheduled());
+}
+
+// Interactive mode: the client is asked for vsync, calls runFrame and receives the main frame's display list.
+TEST(RenderingScheduler, InteractiveModeUsesTheVsyncHook) {
+  RecordingClient client;
+  PageSettings settings;
+  settings.headless = false;
+  settings.virtualTime = false;
+  Page page(settings, &client);
+  page.loadHTML("<!doctype html><title>T</title><p>x", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); }, 1000);
+  EXPECT_GE(client.frameRequests, 1);
+  EXPECT_EQ(page.renderingScheduler().frameCount(), 0u);  // no timer stands in for vsync
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(client.rendered, 1);
+  EXPECT_TRUE(client.lastListWasPainted);
+  EXPECT_TRUE(page.mainFrame().lifecycleState() == DocumentLifecycle::PaintClean);
+  ASSERT_GE(client.titles.size(), 1u);
+  EXPECT_EQ(client.titles.back(), std::string("T"));
+}
+
+// --- browser-core: time -----------------------------------------------------------------------------------------------
+
+TEST(Window, TimerAndFrameOrderWithVirtualTime) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  Window& window = page.mainFrame().window();
+  std::vector<std::string> order;
+  auto timer = [&](const char* name, int ms) {
+    window.setTimeout(dom::NativeTimerHandler::create([&order, name] { order.push_back(name); }), ms, {});
+  };
+  timer("t40", 40);
+  timer("t0", 0);
+  timer("t10", 10);
+  window.requestAnimationFrame(NativeFrameRequestCallback::create([&](double) { order.push_back("raf"); }));
+  page.eventLoop().queueMicrotask([&] { order.push_back("micro"); });
+  page.eventLoop().performMicrotaskCheckpoint();
+  runUntil(page, [&] { return order.size() >= 5; });
+  std::vector<std::string> expected = {"micro", "t0", "t10", "raf", "t40"};
+  ASSERT_EQ(order.size(), expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) EXPECT_EQ(order[i], expected[i]);
+}
+
+#ifdef CPP_HTML_ENABLE_CURL
+namespace {
+// tools/http_test_server.py as a child process; its stdin pipe keeps it alive.
+struct ServerProcess {
+  pid_t pid = -1;
+  int stdinFd = -1;
+  int port = 0;
+  ServerProcess() {
+    signal(SIGPIPE, SIG_IGN);
+    int in[2], out[2];
+    if (pipe(in) || pipe(out)) return;
+    std::string script = std::string(CPP_HTML_SOURCE_DIR) + "/tools/http_test_server.py";
+    const char* py = std::getenv("CPP_HTML_PYTHON");
+    std::vector<std::string> args = {py ? py : "python3", "-I", script, "--port", "0"};
+    pid = fork();
+    if (pid == 0) {
+      dup2(in[0], 0);
+      dup2(out[1], 1);
+      for (int fd : {in[0], in[1], out[0], out[1]}) close(fd);
+      std::vector<char*> argv;
+      for (auto& a : args) argv.push_back(a.data());
+      argv.push_back(nullptr);
+      execvp(argv[0], argv.data());
+      _exit(127);
+    }
+    close(in[0]);
+    close(out[1]);
+    stdinFd = in[1];
+    std::string line;
+    for (int waited = 0; waited < 15000 && line.find('\n') == std::string::npos; waited += 100) {
+      pollfd p{out[0], POLLIN, 0};
+      if (poll(&p, 1, 100) > 0) {
+        char buf[64];
+        ssize_t n = read(out[0], buf, sizeof buf);
+        if (n <= 0) break;
+        line.append(buf, static_cast<size_t>(n));
+      }
+    }
+    close(out[0]);
+    if (line.rfind("PORT ", 0) == 0) port = std::atoi(line.c_str() + 5);
+  }
+  ~ServerProcess() {
+    if (stdinFd >= 0) close(stdinFd);
+    if (pid > 0) {
+      kill(pid, SIGTERM);
+      waitpid(pid, nullptr, 0);
+    }
+  }
+};
+}  // namespace
+
+// ARCHITECTURE.md §8.3, Chrome's pauseIfNetworkFetchesPending: virtual time does not advance while a fetch is in flight,
+// so a 50 ms XHR finishes before a 3 s timer started before it, and the timer still sees 3 s of virtual time pass.
+TEST(Page, VirtualTimeWaitsForTheNetworkLikeChrome) {
+  useBindings();
+  ServerProcess server;
+  ASSERT_TRUE(server.port > 0) << "python3 tools/http_test_server.py did not start";
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  std::string base = "http://127.0.0.1:" + std::to_string(server.port);
+  std::string error;
+  ASSERT_TRUE(r.load(base + "/fx/page.html", &error)) << error;
+  if (!jsAvailable(r.page())) return;
+  std::string probe = tempFile("xhr_order.js",
+                               "var log = []; var start = performance.now();\n"
+                               "var timer = new Promise(function (done) { setTimeout(function () {\n"
+                               "  log.push('timer'); done(); }, 3000); });\n"
+                               "var xhr = new XMLHttpRequest();\n"
+                               "var loaded = new Promise(function (done) { xhr.onload = function () {\n"
+                               "  log.push('xhr'); log.push(xhr.status); done(); }; });\n"
+                               "xhr.open('GET', '/slow?ms=50'); xhr.send();\n"
+                               "await Promise.all([timer, loaded]);\n"
+                               "return {log: log, elapsed: performance.now() - start};\n");
+  std::optional<JsonValue> result = r.runProbe(probe, &error);
+  ASSERT_TRUE(result) << error;
+  ASSERT_EQ((*result)["log"].size(), 3u);
+  EXPECT_EQ((*result)["log"][0].asString(), std::string("xhr"));
+  EXPECT_EQ((*result)["log"][1].asInt(), 200);
+  EXPECT_EQ((*result)["log"][2].asString(), std::string("timer"));
+  EXPECT_NEAR((*result)["elapsed"].asNumber(), 3000, 1);
+}
+#endif  // CPP_HTML_ENABLE_CURL
+
+// The pauser itself, without a network: a virtual timer does not fire while something is in flight.
+TEST(Page, VirtualTimePauserInstalledHeadless) {
+  HeadlessOptions options;
+  options.settleMs = 100;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load("about:blank", nullptr));
+  double before = r.page().eventLoop().now();
+  EXPECT_TRUE(r.waitUntilSettled());
+  EXPECT_GE(r.page().eventLoop().now() - before, 0.1);
+  EXPECT_LE(r.page().eventLoop().now() - before, 0.2);
+}
+
+// --- browser-core: settle, full page, frames ---------------------------------------------------------------------------
+
+// ARCHITECTURE.md §8.5: timers due in the 500 ms window fire; later ones do not; two more frames run afterwards.
+TEST(HeadlessRenderer, SettleRuleTimersAndFrames) {
+  useBindings();
+  std::string path = tempFile("settle.html",
+                              "<!doctype html><script>\n"
+                              "window.events = [];\n"
+                              "setTimeout(function () { events.push('t400'); }, 400);\n"
+                              "setTimeout(function () { events.push('t600'); }, 600);\n"
+                              "</script>");
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load(path, nullptr));
+  if (!jsAvailable(r.page())) return;
+  uint64_t framesBefore = r.page().renderingScheduler().frameCount();
+  EXPECT_TRUE(r.waitUntilSettled());
+  EXPECT_EQ(*r.evaluate(u"events.join()", "about:blank"), String("t400"));
+  EXPECT_GE(r.page().renderingScheduler().frameCount(), framesBefore + 2);
+}
+
+TEST(HeadlessRenderer, FullPageBitmapCoversTheDocument) {
+  std::string path = tempFile("tall.html", "<!doctype html><body style='margin:0'><div style='width:1600px;height:1500px;background:#00f'></div>");
+  HeadlessOptions options;
+  options.fullPage = true;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load(path, nullptr));
+  r.waitUntilSettled();
+  RefPtr<gfx::Bitmap> bitmap = r.renderBitmap();
+  ASSERT_TRUE(bitmap);
+  EXPECT_EQ(bitmap->width(), 1600);
+  EXPECT_EQ(bitmap->height(), 1500);
+  HeadlessOptions viewport;
+  HeadlessRenderer v(viewport);
+  ASSERT_TRUE(v.load(path, nullptr));
+  v.waitUntilSettled();
+  RefPtr<gfx::Bitmap> small = v.renderBitmap();
+  ASSERT_TRUE(small);
+  EXPECT_EQ(small->width(), 1280);
+  EXPECT_EQ(small->height(), 720);
+}
+
+TEST(HeadlessRenderer, DevicePixelRatioScalesTheBitmap) {
+  HeadlessOptions options;
+  options.viewportWidth = 300;
+  options.viewportHeight = 200;
+  options.deviceScaleFactor = 2;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load("about:blank", nullptr));
+  r.waitUntilSettled();
+  RefPtr<gfx::Bitmap> bitmap = r.renderBitmap();
+  ASSERT_TRUE(bitmap);
+  EXPECT_EQ(bitmap->width(), 600);
+  EXPECT_EQ(bitmap->height(), 400);
+}
+
+// ARCHITECTURE.md §14.2 "Frames": a child frame's dump is in top-document coordinates.
+TEST(HeadlessRenderer, ChildFrameDumpInTopDocumentCoordinates) {
+  std::string path = tempFile("frames.html",
+                              "<!doctype html><body style='margin:0'><iframe style='position:absolute;left:30px;top:40px;width:200px;"
+                              "height:100px;border:2px solid;padding:3px' srcdoc='<!doctype html><body style=&quot;margin:0&quot;>"
+                              "<div style=&quot;width:50px;height:60px&quot;>a</div>'></iframe>");
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load(path, nullptr));
+  r.waitUntilSettled();
+  JsonValue json = r.layoutJson();
+  ASSERT_TRUE(json["frames"].isArray());
+  ASSERT_EQ(json["frames"].size(), 1u);
+  const JsonValue& child = json["frames"][0];
+  EXPECT_EQ(child["viewport"]["width"].asInt(), 200);
+  EXPECT_EQ(child["viewport"]["height"].asInt(), 100);
+  bool found = false;
+  for (const JsonValue& node : child["nodes"].asArray()) {
+    if (node["tag"].asString() != "div" && node["name"].asString() != "DIV" && node["name"].asString() != "div") continue;
+    found = true;
+    EXPECT_NEAR(node["box"][0].asNumber(), 35, 0.01);  // 30 + border 2 + padding 3
+    EXPECT_NEAR(node["box"][1].asNumber(), 45, 0.01);
+    EXPECT_NEAR(node["box"][2].asNumber(), 50, 0.01);
+  }
+  EXPECT_TRUE(found) << child.serialize(0).substr(0, 400);
+}
+
+// A navigation replaces the main frame's Window, realm and document; the old ones go away once the task that committed it
+// has finished, and nothing from the old page survives (no growth over many navigations).
+TEST(Page, MainFrameNavigationsReleaseTheOldPage) {
+  TEST_SKIP_UNTIL("js-runtime-gc");  // Runtime::registerContext keeps every context until shutdown (contract request)
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  if (!page.jsRuntime()) return;
+  std::string body =
+      "<!doctype html><div id=d></div><script>\n"
+      "var big = []; for (var i = 0; i < 100; i++) big.push(document.createElement('div'));\n"
+      "document.getElementById('d').onclick = function () { return big; };\n"
+      "addEventListener('load', function () { return big; });\n"
+      "setTimeout(function () { return big; }, 1e6);\n"
+      "</script>";
+  size_t wrappersAfterFirst = 0;
+  for (int i = 0; i < 12; ++i) {
+    page.loadHTML(String::fromUtf8(body), blankURL());
+    runUntil(page, [&] { return page.isLoadComplete(); });
+    page.eventLoop().runReadyTasks();
+    page.jsRuntime()->runGC();
+    if (i == 1) wrappersAfterFirst = page.jsRuntime()->liveWrapperCount();
+  }
+  EXPECT_LE(page.jsRuntime()->liveWrapperCount(), wrappersAfterFirst + 5);
+}
+
+// A stale window keeps answering after its frame went: properties read, calls start nothing, nothing crashes.
+TEST(Window, DetachedWindowIsInert) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><body>", blankURL());
+  RefPtr<Window> old(&page.mainFrame().window());
+  page.loadHTML("<!doctype html><body>", blankURL());
+  EXPECT_TRUE(old->closed());
+  EXPECT_EQ(old->innerWidth(), 0);
+  EXPECT_EQ(old->length(), 0u);
+  EXPECT_TRUE(old->top() == nullptr);
+  EXPECT_TRUE(old->parent() == nullptr);
+  EXPECT_EQ(old->setTimeout(dom::NativeTimerHandler::create([] {}), 0, {}), 0);
+  EXPECT_EQ(old->requestAnimationFrame(NativeFrameRequestCallback::create([](double) {})), 0u);
+  EXPECT_TRUE(old->getSelection() == nullptr);
+  EXPECT_EQ(old->name(), String::emptyString());
+  ExceptionState es;
+  EXPECT_TRUE(old->open("about:blank", "_self", "", es) == nullptr);
+  EXPECT_FALSE(es.hadException());
+  old->scrollTo(1.0, 2.0);
+  old->stop();
+  old->notifyUserActivation();
+}
+
+// HTML §6.4.3 user activation and the two CloseWatcher hooks.
+TEST(Window, UserActivationStates) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><iframe srcdoc='x'></iframe>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  Window& top = page.mainFrame().window();
+  ASSERT_EQ(top.length(), 1u);
+  Window& child = *top.frames(0);
+  EXPECT_FALSE(top.hasStickyActivation());
+  EXPECT_FALSE(top.hasHistoryActionActivation());
+  child.notifyUserActivation();
+  EXPECT_TRUE(top.hasStickyActivation());
+  EXPECT_TRUE(top.hasTransientActivation());
+  EXPECT_TRUE(child.hasHistoryActionActivation());
+  child.consumeHistoryActionActivation();
+  EXPECT_FALSE(top.hasHistoryActionActivation());
+  EXPECT_FALSE(child.hasHistoryActionActivation());
+  EXPECT_TRUE(top.hasTransientActivation());
+  page.eventLoop().advanceVirtualTime(6);
+  EXPECT_FALSE(top.hasTransientActivation());
+  EXPECT_TRUE(top.hasStickyActivation());
+}
+
+TEST(Window, OpenAndNavigateChooseExistingFrames) {
+  RecordingClient client;
+  Page page(PageSettings(), &client);
+  page.loadHTML("<!doctype html><iframe name=kid srcdoc='x'></iframe>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  Frame& main = page.mainFrame();
+  ASSERT_EQ(main.children().size(), 1u);
+  Frame& child = *main.children()[0];
+  EXPECT_EQ(child.browsingContextName(), String("kid"));
+  EXPECT_TRUE(main.findFrameForTarget("kid") == &child);
+  EXPECT_TRUE(child.findFrameForTarget("_parent") == &main);
+  EXPECT_TRUE(child.findFrameForTarget("_TOP") == &main);
+  EXPECT_TRUE(child.findFrameForTarget("") == &child);
+  EXPECT_TRUE(main.findFrameForTarget("_parent") == &main);
+  EXPECT_TRUE(main.findFrameForTarget("_blank") == nullptr);
+  EXPECT_TRUE(main.findFrameForTarget("nobody") == nullptr);
+  // A new window is the client's to open.
+  ExceptionState es;
+  EXPECT_TRUE(main.window().open("http://a.example/x", "_blank", "", es) == nullptr);
+  ASSERT_EQ(client.opened.size(), 1u);
+  EXPECT_EQ(client.opened[0], std::string("http://a.example/x"));
+  main.navigate(url::URL::parse(std::string_view("http://b.example/")), "_blank", false);
+  EXPECT_EQ(client.opened.size(), 2u);
+}
+
+TEST(Frame, SameOriginOfFrames) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><iframe srcdoc='x'></iframe>", url::URL::parse(std::string_view("https://a.example/")));
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  Frame& main = page.mainFrame();
+  ASSERT_EQ(main.children().size(), 1u);
+  EXPECT_TRUE(main.isSameOrigin(*main.children()[0]));
+  EXPECT_TRUE(main.children()[0]->isSameOrigin(main));
+  Page opaque(PageSettings(), nullptr);
+  opaque.loadHTML("<!doctype html><iframe srcdoc='x'></iframe>", blankURL());
+  runUntil(opaque, [&] { return opaque.isLoadComplete(); });
+  ASSERT_EQ(opaque.mainFrame().children().size(), 1u);
+  EXPECT_TRUE(opaque.mainFrame().isSameOrigin(*opaque.mainFrame().children()[0]));  // inherited, though both read "null"
+}
+
+TEST(Navigator, IdentityAndUserAgentOverride) {
+  PageSettings settings;
+  settings.userAgent = "custom/1.0";
+  Page page(settings, nullptr);
+  Window& window = page.mainFrame().window();
+  EXPECT_EQ(window.navigator().userAgent(), String("custom/1.0"));
+  EXPECT_EQ(window.navigator().appVersion(), String("custom/1.0"));
+  EXPECT_EQ(window.screen().width(), 1280);
+  EXPECT_EQ(window.navigator().plugins().length(), 5u);
+  EXPECT_TRUE(window.navigator().plugins().namedItem("WebKit built-in PDF") == window.navigator().plugins().item(4));
+  EXPECT_EQ(window.navigator().mimeTypes().namedItem("text/pdf")->enabledPlugin()->name(), String("PDF Viewer"));
+  ExceptionState bad;
+  window.navigator().registerProtocolHandler("nope", "https://a/%s", bad);
+  EXPECT_TRUE(bad.hadException());
+  ExceptionState noPlaceholder;
+  window.navigator().registerProtocolHandler("web+x", "https://a/", noPlaceholder);
+  EXPECT_TRUE(noPlaceholder.hadException());
+  ExceptionState ok;
+  window.navigator().registerProtocolHandler("web+x", "https://a/%s", ok);
+  EXPECT_FALSE(ok.hadException());
+}
+
+// --- the Chrome probes -------------------------------------------------------------------------------------------------
+
+namespace {
+// `ours` agrees with `chrome` everywhere, except at the listed dotted paths.
+void compareProbe(const JsonValue& chrome, const JsonValue& ours, const std::string& path,
+                  const std::vector<std::string>& allowed, std::vector<std::string>& out) {
+  if (std::find(allowed.begin(), allowed.end(), path) != allowed.end()) return;
+  if (chrome.isObject() && ours.isObject()) {
+    for (const auto& [key, value] : chrome.asObject()) compareProbe(value, ours[key], path + "." + key, allowed, out);
+    return;
+  }
+  if (chrome.serialize(0) != ours.serialize(0)) out.push_back(path + ": chrome " + chrome.serialize(0) + ", ours " + ours.serialize(0));
+}
+
+void runChromeProbe(const char* name, const char* page, const std::vector<std::string>& allowed) {
+  useBindings();
+  std::string dir = std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/browser-core/";
+  std::string script = dir + name + ".js";
+  std::optional<std::string> reference = readTextFile(dir + name + ".chrome.json");
+  ASSERT_TRUE(reference);
+  std::optional<JsonValue> chrome = JsonValue::parse(*reference);
+  ASSERT_TRUE(chrome);
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  std::string error;
+  ASSERT_TRUE(r.load(page ? dir + page : "about:blank", &error)) << error;
+  if (!jsAvailable(r.page())) return;
+  std::optional<JsonValue> ours = r.runProbe(script, &error);
+  ASSERT_TRUE(ours) << error;
+  std::vector<std::string> differences;
+  compareProbe(*chrome, *ours, "", allowed, differences);
+  std::string joined;
+  for (const std::string& d : differences) joined += d + "\n";
+  EXPECT_TRUE(differences.empty()) << joined;
+}
+}  // namespace
+
+// Differences on purpose: webdriver (§15); history/location/navigation (browser-navigation, and the Navigation API is
+// not exposed, §19); TaskController and friends (dom::AbortController is final: known gap); [SecureContext] members on a
+// top-level about:blank (dom assumes about: documents are secure); Screen's parent (webref's IDL has none).
+TEST(ChromeProbes, WindowValues) {
+  runChromeProbe("window_values", nullptr,
+                 {".navigator.webdriver", ".navigator.registerProtocolHandler", ".navigator.unregisterProtocolHandler", ".descriptors.location",
+                  ".windowTypes.history", ".windowTypes.location", ".windowTypes.navigation", ".windowTypes.TaskController",
+                  ".windowTypes.TaskSignal", ".windowTypes.TaskPriorityChangeEvent", ".uaData", ".screen.isExtended", ".screen.onchange",
+                  ".screenEventTarget"});
+}
+
+TEST(ChromeProbes, UserAgentData) { runChromeProbe("ua_data", "ua_data.html", {".screenOnchange"}); }

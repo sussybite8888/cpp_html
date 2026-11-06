@@ -152,15 +152,19 @@ RefPtr<gfx::Bitmap> HeadlessRenderer::renderBitmap() {
   if (!frame.hasLayoutView()) return nullptr;
   // Full-page mode resizes the viewport height to the document height and lays out again (Chrome's
   // captureBeyondViewport).
+  int cssWidth = page_->settings().viewportWidth;
   if (options_.fullPage) {
-    frame.updateLifecycle(LifecycleTarget::Layout);
+    frame.updateStyleAndLayout();
     int docHeight = frame.layoutView().documentRect().height.ceil();
-    int height = std::max(options_.viewportHeight, docHeight);
-    page_->setViewportSize(options_.viewportWidth, height);
+    page_->setViewportSize(options_.viewportWidth, std::max(options_.viewportHeight, docHeight));
+    // Chrome's clip is max(viewport, cssContentSize) in both directions (chrome_ref.mjs); only the height relays out.
+    frame.updateStyleAndLayout();
+    cssWidth = std::max(options_.viewportWidth, frame.layoutView().documentRect().width.ceil());
   }
+  frame.invalidatePaint();
   frame.updateLifecycle(LifecycleTarget::Paint);
   float dsf = page_->settings().deviceScaleFactor;
-  double deviceWidth = std::max(1.0, std::round(page_->settings().viewportWidth * static_cast<double>(dsf)));
+  double deviceWidth = std::max(1.0, std::round(cssWidth * static_cast<double>(dsf)));
   double deviceHeight = std::max(1.0, std::round(page_->settings().viewportHeight * static_cast<double>(dsf)));
   // Refuse outputs beyond Chrome's limits (16384 device pixels per side, 2^28 pixels in all) instead of letting
   // an untrusted --width/--dpr or a huge --full-page document exhaust memory; writePNG then fails (exit 1).
@@ -187,21 +191,89 @@ bool HeadlessRenderer::writePNG(const std::string& path) {
   return writeFile(path, png);
 }
 
+namespace {
+
+// §14.1: rectangles are [x, y, w, h] under "box", "rects" and generated text; text fragments are [x, y, w, h, start, end].
+void shiftRects(JsonValue& value, double dx, double dy) {
+  if (!value.isArray()) return;
+  JsonValue::Array& array = value.asArray();
+  if (array.size() >= 4 && array[0].isNumber()) {
+    array[0] = JsonValue(array[0].asNumber() + dx);
+    array[1] = JsonValue(array[1].asNumber() + dy);
+    return;
+  }
+  for (JsonValue& entry : array) shiftRects(entry, dx, dy);
+}
+
+void shiftNode(JsonValue& value, double dx, double dy) {
+  if (!value.isObject()) return;
+  for (auto& [key, entry] : value.asObject()) {
+    if (key == "box" || key == "rects" || key == "fragments") {
+      shiftRects(entry, dx, dy);
+    } else if ((key == "text" || key == "pseudo") && entry.isArray()) {
+      // Text entries and pseudo boxes (objects), or a pseudo's generated-text rectangles.
+      for (JsonValue& item : entry.asArray()) {
+        if (item.isObject()) shiftNode(item, dx, dy);
+        else shiftRects(item, dx, dy);
+      }
+    }
+  }
+}
+
+void shiftFrameDump(JsonValue& dump, double dx, double dy) {
+  if (!dump.isObject()) return;
+  for (auto& [key, entry] : dump.asObject()) {
+    if ((key != "nodes" && key != "frames") || !entry.isArray()) continue;
+    for (JsonValue& item : entry.asArray()) {
+      if (key == "nodes") shiftNode(item, dx, dy);
+      else shiftFrameDump(item, dx, dy);
+    }
+  }
+}
+
+// chrome_ref.mjs canonicalUrl: a page under a git worktree is reported at its path in the primary checkout, so a dump made
+// in a worktree equals the reference made on main.
+String canonicalURL(const url::URL& u) {
+  String plain = u.toString();
+  if (!u.isFileURL()) return plain;
+  std::optional<std::string> path = u.toFilePath();
+  if (!path) return plain;
+  for (std::string dir = pathDirectory(*path); !dir.empty() && dir != "/"; dir = pathDirectory(dir)) {
+    std::optional<std::string> gitFile = fileExists(joinPath(dir, ".git")) ? readTextFile(joinPath(dir, ".git")) : std::nullopt;
+    if (!gitFile) continue;  // no .git here, or the primary checkout's .git directory (unreadable as a file)
+    // "gitdir: <primary>/.git/worktrees/<name>"
+    const std::string prefix = "gitdir: ";
+    size_t marker = gitFile->find("/.git/worktrees/");
+    if (gitFile->rfind(prefix, 0) != 0 || marker == std::string::npos) return plain;
+    std::string primary = gitFile->substr(prefix.size(), marker - prefix.size());
+    return String::fromUtf8(url::URL::fromFilePath(primary + path->substr(dir.size())).serialize());
+  }
+  return plain;
+}
+
+}  // namespace
+
 JsonValue HeadlessRenderer::dumpFrame(Frame& frame) {
   if (!frame.document() || !frame.hasLayoutView()) return JsonValue();
-  frame.updateLifecycle(LifecycleTarget::Layout);
+  frame.updateStyleAndLayout();
   layout::LayoutJsonPageInfo info;
-  info.url = frame.document()->url().toString();
+  info.url = canonicalURL(frame.document()->url());
   gfx::IntSize size = frame.frameViewportSize();
   info.viewportWidth = size.width;
   info.viewportHeight = size.height;
   info.deviceScaleFactor = page_->settings().deviceScaleFactor;
   info.generator = "html_render 0.1";
   layout::LayoutJsonOptions options = options_.layoutJson;
-  // Child frames (ARCHITECTURE.md §14.2 "Frames"). Wave 0 does not offset them into top-document space.
+  // Child frames (ARCHITECTURE.md §14.2 "Frames"): their dumps are moved into top-document coordinates, one level per
+  // nesting (a dump's own frames are already in its coordinates).
   options.dumpChildFrame = [this, &frame](const dom::Element& owner) -> JsonValue {
-    for (const auto& child : frame.children())
-      if (child->owner() == &owner) return dumpFrame(*child);
+    for (const auto& child : frame.children()) {
+      if (child->owner() != &owner) continue;
+      JsonValue dump = dumpFrame(*child);
+      gfx::Point origin = child->ownerContentOrigin();
+      if (dump.isObject()) shiftFrameDump(dump, origin.x, origin.y);
+      return dump;
+    }
     return JsonValue();
   };
   return layout::dumpLayoutJson(*frame.document(), frame.layoutView(), info, options);

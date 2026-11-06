@@ -2,15 +2,23 @@
 #include "browser/rendering.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "browser/page.h"
 
 namespace web::browser {
 
-// Frames fall on a fixed 60 Hz cadence starting when the page is created, so the first rendering opportunity is
-// one interval away (a setTimeout(0) posted while loading runs before the first rAF, as in Chrome).
-RenderingScheduler::RenderingScheduler(Page& page) : page_(page), lastFrame_(page.eventLoop().now()) {}
+// Frames fall on a fixed 60 Hz cadence counted from the page's creation (the display's vsync in headless mode), so a
+// rendering opportunity is always in the future when it is asked for: a setTimeout(0) posted in the same task runs before
+// the first rAF, as in Chrome.
+RenderingScheduler::RenderingScheduler(Page& page) : page_(page), epoch_(page.eventLoop().now()), lastFrame_(epoch_) {}
 RenderingScheduler::~RenderingScheduler() { cancel(); }
+
+double RenderingScheduler::nextFrameBoundary() const {
+  double now = page_.eventLoop().now();
+  double ticks = std::floor((now - epoch_) / kFrameIntervalSeconds + 1e-6);  // a timer landed on a tick is on it
+  return epoch_ + (ticks + 1) * kFrameIntervalSeconds;
+}
 
 void RenderingScheduler::scheduleFrame() {
   if (scheduled_ || page_.isTornDown()) return;
@@ -20,7 +28,7 @@ void RenderingScheduler::scheduleFrame() {
     return;
   }
   EventLoop& loop = page_.eventLoop();
-  double delay = std::max(0.0, lastFrame_ + kFrameIntervalSeconds - loop.now());
+  double delay = std::max(0.0, nextFrameBoundary() - loop.now());
   timer_ = loop.postDelayedTask(
       TaskSource::Rendering, delay,
       [this] {

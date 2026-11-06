@@ -1,0 +1,16 @@
+{
+  "strict": true,
+  "interfaces": {
+    "MediaQueryList": {"idl": ["cssom-view.idl"], "header": "browser/media_query_list.h", "class": "web::browser::MediaQueryList",
+                       "active": true, "members": {"addListener": {"custom": true}, "removeListener": {"custom": true}}},
+    "MediaQueryListEvent": {
+      "idl": ["cssom-view.idl"],
+      "header": "bindings/custom/browser/browser_glue.h",
+      "class": "web::browser::MediaQueryListEvent",
+      "members": {"constructor": {"impl": "web::bindings::browserglue::constructMediaQueryListEvent"}}
+    }
+  },
+  "dictionaries": {
+    "MediaQueryListEventInit": {"header": "browser/media_query_list.h", "struct": "web::browser::MediaQueryListEvent::Init"}
+  }
+}

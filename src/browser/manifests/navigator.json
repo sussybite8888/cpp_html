@@ -1,0 +1,30 @@
+{
+  "strict": true,
+  "interfaces": {
+    "Navigator": {
+      "idl": ["html.idl", "webdriver.idl", "pointerevents.idl", "ua-client-hints.idl"],
+      "header": "browser/navigator.h",
+      "class": "web::browser::Navigator",
+      "members": {
+        "languages": {"custom": true},
+        "oscpu": {"hidden": true},
+        "taintEnabled": {"hidden": true}
+      }
+    },
+    "UserActivation": {"idl": ["html.idl"], "header": "browser/navigator.h", "class": "web::browser::UserActivation"},
+    "PluginArray": {"idl": ["html.idl"], "header": "browser/navigator.h", "class": "web::browser::PluginArray"},
+    "Plugin": {"idl": ["html.idl"], "header": "browser/navigator.h", "class": "web::browser::Plugin"},
+    "MimeTypeArray": {"idl": ["html.idl"], "header": "browser/navigator.h", "class": "web::browser::MimeTypeArray"},
+    "MimeType": {"idl": ["html.idl"], "header": "browser/navigator.h", "class": "web::browser::MimeType"},
+    "NavigatorUAData": {
+      "idl": ["ua-client-hints.idl"],
+      "header": "browser/navigator.h",
+      "class": "web::browser::NavigatorUAData",
+      "members": {"getHighEntropyValues": {"custom": true}}
+    }
+  },
+  "dictionaries": {
+    "NavigatorUABrandVersion": {"header": "browser/navigator.h", "struct": "web::browser::NavigatorUABrandVersion"},
+    "UALowEntropyJSON": {"header": "browser/navigator.h", "struct": "web::browser::UALowEntropyJSON"}
+  }
+}

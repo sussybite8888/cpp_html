@@ -1,0 +1,6 @@
+{
+  "strict": true,
+  "interfaces": {
+    "Screen": {"idl": ["cssom-view.idl", "window-management.idl"], "header": "browser/screen.h", "class": "web::browser::Screen"}
+  }
+}

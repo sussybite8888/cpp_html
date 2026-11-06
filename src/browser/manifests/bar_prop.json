@@ -1,0 +1,6 @@
+{
+  "strict": true,
+  "interfaces": {
+    "BarProp": {"idl": ["html.idl"], "header": "browser/bar_prop.h", "class": "web::browser::BarProp"}
+  }
+}

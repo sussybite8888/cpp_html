@@ -463,7 +463,12 @@
   if (typeof global.addEventListener === 'function') {
     global.addEventListener('error', function (event) {
       if (allowUncaught) return;
-      harnessErrors.push('uncaught ' + (event && event.message ? event.message : 'error'));
+      // A handled error is no harness error: window.onerror returning true or a listener calling preventDefault() cancels
+      // the event (HTML §8.1.4.6), and those run after this listener, so the decision waits for the end of the dispatch.
+      var message = 'uncaught ' + (event && event.message ? event.message : 'error');
+      Promise.resolve().then(function () {
+        if (!event.defaultPrevented) harnessErrors.push(message);
+      });
     });
   }
 

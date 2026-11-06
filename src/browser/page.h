@@ -8,11 +8,13 @@
 // Owner after wave 0: browser-core.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "base/event_loop.h"
+#include "base/ref_counted.h"
 #include "base/string.h"
 #include "css/conditional/media_query.h"
 #include "url/url.h"
@@ -21,11 +23,18 @@ namespace web::loader {
 class ResourceFetcher;
 }
 namespace web::js {
+class Realm;
 class Runtime;
 class ScriptHostImpl;
 }  // namespace web::js
 namespace web::webapi {
 class StorageNamespace;
+}
+namespace web::dom {
+class Document;
+}
+namespace web::paint {
+class DisplayList;
 }
 
 namespace web::browser {
@@ -34,6 +43,7 @@ class Frame;
 class FocusController;
 class RenderingScheduler;
 class ScrollManager;
+class Window;
 
 struct PageSettings {
   int viewportWidth = 1280, viewportHeight = 720;
@@ -59,6 +69,12 @@ class PageClient {
   virtual void setCursor(const String& cssCursor) {}
   virtual void titleChanged(const String&) {}
   virtual void consoleMessage(int level, const String& text) {}
+  // A navigation or window.open() asked for a new top-level window (target=_blank, an unknown name). Headless
+  // ignores it (ARCHITECTURE.md §13); the interactive client may open the URL.
+  virtual void openNewWindow(const url::URL&) {}
+  // A frame finished "update the rendering" with this display list for the main frame (null while rendering is
+  // suppressed). Headless rasterizes on demand instead; the interactive client rasterizes damage and presents.
+  virtual void didRenderFrame(const paint::DisplayList*) {}
 };
 
 enum class LifecycleTarget : uint8_t { Style, LayoutTree, Layout, PrePaint, Paint };
@@ -100,6 +116,11 @@ class Page {
   // Keeps a detached frame (a removed iframe's navigable) until a later task destroys it: destruction frees JS
   // objects, which DOM mutation algorithms (and EventLoop::clear) must never do (ARCHITECTURE.md §6.3).
   void retireFrame(std::unique_ptr<Frame> frame);
+  // The same for the Window and realm of a main-frame document a navigation replaced (Frame::retireWindow).
+  void retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm);
+  // §8.4 step 3: "flush autofocus candidates", installed by the focus code (browser-input-focus).
+  void setAutofocusFlusher(std::function<void(dom::Document&)> flusher) { autofocusFlusher_ = std::move(flusher); }
+  void didFireMainFrameLoad();  // ARCHITECTURE.md §6.8: JS_RunGC once the loop is next idle
   // Runs the teardown sequence (idempotent); ~Page calls it. Afterwards the page must not be used.
   void teardown();
   bool isTornDown() const { return tornDown_; }
@@ -118,6 +139,11 @@ class Page {
   std::unique_ptr<RenderingScheduler> scheduler_;
   std::unique_ptr<Frame> mainFrame_;
   std::vector<std::unique_ptr<Frame>> retiredFrames_;
+  std::vector<std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>> retiredWindows_;
+  // Windows of removed child frames: script of this page may still hold them, and a stale reference behaves as a detached
+  // window (ARCHITECTURE.md §6.9), so they live until the main frame leaves this page.
+  std::vector<std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>> staleChildWindows_;
+  std::function<void(dom::Document&)> autofocusFlusher_;
   TaskGroup tasks_;  // page-level tasks (retired frame destruction)
   bool tornDown_ = false;
 };

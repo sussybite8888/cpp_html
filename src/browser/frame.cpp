@@ -2,6 +2,8 @@
 #include "browser/frame.h"
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
 
 #include "browser/editing/editor.h"
 #include "browser/focus/focus_controller.h"
@@ -13,6 +15,9 @@
 #include "js/realm.h"
 #include "js/runtime.h"
 #include "js/script/script_host.h"
+#include "dom/geometry/dom_rect.h"
+#include "layout/cssom_view.h"
+#include "layout/fragment/physical_fragment.h"
 #include "layout/layout_tree_builder.h"
 #include "layout/layout_view.h"
 #include "paint/display_list.h"
@@ -88,8 +93,9 @@ void Frame::installDocument(RefPtr<dom::Document> doc) {
   lifecycle_ = DocumentLifecycle::VisualUpdatePending;
   timeOriginSeconds_ = page_.eventLoop().now();
   html::setFrameOwnerHost(*doc, this);
+  html::setFormSubmitHost(*doc, this);
 
-  if (window_) retired_.emplace_back(std::move(window_), std::move(realm_));
+  retireWindow();
   window_ = Window::create(*this, *doc);
   if (js::Runtime* runtime = page_.jsRuntime()) {
     realm_ = std::make_unique<js::Realm>(*runtime, js::Realm::GlobalKind::Window, *window_, *doc);
@@ -112,6 +118,7 @@ void Frame::teardownDocument() {
   }
   children_.clear();
   html::setFrameOwnerHost(*doc, nullptr);
+  html::setFormSubmitHost(*doc, nullptr);
   page_.scriptHost().documentDetached(*doc);
   doc->notifyContextDestroyed();  // cancels the document's tasks and timers
   if (window_) window_->detachFromFrame();
@@ -132,9 +139,35 @@ void Frame::detach() {
   teardownDocument();
 }
 
+// A main frame's previous Window cannot be reached from any live realm: nothing cross-document survives a top-level
+// navigation (child frames went with the old document and timers and tasks were cancelled), so the Page destroys it
+// after this task. A child frame's stays, because its parent's script may hold the old global.
+void Frame::retireWindow() {
+  if (!window_) return;
+  if (!parent_ && page_.jsRuntime())
+    page_.retireWindow(std::move(window_), std::move(realm_));
+  else
+    retired_.emplace_back(std::move(window_), std::move(realm_));
+  window_ = nullptr;
+  realm_ = nullptr;
+}
+
+void Frame::takeWindows(std::vector<WindowAndRealm>& out) {
+  for (auto& entry : retired_) out.push_back(std::move(entry));
+  retired_.clear();
+  if (window_) out.emplace_back(std::move(window_), std::move(realm_));
+  window_ = nullptr;
+  realm_ = nullptr;
+}
+
 // --- lifecycle ----------------------------------------------------------------------------------------------
 
+bool Frame::styleIsDirty() const {
+  return sheetsNeedUpdate_ || document_->styleSheetsDirty() || styleEngine_->needsStyleRecalc();
+}
+
 void Frame::runStyle() {
+  if (!styleIsDirty()) return;
   lifecycle_ = DocumentLifecycle::InStyleRecalc;
   if (sheetsNeedUpdate_ || document_->styleSheetsDirty()) {
     styleEngine_->updateActiveStyleSheets();
@@ -144,57 +177,119 @@ void Frame::runStyle() {
   lifecycle_ = DocumentLifecycle::StyleClean;
 }
 
+// update() also picks up DOM-only changes (inserted and removed nodes, child lists), so it runs with an empty change
+// list too; it does nothing when nothing changed, and then later stages stay clean.
 void Frame::runLayoutTree() {
-  lifecycle_ = DocumentLifecycle::InLayoutTree;
   std::vector<style::StyleRecalcChange> changes = styleEngine_->takeRecalcChanges();
-  if (!layoutTreeBuilt_) {
+  bool first = !layoutTreeBuilt_;
+  DocumentLifecycle before = lifecycle_;
+  lifecycle_ = DocumentLifecycle::InLayoutTree;
+  if (first) {
     layoutView_->treeBuilder().rebuildAll(*document_);
     layoutTreeBuilt_ = true;
-  } else if (!changes.empty()) {
+  } else {
     layoutView_->treeBuilder().update(*document_, changes);
   }
-  lifecycle_ = DocumentLifecycle::LayoutTreeClean;
+  bool unchanged = !first && changes.empty() && before > DocumentLifecycle::LayoutTreeClean && !layoutView_->needsLayout() &&
+                   !layoutView_->childNeedsLayout();
+  lifecycle_ = unchanged ? before : DocumentLifecycle::LayoutTreeClean;
 }
 
-// ARCHITECTURE.md §8.1: advance only as far as `target`; style, layout and paint never run script.
+void Frame::runLayout() {
+  gfx::IntSize size = frameViewportSize();
+  layoutView_->setViewportSize(gfx::LayoutSize(gfx::LayoutUnit(size.width), gfx::LayoutUnit(size.height)));
+  if (lifecycle_ >= DocumentLifecycle::LayoutClean && !layoutView_->needsLayout() && !layoutView_->childNeedsLayout()) return;
+  lifecycle_ = DocumentLifecycle::InLayout;
+  layoutView_->layout();
+  document_->setNeedsLayout(false);
+  updateChildFrameSizes();
+  lifecycle_ = DocumentLifecycle::LayoutClean;
+}
+
+// HTML §4.8.5: a child navigable's viewport is its container's content box (0x0 without a box: display: none).
+void Frame::updateChildFrameSizes() {
+  for (const auto& child : children_) {
+    gfx::IntSize size{0, 0};
+    if (child->owner_ && child->owner_->layoutObject() && child->owner_->layoutObject()->isBox()) {
+      auto* box = static_cast<layout::LayoutBox*>(child->owner_->layoutObject());
+      if (const layout::PhysicalBoxFragment* fragment = box->firstFragment()) {
+        const layout::PhysicalBoxStrut& borders = fragment->borders();
+        const layout::PhysicalBoxStrut& padding = fragment->padding();
+        layout::PhysicalSize border = fragment->size();
+        double width = border.width.toDouble() - (borders.left + borders.right + padding.left + padding.right).toDouble();
+        double height = border.height.toDouble() - (borders.top + borders.bottom + padding.top + padding.bottom).toDouble();
+        size = {static_cast<int>(std::lround(std::max(0.0, width))), static_cast<int>(std::lround(std::max(0.0, height)))};
+      } else {
+        size = child->ownerContentSize_;
+      }
+    }
+    if (size.width != child->ownerContentSize_.width || size.height != child->ownerContentSize_.height) {
+      child->ownerContentSize_ = size;
+      child->viewportChanged();
+    }
+  }
+}
+
+void Frame::runPrePaint(LifecycleTarget target) {
+  // Nested frames update before their parent pre-paints and paints.
+  for (const auto& child : children_) child->updateLifecycle(target);
+  if (lifecycle_ >= DocumentLifecycle::PrePaintClean) return;
+  lifecycle_ = DocumentLifecycle::InPrePaint;
+  layers_->update(*layoutView_);
+  paint::PaintPropertyTreeBuilder().update(*layoutView_, *layers_, *trees_);
+  lifecycle_ = DocumentLifecycle::PrePaintClean;
+}
+
+void Frame::runPaint() {
+  if (lifecycle_ >= DocumentLifecycle::PaintClean && displayList_) return;
+  lifecycle_ = DocumentLifecycle::InPaint;
+  paint::PaintOptions options;
+  options.headless = page_.settings().headless;
+  options.paintCaret = !page_.settings().headless;  // the caret is never painted in headless dumps (§8.5)
+  options.animationTime = timelineTimeMs();
+  displayList_ = paint::paintDocument(*layoutView_, *layers_, *trees_, options);
+  lifecycle_ = DocumentLifecycle::PaintClean;
+}
+
+// ARCHITECTURE.md §8.1: advance only as far as `target`; style, layout and paint never run script. A stage that is
+// already clean does nothing, so a forced update (getComputedStyle, scrollTop) after an earlier one is cheap, and the
+// state never goes backwards except through invalidation (scheduleRenderingUpdate).
 void Frame::updateLifecycle(LifecycleTarget target) {
   if (inLifecycle_ || detached_ || !document_ || !styleEngine_ || !layoutView_) return;
   inLifecycle_ = true;
   RefPtr<dom::Document> keep = document_;
   runStyle();
   if (target >= LifecycleTarget::LayoutTree) runLayoutTree();
-  if (target >= LifecycleTarget::Layout) {
-    lifecycle_ = DocumentLifecycle::InLayout;
-    gfx::IntSize size = frameViewportSize();
-    layoutView_->setViewportSize(gfx::LayoutSize(gfx::LayoutUnit(size.width), gfx::LayoutUnit(size.height)));
-    layoutView_->layout();
-    document_->setNeedsLayout(false);
-    lifecycle_ = DocumentLifecycle::LayoutClean;
-  }
-  if (target >= LifecycleTarget::PrePaint) {
-    // Nested frames update before their parent pre-paints and paints.
-    for (const auto& child : children_) child->updateLifecycle(target);
-    lifecycle_ = DocumentLifecycle::InPrePaint;
-    layers_->update(*layoutView_);
-    paint::PaintPropertyTreeBuilder().update(*layoutView_, *layers_, *trees_);
-    lifecycle_ = DocumentLifecycle::PrePaintClean;
-  }
-  if (target >= LifecycleTarget::Paint) {
-    lifecycle_ = DocumentLifecycle::InPaint;
-    paint::PaintOptions options;
-    options.headless = page_.settings().headless;
-    options.paintCaret = !page_.settings().headless;  // the caret is never painted in headless dumps (§8.5)
-    options.animationTime = timelineTimeMs();
-    displayList_ = paint::paintDocument(*layoutView_, *layers_, *trees_, options);
-    lifecycle_ = DocumentLifecycle::PaintClean;
-  }
+  if (target >= LifecycleTarget::Layout) runLayout();
+  if (target >= LifecycleTarget::PrePaint) runPrePaint(target);
+  if (target >= LifecycleTarget::Paint) runPaint();
   inLifecycle_ = false;
+}
+
+// CSSOM View: a forced layout of a child frame needs its parent's first, since the child's viewport is the owner's box.
+void Frame::updateStyleAndLayout() {
+  if (parent_) parent_->updateStyleAndLayout();
+  updateLifecycle(LifecycleTarget::Layout);
+}
+
+gfx::Point Frame::ownerContentOrigin() const {
+  if (!owner_ || !owner_->layoutObject() || !owner_->layoutObject()->isBox()) return {0, 0};
+  auto* box = static_cast<layout::LayoutBox*>(owner_->layoutObject());
+  const layout::PhysicalBoxFragment* fragment = box->firstFragment();
+  RefPtr<dom::DOMRect> rect = layout::getBoundingClientRect(*owner_);
+  if (!fragment || !rect) return {0, 0};
+  return {static_cast<float>(rect->x() + (fragment->borders().left + fragment->padding().left).toDouble()),
+          static_cast<float>(rect->y() + (fragment->borders().top + fragment->padding().top).toDouble())};
+}
+
+void Frame::invalidatePaint() {
+  if (lifecycle_ > DocumentLifecycle::LayoutClean) lifecycle_ = DocumentLifecycle::LayoutClean;
 }
 
 bool Frame::needsRendering() const {
   if (detached_ || !document_ || !styleEngine_ || !layoutView_) return false;
   if (window_ && !window_->animationFrameCallbacks().empty()) return true;
-  if (sheetsNeedUpdate_ || document_->styleSheetsDirty() || styleEngine_->needsStyleRecalc()) return true;
+  if (styleIsDirty()) return true;
   if (!layoutTreeBuilt_ || layoutView_->needsLayout() || layoutView_->childNeedsLayout()) return true;
   if (!page_.settings().freezeAnimations && styleEngine_->animations().hasRunningAnimations()) return true;
   return false;
@@ -244,11 +339,9 @@ void Frame::viewportChanged() {
   scheduleRenderingUpdate();
 }
 
-// A child navigable's viewport is its owner's content box: 300x150, the replaced-element default, until
-// html-elements-embedded sizes iframes (the owner's layout box is not consulted in wave 0).
 gfx::IntSize Frame::frameViewportSize() const {
   if (!parent_) return {page_.settings().viewportWidth, page_.settings().viewportHeight};
-  return {300, 150};
+  return ownerContentSize_;
 }
 
 // --- dom::DocumentHost ----------------------------------------------------------------------------------
@@ -265,14 +358,45 @@ void Frame::scheduleRenderingUpdate() {
   page_.renderingScheduler().scheduleFrame();
 }
 
-// HTML §7.4.2 navigate with a target name (wave 0: _self, _parent, _top; _blank and named windows open nothing in
-// headless mode, ARCHITECTURE.md §13).
-void Frame::navigate(const url::URL& u, const String& target, bool replace) {
-  Frame* frame = this;
-  if (target == "_parent" && parent_) frame = parent_;
-  if (target == "_top")
+Frame* Frame::findFrameForTarget(const String& target) {
+  if (target.isEmpty() || target.equalsIgnoringASCIICase(u"_self")) return this;
+  if (target.equalsIgnoringASCIICase(u"_parent")) return parent_ ? parent_ : this;
+  if (target.equalsIgnoringASCIICase(u"_top")) {
+    Frame* frame = this;
     while (frame->parent_) frame = frame->parent_;
-  if (!target.isEmpty() && target != "_self" && target != "_parent" && target != "_top") return;
+    return frame;
+  }
+  if (target.equalsIgnoringASCIICase(u"_blank")) return nullptr;
+  // A name: this frame's subtree first, then the rest of the page (every frame here shares one top-level traversable).
+  std::function<Frame*(Frame&)> search = [&](Frame& f) -> Frame* {
+    if (f.name_ == target) return &f;
+    for (const auto& child : f.children_)
+      if (Frame* found = search(*child)) return found;
+    return nullptr;
+  };
+  if (Frame* found = search(*this)) return found;
+  return search(page_.mainFrame());
+}
+
+bool Frame::isSameOrigin(Frame& other) {
+  if (!document_ || !other.document_) return false;
+  if (document_->origin() != other.document_->origin()) return false;
+  if (document_->origin() != "null") return true;
+  auto originFrame = [](Frame* f) {
+    while (f->parent_ && f->document_ && f->document_->url().scheme() == "about") f = f->parent_;
+    return f;
+  };
+  return originFrame(this) == originFrame(&other);
+}
+
+// HTML §7.4.2 navigate with a target name: _self, _parent, _top and the named frames; _blank and unknown names would
+// create a window, which only an interactive client can do (ARCHITECTURE.md §13).
+void Frame::navigate(const url::URL& u, const String& target, bool replace) {
+  Frame* frame = findFrameForTarget(target);
+  if (!frame) {
+    if (page_.client()) page_.client()->openNewWindow(u);
+    return;
+  }
   NavigationRequest request;
   request.url = u;
   request.replace = replace;
@@ -292,16 +416,25 @@ void Frame::didChangeTitle(const String& title) {
 
 void Frame::didFinishParsing() {}
 
+void Frame::submitForm(dom::Document& document, html::FormSubmission submission) {
+  if (&document == document_.get() && !detached_) loader_->submitForm(std::move(submission));
+}
+
 // The child's load event releases the parent's load-event delay and fires `load` at the owner (HTML §4.8.5
 // "iframe load event steps").
+// HTML §4.8.5 "iframe load event steps": every load of a child's document after the initial about:blank fires `load` at
+// the owner (a navigation after the parent's own load too); the first one also releases the parent's load-event delay.
 void Frame::didFireLoadEvent() {
+  if (!parent_) page_.didFireMainFrameLoad();  // ARCHITECTURE.md §6.8: a GC after the load event
   if (!parent_ || !owner_) return;
-  if (delayingParentLoad_) {
-    delayingParentLoad_ = false;
+  bool delaying = delayingParentLoad_;
+  delayingParentLoad_ = false;
+  if (delaying || !loader_->isInitialEmptyDocument()) {
     RefPtr<html::HTMLFrameOwnerElement> owner(owner_);
     owner->contentFrameLoaded();
-    if (dom::Document* parentDoc = parent_->document()) parentDoc->decrementLoadEventDelayCount();
   }
+  if (delaying)
+    if (dom::Document* parentDoc = parent_->document()) parentDoc->decrementLoadEventDelayCount();
 }
 
 void Frame::setCursor(const String& cursor) {
@@ -324,6 +457,8 @@ Frame* Frame::childFor(const html::HTMLFrameOwnerElement& owner) const {
 void Frame::frameOwnerInserted(html::HTMLFrameOwnerElement& owner) {
   if (detached_ || childFor(owner)) return;
   children_.push_back(std::make_unique<Frame>(page_, this, &owner));
+  children_.back()->name_ = owner.getAttribute(dom::QualifiedName::attribute(AtomicString("name"))).string();
+  if (children_.back()->name_.isNull()) children_.back()->name_ = String::emptyString();
   children_.back()->loader().loadInitialEmptyDocument();
 }
 
@@ -370,9 +505,24 @@ void Frame::navigateFrameOwner(html::HTMLFrameOwnerElement& owner, const html::F
   child->loader().navigate(std::move(request));
 }
 
+// HTML §4.8.5 contentDocument: null unless the child's document is same origin-domain with the accessing one.
 dom::Document* Frame::contentDocument(const html::HTMLFrameOwnerElement& owner) {
   Frame* child = childFor(owner);
-  return child ? child->document() : nullptr;
+  if (!child) return nullptr;
+  return isSameOrigin(*child) ? child->document() : nullptr;
+}
+
+unsigned Frame::frameDepth(const html::HTMLFrameOwnerElement&) {
+  unsigned depth = 0;
+  for (Frame* f = parent_; f; f = f->parent_) ++depth;
+  return depth;
+}
+
+bool Frame::ancestorHasURL(const html::HTMLFrameOwnerElement&, const url::URL& u) {
+  std::string wanted = u.serialize(true);
+  for (Frame* f = this; f; f = f->parent_)
+    if (f->document_ && f->document_->url().serialize(true) == wanted) return true;
+  return false;
 }
 
 dom::EventTarget* Frame::contentWindow(const html::HTMLFrameOwnerElement& owner) {

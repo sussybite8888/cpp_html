@@ -9,14 +9,22 @@
 #include "browser/focus/focus_controller.h"
 #include "browser/frame.h"
 #include "browser/navigation/frame_loader.h"
+#include "browser/navigator.h"
 #include "browser/rendering.h"
 #include "browser/scroll/scroll_manager.h"
 #include "browser/view_transition_hooks.h"
+#include "browser/visual_viewport.h"
 #include "browser/window.h"
+#include "dom/element.h"
+#include "dom/events/more_events.h"
+#include "dom/node_traversal.h"
+#include "html/elements/embedded/html_image_element.h"
+#include "js/realm.h"
 #include "js/runtime.h"
 #include "js/script/script_host.h"
 #include "layout/layout_view.h"
 #include "loader/resource_loader.h"
+#include "paint/display_list.h"
 #include "style/animation/animation_engine.h"
 #include "style/style_engine.h"
 #include "webapi/crypto/crypto.h"
@@ -57,6 +65,19 @@ bool frameIsInTree(Frame& root, Frame* frame) {
   return std::find(all.begin(), all.end(), frame) != all.end();
 }
 
+// A viewport or device scale change re-runs "update the source set" for every image with responsive candidates.
+void reselectImageSources(dom::Document& doc) {
+  for (dom::Node* node = doc.firstChild(); node; node = dom::NodeTraversal::next(*node)) {
+    if (!node->isElementNode()) continue;
+    auto& element = static_cast<dom::Element&>(*node);
+    if (element.isHTMLElement() && element.localName() == "img" &&
+        (element.hasAttribute(dom::QualifiedName::attribute(AtomicString("srcset"))) ||
+         (element.parentNode() && element.parentNode()->isElementNode() && static_cast<dom::Element*>(element.parentNode())->localName() == "picture")))
+      static_cast<html::HTMLImageElement&>(element).sourceSetChanged();
+  }
+}
+
+
 }  // namespace
 
 Page::Page(const PageSettings& settings, PageClient* client)
@@ -66,7 +87,8 @@ Page::Page(const PageSettings& settings, PageClient* client)
   EventLoop::setCurrent(loop_.get());
   if (settings_.virtualTime) loop_->setVirtualTime(true);
   fetcher_ = std::make_unique<loader::ResourceFetcher>(*loop_);
-  if (!settings_.userAgent.empty()) fetcher_->setPolicy(std::make_unique<UserAgentPolicy>(settings_.userAgent));
+  // navigator.userAgent and the User-Agent header are one string.
+  fetcher_->setPolicy(std::make_unique<UserAgentPolicy>(settings_.userAgent.empty() ? Navigator::defaultUserAgent().toUtf8() : settings_.userAgent));
   if (settings_.scriptingEnabled) {
     runtime_ = std::make_unique<js::Runtime>(*loop_);
     runtime_->setExecutionTimeLimit(settings_.scriptTimeLimitSeconds);
@@ -89,6 +111,10 @@ Page::~Page() {
   teardown();
   // Step 5: destroy the frames (Windows, realms, retired documents), then the runtime and the loop.
   retiredFrames_.clear();
+  for (auto& [window, realm] : retiredWindows_) realm.reset();
+  retiredWindows_.clear();
+  for (auto& [window, realm] : staleChildWindows_) realm.reset();
+  staleChildWindows_.clear();
   mainFrame_.reset();
   scheduler_.reset();
   scroll_.reset();
@@ -128,9 +154,35 @@ webapi::StorageNamespace& Page::storage() { return *storage_; }
 
 void Page::retireFrame(std::unique_ptr<Frame> frame) {
   if (!frame) return;
+  frame->takeWindows(staleChildWindows_);
   retiredFrames_.push_back(std::move(frame));
   if (tornDown_) return;
   loop_->postTask(TaskSource::DOMManipulation, [this] { retiredFrames_.clear(); }, &tasks_);
+}
+
+// Destruction frees JS objects and must not happen under script or a DOM mutation (ARCHITECTURE.md §6.3): a later task
+// does it, the realm before its Window (js.md §2), then collects what the old page left in cycles.
+void Page::retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm) {
+  retiredWindows_.emplace_back(std::move(window), std::move(realm));
+  // Everything the old page's frames left: nothing in the new page can refer to it.
+  for (auto& entry : staleChildWindows_) retiredWindows_.push_back(std::move(entry));
+  staleChildWindows_.clear();
+  if (tornDown_) return;
+  loop_->postTask(
+      TaskSource::DOMManipulation,
+      [this] {
+        for (auto& [window, realm] : retiredWindows_) realm.reset();
+        retiredWindows_.clear();
+        if (runtime_ && !runtime_->isShutdown()) runtime_->runGC();
+      },
+      &tasks_);
+}
+
+void Page::didFireMainFrameLoad() {
+  if (!runtime_ || tornDown_) return;
+  loop_->postIdleTask([this] {
+    if (runtime_ && !runtime_->isShutdown()) runtime_->runGC();
+  });
 }
 
 void Page::load(const url::URL& u) {
@@ -175,70 +227,99 @@ bool Page::isLoadComplete() const {
 
 bool Page::isNetworkIdle() const { return fetcher_->inFlightCount() == 0 && pendingDecodes() == 0; }
 
-// ARCHITECTURE.md §8.4 "update the rendering", for every fully active document in frame-tree order. Steps that
-// run script re-check that the frame still exists and still shows the same document.
+// ARCHITECTURE.md §8.4 / HTML §8.1.7.3 "update the rendering": each step runs for every fully active document in frame
+// tree order before the next step starts. Steps that run script can remove frames or replace documents, so every
+// visit re-checks that the frame still exists and still shows the same document.
 void Page::updateRendering(double frameTimeMs) {
   if (tornDown_) return;
+  struct Entry {
+    Frame* frame;
+    RefPtr<dom::Document> document;
+    double docTime;
+  };
+  const ViewTransitionHooks& vt = viewTransitionHooks();
   std::vector<Frame*> frames;
   collectFrames(*mainFrame_, frames);
-  const ViewTransitionHooks& vt = viewTransitionHooks();
+  std::vector<Entry> docs;
   for (Frame* frame : frames) {
-    if (!frameIsInTree(*mainFrame_, frame) || !frame->document() || !frame->hasLayoutView()) continue;
-    RefPtr<dom::Document> doc = frame->document();
-    auto stillActive = [&] { return frameIsInTree(*mainFrame_, frame) && frame->document() == doc.get(); };
-    // 1. Documents with pending render-blocking resources are skipped.
+    if (!frame->document() || !frame->hasLayoutView()) continue;
+    dom::Document* doc = frame->document();
+    // Step 1. Documents with pending render-blocking resources are skipped ("rendering opportunity" of §8.1.7.3);
+    // so are those a view transition suppresses during its update callback.
     if (doc->renderBlockingResourceCount() > 0) continue;
     if (vt.isRenderingSuppressed && vt.isRenderingSuppressed(*doc)) continue;
-    Window& window = frame->window();
-    RefPtr<Window> keepWindow(&window);
-    // 2. Reveal the document (HTML §7.4.6.4 "reveal": pagereveal once, before the first rAF).
-    if (frame->reveal()) window.dispatchSimpleEvent(AtomicString("pagereveal"));
-    // 3. Autofocus candidates: browser-input-focus. 4. Resize steps.
-    if (frame->takeViewportResized()) window.dispatchSimpleEvent(AtomicString("resize"));
-    if (!stillActive()) continue;
-    // 5. Scroll steps. 6. Media query change events.
-    scroll_->runScrollSteps(*doc);
-    window.evaluateMediaQueriesAndReportChanges();
-    if (!stillActive()) continue;
-    // 7. Update animations and send events.
-    double docTime = frameTimeMs - frame->timeOriginMs();
-    frame->styleEngine().animations().updateAnimations(docTime);
-    // 8. Fullscreen steps: no fullscreen (webapi-device-stubs rejects requests). 9. Animation frame callbacks.
-    window.runAnimationFrameCallbacks(docTime);
-    if (!stillActive()) continue;
-    // 10. Style and layout.
-    frame->updateLifecycle(LifecycleTarget::Layout);
-    // 11. Scroll-timeline snapshot; re-run animations and layout once when it changed.
-    if (frame->styleEngine().animations().snapshotScrollTimelines()) {
-      frame->styleEngine().animations().updateAnimations(docTime);
-      frame->updateLifecycle(LifecycleTarget::Layout);
-    }
-    // 12. Pending view transition operations.
-    if (vt.performPendingOperations) vt.performPendingOperations(*doc);
-    // 13. ResizeObserver loop (Resize Observer §3.4.1 depth-limited delivery).
-    webapi::ResizeObserverController& ro = webapi::ResizeObserverController::of(*doc);
-    if (ro.hasObservers()) {
-      size_t depth = 0;
-      ro.gatherActiveObservationsAtDepth(depth);
-      while (ro.hasActiveObservations() && stillActive()) {
-        depth = ro.broadcastActiveObservations();
-        frame->updateLifecycle(LifecycleTarget::Layout);
-        ro.gatherActiveObservationsAtDepth(depth);
-      }
-      if (ro.hasSkippedObservations()) ro.deliverLoopLimitError();
-    }
-    if (!stillActive()) continue;
-    // 14. content-visibility: auto relevance (layout). 15. Intersection observations.
-    webapi::IntersectionObserverController& io = webapi::IntersectionObserverController::of(*doc);
-    if (io.needsUpdate()) io.updateObservations(*doc, docTime);
-    if (!stillActive()) continue;
-    // 16. View transition capture (before paint).
-    if (vt.captureState) vt.captureState(*doc);
-    frame->didRunAnimationFrame();
+    docs.push_back({frame, doc, frameTimeMs - frame->timeOriginMs()});
   }
+  auto forEach = [&](const std::function<void(Frame&, dom::Document&, double)>& step) {
+    for (const Entry& e : docs) {
+      if (!frameIsInTree(*mainFrame_, e.frame) || e.frame->document() != e.document.get()) continue;
+      RefPtr<Window> keep(e.frame->windowIfExists());
+      step(*e.frame, *e.document, e.docTime);
+    }
+  };
+  // 2. Reveal the document (HTML §7.4.6.4 "reveal": pagereveal once, before the first rAF).
+  forEach([](Frame& frame, dom::Document&, double) {
+    if (frame.reveal()) frame.window().dispatchEvent(*dom::PageRevealEvent::create(AtomicString("pagereveal"), {}));
+  });
+  // 3. Flush autofocus candidates.
+  if (autofocusFlusher_)
+    forEach([&](Frame&, dom::Document& doc, double) { autofocusFlusher_(doc); });
+  // 4. Resize steps (CSSOM View §13.1): `resize` at the window, then at the visual viewport; a changed viewport can also
+  // change the source an <img srcset> or <picture> selects (HTML §4.8.4.3.5 "environment changes").
+  forEach([](Frame& frame, dom::Document& doc, double) {
+    if (!frame.takeViewportResized()) return;
+    frame.window().dispatchSimpleEvent(AtomicString("resize"));
+    if (frame.windowIfExists() && frame.document() == &doc) frame.window().visualViewport().dispatchSimpleEvent(AtomicString("resize"));
+    if (frame.document() == &doc) reselectImageSources(doc);
+  });
+  // 5. Scroll steps. 6. Media query change events.
+  forEach([&](Frame&, dom::Document& doc, double) { scroll_->runScrollSteps(doc); });
+  forEach([](Frame& frame, dom::Document&, double) { frame.window().evaluateMediaQueriesAndReportChanges(); });
+  // 7. Update animations and send events.
+  forEach([](Frame& frame, dom::Document&, double docTime) { frame.styleEngine().animations().updateAnimations(docTime); });
+  // 8. Fullscreen steps: nothing can enter fullscreen (webapi-device-stubs rejects requests).
+  // 9. Animation frame callbacks.
+  forEach([](Frame& frame, dom::Document&, double docTime) { frame.window().runAnimationFrameCallbacks(docTime); });
+  // 10. Style and layout.
+  forEach([](Frame& frame, dom::Document&, double) { frame.updateStyleAndLayout(); });
+  // 11. Scroll-timeline snapshot; re-run animations and layout once when it changed.
+  forEach([](Frame& frame, dom::Document&, double docTime) {
+    if (frame.styleEngine().animations().snapshotScrollTimelines()) {
+      frame.styleEngine().animations().updateAnimations(docTime);
+      frame.updateStyleAndLayout();
+    }
+  });
+  // 12. Pending view transition operations.
+  if (vt.performPendingOperations)
+    forEach([&](Frame&, dom::Document& doc, double) { vt.performPendingOperations(doc); });
+  // 13. ResizeObserver loop (Resize Observer §3.4.1 depth-limited delivery).
+  forEach([&](Frame& frame, dom::Document& doc, double) {
+    webapi::ResizeObserverController& ro = webapi::ResizeObserverController::of(doc);
+    if (!ro.hasObservers()) return;
+    size_t depth = 0;
+    ro.gatherActiveObservationsAtDepth(depth);
+    while (ro.hasActiveObservations() && frame.document() == &doc) {
+      depth = ro.broadcastActiveObservations();
+      frame.updateStyleAndLayout();
+      ro.gatherActiveObservationsAtDepth(depth);
+    }
+    if (ro.hasSkippedObservations()) ro.deliverLoopLimitError();
+  });
+  // 14. content-visibility: auto relevance is computed by layout itself. 15. Intersection observations.
+  forEach([](Frame&, dom::Document& doc, double docTime) {
+    webapi::IntersectionObserverController& io = webapi::IntersectionObserverController::of(doc);
+    if (io.needsUpdate()) io.updateObservations(doc, docTime);
+  });
+  // 16. View transition capture (before paint).
+  forEach([&](Frame& frame, dom::Document& doc, double) {
+    if (vt.captureState) vt.captureState(doc);
+    frame.didRunAnimationFrame();
+  });
+  if (tornDown_) return;
   // 17. Pre-paint and paint: headless rasterizes on demand (HeadlessRenderer::renderBitmap), so frames stop at
-  // pre-paint; interactive mode paints every frame (child frames first inside updateLifecycle).
+  // pre-paint; interactive mode paints (child frames first inside updateLifecycle) and hands the list to the client.
   mainFrame_->updateLifecycle(settings_.headless ? LifecycleTarget::PrePaint : LifecycleTarget::Paint);
+  if (!settings_.headless && client_) client_->didRenderFrame(mainFrame_->displayList().get());
 }
 
 }  // namespace web::browser

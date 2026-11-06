@@ -30,12 +30,15 @@ class RenderingScheduler {
   uint64_t frameCount() const { return frames_; }
   // Drops the scheduled frame (teardown).
   void cancel();
+  // The first cadence tick strictly after the current loop time.
+  double nextFrameBoundary() const;
 
  private:
   Page& page_;
   TaskGroup group_;
   TimerId timer_ = 0;
   bool scheduled_ = false, inFrame_ = false;
+  double epoch_ = 0;
   double lastFrame_ = -1e9;
   uint64_t frames_ = 0;
 };
