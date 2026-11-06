@@ -513,7 +513,9 @@ ConstraintSpace FlexLayoutAlgorithm::spaceForLayout(const Item& item, LayoutUnit
     const Length& crossLength = isHorizontalFlow_ ? item.style->height() : item.style->width();
     if (isAutoLike(crossLength)) {
       const Ratio ratio = ratioOf(item);
-      if (ratio.has) fixedCross = clampTo(item.crossLimits, crossFromMain(item, ratio, mainBorderBox));
+      // Along its block axis a box that is not replaced does this itself: it takes more when its content needs it (CSS Sizing 4 §5.1).
+      if (ratio.has && (item.box->isReplaced() || !item.mainIsInline))
+        fixedCross = clampTo(item.crossLimits, crossFromMain(item, ratio, mainBorderBox));
     }
   }
   LogicalSize available;
@@ -1421,12 +1423,14 @@ RefPtr<const LayoutResult> FlexLayoutAlgorithm::finish(LayoutUnit totalBlockSize
   bool placedAny = false;
   for (size_t u = 0; u < units.size(); ++u) {
     const Unit& unit = units[u];
-    // What an earlier fragment has shown starts before the break.
-    if (unit.blockStart < consumed) continue;
-    const bool forced = placedAny && (unit.forcedBreakBefore || units[u - 1].forcedBreakAfter);
-    if (placedAny && (forced || unit.blockEnd - consumed > spaceLeft)) {
-      nextStart = unit.blockStart;
-      break;
+    // What an earlier fragment has shown starts before the break: no break goes between pieces that start in the same place.
+    if (token_ && unit.blockStart < consumed) continue;
+    if (placedAny && unit.blockStart > consumed && unit.blockStart > units[u - 1].blockStart) {
+      const bool forced = unit.forcedBreakBefore || units[u - 1].forcedBreakAfter;
+      if (forced || unit.blockEnd - consumed > spaceLeft) {
+        nextStart = unit.blockStart;
+        break;
+      }
     }
     for (size_t i = unit.first; i < unit.first + unit.count; ++i) addItem(items_[i], consumed);
     placedAny = true;
@@ -1436,7 +1440,7 @@ RefPtr<const LayoutResult> FlexLayoutAlgorithm::finish(LayoutUnit totalBlockSize
   builder_.setIsFirstForNode(!token_);
   builder_.setConsumedBlockSize(consumed);
   if (!token_) addOutOfFlowCandidates(outOfFlow, totalBlockSize);
-  if (nextStart && *nextStart > consumed) {
+  if (nextStart) {
     builder_.setFragmentBlockSize(*nextStart - consumed);
     builder_.setIsLastForNode(false);
     BlockBreakToken::Init init;

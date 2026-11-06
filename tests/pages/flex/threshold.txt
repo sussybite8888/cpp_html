@@ -1,5 +1,6 @@
-# Raised by props-fonts-text (the `font` shorthand parses, FontBuilder resolves real fonts).
-layout_pages >= 0
-node_rate >= 0.53
-text_rate >= 0.44
+# Raised by layout-flex. What keeps them from 1: flex-abspos-01/-02 (static position edges, layout-positioned), flex-img-01 (svg-*),
+# flex-text-01 (offsets of collapsed text in layout_json.cpp, layout-cssom-view-json).
+layout_pages >= 0.92
+node_rate >= 0.99
+text_rate >= 0.99
 style_rate >= 0.97
