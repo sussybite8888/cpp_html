@@ -103,7 +103,7 @@ class XMLHttpRequest final : public XMLHttpRequestEventTarget, public loader::Re
   js::ValueHandle& responseObject() { return responseObject_; }
   const Bytes& responseBytes() const { return responseBody_; }
 
-  // ActiveScriptWrappable (ARCHITECTURE.md §6.5): in flight with listeners (XHR §3.? "has pending activity").
+  // ActiveScriptWrappable (ARCHITECTURE.md §6.5): in flight with listeners (XHR §4.2 garbage collection).
   bool mayHavePendingActivity() const override { return true; }
   bool hasPendingActivity() const override;
   void traceJS(JSTracer& tracer) const override;
@@ -130,6 +130,7 @@ class XMLHttpRequest final : public XMLHttpRequestEventTarget, public loader::Re
   loader::ResourceRequest buildRequest() const;
   void sendSync(const loader::ResourceRequest&, ExceptionState&);
   std::string finalMimeType() const;     // essence of the override or the response's MIME type
+  String finalMimeTypeSerialized() const;
   std::string finalCharset() const;
   String decodedText() const;
   RefPtr<dom::Document> parseDocument(bool htmlAllowed);
@@ -152,6 +153,7 @@ class XMLHttpRequest final : public XMLHttpRequestEventTarget, public loader::Re
   bool haveResponse_ = false;          // a non-network-error response exists
   Bytes responseBody_;
   double receivedBytes_ = 0;
+  double lastProgressLoaded_ = -1;  // loaded of the last progress event fired at the request (-1: none)
   std::string overrideMime_, overrideCharset_;  // overrideMimeType(): essence and charset (empty = none)
   RefPtr<dom::Document> responseDocument_;
   bool responseDocumentParsed_ = false;

@@ -72,9 +72,13 @@ void XMLHttpRequest::open(const std::string& method, const String& u, ExceptionS
   open(method, u, true, std::nullopt, std::nullopt, es);
 }
 
-// XHR §4.? open(method, url, async, username, password).
+// XHR §4.5.1 open(method, url, async, username, password).
 void XMLHttpRequest::open(const std::string& method, const String& u, bool async, const std::optional<String>& username,
                           const std::optional<String>& password, ExceptionState& es) {
+  if (context_->isContextDestroyed()) {  // XHR §4.5.1 step 1: a detached document cannot open requests
+    es.throwDOMException(DOMExceptionCode::InvalidStateError, "The document is detached.");
+    return;
+  }
   // 1-3. method must be a token (SyntaxError); CONNECT, TRACE and TRACK are SecurityError; normalized.
   if (!loader::isHttpToken(method)) {
     es.throwDOMException(DOMExceptionCode::SyntaxError, String::fromUtf8("'" + method + "' is not a valid HTTP method."));
@@ -119,7 +123,7 @@ void XMLHttpRequest::open(const std::string& method, const String& u, bool async
   if (state_ != State::Opened) changeState(State::Opened);
 }
 
-// XHR §4.? "response" reset: a network-error response (status 0, empty headers and body).
+// XHR §3.6 "response" reset: a network-error response (status 0, empty headers and body).
 void XMLHttpRequest::resetResponse() {
   status_ = 0;
   statusText_.clear();
@@ -127,6 +131,7 @@ void XMLHttpRequest::resetResponse() {
   haveResponse_ = false;
   responseBody_.clear();
   receivedBytes_ = 0;
+  lastProgressLoaded_ = -1;
   responseDocument_ = nullptr;
   responseDocumentParsed_ = false;
   responseObject_.clear();
@@ -147,7 +152,7 @@ void XMLHttpRequest::changeState(State state, bool fire) {
 
 void XMLHttpRequest::fireProgress(XMLHttpRequestEventTarget& target, const char* type, double loaded, double total) {
   dom::ProgressEvent::Init init;
-  init.lengthComputable = total != 0;  // XHR §3.? "fire a progress event": lengthComputable iff length is not 0
+  init.lengthComputable = total != 0;  // XHR §3.6 "fire a progress event": lengthComputable iff length is not 0
   init.loaded = loaded;
   init.total = total;
   RefPtr<dom::ProgressEvent> event = dom::ProgressEvent::create(AtomicString(type), init);
@@ -156,7 +161,7 @@ void XMLHttpRequest::fireProgress(XMLHttpRequestEventTarget& target, const char*
 
 // --- request configuration ----------------------------------------------------------------------------------------
 
-// XHR §4.? setRequestHeader(): only OPENED and not sent; token name and valid value (SyntaxError); forbidden
+// XHR §4.5.2 setRequestHeader(): only OPENED and not sent; token name and valid value (SyntaxError); forbidden
 // headers are silently dropped; an existing header of the same name is combined with ", ".
 void XMLHttpRequest::setRequestHeader(const std::string& name, const std::string& rawValue, ExceptionState& es) {
   if (state_ != State::Opened || sendFlag_) {
@@ -208,7 +213,7 @@ void XMLHttpRequest::setResponseType(XMLHttpRequestResponseType type, ExceptionS
   responseType_ = type;
 }
 
-// XHR §4.? overrideMimeType(): InvalidStateError while LOADING or DONE; an unparsable value becomes
+// XHR §4.6.6 overrideMimeType(): InvalidStateError while LOADING or DONE; an unparsable value becomes
 // application/octet-stream; the charset parameter is kept.
 void XMLHttpRequest::overrideMimeType(const String& mime, ExceptionState& es) {
   if (state_ == State::Loading || state_ == State::Done) {
@@ -235,7 +240,7 @@ loader::ResourceRequest XMLHttpRequest::buildRequest() const {
   r.body = requestBody_;
   r.bodyContentType = requestHeaders_.get("content-type").value_or("");
   r.type = loader::ResourceType::XHR;
-  r.mode = loader::RequestMode::Cors;  // XHR §4.? send() step 11.3: "mode: cors"
+  r.mode = loader::RequestMode::Cors;  // XHR §4.5.6 send() step 11.3: "mode: cors"
   r.credentials = withCredentials_ ? loader::CredentialsMode::Include : loader::CredentialsMode::SameOrigin;
   r.redirect = loader::RedirectMode::Follow;
   r.cache = loader::CacheMode::Default;
@@ -245,8 +250,12 @@ loader::ResourceRequest XMLHttpRequest::buildRequest() const {
   return r;
 }
 
-// XHR §4.? send(body).
+// XHR §4.5.6 send(body).
 void XMLHttpRequest::send(const std::optional<XMLHttpRequestBodyVariant>& body, ExceptionState& es) {
+  if (context_->isContextDestroyed()) {
+    es.throwDOMException(DOMExceptionCode::InvalidStateError, "The document is detached.");
+    return;
+  }
   // 1-2. OPENED and not already sent.
   if (state_ != State::Opened || sendFlag_) {
     es.throwDOMException(DOMExceptionCode::InvalidStateError, "The object's state must be OPENED.");
@@ -256,6 +265,17 @@ void XMLHttpRequest::send(const std::optional<XMLHttpRequestBodyVariant>& body, 
   std::string contentType;
   Bytes bytes;
   if (body && method_ != "GET" && method_ != "HEAD") {
+    // XHR §4.5.6 send() step 4.2: for a Document or string body an author charset other than UTF-8 becomes UTF-8.
+    if (std::holds_alternative<String>(*body) || std::holds_alternative<RefPtr<dom::Document>>(*body)) {
+      if (auto author = requestHeaders_.get("content-type")) {
+        if (auto mime = loader::parseMimeType(*author); mime && mime->parameter("charset") &&
+            !equalIgnoringASCIICase(std::string_view(*mime->parameter("charset")), "utf-8")) {
+          std::string essenceWithParams = mime->essence();
+          for (const auto& [n, v] : mime->parameters) essenceWithParams += ";" + n + "=" + (n == "charset" ? "UTF-8" : v);
+          requestHeaders_.set("content-type", essenceWithParams);
+        }
+      }
+    }
     if (const auto* document = std::get_if<RefPtr<dom::Document>>(&*body)) {
       // "serialize": the XML serialization of an XML document, the HTML fragment serialization of an HTML one.
       ExceptionState inner;
@@ -280,17 +300,6 @@ void XMLHttpRequest::send(const std::optional<XMLHttpRequestBodyVariant>& body, 
       if (es.hadException()) return;
       bytes = extracted.bytes();
       contentType = type.isNull() ? std::string() : type.toUtf8();
-      // XHR step 5.? for a string body: an author charset other than UTF-8 is overridden to UTF-8.
-      if (std::holds_alternative<String>(*body)) {
-        if (auto author = requestHeaders_.get("content-type")) {
-          if (auto mime = loader::parseMimeType(*author); mime && mime->parameter("charset") &&
-              !equalIgnoringASCIICase(std::string_view(*mime->parameter("charset")), "utf-8")) {
-            std::string essenceWithParams = mime->essence();
-            for (const auto& [n, v] : mime->parameters) essenceWithParams += ";" + n + "=" + (n == "charset" ? "UTF-8" : v);
-            requestHeaders_.set("content-type", essenceWithParams);
-          }
-        }
-      }
     }
     if (!contentType.empty() && !requestHeaders_.has("content-type")) requestHeaders_.append("content-type", contentType);
     requestBody_ = SharedBuffer::create(std::move(bytes));
@@ -329,7 +338,7 @@ void XMLHttpRequest::send(const std::optional<XMLHttpRequestBodyVariant>& body, 
   resource_ = context_->fetcher().fetch(request, this);
 }
 
-// XHR §4.? send() step 12 (synchronous flag set): fetch to completion, then "handle response end-of-body". Errors
+// XHR §4.5.6 send() step 12 (synchronous flag set): fetch to completion, then "handle response end-of-body". Errors
 // are thrown after the request error steps' state changes (no events).
 void XMLHttpRequest::sendSync(const loader::ResourceRequest& request, ExceptionState& es) {
   auto fail = [&](DOMExceptionCode code, const std::string& message) {
@@ -357,7 +366,7 @@ void XMLHttpRequest::sendSync(const loader::ResourceRequest& request, ExceptionS
 
 // --- response handling --------------------------------------------------------------------------------------------
 
-// XHR §4.? "process response": the status line and the headers script may see (CORS-exposed ones for a cross-origin
+// XHR §4.5.6 "process response": the status line and the headers script may see (CORS-exposed ones for a cross-origin
 // response; Set-Cookie / Set-Cookie2 are never exposed).
 void XMLHttpRequest::applyResponse(const loader::ResourceResponse& r) {
   response_ = r;
@@ -406,10 +415,13 @@ void XMLHttpRequest::dataReceived(loader::Resource&, ByteSpan chunk) {
   double total = 0;
   if (!response_.headers.has("content-encoding"))
     if (auto length = response_.headers.get("content-length")) total = parseDouble(*length).value_or(0);
+  lastProgressLoaded_ = receivedBytes_;
   fireProgress(*this, "progress", receivedBytes_, total);
 }
 
-// XHR §4.? "handle response end-of-body": DONE, then readystatechange, progress, load, loadend.
+// XHR §4.5.6 send() "handle response end-of-body": progress (asynchronous requests only), then DONE with
+// readystatechange; a readystatechange handler that aborted or re-opened the request ends the sequence; then load
+// and loadend.
 void XMLHttpRequest::handleResponseEndOfBody() {
   const uint64_t generation = generation_;
   RefPtr<XMLHttpRequest> keep = this;
@@ -417,13 +429,17 @@ void XMLHttpRequest::handleResponseEndOfBody() {
   if (!response_.headers.has("content-encoding"))
     if (auto length = response_.headers.get("content-length")) total = parseDouble(*length).value_or(0);
   double loaded = receivedBytes_;
+  // Chrome coalesces the end-of-body progress with the progress event of the last chunk (its progress throttle
+  // flushes a pending event only): none is repeated for bytes already reported.
+  if (async_) {
+    if (lastProgressLoaded_ != loaded) fireProgress(*this, "progress", loaded, total);
+    if (generation != generation_ || !sendFlag_) return;
+  }
   sendFlag_ = false;
   changeState(State::Done);
-  if (generation != generation_) return;
-  fireProgress(*this, "progress", loaded, total);
-  if (generation != generation_) return;
+  if (generation != generation_ || state_ != State::Done) return;
   fireProgress(*this, "load", loaded, total);
-  if (generation != generation_) return;
+  if (generation != generation_ || state_ != State::Done) return;
   fireProgress(*this, "loadend", loaded, total);
   if (generation == generation_) keepAlive_ = nullptr;
 }
@@ -450,7 +466,7 @@ void XMLHttpRequest::loadFailed(loader::Resource&, loader::LoadError error) {
   }
 }
 
-// XHR §4.? "request error steps" for event `error`, `abort` or `timeout`: DONE, a network-error response, then the
+// XHR §4.5.6 "request error steps" for event `error`, `abort` or `timeout`: DONE, a network-error response, then the
 // events at the upload (if it was not complete) and at the request.
 void XMLHttpRequest::requestErrorSteps(ErrorKind kind) {
   const char* type = kind == ErrorKind::Abort ? "abort" : kind == ErrorKind::Timeout ? "timeout" : "error";
@@ -473,7 +489,7 @@ void XMLHttpRequest::requestErrorSteps(ErrorKind kind) {
   if (generation == generation_) keepAlive_ = nullptr;
 }
 
-// XHR §4.? abort(): terminate the fetch; an in-flight request runs the request error steps for `abort`; a DONE
+// XHR §4.5.7 abort(): terminate the fetch; an in-flight request runs the request error steps for `abort`; a DONE
 // request returns to UNSENT without an event.
 void XMLHttpRequest::abort() {
   RefPtr<XMLHttpRequest> keep(this);
@@ -499,13 +515,13 @@ String XMLHttpRequest::responseURL() const {
   return String::fromUtf8(response_.url.serialize(true));  // the fragment is dropped
 }
 
-// XHR §4.? getResponseHeader(): null before HEADERS_RECEIVED; same-named values combined with ", ".
+// XHR §4.6.4 getResponseHeader(): null before HEADERS_RECEIVED; same-named values combined with ", ".
 std::optional<std::string> XMLHttpRequest::getResponseHeader(const std::string& name) const {
   if (state_ == State::Unsent || state_ == State::Opened || !haveResponse_ || !Headers::isValidName(name)) return std::nullopt;
   return response_.headers.get(name);
 }
 
-// XHR §4.? getAllResponseHeaders(): "name: value\r\n" per header of the sorted-and-combined list (lowercase names).
+// XHR §4.6.5 getAllResponseHeaders(): "name: value\r\n" per header of the sorted-and-combined list (lowercase names).
 std::string XMLHttpRequest::getAllResponseHeaders() const {
   if (state_ == State::Unsent || state_ == State::Opened || !haveResponse_) return std::string();
   std::vector<std::string> names;
@@ -517,7 +533,7 @@ std::string XMLHttpRequest::getAllResponseHeaders() const {
   return out;
 }
 
-// XHR §4.? "final MIME type": the override, else the response's Content-Type, else text/xml.
+// XHR §4.6.8 "final MIME type": the override, else the response's Content-Type, else text/xml.
 std::string XMLHttpRequest::finalMimeType() const {
   if (!overrideMime_.empty()) return overrideMime_;
   if (auto type = response_.headers.get("content-type"))
@@ -525,7 +541,15 @@ std::string XMLHttpRequest::finalMimeType() const {
   return "text/xml";
 }
 
-// XHR §4.? "final charset": the override's, else the response Content-Type's; empty when neither names one.
+// XHR §4.6.8 response, Blob case: the serialized final MIME type, parameters included (the override's charset kept).
+String XMLHttpRequest::finalMimeTypeSerialized() const {
+  if (!overrideMime_.empty())
+    return String::fromUtf8(overrideCharset_.empty() ? overrideMime_ : overrideMime_ + ";charset=" + overrideCharset_);
+  String serialized = serializedMimeType(response_.headers.get("content-type").value_or(""));
+  return serialized.isEmpty() ? String("text/xml") : serialized;
+}
+
+// XHR §4.6.8 "final charset": the override's, else the response Content-Type's; empty when neither names one.
 std::string XMLHttpRequest::finalCharset() const {
   if (!overrideCharset_.empty()) return overrideCharset_;
   if (auto type = response_.headers.get("content-type"))
@@ -533,14 +557,14 @@ std::string XMLHttpRequest::finalCharset() const {
   return std::string();
 }
 
-// XHR §4.? "text response": decoded with the final charset (a BOM wins), UTF-8 when none.
+// XHR §4.6.8 "text response": decoded with the final charset (a BOM wins), UTF-8 when none.
 String XMLHttpRequest::decodedText() const {
   std::string charset = finalCharset();
   auto id = charset.empty() ? std::nullopt : encoding::encodingForLabel(std::string_view(charset));
   return encoding::decode(responseBody_, id.value_or(encoding::EncodingId::Utf8));
 }
 
-// XHR §4.? responseText.
+// XHR §4.6.9 responseText.
 String XMLHttpRequest::responseText(ExceptionState& es) {
   if (responseType_ != XMLHttpRequestResponseType::Empty && responseType_ != XMLHttpRequestResponseType::Text) {
     es.throwDOMException(DOMExceptionCode::InvalidStateError,
@@ -552,7 +576,7 @@ String XMLHttpRequest::responseText(ExceptionState& es) {
   return decodedText();
 }
 
-// XHR §4.? "document response": HTML (only for responseType "document") or XML parse of the body; null on failure.
+// XHR §4.6.8 "document response": HTML (only for responseType "document") or XML parse of the body; null on failure.
 RefPtr<dom::Document> XMLHttpRequest::parseDocument(bool htmlAllowed) {
   std::string mime = finalMimeType();
   const bool html = mime == "text/html", xml = loader::isXMLMimeType(mime);
@@ -577,7 +601,7 @@ RefPtr<dom::Document> XMLHttpRequest::parseDocument(bool htmlAllowed) {
   return document;
 }
 
-// XHR §4.? responseXML.
+// XHR §4.6.10 responseXML.
 dom::Document* XMLHttpRequest::responseXML(ExceptionState& es) {
   if (responseType_ != XMLHttpRequestResponseType::Empty && responseType_ != XMLHttpRequestResponseType::Document) {
     es.throwDOMException(DOMExceptionCode::InvalidStateError,
@@ -592,7 +616,7 @@ dom::Document* XMLHttpRequest::responseXML(ExceptionState& es) {
   return responseDocument_.get();
 }
 
-// XHR §4.? response.
+// XHR §4.6.8 response.
 XMLHttpRequest::ResponseValue XMLHttpRequest::response(ExceptionState& es) {
   ResponseValue out;
   switch (responseType_) {
@@ -613,8 +637,7 @@ XMLHttpRequest::ResponseValue XMLHttpRequest::response(ExceptionState& es) {
     case XMLHttpRequestResponseType::Blob:
       out.kind = ResponseValue::Kind::Blob;
       out.blob = Blob::create(SharedBuffer::create(Bytes(responseBody_)),
-                              Blob::normalizeType(overrideMime_.empty() ? serializedMimeType(response_.headers.get("content-type").value_or(""))
-                                                                        : String::fromUtf8(overrideMime_)));
+                              Blob::normalizeType(finalMimeTypeSerialized()));
       break;
     case XMLHttpRequestResponseType::Document: {
       dom::Document* document = responseXML(es);

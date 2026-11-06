@@ -168,7 +168,10 @@ void Headers::remove(const std::string& name, ExceptionState& es) {
   }
   std::string lower = toASCIILowerString(name);
   if (!guardAllows(lower, std::string(), es)) return;
-  if (guard_ == Guard::RequestNoCors && !isNoCorsSafelisted(lower, std::string())) return;
+  // §5.2 delete() step 3: request-no-cors tests the name only (no-CORS-safelisted names plus the privileged "range").
+  if (guard_ == Guard::RequestNoCors && lower != "accept" && lower != "accept-language" && lower != "content-language" &&
+      lower != "content-type" && lower != "range")
+    return;
   if (!list_.has(lower)) return;
   ++version_;
   list_.remove(lower);

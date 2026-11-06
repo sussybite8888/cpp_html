@@ -5,7 +5,6 @@
 #include "base/string_utils.h"
 #include "dom/execution_context.h"
 #include "encoding/encoding.h"
-#include "js/promise_bridge.h"
 #include "js/realm.h"
 #include "loader/http/http_util.h"
 #include "webapi/fetch/fetch.h"
@@ -75,14 +74,28 @@ class BytesSource final : public UnderlyingSource {
 };
 
 // Fetch §5.4 "package data" for JSON: JSON.parse of the UTF-8 decode, through the realm's JS_ParseJSON when scripts
-// run; otherwise base/json (the tests that have no realm).
+// run; otherwise base/json (the tests that have no realm). The parse is synchronous and the promise is returned
+// settled: a pending bridged promise is not rooted until its microtask runs, so a GC in between would lose it.
 RefPtr<Promise> parseJson(dom::ExecutionContext& context, const Bytes& bytes) {
   String text = encoding::utf8Decode(bytes);
+#if CPP_HTML_ENABLE_JS
   if (js::Realm* realm = js::Realm::forExecutionContext(context)) {
-    RefPtr<js::ScriptPromiseResolver> resolver = js::ScriptPromiseResolver::create(*realm);
-    resolver->resolveWithJSON(text);
-    return js::promiseFromScriptValue(*realm, resolver->promise());
+    JSContext* ctx = js::context(*realm);
+    std::string utf8 = text.toUtf8();  // NUL-terminated, as JS_ParseJSON requires
+    JSValue parsed = JS_ParseJSON(ctx, utf8.c_str(), utf8.size(), "<json>");
+    if (JS_IsException(parsed)) {
+      PromiseRejection r;  // the SyntaxError, as JSON.parse throws it
+      r.kind = ExceptionState::Kind::JSException;
+      js::adoptIntoSlot(r.reason, ctx, JS_GetException(ctx));
+      return Promise::rejected(std::move(r));
+    }
+    JSValueSlot slot;
+    js::adoptIntoSlot(slot, ctx, parsed);
+    return Promise::resolved(PromiseValue(std::move(slot)));
   }
+#else
+  (void)context;
+#endif
   std::string error;
   auto json = JsonValue::parse(text.toUtf8(), &error);
   if (!json) return rejectWith(ExceptionState::Kind::SyntaxError, String::fromUtf8("Unexpected token in JSON: " + error));

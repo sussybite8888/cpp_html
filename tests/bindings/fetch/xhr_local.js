@@ -99,7 +99,7 @@ test(function() {
 
 promise_test(function() {
   return request('data:text/plain;charset=utf-8,hello').then(function(r) {
-    assert_equals(r.log, 'rs1,loadstart,rs2,rs3,progress,rs4,progress,load,loadend', 'XHR §4.5.? event order');
+    assert_equals(r.log, 'rs1,loadstart,rs2,rs3,progress,rs4,load,loadend', 'XHR §4.5.6 event order');
     assert_equals(r.x.readyState, 4); assert_equals(r.x.status, 200); assert_equals(r.x.statusText, 'OK');
     assert_equals(r.x.responseText, 'hello'); assert_equals(r.x.response, 'hello'); assert_equals(r.x.responseURL, 'data:text/plain;charset=utf-8,hello');
     assert_equals(r.x.getResponseHeader('Content-Type'), 'text/plain;charset=utf-8');
@@ -111,7 +111,7 @@ promise_test(function() {
 
 promise_test(function() {
   return request('data:,', function(x) { x.responseType = 'text'; }).then(function(r) {
-    assert_equals(r.log, 'rs1,loadstart,rs2,rs4,progress,load,loadend', 'an empty body skips LOADING');
+    assert_equals(r.log, 'rs1,loadstart,rs2,progress,rs4,load,loadend', 'an empty body skips LOADING');
   });
 }, 'XMLHttpRequest event order for an empty body');
 
@@ -123,7 +123,7 @@ promise_test(function() {
     x.onloadend = function() { resolve(x); };
     x.open('GET', 'data:text/plain,12345'); x.send();
   }).then(function() {
-    assert_equals(JSON.stringify(progress), '[[true,5,5,true],[true,5,5,true]]');
+    assert_equals(JSON.stringify(progress), '[[true,5,5,true]]');
   });
 }, 'XMLHttpRequest ProgressEvent fields');
 
@@ -210,7 +210,7 @@ test(function() {
   log.length = 0;
   x.send();
   assert_equals(x.readyState, 4); assert_equals(x.status, 200); assert_equals(x.responseText, 'sync body');
-  assert_equals(log.join(','), 'readystatechange4,progress4,load4,loadend4', 'no loadstart and no intermediate states in sync mode');
+  assert_equals(log.join(','), 'readystatechange4,load4,loadend4', 'no loadstart and no intermediate states in sync mode');
   var y = new XMLHttpRequest(); y.open('GET', 'data:application/json,[1]', false); y.send(); assert_equals(y.response, '[1]');
   var z = new XMLHttpRequest(); z.open('POST', 'data:,', false);
   assert_throws_dom('NetworkError', function() { z.send('x'); }, 'POST to data: is a network error');
@@ -279,3 +279,26 @@ test(function() {
   });
   var g = new XMLHttpRequest(); g.open('GET', 'data:,'); g.send('ignored for GET');
 }, 'XMLHttpRequest accepts every body type');
+
+promise_test(function() {
+  return new Promise(function(resolve) {
+    var x = new XMLHttpRequest(), log = [];
+    ['readystatechange', 'load', 'loadend', 'abort'].forEach(function(t) { x.addEventListener(t, function() { log.push(t + x.readyState); if (t === 'readystatechange' && x.readyState === 4) x.abort(); }); });
+    x.addEventListener('loadend', function() { log.push('LOADEND'); });
+    x.open('GET', 'data:,x'); x.send();
+    setTimeout(function() { resolve({log: log.join(','), state: x.readyState}); }, 100);
+  }).then(function(r) {
+    assert_equals(r.log, 'readystatechange1,readystatechange2,readystatechange3,readystatechange4', 'abort() in readystatechange(4) stops load and loadend');
+    assert_equals(r.state, 0);
+  });
+}, 'XMLHttpRequest abort() during DONE ends the event sequence');
+
+promise_test(function() {
+  return Promise.all([
+    request('data:,abc', function(x) { x.responseType = 'blob'; }),
+    request('data:text/plain;charset=utf-8,abc', function(x) { x.responseType = 'blob'; x.overrideMimeType('text/plain;charset=latin1'); })
+  ]).then(function(r) {
+    assert_equals(r[0].x.response.type, 'text/plain;charset=us-ascii', 'the data: URL default type, parameters included');
+    assert_equals(r[1].x.response.type, 'text/plain;charset=latin1', 'the override keeps its parameters');
+  });
+}, 'XMLHttpRequest blob type is the serialized final MIME type');

@@ -243,14 +243,19 @@ class Response final : public RefCounted<Response>, public ScriptWrappable {
 };
 
 // WindowOrWorkerGlobalScope.fetch (Fetch §5.6): resolves with a Response or rejects with TypeError; never throws.
-RefPtr<Promise> fetch(dom::ExecutionContext&, const RequestInfo& input, const RequestInit& init, ExceptionState&);
+// `pin`, when set, is called once with the pending promise and returns a counted root (the bindings pass the bridged
+// JS promise): fetch holds it until the promise settles or the context goes away, so a GC while the load is in flight
+// cannot free the promise and its reactions (webapi.md "pending activity": fetch until the response promise settles).
+using PromisePinner = std::function<JSValueSlot(Promise&)>;
+RefPtr<Promise> fetch(dom::ExecutionContext&, const RequestInfo& input, const RequestInit& init, ExceptionState&,
+                      const PromisePinner& pin = nullptr);
 // Beacon §3.1 navigator.sendBeacon: a keepalive POST; false when the payload exceeds the 64 KiB quota.
 bool sendBeacon(dom::ExecutionContext&, const String& url, const std::optional<BodyInit>& data, ExceptionState&);
 
 // Shared helpers (xhr uses them).
 // "Serialize a MIME type" of the parse of a Content-Type header value, lowercase; empty String when it fails to parse.
 String serializedMimeType(const std::string& contentTypeHeader);
-// Fetch §4.? "filter response": the CORS-exposed headers of a response whose request origin differs.
+// Fetch §3.1.4 "CORS-exposed header-name list" / filtered response: the CORS-exposed headers of a response whose request origin differs.
 bool isCrossOriginResponse(const loader::ResourceRequest&, const loader::ResourceResponse&);
 // The MIME-sniffing-free media type of a Blob / body for `Content-Type: multipart/form-data` parsing.
 RefPtr<FormData> parseFormDataBody(ByteSpan body, const std::string& contentType);

@@ -832,6 +832,34 @@ TEST(FetchHttp, KeepaliveQuotaAndBeacon) {
   EXPECT_TRUE(es.kind() == ExceptionState::Kind::TypeError);
 }
 
+// Fetch §4.1 fetch-group termination spares keepalive requests: a keepalive fetch outlives its destroyed context and
+// reaches the server exactly once; a plain one is cancelled.
+TEST(FetchHttp, KeepaliveFetchSurvivesContextDestruction) {
+  ASSERT_TRUE(server().port > 0);
+  Env probe(server().origin() + "/fx/page.html");
+  ExceptionState es;
+  auto hits = [&] {
+    auto r = responseOf(*probe.settle(fetch(probe.ctx(), RequestInfo(String::fromUtf8(server().origin() + "/fx/hits?name=upload")), {}, es)));
+    return std::atoi(textOf(probe, *r).c_str());
+  };
+  int before = hits();
+  {
+    Env env(server().origin() + "/fx/page.html");
+    RequestInit init;
+    init.method = "POST";
+    init.keepalive = true;
+    init.body = BodyInit(String("bye"));
+    RefPtr<Promise> p = fetch(env.ctx(), RequestInfo(String::fromUtf8(server().origin() + "/fx/upload")), init, es);
+    ASSERT_TRUE(p->isPending());
+    env.doc->notifyContextDestroyed();  // pagehide: the document goes away mid-load
+    env.runUntil([&] { return hits() > before; }, 5);
+    EXPECT_EQ(hits(), before + 1);
+    env.host.eventLoop().runReadyTasks();
+    EXPECT_TRUE(p->isPending());  // the promise is dropped, nothing of the dead context is touched
+  }
+  EXPECT_EQ(hits(), before + 1);
+}
+
 TEST(FetchHttp, NetworkErrorsReject) {
   ASSERT_TRUE(server().port > 0);
   Env env(server().origin() + "/fx/page.html");

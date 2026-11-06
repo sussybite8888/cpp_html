@@ -28,7 +28,7 @@ function run(method, url, opts) {
 
 promise_test(function() {
   return run('GET', ORIGIN + '/hello').then(function(r) {
-    assert_equals(r.log, 'rs1,loadstart,rs2,rs3,progress,rs4,progress,load,loadend');
+    assert_equals(r.log, 'rs1,loadstart,rs2,rs3,progress,rs4,load,loadend');
     assert_equals(r.x.status, 200); assert_equals(r.x.statusText, 'OK'); assert_equals(r.x.responseText, 'hello');
     assert_equals(r.x.responseURL, ORIGIN + '/hello');
     assert_equals(r.x.getResponseHeader('CONTENT-TYPE'), 'text/plain; charset=utf-8');
@@ -87,10 +87,10 @@ promise_test(function() {
 
 promise_test(function() {
   return run('GET', ORIGIN + '/fx/status?code=404&text=Missing').then(function(r) {
-    assert_equals(r.log, 'rs1,loadstart,rs2,rs3,progress,rs4,progress,load,loadend', '404 is a load, not an error');
+    assert_equals(r.log, 'rs1,loadstart,rs2,rs3,progress,rs4,load,loadend', '404 is a load, not an error');
     assert_equals(r.x.status, 404); assert_equals(r.x.statusText, 'Missing'); assert_equals(r.x.responseText, 's404');
     return run('GET', ORIGIN + '/empty-204');
-  }).then(function(r) { assert_equals(r.x.status, 204); assert_equals(r.x.responseText, ''); assert_equals(r.log, 'rs1,loadstart,rs2,rs4,progress,load,loadend');
+  }).then(function(r) { assert_equals(r.x.status, 204); assert_equals(r.x.responseText, ''); assert_equals(r.log, 'rs1,loadstart,rs2,progress,rs4,load,loadend');
     return run('HEAD', ORIGIN + '/hello'); })
   .then(function(r) { assert_equals(r.x.status, 200); assert_equals(r.x.responseText, ''); assert_equals(r.x.getResponseHeader('content-length'), '5'); });
 }, 'XMLHttpRequest status handling');

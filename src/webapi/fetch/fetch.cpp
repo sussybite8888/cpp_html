@@ -50,8 +50,9 @@ bool isFetchableScheme(const url::URL& url) {
 // signal) rejects the promise and cancels the load; destroying the context drops it silently.
 class FetchController final : public RefCounted<FetchController>, public loader::ResourceClient, public dom::ContextDestroyedObserver {
  public:
-  FetchController(dom::ExecutionContext& context, RefPtr<Request> request, RefPtr<Promise> promise, size_t keepaliveBytes)
-      : context_(&context), request_(std::move(request)), promise_(std::move(promise)), keepaliveBytes_(keepaliveBytes) {}
+  FetchController(dom::ExecutionContext& context, RefPtr<Request> request, RefPtr<Promise> promise, size_t keepaliveBytes,
+                  JSValueSlot pin)
+      : context_(&context), request_(std::move(request)), promise_(std::move(promise)), pin_(std::move(pin)), keepaliveBytes_(keepaliveBytes) {}
   ~FetchController() override {
     if (resource_) resource_->removeClient(this);
     detach();
@@ -71,18 +72,35 @@ class FetchController final : public RefCounted<FetchController>, public loader:
 
   // loader::ResourceClient
   void responseReceived(loader::Resource&, const loader::ResourceResponse& response) override { response_ = response; }
-  void dataReceived(loader::Resource&, ByteSpan chunk) override { body_.insert(body_.end(), chunk.begin(), chunk.end()); }
+  void dataReceived(loader::Resource&, ByteSpan chunk) override { if (!settled_) body_.insert(body_.end(), chunk.begin(), chunk.end()); }
   void loadFinished(loader::Resource& resource) override {
-    if (settled_) return;
+    if (settled_) {
+      if (!context_) finishDetached();
+      return;
+    }
     complete(resource);
   }
   void loadFailed(loader::Resource&, loader::LoadError) override {
-    if (settled_) return;
+    if (settled_) {
+      if (!context_) finishDetached();
+      return;
+    }
     settle(false, typeError("Failed to fetch"));
   }
   // dom::ContextDestroyedObserver
   void contextDestroyed(dom::ExecutionContext&) override {
     observing_ = false;  // the context drops its observer list itself
+    context_ = nullptr;
+    pin_ = JSValueSlot();
+    // Fetch §4.1 "terminate the ongoing fetch" for a fetch group spares keepalive requests: the load runs on (the
+    // fetcher belongs to the page), the promise is dropped and nothing of the context is touched again.
+    if (!settled_ && request_->resourceRequest().keepalive && resource_) {
+      settled_ = true;
+      detach();  // the abort algorithm goes; the signal is the context's
+      promise_ = nullptr;
+      signal_ = nullptr;
+      return;  // stays registered (self_) until loadFinished / loadFailed
+    }
     if (!settled_) cancelLoad();
     settled_ = true;
     release();
@@ -157,8 +175,15 @@ class FetchController final : public RefCounted<FetchController>, public loader:
     if (observing_ && context_) context_->removeContextDestroyedObserver(this);
     observing_ = false;
   }
+  // A keepalive load that outlived its context has finished: only the quota and the self reference remain.
+  void finishDetached() {
+    if (resource_) resource_->removeClient(this);
+    resource_ = nullptr;
+    release();
+  }
   void release() {
     detach();
+    pin_ = JSValueSlot();
     gKeepaliveInFlight -= std::min(gKeepaliveInFlight, keepaliveBytes_);
     keepaliveBytes_ = 0;
     RefPtr<FetchController> self = std::move(self_);  // may destroy this
@@ -167,6 +192,7 @@ class FetchController final : public RefCounted<FetchController>, public loader:
   dom::ExecutionContext* context_;
   RefPtr<Request> request_;
   RefPtr<Promise> promise_;
+  JSValueSlot pin_;  // counted root of the bridged JS promise while pending
   RefPtr<dom::AbortSignal> signal_;
   size_t abortHandle_ = 0;
   size_t keepaliveBytes_;
@@ -205,7 +231,9 @@ class BeaconSender final : public RefCounted<BeaconSender>, public loader::Resou
 }  // namespace
 
 // Fetch §5.6 fetch(input, init): every failure, including an invalid Request, is a rejection (WebIDL §3.6.9).
-RefPtr<Promise> fetch(dom::ExecutionContext& context, const RequestInfo& input, const RequestInit& init, ExceptionState&) {
+RefPtr<Promise> fetch(dom::ExecutionContext& context, const RequestInfo& input, const RequestInit& init, ExceptionState&,
+                      const PromisePinner& pin) {
+  if (context.isContextDestroyed()) return Promise::rejected(typeError("Failed to fetch"));
   ExceptionState local;
   RefPtr<Request> request = Request::create(context, input, init, local);
   if (!request) return Promise::rejected(PromiseRejection::from(local));
@@ -222,7 +250,8 @@ RefPtr<Promise> fetch(dom::ExecutionContext& context, const RequestInfo& input, 
       return Promise::rejected(typeError("Failed to execute 'fetch' on 'Window': Request body size exceeds the keepalive quota"));
   }
   RefPtr<Promise> promise = Promise::create();
-  RefPtr<FetchController> controller = adoptRef(new FetchController(context, request, promise, keepaliveBytes));
+  RefPtr<FetchController> controller =
+      adoptRef(new FetchController(context, request, promise, keepaliveBytes, pin ? pin(*promise) : JSValueSlot()));
   controller->start();
   return promise;
 }

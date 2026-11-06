@@ -126,3 +126,14 @@ test(function() {
   assert_equals(Headers.prototype.append.length, 2);
   assert_equals(Headers.prototype.get.length, 1);
 }, 'Headers structure');
+
+test(function() {
+  var r = new Request('http://example.com/', {mode: 'no-cors', headers: {'content-type': 'text/plain'}});
+  assert_equals(r.headers.get('content-type'), 'text/plain');
+  r.headers.delete('content-type');
+  assert_false(r.headers.has('content-type'), 'delete() tests the name only under the request-no-cors guard');
+  var q = new Request('http://example.com/', {mode: 'no-cors'});
+  q.headers.append('accept', 'a/b');
+  q.headers.delete('accept');
+  assert_false(q.headers.has('accept'));
+}, 'Headers.delete under the request-no-cors guard');

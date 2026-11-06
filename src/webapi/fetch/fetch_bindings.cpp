@@ -11,6 +11,7 @@
 #include "dom/execution_context.h"
 #include "js/binding_support.h"
 #include "js/exceptions.h"
+#include "js/promise_bridge.h"
 #include "js/quickjs_interop.h"
 #include "js/wrapper.h"
 #include "webapi/fetch/fetch.h"
@@ -344,13 +345,16 @@ JSValue Response_constructor(JSContext* ctx, JSValueConst newTarget, int argc, J
 
 // "json" names two members of Response: the static Response.json(data, init) (fetch.idl) and the Body mixin's
 // json(). A manifest override applies to both, so one function serves both: called on the constructor it is the
-// static, called on an instance (or anything else) it is the Body method, whose failures reject.
+// static, called on a Response it is the Body method (whose failures reject), called on anything else (an unbound
+// `var j = Response.json`, a subclass constructor, undefined) it is the static, which ignores `this`.
 JSValue Response_json(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
   js::BindingCallScope scope(ctx);
-  if (!JS_IsFunction(ctx, thisVal)) {  // Body.json(): Promise<any>
-    ExceptionState es;
-    auto* self = static_cast<Response*>(js::thisObject(ctx, thisVal, infoOf(Response::kWrapperTypeKey), es));
-    if (!self) return js::rejectedPromiseFromException(ctx, es);
+  ExceptionState thisState;
+  auto* self = JS_IsObject(thisVal) && !JS_IsFunction(ctx, thisVal)
+                   ? static_cast<Response*>(js::thisObject(ctx, thisVal, infoOf(Response::kWrapperTypeKey), thisState))
+                   : nullptr;
+  thisState.clear();
+  if (self) {  // Body.json(): Promise<any>
     js::Realm* realm = js::realmFor(ctx);
     RefPtr<Promise> promise = self->json();
     return realm ? js::toJSPromise(*realm, *promise) : JS_UNDEFINED;
@@ -439,7 +443,9 @@ JSValue Window_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
   toRequestInfo(ctx, argv[0], info, es);
   if (!es.hadException() && argc > 1) toRequestInit(ctx, argv[1], init, es);
   if (es.hadException()) return js::rejectedPromiseFromException(ctx, es);
-  RefPtr<Promise> promise = fetch(realm->executionContext(), info, init, es);
+  // The pin roots the bridged JS promise until the response promise settles (see PromisePinner).
+  RefPtr<Promise> promise = fetch(realm->executionContext(), info, init, es,
+                                  [realm](Promise& p) { return js::toScriptValue(*realm, p).slot(); });
   if (es.hadException() || !promise) return js::rejectedPromiseFromException(ctx, es);
   return js::toJSPromise(*realm, *promise);
 }

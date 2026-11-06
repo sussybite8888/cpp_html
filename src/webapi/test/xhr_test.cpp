@@ -264,7 +264,7 @@ TEST(Xhr, DataUrlAsyncEventOrder) {
   x->send(std::nullopt, es);
   EXPECT_TRUE(x->hasPendingActivity());
   env.runUntil([&] { return x->readyState() == 4; });
-  EXPECT_EQ(rec.joined(), std::string("rs1,loadstart,rs2,rs3,progress,rs4,progress,load,loadend"));
+  EXPECT_EQ(rec.joined(), std::string("rs1,loadstart,rs2,rs3,progress,rs4,load,loadend"));
   EXPECT_EQ(x->status(), 200);
   EXPECT_EQ(x->responseText(es), String("hello"));
   EXPECT_FALSE(x->hasPendingActivity());
@@ -309,6 +309,23 @@ TEST(Xhr, ErrorsAbortAndReentrancy) {
     std::string joined;
     for (auto& e : log) joined += e + ",";
     EXPECT_EQ(joined, std::string("rs1,rs2,rs4,abort,"));
+  }
+  {  // abort() from the readystatechange(4) handler ends the sequence: no load, no loadend, final state UNSENT
+    auto x = XMLHttpRequest::create(env.ctx(), es);
+    std::vector<std::string> log;
+    x->addEventListener(AtomicString("readystatechange"), adoptRef(new dom::NativeEventListener([&](dom::Event&) {
+      log.push_back("rs" + std::to_string(x->readyState()));
+      if (x->readyState() == 4) x->abort();
+    })), false);
+    for (const char* t : {"load", "loadend", "abort"})
+      x->addEventListener(AtomicString(t), adoptRef(new dom::NativeEventListener([&, t](dom::Event&) { log.push_back(t); })), false);
+    x->open("GET", "data:,x", es);
+    x->send(std::nullopt, es);
+    env.host.eventLoop().runReadyTasks();
+    std::string joined;
+    for (auto& e : log) joined += e + ",";
+    EXPECT_EQ(joined, std::string("rs1,rs2,rs3,rs4,"));
+    EXPECT_EQ(x->readyState(), 0);
   }
   {  // open() from a loadstart handler re-arms the object; the old request's events stop
     auto x = XMLHttpRequest::create(env.ctx(), es);
@@ -394,6 +411,21 @@ TEST(Xhr, OverrideMimeTypeCharsetAndType) {
   EXPECT_TRUE(es.code() == DOMExceptionCode::InvalidStateError);  // DONE
 }
 
+TEST(Xhr, DetachedDocumentCannotOpenOrSend) {
+  Env env;
+  ExceptionState es;
+  auto x = XMLHttpRequest::create(env.ctx(), es);
+  x->open("GET", "data:,x", es);
+  ASSERT_FALSE(es.hadException());
+  env.doc->notifyContextDestroyed();
+  x->send(std::nullopt, es);
+  EXPECT_TRUE(es.code() == DOMExceptionCode::InvalidStateError);
+  es.clear();
+  x->open("GET", "data:,y", es);
+  EXPECT_TRUE(es.code() == DOMExceptionCode::InvalidStateError);
+  es.clear();
+}
+
 TEST(Xhr, SyncDataUrlAndErrors) {
   Env env;
   ExceptionState es;
@@ -405,7 +437,7 @@ TEST(Xhr, SyncDataUrlAndErrors) {
   EXPECT_FALSE(es.hadException());
   EXPECT_EQ(x->readyState(), 4);
   EXPECT_EQ(x->responseText(es), String("sync"));
-  EXPECT_EQ(rec.joined(), std::string("rs4,progress,load,loadend"));
+  EXPECT_EQ(rec.joined(), std::string("rs4,load,loadend"));
   auto bad = XMLHttpRequest::create(env.ctx(), es);
   bad->open("POST", "data:,", false, std::nullopt, std::nullopt, es);
   bad->send(XMLHttpRequestBodyVariant(String("x")), es);
@@ -457,7 +489,7 @@ TEST(XhrHttp, GetPostAndUploadEvents) {
   ExceptionState es;
   auto x = XMLHttpRequest::create(f.env.ctx(), es);
   Recorder rec(*x);
-  EXPECT_EQ(f.run(*x, rec, "GET", "/hello"), std::string("rs1,loadstart,rs2,rs3,progress,rs4,progress,load,loadend").substr(4));
+  EXPECT_EQ(f.run(*x, rec, "GET", "/hello"), std::string("rs1,loadstart,rs2,rs3,progress,rs4,load,loadend").substr(4));
   EXPECT_EQ(x->responseText(es), String("hello"));
   EXPECT_EQ(x->responseURL(), String::fromUtf8(f.url("/hello")));
   EXPECT_EQ(x->getResponseHeader("content-length").value_or(""), std::string("5"));
@@ -465,7 +497,7 @@ TEST(XhrHttp, GetPostAndUploadEvents) {
   auto p = XMLHttpRequest::create(f.env.ctx(), es);
   Recorder prec(*p);
   std::string events = f.run(*p, prec, "POST", "/fx/upload", XMLHttpRequestBodyVariant(String("12345678")));
-  EXPECT_EQ(events, std::string("loadstart,upload.loadstart,upload.progress,upload.load,upload.loadend,rs2,rs3,progress,rs4,progress,load,loadend"));
+  EXPECT_EQ(events, std::string("loadstart,upload.loadstart,upload.progress,upload.load,upload.loadend,rs2,rs3,progress,rs4,load,loadend"));
   const std::string reply = p->responseText(es).toUtf8();
   EXPECT_TRUE(reply.find("\"length\": 8") != std::string::npos) << reply;
 }
@@ -477,7 +509,7 @@ TEST(XhrHttp, ErrorsTimeoutAbortAndRedirects) {
   {
     auto x = XMLHttpRequest::create(f.env.ctx(), es);
     Recorder rec(*x);
-    EXPECT_EQ(f.run(*x, rec, "GET", "/fx/status?code=404"), std::string("loadstart,rs2,rs3,progress,rs4,progress,load,loadend"));
+    EXPECT_EQ(f.run(*x, rec, "GET", "/fx/status?code=404"), std::string("loadstart,rs2,rs3,progress,rs4,load,loadend"));
     EXPECT_EQ(x->status(), 404);
     EXPECT_EQ(x->statusText(), std::string("Not Found"));
   }
@@ -495,7 +527,7 @@ TEST(XhrHttp, ErrorsTimeoutAbortAndRedirects) {
   {
     auto x = XMLHttpRequest::create(f.env.ctx(), es);
     Recorder rec(*x);
-    EXPECT_EQ(f.run(*x, rec, "GET", "/redirect?to=/hello&code=302"), std::string("loadstart,rs2,rs3,progress,rs4,progress,load,loadend"));
+    EXPECT_EQ(f.run(*x, rec, "GET", "/redirect?to=/hello&code=302"), std::string("loadstart,rs2,rs3,progress,rs4,load,loadend"));
     EXPECT_EQ(x->responseURL(), String::fromUtf8(f.url("/hello")));
     EXPECT_EQ(f.run(*x, rec, "GET", "/redirect-loop"), std::string("loadstart,rs4,error,loadend"));
     EXPECT_EQ(f.run(*x, rec, "GET", "/truncated"), std::string("loadstart,rs4,error,loadend"));

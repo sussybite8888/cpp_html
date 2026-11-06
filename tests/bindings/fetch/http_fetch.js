@@ -312,3 +312,49 @@ promise_test(function() {
   return Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(function(i) { return fetch(ORIGIN + '/fx/type?ct=text/plain&body=' + i).then(function(r) { return r.text(); }); }))
     .then(function(ts) { assert_equals(ts.join(''), '12345678'); });
 }, 'many concurrent fetches');
+
+// A pending fetch survives garbage collection: the response promise is rooted until it settles (webapi.md pending
+// activity). The allocation below is large enough to trigger several collections before the load completes.
+function churn(n) {
+  var kept = [];
+  for (var i = 0; i < n; i++) { var o = {id: i, name: 'item' + i, tags: [i]}; o.self = o; kept.push(o); }
+  return kept.length;
+}
+promise_test(function() {
+  var called = 0;
+  var p = fetch(ORIGIN + '/hello').then(function(r) { called++; return r.text(); });
+  churn(6000);
+  return p.then(function(t) { assert_equals(t, 'hello'); assert_equals(called, 1); });
+}, 'a pending fetch().then() callback survives GC');
+
+promise_test(function() {
+  var done = 0;
+  var all = [];
+  for (var i = 0; i < 20; i++) all.push(fetch(ORIGIN + '/hello').then(function() { done++; }));
+  churn(6000);
+  return Promise.all(all).then(function() { assert_equals(done, 20); });
+}, 'many pending fetches survive GC');
+
+promise_test(function() {
+  var ready = fetch(ORIGIN + '/hello');
+  churn(6000);
+  return ready.then(function(r) { return r.json().catch(function(e) { return e.name; }); }).then(function(n) {
+    assert_equals(n, 'SyntaxError', 'a body that is not JSON rejects with SyntaxError');
+  });
+}, 'await fetch() after allocation');
+
+promise_test(function() {
+  var done = 0;
+  var all = [];
+  for (var i = 0; i < 3000; i++) all.push(new Response('[1,2,3]').json().then(function(v) { if (v.length === 3) done++; }));
+  churn(6000);
+  return Promise.all(all).then(function() { assert_equals(done, 3000); });
+}, 'Response.json() promises settle under GC pressure');
+
+promise_test(function() {
+  var j = Response.json;
+  var r = j({a: 1});
+  assert_true(r instanceof Response, 'an unbound Response.json is still the static');
+  assert_true(Response.json.call(undefined, {b: 2}) instanceof Response);
+  return r.json().then(function(v) { assert_equals(v.a, 1); });
+}, 'Response.json with a different receiver');
