@@ -76,6 +76,10 @@ JSValue documentMethod(JSContext* ctx, JSValueConst thisVal, int argc, JSValueCo
   bool nested = parser && parser->scriptNestingLevel() > 0;  // open() returns without opening; so does it for an aborted parser, below
   std::string origin = document->origin();
   dom::Document* entry = entryDocument();
+  // §8.4.1 "If document's unload counter is greater than 0, then return document"; §8.4.3 step 4.1 "then return". html::documentOpen has
+  // no such step, and didOpenDocument would end the navigation that fired the handler. A live frame's document is only reachable from
+  // script of its own origin, so step 3's SecurityError cannot come first.
+  if (frame->loader().ignoresOpens()) return magic == kWrite ? JS_UNDEFINED : JS_DupValue(ctx, thisVal);
   JSValue result = JS_UNDEFINED;
   if (magic == kOpen) {
     result = original();

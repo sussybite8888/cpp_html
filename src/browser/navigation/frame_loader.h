@@ -72,6 +72,8 @@ class FrameLoader final : public loader::ResourceClient {
   void submitForm(html::FormSubmission);
   // After html::documentOpen really opened the active document: `origin` is what it had before, `entry` the entry document.
   void didOpenDocument(dom::Document&, const std::string& origin, dom::Document* entry);
+  // §8.4.1 and §8.4.3: open() and an implicit open from write() do nothing while the document unloads.
+  bool ignoresOpens() const { return unloadCounter_ > 0; }
   bool lastNavigationFailed() const { return failed_; }
   const std::string& lastError() const { return lastError_; }
   bool isInitialEmptyDocument() const { return initialEmpty_; }
@@ -120,6 +122,8 @@ class FrameLoader final : public loader::ResourceClient {
   void unloadDocument();
   template <typename Fn>
   void forEachFrameInTree(const Fn&);
+  template <typename Fn>
+  void forEachUnloadingFrame(const Fn&);
 
   // HTML §7.4.2.3.3 and §7.5.1: unloads the old document, records the history entry, makes the new document active with its parser.
   bool prepareCommit(const url::URL&);
@@ -158,7 +162,7 @@ class FrameLoader final : public loader::ResourceClient {
   uint64_t loadEventGeneration_ = 0;  // document.open() counts up: a load-event task from before it is stale
   uint64_t plannedSubmission_ = 0;  // the form navigation waiting in a task; a later navigation takes it away
   uint64_t submissionCounter_ = 0;
-  int unloadCounter_ = 0;       // HTML "unload counter": navigation is refused while unload handlers run
+  int unloadCounter_ = 0;       // HTML "unload counter": navigation and opening are refused while unload handlers run
   uint32_t sandboxFlags_ = 0;
   bool navigating_ = false, failed_ = false, initialEmpty_ = true, committed_ = false, parserStopped_ = false;
   bool committedRealDocument_ = false;  // anything other than about:blank has committed in this frame

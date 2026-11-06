@@ -332,6 +332,9 @@ TEST(ChromeProbes, AFileChildIsCrossOrigin) {
 //    below); "abort a parser" fires readystatechange for "interactive" too, which Chrome skips.
 //  browser-core (src/browser/frame.cpp): a removed frame's document hears no pagehide, visibilitychange or unload: frameOwnerRemoved
 //    detaches inside the DOM removal, where script may not run.
+//    It also leaves .openDuringUnload.removed with nothing to ask.
+//  browser-navigation: Blink's FrameLoader::StopAllLoaders ends a document's parser before its unload handlers run, here a commit does
+//    not, so a write into a document left open by script goes in (.openDuringUnload.leftOpen).
 //  The documented deviation: contentWindow changes when the child navigates.
 //  svg-dom (deferred): the root of an SVG document has no wrapper.
 TEST(ChromeProbes, NavigationBehaviour) {
@@ -354,7 +357,7 @@ TEST(ChromeProbes, NavigationBehaviour) {
                       ".documentOpen.httpClosed.ready", ".documentOpen.httpLater.closed.ready", ".documentOpen.httpLater.closed.loads",
                       ".documentOpen.httpLater.settled.order", ".documentOpen.srcdocLater.closed.ready", ".documentOpen.srcdocLater.closed.loads",
                       ".documentOpen.srcdocLater.settled.order", ".documentOpen.fromLoad.order", ".documentOpen.srcBlank.loads", ".documentOpen.pending.ready",
-                      ".documentOpen.pending.loads", ".documentOpen.sandboxedSameOrigin.loads", ".documentOpen.whileParsing"});
+                      ".documentOpen.pending.loads", ".documentOpen.sandboxedSameOrigin.loads", ".documentOpen.whileParsing", ".openDuringUnload.removed.seen", ".openDuringUnload.leftOpen.seen"});
 }
 
 TEST(ChromeProbes, TopLevelSynthesizedDocuments) {
@@ -550,6 +553,71 @@ TEST(MainFrame, DocumentOpenInTheMainFrame) {
   EXPECT_EQ(documentURL(r), other);
 }
 
+// §8.4.1 and §8.4.3: open() and an implicit open from write() do nothing during beforeunload, pagehide and unload, so the document stays
+// as it was and the navigation that fired the handler ends in the new document.
+TEST(MainFrame, OpeningTheDocumentWhileItUnloadsDoesNothing) {
+  useBindings();
+  ASSERT_TRUE(server().port > 0);
+  std::string other = server().url("/nav/other.html");
+  for (const char* type : {"beforeunload", "pagehide", "unload"}) {
+    for (const char* method : {"open", "write", "writeln"}) {
+      std::string name = std::string(type) + " " + method;
+      HeadlessRenderer r{HeadlessOptions()};
+      std::string error;
+      ASSERT_TRUE(r.load(server().url("/nav/unloadopen?event=" + std::string(type) + "&method=" + method), &error)) << error;
+      if (!jsAvailable(r.page())) return;
+      RefPtr<dom::Document> old = r.page().mainFrame().document();
+      std::string during;
+      // After the page's own listener, in C++: nothing of the old page's script outlives the navigation.
+      r.page().mainFrame().window().addEventListener(AtomicString(type), makeRef<dom::NativeEventListener>([&](dom::Event&) {
+        during = old->body() ? old->body()->textContent().toUtf8() : std::string("no body");
+      }));
+      evalString(r, "location.href = '/nav/other.html'; ''");
+      EXPECT_TRUE(waitForURL(r, other)) << name << ": still at " << documentURL(r);
+      EXPECT_TRUE(r.page().isLoadComplete()) << name;
+      EXPECT_EQ(during.rfind("orig", 0), size_t(0)) << name << ": " << during;
+    }
+  }
+}
+
+// A javascript: URL in markup: the parser's navigation looks like a refresh (replacing, no script behind it) but runs. Each owner hears
+// `load`, then the parent does; a refresh in a blank frame is still refused when its parent is about:blank too, where the two share a URL.
+TEST(MainFrame, JavascriptURLsInMarkupRunAndReleaseTheParentsLoad) {
+  useBindings();
+  ASSERT_TRUE(server().port > 0);
+  for (const char* route : {"/nav/jsframes", "/nav/jsframeset"}) {
+    HeadlessRenderer r{HeadlessOptions()};
+    std::string error;
+    ASSERT_TRUE(r.load(server().url(route), &error)) << route << ": " << error;
+    if (!jsAvailable(r.page())) return;
+    EXPECT_TRUE(r.page().isLoadComplete()) << route;
+    EXPECT_EQ(evalString(r, "document.readyState"), std::string("complete")) << route;
+    EXPECT_EQ(evalString(r, "seen[seen.length - 1]"), std::string("parent load")) << route;
+    EXPECT_EQ(evalString(r, "String(seen.length)"), std::string(route == std::string("/nav/jsframes") ? "6" : "3")) << route;
+    EXPECT_EQ(evalString(r, "String(ran)"), std::string("1")) << route;
+    EXPECT_EQ(evalString(r, "document.getElementById('e').contentDocument.body.innerHTML"), std::string("<b>hello</b>")) << route;
+  }
+  url::URL blank = url::URL::parse(std::string_view("about:blank"));
+  {
+    HeadlessRenderer r{HeadlessOptions()};
+    r.page().loadHTML(u"<!DOCTYPE html><script>window.ran = 0; window.loads = 0;</script><iframe src=\"javascript:parent.ran++;'<b>x</b>'\" onload=\"loads++\"></iframe>", blank);
+    r.runUntil([&] { return r.page().isLoadComplete(); });
+    if (!jsAvailable(r.page())) return;
+    EXPECT_TRUE(r.page().isLoadComplete());
+    EXPECT_EQ(evalString(r, "ran + ' ' + loads"), std::string("1 1"));
+  }
+  {
+    HeadlessRenderer r{HeadlessOptions()};
+    r.page().loadHTML(u"<!DOCTYPE html><iframe></iframe>", blank);
+    r.runUntil([&] { return r.page().isLoadComplete(); });
+    if (!jsAvailable(r.page())) return;
+    evalString(r, "window.ran = 0; var d = document.querySelector('iframe').contentDocument, m = d.createElement('meta'); "
+                  "m.httpEquiv = 'refresh'; m.content = '0; url=javascript:parent.ran = 1'; d.head.append(m); ''");
+    r.page().eventLoop().runUntilIdle(0.1);
+    EXPECT_EQ(evalString(r, "String(ran)"), std::string("0"));
+  }
+}
+
 TEST(MainFrame, TheSecondNavigationWinsAndTheFirstResponseIsIgnored) {
   useBindings();
   ASSERT_TRUE(server().port > 0);
@@ -683,6 +751,22 @@ TEST(Robustness, NavigationsToNonsense) {
 
 // src/dom/event_dispatch.cpp: removing a once listener can finalize its target's wrapper while the listener list is mid-erase, and
 // the finalizer walks that list.
+// src/dom/event_dispatch.cpp ends a dispatch by erasing the removed listeners from listeners_. A listener's destructor there can finalize
+// the target's own wrapper, whose traceJS then walks the vector in the middle of the erase and crashes (contract request: destroy them
+// after the erase). The awaiting function is gone by then, having finished in the microtask checkpoint after the listener.
+TEST(Robustness, AOnceListenerDestroyedAfterTheDispatchOutlivesTheElementsWrapper) {
+  TEST_SKIP_UNTIL("proto2-followups");
+  useBindings();
+  HeadlessRenderer r{HeadlessOptions()};
+  std::string error;
+  ASSERT_TRUE(r.load("about:blank", &error)) << error;
+  if (!jsAvailable(r.page())) return;
+  evalString(r, "(async function () { var f = document.createElement('iframe'); f.srcdoc = 'x'; "
+                "var loaded = new Promise(function (resolve) { f.addEventListener('load', resolve, {once: true}); }); "
+                "document.documentElement.appendChild(f); await loaded; f.remove(); })(); ''");
+  r.page().eventLoop().runUntilIdle(0.1);
+}
+
 TEST(Robustness, AOnceListenerHoldingTheLastReferenceToItsTarget) {
   useBindings();
   HeadlessRenderer r{HeadlessOptions()};

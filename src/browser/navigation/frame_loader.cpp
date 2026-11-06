@@ -49,17 +49,23 @@ String documentReferrer(const url::URL& referrer, loader::ReferrerPolicy policy,
   return String::fromUtf8(referrer.origin() + "/");
 }
 
-// ARCHITECTURE.md §13: a declarative refresh with a delay is ignored in headless runs, so that a dump does not depend on when it is
-// taken; delay 0 is followed. Scans for the refresh the meta element acted on (the first valid one).
-bool hasDelayedDeclarativeRefresh(dom::Document& document) {
+// The refresh the meta element acted on: the first valid one in the document.
+std::optional<html::RefreshDirective> declarativeRefreshOf(dom::Document& document) {
   static const dom::QualifiedName kEquiv = dom::QualifiedName::attribute(AtomicString("http-equiv"));
   static const dom::QualifiedName kContent = dom::QualifiedName::attribute(AtomicString("content"));
   for (dom::Element* e = dom::ElementTraversal::firstWithin(document); e; e = dom::ElementTraversal::next(*e)) {
     if (!e->isHTMLElement() || e->localName() != "meta" || !e->getAttribute(kEquiv).equalsIgnoringASCIICase(u"refresh")) continue;
     std::optional<html::RefreshDirective> directive = html::parseRefreshContent(e->getAttribute(kContent).view(), document.url());
-    if (directive) return directive->seconds > 0;
+    if (directive) return directive;
   }
-  return false;
+  return std::nullopt;
+}
+
+// ARCHITECTURE.md §13: a declarative refresh with a delay is ignored in headless runs, so that a dump does not depend on when it is
+// taken; delay 0 is followed.
+bool hasDelayedDeclarativeRefresh(dom::Document& document) {
+  std::optional<html::RefreshDirective> directive = declarativeRefreshOf(document);
+  return directive && directive->seconds > 0;
 }
 
 }  // namespace
@@ -267,8 +273,11 @@ void FrameLoader::navigate(NavigationRequest request) {
   }
   bool historyLoad = request.kind == Kind::BackForward || request.kind == Kind::Reload;
   request.pageInitiated = !historyLoad && (source || request.referrer.isValid());
-  // The meta element asks through Frame::navigate, from a task: a replacing navigation with no script behind it.
-  bool declarativeRefresh = !historyLoad && request.replace && !source && request.kind == Kind::Normal && request.referrer.isValid();
+  // The meta element asks through Frame::navigate, from a task: a replacing navigation with no script behind it, and the document's own
+  // URL as referrer. A frame owner's first navigation looks the same with its parent's URL, which is this URL too when both are
+  // about:blank: a blank frame with no refresh in it was asked by its owner.
+  bool declarativeRefresh = !historyLoad && request.replace && !source && request.kind == Kind::Normal && document && request.referrer == document->url() &&
+                            !(initialEmpty_ && frame_.parent() && !declarativeRefreshOf(*document));
   // §4.2.5.3 "shared declarative refresh steps": "If urlRecord's scheme is javascript, then return."
   if (declarativeRefresh && request.url.scheme() == "javascript") return;
   if (declarativeRefresh && document && !initialEmpty_) {
@@ -575,14 +584,24 @@ void FrameLoader::forEachFrameInTree(const Fn& fn) {
     if (!frame->isDetached()) fn(frame->loader());
 }
 
+// A document's unload counter counts while it unloads and while the frames inside it do (Blink's FrameLoader::DetachDocument: "must be
+// incremented both when unloading itself and when unloading its descendants"), but only up to the frame that is going away: what is
+// around it stays open, and a frame further in that has not started yet is not unloading (tests/probes/browser-navigation, openDuringUnload).
+template <typename Fn>
+void FrameLoader::forEachUnloadingFrame(const Fn& fn) {
+  forEachFrameInTree([&](FrameLoader& loader) {
+    std::vector<FrameLoader*> held;
+    for (Frame* frame = &loader.frame_; frame; frame = frame == &frame_ ? nullptr : frame->parent()) held.push_back(&frame->loader());
+    for (FrameLoader* each : held) ++each->unloadCounter_;
+    fn(loader);
+    for (FrameLoader* each : held) --each->unloadCounter_;
+  });
+}
+
 // §7.4.2.4 "prompt to unload": the event runs for the document and its descendants; nothing here can ask the user.
 void FrameLoader::promptToUnload() {
-  forEachFrameInTree([](FrameLoader& loader) {
-    Window* window = loader.frame_.windowIfExists();
-    if (!window) return;
-    ++loader.unloadCounter_;
-    window->dispatchEvent(*makeRef<dom::BeforeUnloadEvent>(AtomicString("beforeunload")));
-    --loader.unloadCounter_;
+  forEachUnloadingFrame([](FrameLoader& loader) {
+    if (Window* window = loader.frame_.windowIfExists()) window->dispatchEvent(*makeRef<dom::BeforeUnloadEvent>(AtomicString("beforeunload")));
   });
 }
 
@@ -591,11 +610,9 @@ void FrameLoader::unloadDocument() {
   RefPtr<dom::Document> document = frame_.document();
   RefPtr<Window> window = frame_.windowIfExists();
   if (!document || !window) return;
-  ++unloadCounter_;
   window->dispatchEvent(*makeRef<dom::PageTransitionEvent>(AtomicString("pagehide"), false));
   document->setVisible(false);
   window->dispatchEvent(*dom::Event::create(AtomicString("unload")));
-  --unloadCounter_;
 }
 
 // --- response handling ------------------------------------------------------------------------------------------------
@@ -743,7 +760,7 @@ void FrameLoader::applyRefreshHeader(const std::string& value) {
 bool FrameLoader::prepareCommit(const url::URL& u) {
   saveScrollPosition();
   uint64_t id = navigationId_;
-  forEachFrameInTree([](FrameLoader& loader) { loader.unloadDocument(); });
+  forEachUnloadingFrame([](FrameLoader& loader) { loader.unloadDocument(); });
   if (frame_.isDetached() || id != navigationId_) return false;
   updateHistoryForCommit(u);
   return true;

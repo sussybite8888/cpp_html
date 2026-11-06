@@ -652,6 +652,15 @@ await (async () => {
   await wait(150);
   r.written = {ran: window.refreshRan, stayed: !!written.getElementById('stayed')};
   b.remove();
+  // The element appended to a blank frame's own document: no script is running when it fires, and it is no owner's navigation.
+  const c = await frame(null);
+  const meta = c.contentDocument.createElement('meta');
+  meta.httpEquiv = 'refresh';
+  meta.content = '0; url=javascript:parent.refreshRan=3';
+  c.contentDocument.head.append(meta);
+  await wait(150);
+  r.appended = {ran: window.refreshRan, url: here(c)};
+  c.remove();
   out.refreshJavascript = r;
 })().catch((e) => { out.errors = (out.errors || []).concat(strip(e.name + ': ' + e.message + (e.stack || ''))); }).finally(() => out.lengths.push(history.length - firstLength));
 // --- location.hash with nothing to change --------------------------------------------------------------------------------
@@ -887,5 +896,123 @@ await (async () => {
     f.remove();
   }
   out.documentOpen = r;
+})().catch((e) => { out.errors = (out.errors || []).concat(strip(e.name + ': ' + e.message + (e.stack || ''))); }).finally(() => out.lengths.push(history.length - firstLength));
+// --- a javascript: URL in markup runs, and the parent's load comes after every frame's -------------------------------------
+await (async () => {
+  const r = {};
+  for (const route of ['jsframes', 'jsframeset']) {
+    const f = await frame('/nav/' + route);
+    await wait();
+    const w = f.contentWindow;
+    const kids = [...f.contentDocument.querySelectorAll('iframe, frame')];
+    r[route] = {
+      seen: w.seen.slice().sort(), parentLast: w.seen[w.seen.length - 1], ran: w.ran, ready: f.contentDocument.readyState,
+      kids: kids.map((k) => [k.id, k.contentDocument.readyState, k.contentDocument.documentElement.outerHTML, here(k)]),
+    };
+    f.remove();
+  }
+  out.markupJavascript = r;
+  takeLog();
+})().catch((e) => { out.errors = (out.errors || []).concat(strip(e.name + ': ' + e.message + (e.stack || ''))); }).finally(() => out.lengths.push(history.length - firstLength));
+// --- document.open and document.write while the document unloads ------------------------------------------------------------
+await (async () => {
+  const r = {};
+  const types = ['beforeunload', 'pagehide', 'unload'];
+  // The document's own handler: nothing opens, and the navigation that fired it goes on.
+  for (const type of types) {
+    for (const method of ['open', 'write', 'writeln']) {
+      window.unloadSeen = [];
+      const f = await frame('/nav/unloadopen?event=' + type + '&method=' + method);
+      await navigated(f, () => { f.contentWindow.location.replace('/nav/log.html?afteropen'); });
+      await wait(20);
+      r[type + ' ' + method] = {seen: window.unloadSeen, url: here(f), ready: f.contentDocument.readyState};
+      f.remove();
+    }
+  }
+  takeLog();
+  const body = (d) => d.body ? d.body.textContent.trim() : null;
+  const opened = (d, method) => {
+    try {
+      const v = d[method]('<p>x</p>');
+      return method + ' ' + (v === d ? 'document' : String(v)) + ' ' + d.readyState + ' ' + body(d);
+    } catch (e) {
+      return method + ' threw ' + e.name;
+    }
+  };
+  // A frame inside a document being unloaded, and the document around it, each opening the other.
+  const nested = async (type, who, method) => {
+    const seen = [];
+    const f = await frame('/nav/parent.html');
+    await wait(20);
+    const inner = f.contentDocument.querySelector('iframe');
+    const outerDoc = f.contentDocument, innerDoc = inner.contentDocument;
+    if (who === 'kid opens parent') inner.contentWindow.addEventListener(type, () => seen.push(opened(outerDoc, method)));
+    else f.contentWindow.addEventListener(type, () => seen.push(opened(innerDoc, method)));
+    await navigated(f, () => { f.contentWindow.location.replace('/nav/log.html?afteropen'); });
+    await wait(20);
+    const result = {seen, url: here(f), ready: f.contentDocument.readyState};
+    f.remove();
+    return result;
+  };
+  for (const type of types) {
+    for (const who of ['kid opens parent', 'parent opens kid']) {
+      for (const method of ['open', 'write']) r[type + ' ' + who + ' ' + method] = await nested(type, who, method);
+    }
+  }
+  takeLog();
+  // A frame inside asks the document going away to go somewhere else: the navigation under way goes on.
+  for (const type of types) {
+    const f = await frame('/nav/parent.html');
+    await wait(20);
+    const outer = f.contentWindow;
+    outer.document.querySelector('iframe').contentWindow.addEventListener(type, () => { outer.location.replace('/nav/log.html?redirected'); });
+    await navigated(f, () => { outer.location.replace('/nav/log.html?afteropen'); });
+    await wait(100);
+    r[type + ' kid redirects parent'] = {url: here(f)};
+    f.remove();
+  }
+  takeLog();
+  // Only the frame inside navigates: the document around it is not unloading.
+  for (const type of types) {
+    const seen = [];
+    const f = await frame('/nav/parent.html');
+    await wait(20);
+    const inner = f.contentDocument.querySelector('iframe');
+    const outerDoc = f.contentDocument;
+    inner.contentWindow.addEventListener(type, () => seen.push(opened(outerDoc, 'open')));
+    inner.contentWindow.location.replace('/nav/log.html?kidgoes');
+    await wait(150);
+    r[type + ' kid alone'] = {seen, parentBody: body(outerDoc), kidConnected: inner.isConnected, parentReady: outerDoc.readyState, same: f.contentDocument === outerDoc};
+    f.remove();
+  }
+  takeLog();
+  // A frame that is removed.
+  {
+    const seen = [];
+    const f = await frame('/nav/log.html?removed');
+    await wait(20);
+    const d = f.contentDocument;
+    f.contentWindow.addEventListener('unload', () => seen.push(opened(d, 'open')));
+    f.contentWindow.addEventListener('pagehide', () => seen.push(opened(d, 'write')));
+    f.remove();
+    r.removed = {seen, after: body(d)};
+  }
+  takeLog();
+  // A document left open by script still has its insertion point: the write goes in, and the navigation goes on.
+  {
+    const seen = [];
+    const f = await frame(null);
+    const d = f.contentDocument;
+    d.open();
+    d.write('<p>first</p>');
+    f.contentWindow.addEventListener('unload', () => { seen.push(opened(d, 'write')); seen.push(opened(d, 'open')); });
+    await navigated(f, () => { f.contentWindow.location.replace('/nav/log.html?afteropen'); });
+    await wait(20);
+    r.leftOpen = {seen, url: here(f), ready: f.contentDocument.readyState};
+    f.remove();
+  }
+  takeLog();
+  delete window.unloadSeen;
+  out.openDuringUnload = r;
 })().catch((e) => { out.errors = (out.errors || []).concat(strip(e.name + ': ' + e.message + (e.stack || ''))); }).finally(() => out.lengths.push(history.length - firstLength));
 return out;

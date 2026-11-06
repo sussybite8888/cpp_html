@@ -9,6 +9,13 @@ function frame(attrs) {
     document.documentElement.appendChild(f);
   });
 }
+// Runs fn and waits for the frame's next load, and for that dispatch to end: the listener goes away when it does.
+async function loadAfter(f, fn) {
+  const loaded = new Promise((resolve) => f.addEventListener('load', resolve, {once: true}));
+  fn();
+  await loaded;
+  await tick(1);
+}
 function events(w, fn) {
   for (const type of ['beforeunload', 'pagehide', 'unload']) w.addEventListener(type, () => fn(type));
 }
@@ -41,6 +48,80 @@ promise_test(async function() {
   await tick(50);
   assert_equals(h.isConnected, false);
 }, 'unload handlers doing everything');
+
+// HTML 8.4.1 and 8.4.3: nothing opens during beforeunload, pagehide or unload, and the navigation that fired the handler goes on.
+for (const type of ['beforeunload', 'pagehide', 'unload']) {
+  promise_test(async function() {
+    for (const method of ['open', 'write', 'writeln']) {
+      const f = await frame({srcdoc: '<p>x'});
+      const old = f.contentDocument;
+      const seen = [];
+      f.contentWindow.addEventListener(type, () => {
+        seen.push(old[method]('<p>y') === undefined ? 'undefined' : 'document', old.readyState, old.body.textContent);
+      });
+      await loadAfter(f, () => { f.srcdoc = '<p>next'; });
+      assert_array_equals(seen, [method === 'open' ? 'document' : 'undefined', 'complete', 'x'], method);
+      assert_equals(f.contentDocument.body.textContent, 'next', method);
+      f.remove();
+    }
+  }, 'document.open and write do nothing during ' + type);
+
+  promise_test(async function() {
+    // A frame inside the document going away cannot open the document around it; that document can open the frame.
+    const f = await frame({srcdoc: '<iframe srcdoc="<p>inner"></iframe><p>outer'});
+    await tick(50);
+    const outerDoc = f.contentDocument;
+    const inner = outerDoc.querySelector('iframe');
+    const seen = [];
+    inner.contentWindow.addEventListener(type, () => {
+      outerDoc.open();
+      seen.push(outerDoc.readyState, outerDoc.body.textContent);
+    });
+    await loadAfter(f, () => { f.srcdoc = '<p>next'; });
+    assert_array_equals(seen, ['complete', 'outer']);
+    assert_equals(f.contentDocument.body.textContent, 'next');
+    f.remove();
+
+    const g = await frame({srcdoc: '<iframe srcdoc="<p>inner"></iframe>'});
+    await tick(50);
+    const innerDoc = g.contentDocument.querySelector('iframe').contentDocument;
+    g.contentWindow.addEventListener(type, () => {
+      innerDoc.open();
+      seen.push(innerDoc.readyState);
+    });
+    await loadAfter(g, () => { g.srcdoc = '<p>next'; });
+    assert_equals(seen[2], 'loading');
+    assert_equals(g.contentDocument.body.textContent, 'next');
+    g.remove();
+  }, 'the unload counter during ' + type + ' covers the document and what is around the frame, not the frames inside');
+
+  promise_test(async function() {
+    // A navigation asked for from a frame inside waits like one from the document itself: the first goes on.
+    const f = await frame({srcdoc: '<iframe srcdoc="<p>inner"></iframe>'});
+    await tick(50);
+    const outer = f.contentWindow;
+    outer.document.querySelector('iframe').contentWindow.addEventListener(type, () => { outer.location.replace('about:blank#refused'); });
+    await loadAfter(f, () => { f.srcdoc = '<p>next'; });
+    await tick(50);
+    assert_equals(f.contentDocument.body.textContent, 'next');
+    f.remove();
+  }, 'a frame inside cannot redirect the document going away during ' + type);
+}
+
+promise_test(async function() {
+  // A javascript: URL in markup. The parent's load waits for each frame, and the script runs.
+  const f = document.createElement('iframe');
+  f.srcdoc = `<script>window.seen = []; window.ran = 0; addEventListener('load', () => seen.push('parent'));</` + `script>
+    <iframe src="javascript:parent.ran++;void(0)" onload="seen.push('void')"></iframe>
+    <iframe src="javascript:parent.ran++;'<b>hello</b>'" onload="seen.push('string')"></iframe>`;
+  await loadAfter(f, () => document.documentElement.appendChild(f));
+  const w = f.contentWindow;
+  assert_equals(w.ran, 2);
+  assert_equals(w.seen.length, 3);
+  assert_equals(w.seen[2], 'parent');
+  assert_equals(f.contentDocument.querySelectorAll('iframe')[1].contentDocument.body.innerHTML, '<b>hello</b>');
+  f.remove();
+}, 'javascript: URLs in markup run and release the parent\'s load');
 
 promise_test(async function() {
   const f = await frame({srcdoc: '<p>x'});

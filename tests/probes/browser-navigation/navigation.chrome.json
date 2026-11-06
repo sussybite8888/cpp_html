@@ -16,6 +16,8 @@
     40,
     40,
     42,
+    43,
+    43,
     43
   ],
   "loadOrder": [
@@ -642,6 +644,10 @@
     "written": {
       "ran": 0,
       "stayed": true
+    },
+    "appended": {
+      "ran": 0,
+      "url": "about:blank"
     }
   },
   "hashNoChange": {
@@ -873,5 +879,276 @@
       "closed complete",
       "parent load"
     ]
+  },
+  "markupJavascript": {
+    "jsframes": {
+      "seen": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "parent load"
+      ],
+      "parentLast": "parent load",
+      "ran": 1,
+      "ready": "complete",
+      "kids": [
+        [
+          "a",
+          "complete",
+          "<html><head></head><body></body></html>",
+          "about:blank"
+        ],
+        [
+          "b",
+          "complete",
+          "<html><head></head><body></body></html>",
+          "about:blank"
+        ],
+        [
+          "c",
+          "complete",
+          "<html><head></head><body></body></html>",
+          "about:blank"
+        ],
+        [
+          "d",
+          "complete",
+          "<html><head></head><body></body></html>",
+          "about:blank"
+        ],
+        [
+          "e",
+          "complete",
+          "<html><head></head><body><b>hello</b></body></html>",
+          "about:blank"
+        ]
+      ]
+    },
+    "jsframeset": {
+      "seen": [
+        "a",
+        "e",
+        "parent load"
+      ],
+      "parentLast": "parent load",
+      "ran": 1,
+      "ready": "complete",
+      "kids": [
+        [
+          "a",
+          "complete",
+          "<html><head></head><body></body></html>",
+          "about:blank"
+        ],
+        [
+          "e",
+          "complete",
+          "<html><head></head><body><b>hello</b></body></html>",
+          "about:blank"
+        ]
+      ]
+    }
+  },
+  "openDuringUnload": {
+    "beforeunload open": {
+      "seen": [
+        "document complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "beforeunload write": {
+      "seen": [
+        "undefined complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "beforeunload writeln": {
+      "seen": [
+        "undefined complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "pagehide open": {
+      "seen": [
+        "document complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "pagehide write": {
+      "seen": [
+        "undefined complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "pagehide writeln": {
+      "seen": [
+        "undefined complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "unload open": {
+      "seen": [
+        "document complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "unload write": {
+      "seen": [
+        "undefined complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "unload writeln": {
+      "seen": [
+        "undefined complete orig\n      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');\n      addEventListener(type, function() {\n        var result;\n        try {\n          var value = document[method]('<p>x</p>');\n          result = value === document ? 'document' : String(value);\n        } catch (e) { result = 'threw ' + e.name; }\n        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);\n      });\n      "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "beforeunload kid opens parent open": {
+      "seen": [
+        "open document complete "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "beforeunload kid opens parent write": {
+      "seen": [
+        "write undefined complete "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "beforeunload parent opens kid open": {
+      "seen": [
+        "open document loading null"
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "beforeunload parent opens kid write": {
+      "seen": [
+        "write undefined loading x"
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "pagehide kid opens parent open": {
+      "seen": [
+        "open document complete "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "pagehide kid opens parent write": {
+      "seen": [
+        "write undefined complete "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "pagehide parent opens kid open": {
+      "seen": [
+        "open document loading null"
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "pagehide parent opens kid write": {
+      "seen": [
+        "write undefined loading x"
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "unload kid opens parent open": {
+      "seen": [
+        "open document complete "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "unload kid opens parent write": {
+      "seen": [
+        "write undefined complete "
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "unload parent opens kid open": {
+      "seen": [
+        "open document loading null"
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "unload parent opens kid write": {
+      "seen": [
+        "write undefined loading x"
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    },
+    "beforeunload kid redirects parent": {
+      "url": "ORIGIN/nav/log.html?afteropen"
+    },
+    "pagehide kid redirects parent": {
+      "url": "ORIGIN/nav/log.html?afteropen"
+    },
+    "unload kid redirects parent": {
+      "url": "ORIGIN/nav/log.html?afteropen"
+    },
+    "beforeunload kid alone": {
+      "seen": [
+        "open document loading null"
+      ],
+      "parentBody": null,
+      "kidConnected": false,
+      "parentReady": "loading",
+      "same": true
+    },
+    "pagehide kid alone": {
+      "seen": [
+        "open document loading null"
+      ],
+      "parentBody": null,
+      "kidConnected": false,
+      "parentReady": "loading",
+      "same": true
+    },
+    "unload kid alone": {
+      "seen": [
+        "open document loading null"
+      ],
+      "parentBody": null,
+      "kidConnected": false,
+      "parentReady": "loading",
+      "same": true
+    },
+    "removed": {
+      "seen": [
+        "write undefined complete ",
+        "open document complete "
+      ],
+      "after": ""
+    },
+    "leftOpen": {
+      "seen": [
+        "write undefined complete first",
+        "open document complete first"
+      ],
+      "url": "ORIGIN/nav/log.html?afteropen",
+      "ready": "complete"
+    }
   }
 }

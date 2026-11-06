@@ -108,6 +108,27 @@ ROUTES = {
       d.close();
       seen.push('closed ' + d.readyState);
       </script>"""),
+    # A javascript: URL in markup: no script is behind the navigation, and the parent's load waits for each frame.
+    "/nav/jsframes": lambda h: html(h, b"""<!DOCTYPE html><script>window.seen = []; window.ran = 0; addEventListener('load', function() { seen.push('parent load'); });</script>
+      <iframe id=a src="javascript:false" onload="seen.push('a')"></iframe>
+      <iframe id=b src="javascript:void(0)" onload="seen.push('b')"></iframe>
+      <iframe id=c src="javascript:;" onload="seen.push('c')"></iframe>
+      <iframe id=d src="javascript:''" onload="seen.push('d')"></iframe>
+      <iframe id=e src="javascript:parent.ran++;'<b>hello</b>'" onload="seen.push('e')"></iframe>"""),
+    "/nav/jsframeset": lambda h: html(h, b"""<!DOCTYPE html><html><head><script>window.seen = []; window.ran = 0; addEventListener('load', function() { seen.push('parent load'); });</script></head>
+      <frameset rows="*,*"><frame id=a src="javascript:void(0)" onload="seen.push('a')"><frame id=e src="javascript:parent.ran++;'<b>hello</b>'" onload="seen.push('e')"></frameset></html>"""),
+    # HTML 8.4.1: open() and an implicit open from write() do nothing while the document unloads.
+    "/nav/unloadopen": lambda h: html(h, b"""<!DOCTYPE html><title>t</title><p>orig</p><script>
+      var q = new URLSearchParams(location.search), type = q.get('event'), method = q.get('method');
+      addEventListener(type, function() {
+        var result;
+        try {
+          var value = document[method]('<p>x</p>');
+          result = value === document ? 'document' : String(value);
+        } catch (e) { result = 'threw ' + e.name; }
+        if (top.unloadSeen) top.unloadSeen.push(result + ' ' + document.readyState + ' ' + document.body.textContent);
+      });
+      </script>"""),
     "/nav/mailtoload": lambda h: html(h, b"<!DOCTYPE html><script>location.href = 'mailto:a@b.c';</script><p id=kept>kept"),
     "/nav/badpng.png": lambda h: h.respond(200, [("Content-Type", "image/png")], b"not an image"),
     "/nav/clip.mp4": lambda h: h.respond(200, [("Content-Type", "video/mp4")], b"not a video"),
