@@ -122,10 +122,18 @@ void clearInlineFragmentRefs(LayoutObject& root) {
 
 using Items = std::vector<std::unique_ptr<LayoutObject>>;
 
-// Takes the children out, anonymous table parts dissolved. Those go away here.
+bool isEmptyAnonymous(const LayoutObject& o) {
+  if (!o.isAnonymousBox() || o.isReplaced()) return false;
+  for (const LayoutObject* c = o.firstChild(); c; c = c->nextSibling())
+    if (!isEmptyAnonymous(*c)) return false;
+  return true;
+}
+
+// Takes the children out, anonymous table parts dissolved. Those go away here, as do anonymous boxes with nothing in them.
 void takeLogicalChildren(LayoutObject& parent, Items& items) {
   while (LayoutObject* c = parent.firstChild()) {
     std::unique_ptr<LayoutObject> owned = parent.removeChild(*c);
+    if (isEmptyAnonymous(*owned)) continue;
     if (isAnonymousTablePart(*owned)) {
       takeLogicalChildren(*owned, items);
       continue;
@@ -135,10 +143,11 @@ void takeLogicalChildren(LayoutObject& parent, Items& items) {
   }
 }
 
-void arrange(LayoutTreeBuilder& builder, LayoutObject& parent, Context context, Items& items, size_t begin, size_t end) {
+void arrange(LayoutTreeBuilder& builder, LayoutObject& parent, Context context, Items& items, size_t begin, size_t end,
+             LayoutObject* before = nullptr) {
   for (size_t i = begin; i < end;) {
     if (belongsIn(*items[i], context)) {
-      parent.insertChild(std::move(items[i]), nullptr);
+      parent.insertChild(std::move(items[i]), before);
       ++i;
       continue;
     }
@@ -146,7 +155,7 @@ void arrange(LayoutTreeBuilder& builder, LayoutObject& parent, Context context, 
     while (runEnd < end && !belongsIn(*items[runEnd], context)) ++runEnd;
     std::unique_ptr<LayoutBox> anonymous = builder.createAnonymousBox(parent.style(), anonymousDisplayFor(context));
     LayoutBox& box = *anonymous;
-    parent.insertChild(std::move(anonymous), nullptr);
+    parent.insertChild(std::move(anonymous), before);
     arrange(builder, box, contextInside(context), items, i, runEnd);
     i = runEnd;
   }
@@ -189,6 +198,59 @@ void fixupBlockInInline(LayoutTreeBuilder& builder, LayoutBox& wrapper) {
   }
 }
 
+// The builder puts a new object next to its logical sibling, and that sibling can be deep in anonymous boxes: a block in an anonymous
+// row of a plain block's anonymous table, a row in the anonymous cell of a table. That is not the place for it, and which place is
+// depends on what comes before and after it: all the box around the anonymous boxes holds is arranged anew. The anonymous boxes on the
+// way down to `keep` cannot go yet, the builder is iterating over their children: they stay, empty, after the rest.
+void takeItemsAround(LayoutObject& from, const LayoutObject& keep, Items& items) {
+  for (LayoutObject* c = from.firstChild(); c;) {
+    LayoutObject* next = c->nextSibling();
+    bool isOnPath = false;
+    for (const LayoutObject* a = &keep; a && !isOnPath; a = a->parent()) isOnPath = a == c;
+    if (isOnPath) {
+      takeItemsAround(*c, keep, items);
+    } else {
+      std::unique_ptr<LayoutObject> owned = from.removeChild(*c);
+      if (isAnonymousTablePart(*owned)) {
+        takeLogicalChildren(*owned, items);
+      } else if (!isEmptyAnonymous(*owned)) {
+        clearInlineFragmentRefs(*owned);
+        items.push_back(std::move(owned));
+      }
+    }
+    c = next;
+  }
+}
+
+bool hoistMisplacedChildren(LayoutTreeBuilder& builder, LayoutBox& parent) {
+  if (!isAnonymousTablePart(parent)) return false;
+  const Context context = contextOf(parent);
+  bool isMisplaced = false;
+  for (const LayoutObject* c = parent.firstChild(); c && !isMisplaced; c = c->nextSibling())
+    isMisplaced = !isAnonymousTablePart(*c) && !belongsIn(*c, context);
+  if (!isMisplaced) return false;
+  LayoutObject* top = &parent;
+  while (top->parent() && isAnonymousTablePart(*top->parent())) top = top->parent();
+  LayoutObject* around = top->parent();
+  if (!around || !around->isBox()) return false;
+  Items items;
+  takeItemsAround(*around, parent, items);
+  arrange(builder, *around, contextOf(static_cast<LayoutBox&>(*around)), items, 0, items.size(), top);
+  return true;
+}
+
+// An anonymous table part that has lost all it held cannot remove itself: the builder is iterating over its parent's children. An
+// anonymous block without anything in it is nothing to anyone, and normalization of its parent removes it when it gets to it.
+void neutralizeIfEmpty(LayoutTreeBuilder& builder, LayoutBox& parent) {
+  style::StyleDifference difference;
+  difference.layout = true;
+  for (LayoutObject* a = &parent; a && a->parent() && a->isAnonymousBox() && isEmptyAnonymous(*a); a = a->parent()) {
+    const EDisplay d = a->style().display();
+    if (isAnonymousTablePart(*a) && d != EDisplay::InlineTable)
+      a->setStyle(builder.createAnonymousBox(a->parent()->style(), EDisplay::Block)->styleRef(), difference);
+  }
+}
+
 }  // namespace
 
 void fixupTableChildren(LayoutTreeBuilder& builder, LayoutBox& parent) {
@@ -201,24 +263,17 @@ void fixupTableChildren(LayoutTreeBuilder& builder, LayoutBox& parent) {
       return;
     }
   }
+  if (hoistMisplacedChildren(builder, parent)) {
+    neutralizeIfEmpty(builder, parent);
+    return;
+  }
   const Context context = contextOf(parent);
   if (!isWellFormed(parent, context)) {
     Items items;
     takeLogicalChildren(parent, items);
     arrange(builder, parent, context, items, 0, items.size());
   }
-  // An anonymous table part that has lost all it held cannot remove itself: the builder is iterating over its parent's children. A
-  // block without anything in it is nothing to anyone, and normalization of its parent removes it when it gets to it.
-  if (isAnonymousTablePart(parent) && !parent.firstChild() && parent.style().display() != EDisplay::InlineTable) {
-    style::StyleDifference difference;
-    difference.layout = true;
-    for (LayoutObject* a = &parent; a && isAnonymousTablePart(*a); a = a->parent()) {
-      bool empty = true;
-      for (const LayoutObject* c = a->firstChild(); c && empty; c = c->nextSibling()) empty = c->style().display() == EDisplay::Block && !c->firstChild() && c->isAnonymousBox();
-      if (!empty || !a->parent()) break;
-      a->setStyle(builder.createAnonymousBox(a->parent()->style(), EDisplay::Block)->styleRef(), difference);
-    }
-  }
+  neutralizeIfEmpty(builder, parent);
 }
 
 }  // namespace web::layout

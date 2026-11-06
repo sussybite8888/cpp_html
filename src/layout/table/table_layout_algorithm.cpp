@@ -35,9 +35,9 @@ bool isFixedTableLayout(const style::ComputedStyle& s) {
   return s.tableLayout() == style::ETableLayout::Fixed && !logicalWidthLength(s, LengthKind::Main).isAuto();
 }
 
-// border-spacing in the table's writing mode (CSS 2.1 §17.6.1); none with collapsed borders (§17.6.2) or without columns.
-LogicalSize tableBorderSpacing(const style::ComputedStyle& s, bool hasColumns) {
-  if (s.borderCollapse() == style::EBorderCollapse::Collapse || !hasColumns) return {};
+// border-spacing in the table's writing mode (CSS 2.1 §17.6.1), none with collapsed borders (§17.6.2).
+LogicalSize tableBorderSpacing(const style::ComputedStyle& s) {
+  if (s.borderCollapse() == style::EBorderCollapse::Collapse) return {};
   const style::LengthSize& spacing = s.borderSpacing();
   const LayoutUnit horizontal(spacing.width.value()), vertical(spacing.height.value());
   return s.isHorizontalWritingMode() ? LogicalSize{horizontal, vertical} : LogicalSize{vertical, horizontal};
@@ -191,7 +191,7 @@ LayoutUnit captionMinInlineSize(const TableStructure& grid, const ConstraintSpac
 MinMaxSizes tableMinMaxInlineSizes(const TableAlgorithmData& data, const BlockNode& node, const ConstraintSpace& space, bool forSizeOfContainer) {
   const style::ComputedStyle& s = node.style();
   const LayoutUnit bp = (tableBorders(data, node, space) + tablePadding(data, node, space)).inlineSum();
-  const LogicalSize spacing = tableBorderSpacing(s, !data.columns.empty());
+  const LogicalSize spacing = tableBorderSpacing(s);
   const LayoutUnit undistributable = tableUndistributableInlineSpace(data.columns, bp, spacing.inlineSize);
   const bool isFixedPercentWidth = forSizeOfContainer && data.isFixedLayout && logicalWidthLength(s, LengthKind::Main).hasPercent();
   MinMaxSizes sizes = tableGridInlineMinMax(data.columns, undistributable, data.isFixedLayout, isFixedPercentWidth);
@@ -202,8 +202,10 @@ MinMaxSizes tableMinMaxInlineSizes(const TableAlgorithmData& data, const BlockNo
 // Brings the box's TableAlgorithmData up to date (table_layout_algorithm.h says when it is).
 TableAlgorithmData& ensureTableData(const BlockNode& node, const ConstraintSpace& space) {
   LayoutBox& box = *node.box();
-  auto* data = static_cast<TableAlgorithmData*>(box.algorithmData());
-  if (data && box.cachedMinMaxSizes(MinMaxSizesType::Content)) return *data;
+  auto* data = dynamic_cast<TableAlgorithmData*>(box.algorithmData());
+  // BlockNode::computeIntrinsicSizes also writes that cache from an aspect ratio, without coming here: it says so.
+  const std::optional<MinMaxSizesResult>& cached = box.cachedMinMaxSizes(MinMaxSizesType::Content);
+  if (data && cached && !cached->dependsOnBlockConstraints) return *data;
   if (!data) {
     auto fresh = std::make_unique<TableAlgorithmData>();
     data = fresh.get();
@@ -225,7 +227,7 @@ TableAlgorithmData& ensureTableData(const BlockNode& node, const ConstraintSpace
   };
   data->collapsedBorders.build(box, grid, static_cast<uint32_t>(columnCountFromElements()), wd);
 
-  const LogicalSize spacing = tableBorderSpacing(s, grid.cellColumnCount > 0 || !data->columns.empty());
+  const LogicalSize spacing = tableBorderSpacing(s);
   std::vector<std::optional<TableCellInlineConstraint>> cellConstraints(grid.cellColumnCount);
   std::vector<TableColspanCell> colspanCells;
   bool isFirstSection = true;
@@ -305,6 +307,7 @@ struct CellMetrics {
   LayoutUnit available;   // how much there is for that
   CellAlignment alignment = CellAlignment::Baseline;
   bool isParallel = true, hasContent = false;
+  bool hasRestrictedChild = false;  // measured without what restrictedScrollerContribution says
 };
 
 LayoutUnit cellContentShift(const CellMetrics& cell) {
@@ -318,20 +321,16 @@ LayoutUnit cellContentShift(const CellMetrics& cell) {
 }
 
 // CSS 2.1 §17.5.3: the baseline of a row is the one its baseline-aligned cells share, as far down as the lowest needs. Blink's
-// RowBaselineTabulator: a spanning cell has a say in that but not in what comes below the baseline, and a row without such
-// cells uses the baseline nearest to its end of the others.
+// RowBaselineTabulator: a spanning cell has a say in that but not in what comes below the baseline. Without such cells it is the end
+// of the row (as measured, whatever the other cells have), and for a row without any cell its start.
 class RowBaselineTabulator {
  public:
-  void processCell(const CellMetrics& cell, bool isRowspanned, LayoutUnit rowBlockSize) {
-    if (!cell.hasContent) return;
-    if (cell.alignment == CellAlignment::Baseline && cell.isParallel) {
-      maxAscent_ = gfx::layoutMax(maxAscent_.value_or(LayoutUnit::min()), cell.baseline);
-      if (!isRowspanned) maxDescent_ = gfx::layoutMax(maxDescent_.value_or(LayoutUnit::min()), cell.blockSize - cell.baseline);
-      return;
-    }
-    if (isRowspanned || !cell.isParallel) return;
-    const LayoutUnit depth = rowBlockSize - (cell.baseline + cellContentShift(cell));
-    fallbackDepth_ = gfx::layoutMin(fallbackDepth_.value_or(LayoutUnit::max()), depth);
+  void processCell(const CellMetrics& cell, bool isRowspanned) {
+    hasCells_ = true;
+    if (!cell.hasContent || cell.alignment != CellAlignment::Baseline || !cell.isParallel) return;
+    maxAscent_ = gfx::layoutMax(maxAscent_.value_or(LayoutUnit::min()), cell.baseline);
+    // Below the baseline counts what the contents take, not the size the height property gives the cell (as measured).
+    if (!isRowspanned) maxDescent_ = gfx::layoutMax(maxDescent_.value_or(LayoutUnit::min()), cell.intrinsic - cell.baseline);
   }
   LayoutUnit rowBlockSize(LayoutUnit maxCellBlockSize) const {
     if (maxAscent_ && maxDescent_) return gfx::layoutMax(maxCellBlockSize, *maxAscent_ + *maxDescent_);
@@ -339,11 +338,12 @@ class RowBaselineTabulator {
   }
   LayoutUnit baseline(LayoutUnit rowBlockSize) const {
     if (maxAscent_) return *maxAscent_;
-    return fallbackDepth_ ? rowBlockSize - *fallbackDepth_ : rowBlockSize;
+    return hasCells_ ? rowBlockSize : LayoutUnit();
   }
 
  private:
-  std::optional<LayoutUnit> maxAscent_, maxDescent_, fallbackDepth_;
+  std::optional<LayoutUnit> maxAscent_, maxDescent_;
+  bool hasCells_ = false;
 };
 
 // CSS 2.1 §17.5.3 for a cell with no line or row inside: the end of its content box.
@@ -352,14 +352,37 @@ LayoutUnit cellBaselineIn(const PhysicalBoxFragment& fragment, LayoutUnit intrin
   return intrinsic - (fragment.borders().toLogical(own).blockEnd + fragment.padding().toLogical(own).blockEnd);
 }
 
+// CSS Tables 3 §5.4 "row layout": in a table with a block size of its own, a child of a cell that scrolls and has a percentage block
+// size contributes nothing to the row. Blink has a mode of the constraint space for this measuring pass. Here the pass measures as
+// usual, percentages being of nothing, and this takes it off again: margins stay and what comes after moves up, which is the same
+// for a block size that does not depend on what comes before.
+LayoutUnit restrictedScrollerContribution(const PhysicalBoxFragment& cellFragment, WritingDirectionMode own) {
+  LayoutUnit contribution;
+  for (const PhysicalFragmentLink& link : cellFragment.children()) {
+    const LayoutObject* object = link.fragment->isBox() ? link.fragment->layoutObject() : nullptr;
+    if (!object || !object->isBox() || object->isOutOfFlowPositioned() || object->isFloating()) continue;
+    const style::ComputedStyle& s = object->style();
+    const style::EOverflow overflow = own.isHorizontal() ? s.overflowY() : s.overflowX();
+    if ((overflow != style::EOverflow::Auto && overflow != style::EOverflow::Scroll) || !logicalHeightLength(s, LengthKind::Main).hasPercent()) continue;
+    const auto& child = static_cast<const PhysicalBoxFragment&>(*link.fragment);
+    contribution += toLogicalSize(child.size(), own.mode).blockSize - child.borders().toLogical(own).blockSum() - child.padding().toLogical(own).blockSum();
+  }
+  return contribution;
+}
+
 CellMetrics cellMetricsFrom(const LayoutResult& result, const LayoutBox& cell, WritingDirectionMode tableDirection,
-                            std::optional<LayoutUnit> specifiedBlockSize, LayoutUnit shift) {
+                            std::optional<LayoutUnit> specifiedBlockSize, LayoutUnit shift, bool isRestrictedMeasure = false) {
   const PhysicalBoxFragment& fragment = result.fragment();
   const style::ComputedStyle& s = cell.style();
   const WritingDirectionMode own = result.constraintSpace().writingDirection();
   CellMetrics metrics;
   metrics.isParallel = own.mode == tableDirection.mode;
   metrics.intrinsic = result.intrinsicBlockSize();
+  if (isRestrictedMeasure) {
+    const LayoutUnit contribution = restrictedScrollerContribution(fragment, own);
+    metrics.intrinsic -= contribution;
+    metrics.hasRestrictedChild = contribution != LayoutUnit();
+  }
   metrics.available = toLogicalSize(fragment.size(), own.mode).blockSize;
   metrics.alignment = cellAlignmentOf(s);
   metrics.hasContent = !fragment.children().empty();
@@ -382,7 +405,9 @@ class TableLayouter {
     borders_ = tableBorders(data, node, space);
     padding_ = tablePadding(data, node, space);
     bp_ = borders_ + padding_;
-    spacing_ = tableBorderSpacing(style_, !data.columns.empty());
+    styleSpacing_ = tableBorderSpacing(style_);
+    // As measured, border spacing is around and between what is there: without columns the row groups get none.
+    if (!data.columns.empty()) spacing_ = styleSpacing_;
     isBlockSizeSpecified_ = !logicalHeightLength(style_, LengthKind::Main).isAuto();
   }
   RefPtr<const LayoutResult> run();
@@ -425,7 +450,7 @@ class TableLayouter {
   const TableStructure& grid_;
   BoxFragmentBuilder builder_;
   BoxStrut borders_, padding_, bp_;
-  LogicalSize spacing_;
+  LogicalSize spacing_, styleSpacing_;
   LayoutUnit tableInlineSize_, gridInlineSize_, gridContentInlineSize_;
   bool isBlockSizeSpecified_ = false;
   std::vector<ColumnLocation> locations_;
@@ -441,7 +466,7 @@ class TableLayouter {
 
 void TableLayouter::computeInlineSizes() {
   const TableColumns& columns = data_.columns;
-  const LayoutUnit undistributable = tableUndistributableInlineSpace(columns, bp_.inlineSum(), spacing_.inlineSize);
+  const LayoutUnit undistributable = tableUndistributableInlineSpace(columns, bp_.inlineSum(), styleSpacing_.inlineSize);
   // CSS Tables 3 §5.1: the used width of the table is the greater of the specified or fit-content width, CAPMIN and GRIDMIN.
   LayoutUnit assignable;
   const MinMaxSizes minMax = tableMinMaxInlineSizes(data_, node_, space_, false);
@@ -463,7 +488,7 @@ void TableLayouter::computeInlineSizes() {
     // borders and padding need.
     const bool isSized = space_.isFixedInlineSize() || !logicalWidthLength(style_, LengthKind::Main).isAuto() ||
                          !logicalWidthLength(style_, LengthKind::Min).isAuto();
-    tableInlineSize_ = isSized ? assignable + undistributable : gfx::layoutMax(undistributable, data_.captionMinInlineSize);
+    tableInlineSize_ = isSized ? assignable + undistributable : gfx::layoutMax(bp_.inlineSum(), data_.captionMinInlineSize);
   }
   gridInlineSize_ = (tableInlineSize_ - bp_.inlineSum()).clampNegativeToZero();
   gridContentInlineSize_ = (gridInlineSize_ - spacing_.inlineSize * 2).clampNegativeToZero();
@@ -477,10 +502,14 @@ void TableLayouter::layoutCaptions() {
     const style::ComputedStyle& s = caption->style();
     const WritingDirectionMode own(s.writingDirection());
     ConstraintSpaceBuilder b(space_, own, true);
-    if (own.isHorizontal() != wd_.isHorizontal()) b.setOrthogonalFallbackInlineSize(orthogonalFallbackInlineSize(style_, *caption));
+    if (own.isHorizontal() != wd_.isHorizontal()) {
+      b.setOrthogonalFallbackInlineSize(orthogonalFallbackInlineSize(style_, *caption));
+      b.setBlockAutoBehavior(AutoSizeBehavior::StretchImplicit);
+    } else {
+      b.setInlineAutoBehavior(AutoSizeBehavior::StretchImplicit);
+    }
     b.setAvailableSize(available);
     b.setPercentageResolutionSize(available);
-    b.setInlineAutoBehavior(AutoSizeBehavior::StretchImplicit);
     const ConstraintSpace captionSpace = b.toConstraintSpace();
     CaptionPlacement placement;
     placement.box = caption;
@@ -499,9 +528,7 @@ LayoutUnit TableLayouter::cellInlineSize(const TableCellSlot& cell) const {
   return locations_[end - 1].end() - locations_[cell.column].offset;
 }
 
-// CSS Tables 3 §5.4: the cell's space. Measuring it has no block size. At its final size the percentages of what is in it have
-// the row's size to go by, if the table or the cell has a block size of its own (as measured: a row's does not count). This is
-// the cell, not its contents: CSS 2.1 §17.5.3 lets percentages of a cell's contents resolve only then.
+// CSS Tables 3 §5.4: the cell's space. Measuring it has no block size.
 ConstraintSpace TableLayouter::cellSpace(const TableCellSlot& cell, LayoutUnit blockSize, bool isMeasure) const {
   const style::ComputedStyle& s = cell.box->style();
   const WritingDirectionMode own(s.writingDirection());
@@ -516,8 +543,17 @@ ConstraintSpace TableLayouter::cellSpace(const TableCellSlot& cell, LayoutUnit b
   b.setPercentageResolutionSize({gridInlineSize_, blockSize});
   b.setIsFixedInlineSize(true);
   if (blockSize != kIndefiniteSize) b.setIsFixedBlockSize(true);
-  const style::Length& height = isParallel ? logicalHeightLength(s, LengthKind::Main) : logicalWidthLength(s, LengthKind::Main);
-  if (!isMeasure) b.setIsInitialBlockSizeIndefinite(!isBlockSizeSpecified_ && !height.isSpecified());
+  // As measured: what is in a cell is measured with its percentages of nothing. At the cell's final size they go by that size if
+  // the cell has a block size of its own, or the table has one and it made the cell larger than it was measured.
+  bool isInitialBlockSizeIndefinite = true;
+  if (!isMeasure) {
+    const style::Length& height = isParallel ? logicalHeightLength(s, LengthKind::Main) : logicalWidthLength(s, LengthKind::Main);
+    const bool hasFixedBlockSize = height.isSpecified() && !height.hasPercent();
+    const CellMetrics& measured = cellMetrics_[static_cast<size_t>(&cell - grid_.cells.data())];
+    const bool hasGrown = blockSize != measured.blockSize || measured.hasRestrictedChild;
+    isInitialBlockSizeIndefinite = !hasFixedBlockSize && !(isBlockSizeSpecified_ && hasGrown);
+  }
+  b.setIsInitialBlockSizeIndefinite(isInitialBlockSizeIndefinite);
   b.setIsTableCell(true, cellPhysicalBorders(data_, cell, wd_), hidesIfEmpty(*cell.box, data_));
   b.setCacheSlot(isMeasure ? CacheSlot::Measure : space_.cacheSlot());
   const uint32_t end = cell.endColumn(static_cast<uint32_t>(locations_.size()));
@@ -549,10 +585,10 @@ void TableLayouter::measureSection(const TableSectionSlot& section, uint32_t) {
       const WritingDirectionMode own = space.writingDirection();
       const bool isParallel = own.isHorizontal() == wd_.isHorizontal();
       const BoxStrut bp = computeBorders(space, BlockNode(cell.box)) + computePadding(space, s);
-      CellMetrics metrics = cellMetricsFrom(*result, *cell.box, wd_, cellSpecifiedBlockSize(*cell.box, s, isParallel, bp), LayoutUnit());
+      const std::optional<LayoutUnit> specified = cellSpecifiedBlockSize(*cell.box, s, isParallel, bp);
+      const CellMetrics metrics = cellMetricsFrom(*result, *cell.box, wd_, specified, LayoutUnit(), isBlockSizeSpecified_ || specified.has_value());
       const bool isRowspanned = cell.rowspan > 1;
-      // `available` stays what the measure says: only the baseline-aligned ones are looked at here.
-      tabulator.processCell(metrics, isRowspanned, LayoutUnit());
+      tabulator.processCell(metrics, isRowspanned);
       if (isRowspanned) {
         rowspanCells.push_back({r, cell.rowspan, metrics.blockSize});
         sizing.hasRowspanStart = true;
@@ -662,7 +698,7 @@ void TableLayouter::distributeTableBlockSize() {
   }
   gridBlockSize_ = gfx::layoutMax(minimalGrid, wanted);
   if (gridBlockSize_ <= minimalGrid) return;
-  distributeBlockSizeToSections(gridBlockSize_, spacing_.blockSize, sections_);
+  distributeBlockSizeToSections(gridBlockSize_, styleSpacing_.blockSize, sections_);
   for (TableSectionSizing& sizing : sections_) {
     if (!sizing.needsRedistribution) continue;
     distributeBlockSizeToRows(sizing.firstRow, sizing.rowCount, sizing.blockSize, false, spacing_.blockSize, sizing.blockSize, rows_);
@@ -682,9 +718,10 @@ RefPtr<const LayoutResult> TableLayouter::layoutFinalCell(const TableCellSlot& c
   const ConstraintSpace space = cellSpace(cell, cellFinalBlockSize(cell), false);
   const BlockNode node(cell.box);
   RefPtr<const LayoutResult> result = node.layout(space);
-  const auto* shiftData = static_cast<const TableCellAlgorithmData*>(cell.box->algorithmData());
+  const auto* shiftData = dynamic_cast<const TableCellAlgorithmData*>(cell.box->algorithmData());
   const LayoutUnit shift = shiftData ? shiftData->appliedShift : LayoutUnit();
   const CellMetrics finalMetrics = cellMetricsFrom(*result, *cell.box, wd_, std::nullopt, shift);
+  metrics.blockSize = finalMetrics.blockSize;
   metrics.baseline = finalMetrics.baseline;
   metrics.intrinsic = finalMetrics.intrinsic;
   metrics.available = finalMetrics.available;
@@ -715,7 +752,7 @@ RefPtr<const LayoutResult> TableLayouter::layoutRow(uint32_t rowIndex, LayoutUni
   RowBaselineTabulator tabulator;
   for (uint32_t i = 0; i < row.cellCount; ++i) {
     const TableCellSlot& cell = grid_.cells[row.firstCell + i];
-    tabulator.processCell(cellMetrics_[row.firstCell + i], cell.rowspan > 1, blockSize);
+    tabulator.processCell(cellMetrics_[row.firstCell + i], cell.rowspan > 1);
   }
   const LayoutUnit rowBaseline = tabulator.baseline(blockSize);
   const LayoutUnit rowStart = bp_.inlineStart + spacing_.inlineSize;
@@ -741,11 +778,7 @@ LayoutUnit TableLayouter::rowBaselineFromMeasure(uint32_t rowIndex) const {
   const TableRowSlot& row = grid_.rows[rowIndex];
   const LayoutUnit blockSize = rows_[rowIndex].blockSize;
   RowBaselineTabulator tabulator;
-  for (uint32_t i = row.firstCell; i < row.firstCell + row.cellCount; ++i) {
-    CellMetrics metrics = cellMetrics_[i];
-    if (metrics.isParallel) metrics.available = cellFinalBlockSize(grid_.cells[i]);
-    tabulator.processCell(metrics, grid_.cells[i].rowspan > 1, blockSize);
-  }
+  for (uint32_t i = row.firstCell; i < row.firstCell + row.cellCount; ++i) tabulator.processCell(cellMetrics_[i], grid_.cells[i].rowspan > 1);
   return tabulator.baseline(blockSize);
 }
 
@@ -817,9 +850,7 @@ RefPtr<const LayoutResult> TableLayouter::buildColumnFragment(const TableColumnS
         const uint32_t end = std::min(column.start + column.span, count);
         columnInline = locations_[end - 1].end() - locations_[column.start].offset;
         columnOffset.inlineOffset = locations_[column.start].offset - locations_[slot.start].offset;
-        bool allCollapsed = true;
-        for (uint32_t i = column.start; i < end && allCollapsed; ++i) allCollapsed = locations_[i].isCollapsed;
-        if (allCollapsed) columnBlock = LayoutUnit();
+        if (columnInline == LayoutUnit()) columnBlock = LayoutUnit();  // as measured: a col of no width has no height either
       }
       buildColumnFragment(column, columnInline, columnBlock, &builder, columnOffset);
     }
@@ -840,16 +871,13 @@ void TableLayouter::addColumnFragments(LayoutUnit gridBlockStart, LayoutUnit gri
     if (slot.start >= count || slot.span == 0) {
       blockSize = LayoutUnit();
       offset = {};
-      if (slot.start < count) offset = {locations_[slot.start].offset, gridBlockStart};
     } else {
       const uint32_t end = std::min(slot.start + slot.span, count);
       inlineSize = locations_[end - 1].end() - locations_[slot.start].offset;
       offset.inlineOffset = locations_[slot.start].offset;
-      bool allCollapsed = true;
-      for (uint32_t i = slot.start; i < end && allCollapsed; ++i) allCollapsed = locations_[i].isCollapsed;
-      if (allCollapsed) {
+      if (inlineSize == LayoutUnit()) {
         blockSize = LayoutUnit();
-        offset.blockOffset = LayoutUnit();
+        offset.blockOffset = LayoutUnit();  // as measured
       }
     }
     buildColumnFragment(slot, inlineSize, blockSize, &builder_, offset);
@@ -981,7 +1009,7 @@ RefPtr<const LayoutResult> TableLayouter::run() {
 // keeps its space, so that it stays in the cache of BlockNode::layout, and the box remembers what has been applied.
 RefPtr<const LayoutResult> moveTableCellContents(const BlockNode& node, const LayoutResult& result, LayoutUnit wantedShift) {
   LayoutBox& box = *node.box();
-  auto* shiftData = static_cast<TableCellAlgorithmData*>(box.algorithmData());
+  auto* shiftData = dynamic_cast<TableCellAlgorithmData*>(box.algorithmData());
   const LayoutUnit current = shiftData ? shiftData->appliedShift : LayoutUnit();
   const LayoutUnit delta = wantedShift - current;
   if (delta == LayoutUnit()) return RefPtr<const LayoutResult>(&result);
@@ -1035,7 +1063,7 @@ RefPtr<const LayoutResult> moveTableCellContents(const BlockNode& node, const La
 RefPtr<const LayoutResult> layoutTableCell(const BlockNode& node, const ConstraintSpace& space, const BlockBreakToken* token) {
   RefPtr<const LayoutResult> result = layoutBlockFlow(node, space, token);
   if (space.cacheSlot() == CacheSlot::Layout) {
-    if (auto* shiftData = static_cast<TableCellAlgorithmData*>(node.box()->algorithmData())) shiftData->appliedShift = LayoutUnit();
+    if (auto* shiftData = dynamic_cast<TableCellAlgorithmData*>(node.box()->algorithmData())) shiftData->appliedShift = LayoutUnit();
   }
   // CSS 2.1 §17.6.1.1 empty-cells: hide.
   if (result->status() != LayoutResult::Status::Success || !space.hideTableCellIfEmpty() || !result->fragment().children().empty() ||

@@ -249,7 +249,7 @@ std::vector<LayoutUnit> distributeFixed(LayoutUnit target, const TableColumns& c
   return sizes;
 }
 
-// A spanning cell in a table with fixed layout: columns nothing else has spoken for share its size evenly.
+// A spanning cell in a table with fixed layout: the columns no col gives a size share its size evenly.
 void distributeColspanCellFixed(const TableColspanCell& cell, LayoutUnit spacing, TableColumns& columns) {
   const auto start = static_cast<size_t>(cell.startColumn);
   const size_t end = std::min(start + cell.span, columns.size());
@@ -265,7 +265,7 @@ void distributeColspanCellFixed(const TableColspanCell& cell, LayoutUnit spacing
   LayoutUnit minRest = minSize - minShare * effectiveSpan, maxRest = maxSize - maxShare * effectiveSpan;
   for (size_t i = start; i < end; ++i) {
     TableColumn& c = columns[i];
-    if (!c.minInline) {
+    if (!c.isConstrained && !c.percent) {
       c.minInline = minShare + minRest;
       c.maxInline = maxShare + maxRest;
       c.percent = percent;
@@ -403,7 +403,8 @@ TableColumn createTableColumn(const style::ComputedStyle& s, std::optional<Layou
   column.percent = css.percent && *css.percent != 0 ? css.percent : std::nullopt;
   column.isCollapsed = s.visibility() == style::EVisibility::Collapse;
   column.isTableFixed = isTableFixed;
-  column.isMergeable = !isTableFixed && !inlineSize && !column.percent && !column.isCollapsed;
+  // As measured, a width of 0 specifies as little as none.
+  column.isMergeable = !isTableFixed && (!inlineSize || *inlineSize == LayoutUnit()) && !column.percent && !column.isCollapsed;
   column.minInline = css.minInlineSize.value_or(LayoutUnit());
   column.maxInline = inlineSize;
   return column;
@@ -453,7 +454,6 @@ void applyCellConstraintsToColumns(const std::vector<std::optional<TableCellInli
 }
 
 LayoutUnit tableUndistributableInlineSpace(const TableColumns& columns, LayoutUnit borderPaddingSum, LayoutUnit inlineSpacing) {
-  if (columns.empty()) return borderPaddingSum;
   int spaces = 2;
   bool isFirst = true;
   for (const TableColumn& c : columns) {
@@ -509,42 +509,51 @@ void distributeBlockSizeToRows(uint32_t start, uint32_t count, LayoutUnit desire
                                LayoutUnit percentBase, std::vector<TableRowSizing>& rows) {
   if (count == 0) return;
   const uint32_t end = start + count;
-  const auto deficit = [&](const TableRowSizing& row) {
-    return (percentOf(*row.percent, percentBase) - row.blockSize).clampNegativeToZero();
-  };
-  std::vector<TableRowSizing*> originating, percentWithDeficit, unconstrainedNonEmpty, empty, nonEmpty, unconstrainedEmpty;
+  std::vector<TableRowSizing*> originating, percentWithDeficit, unconstrainedNonEmpty, empty, nonEmpty;
+  std::vector<LayoutUnit> deficits;
   LayoutUnit total, totalDeficit;
+  float totalPercent = 0;
+  int spaces = -1;
   for (uint32_t i = start; i < end; ++i) {
     TableRowSizing* row = &rows[i];
+    // CSS 2.1 §17.5.5: a collapsed row is not there.
+    if (row->isCollapsed) continue;
+    ++spaces;
     total += row->blockSize;
     if (isRowspanDistribution && i != start && row->hasRowspanStart) originating.push_back(row);
     const bool isEmpty = row->blockSize == LayoutUnit();
-    if (row->percent && *row->percent != 0 && percentBase != kIndefiniteSize) {
-      const LayoutUnit d = deficit(*row);
-      if (d != LayoutUnit()) {
+    const bool hasPercentBase = percentBase != kIndefiniteSize;
+    if (row->percent && hasPercentBase) {
+      // As measured, the percentages of the rows add up to 100 at most: what comes after that has none left.
+      const float percent = std::min(*row->percent, 100 - totalPercent);
+      totalPercent += percent;
+      const LayoutUnit deficit = (percentOf(percent, percentBase) - row->blockSize).clampNegativeToZero();
+      if (deficit != LayoutUnit()) {
         percentWithDeficit.push_back(row);
-        totalDeficit += d;
+        deficits.push_back(deficit);
+        totalDeficit += deficit;
       }
     }
-    const bool isConstrained = row->isConstrained || row->percent.has_value();
+    // Without a size to take a percentage of, a percentage row is like any other (as measured).
+    const bool isConstrained = row->isConstrained || (row->percent && hasPercentBase);
     if (isEmpty) {
       empty.push_back(row);
-      if (!isConstrained) unconstrainedEmpty.push_back(row);
     } else {
       nonEmpty.push_back(row);
       if (!isConstrained) unconstrainedNonEmpty.push_back(row);
     }
   }
-  LayoutUnit distributing = desired - spacing * static_cast<int>(count - 1) - total;
+  if (spaces < 0) return;
+  LayoutUnit distributing = desired - spacing * spaces - total;
   if (distributing <= LayoutUnit()) return;
 
   // Step 1: percentage rows grow to no more than their percentage size.
   if (!percentWithDeficit.empty()) {
     const LayoutUnit forPercent = gfx::layoutMin(totalDeficit, distributing);
     LayoutUnit remaining = forPercent;
-    for (TableRowSizing* row : percentWithDeficit) {
-      const LayoutUnit delta = mulDiv(forPercent, deficit(*row), totalDeficit);
-      row->blockSize += delta;
+    for (size_t i = 0; i < percentWithDeficit.size(); ++i) {
+      const LayoutUnit delta = mulDiv(forPercent, deficits[i], totalDeficit);
+      percentWithDeficit[i]->blockSize += delta;
       remaining -= delta;
     }
     percentWithDeficit.back()->blockSize += remaining;
@@ -574,16 +583,15 @@ void distributeBlockSizeToRows(uint32_t start, uint32_t count, LayoutUnit desire
     growProportionally(unconstrainedNonEmpty);
     return;
   }
-  // Step 4: empty rows. A spanning cell over nothing but empty rows leaves it all to the last one (as measured). A table or row
-  // group grows its empty rows evenly when all rows are empty, or when all the others are constrained and no empty one is.
+  // Step 4: what is left are constrained rows and empty ones. A spanning cell over nothing but empty rows leaves it all to the last
+  // one, and does not grow empty ones next to others; a table or row group grows its empty rows evenly (as measured).
   if (!empty.empty()) {
-    const bool onlyEmpty = empty.size() == count;
     if (isRowspanDistribution) {
-      if (onlyEmpty) {
+      if (nonEmpty.empty()) {
         empty.back()->blockSize += distributing;
         return;
       }
-    } else if (onlyEmpty || empty.size() == unconstrainedEmpty.size()) {
+    } else {
       const LayoutUnit delta = distributing / static_cast<int>(empty.size());
       for (TableRowSizing* row : empty) row->blockSize += delta;
       empty.back()->blockSize += distributing - delta * static_cast<int>(empty.size());
@@ -595,21 +603,15 @@ void distributeBlockSizeToRows(uint32_t start, uint32_t count, LayoutUnit desire
 }
 
 void distributeBlockSizeToSections(LayoutUnit tableGridBlockSize, LayoutUnit spacing, std::vector<TableSectionSizing>& sections) {
-  // Empty row groups have no spacing and nothing to give their size to.
-  std::vector<TableSectionSizing*> withRows;
-  for (TableSectionSizing& s : sections)
-    if (s.rowCount > 0) withRows.push_back(&s);
-  if (withRows.empty()) return;
-  LayoutUnit fromEmpty;
-  for (const TableSectionSizing& s : sections)
-    if (s.rowCount == 0) fromEmpty += s.blockSize;
-  const LayoutUnit distributable =
-      (tableGridBlockSize - spacing * static_cast<int>(withRows.size() + 1) - fromEmpty).clampNegativeToZero();
+  if (sections.empty()) return;
+  // As measured, every row group counts for the spacing here, also one that gets none when it is placed for having no rows.
+  const LayoutUnit distributable = (tableGridBlockSize - spacing * static_cast<int>(sections.size() + 1)).clampNegativeToZero();
   const auto percentSize = [&](const TableSectionSizing& s) { return gfx::layoutMax(s.blockSize, percentOf(*s.percent, distributable)); };
   LayoutUnit minimumGuess, percentGuess;
   bool hasBody = false;
   std::vector<TableSectionSizing*> autos, fixed, percents;
-  for (TableSectionSizing* s : withRows) {
+  for (TableSectionSizing& section : sections) {
+    TableSectionSizing* s = &section;
     minimumGuess += s->blockSize;
     percentGuess += s->percent ? percentSize(*s) : s->blockSize;
     hasBody = hasBody || s->isBody;
@@ -640,7 +642,7 @@ void distributeBlockSizeToSections(LayoutUnit tableGridBlockSize, LayoutUnit spa
   // Bodies go first, then the rest; auto ones before fixed ones before percentage ones. In a group that is all empty they share
   // evenly, otherwise the empty ones stay empty and the others grow in proportion to their size.
   const auto growGroup = [&](const std::vector<TableSectionSizing*>& group) {
-    std::vector<TableSectionSizing*> grown, picked;
+    std::vector<TableSectionSizing*> picked;
     for (TableSectionSizing* s : group) {
       if (!hasBody || s->isBody) picked.push_back(s);
     }
