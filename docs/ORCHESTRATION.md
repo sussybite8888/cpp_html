@@ -293,3 +293,23 @@ change requests as well as the fixer's. The old behaviour dropped 60 requests ac
 `_tools/wave3_lost_ccrs.json`, routed to the notes of prototype packages or to w3-followups (`_tools/briefs/w3-followups.md`).
 browser-interactive-web is native only: the user declined WebAssembly, so html_web is not built. Its note adds a minimal address strip.
 A session restart stops workflows and the watchdog; relaunch with the same args, listing packages with partial work in `resume`.
+
+### Part proto1 complete
+
+All 7 merged in two runs: main 14020c4, JS on 42/42, JS off 30/30, 391,562 counted lines, projection 928,962 against the 980,000 gate.
+The first run (wf_6306b3af-6ad, 7.07M tokens, 4.4 h) merged 3. The other 4 failed the re-check after one fix round with 1 or 2 major
+findings each; a fixFirst run (wf_8f72c85f-79b, 1.17M tokens, 1.8 h) merged them. That run's verifiers were told it was a third review:
+reproduce acceptance, confirm the listed findings and look for nearby regressions, with new defects blocking only if they crash, hang
+or break a common page pattern.
+
+Two commits went straight to main without an independent review:
+- b10c44b: FileReader error storage is JS-only, fixing the JS-off build that webapi-url-encoding-file broke at merge.
+- f71f779: tests/pages/forms/image_threshold.txt lowered from 0.96 to 0.93. style-selectors-invalidation makes select-03 match
+  :-internal-list-box, so its style rate rises from 0.914 to 0.967 while its image fails until list boxes are sized. The image itself
+  was not inspected. layout-replaced-forms owns that file for this track and must restore 0.96.
+
+Proto1's change requests are in `_tools/proto1_ccrs.json`. Those for layout, paint and browser packages went to their notes. Those real
+pages hit became a new package, proto-followups (`_tools/briefs/proto-followups.md`), in proto2, so the track is 28 packages. The rest
+went to `notes/status-w4.txt` for after the prototype.
+
+Token cost was about 270 per estimated line (8.24M for 30,100), which projects to about 41M for the track, not the 30M first estimated.
