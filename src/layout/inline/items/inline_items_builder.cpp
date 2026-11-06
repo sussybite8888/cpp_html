@@ -165,16 +165,26 @@ InlineItem& InlineItemsBuilder::appendOpaque(Type type, LayoutObject* object) {
   return item;
 }
 
+// The scan stops where the last one stopped: `<b></b> ` repeated leaves nothing but opaque items behind it. An item
+// once seen as not opaque stays so.
 InlineItem* InlineItemsBuilder::lastItemToCollapseWith() {
-  for (size_t i = data_.items.size(); i--;)
-    if (data_.items[i].endCollapseType != InlineItem::OpaqueToCollapsing) return &data_.items[i];
-  return nullptr;
+  const std::vector<InlineItem>& items = data_.items;
+  for (size_t i = items.size(); i > collapseScanEnd_; --i) {
+    if (items[i - 1].endCollapseType != InlineItem::OpaqueToCollapsing) {
+      collapseItem_ = i;
+      break;
+    }
+  }
+  collapseScanEnd_ = items.size();
+  return collapseItem_ ? &data_.items[collapseItem_ - 1] : nullptr;
 }
 
 // CSS Text 3 §4.1.2 at the end of the block, before a forced break, or a segment break rule: the space goes, the item
 // stays (its object still needs an item).
 void InlineItemsBuilder::removeTrailingCollapsibleSpace(InlineItem& item) {
-  if (item.type == Type::Control) return;  // a forced break only pretends to end with a space
+  // A forced break and a block in an inline only pretend to end with a space.
+  if (item.type != Type::Text) return;
+  DCHECK(item.length() && text_[item.endOffset - 1] == u' ');
   const uint32_t space = item.endOffset - 1;
   text_.erase(space, 1);
   mapping_.collapseTrailingSpace(space);
@@ -316,14 +326,16 @@ void InlineItemsBuilder::appendCollapseWhitespace(Source& s, uint32_t start, uin
     const uint32_t spaces = i;
     spaceRunHasNewline = moveToEndOfCollapsibleSpaces(text, i);
     if (spaceRunHasNewline && shouldRemoveNewline(static_cast<uint32_t>(text_.size()), text, i)) {
+      // The segment break rule removed the run: the item ends in what came before it, which must stay (U+200B).
       mapSourceRange(s, spaces, i, false);
       spaceRunHasNewline = false;
+      endCollapse = InlineItem::NotCollapsible;
     } else {
       text_.push_back(u' ');
       mapSourceRange(s, spaces, spaces + 1, true);
       mapSourceRange(s, spaces + 1, i, false);
+      endCollapse = InlineItem::Collapsible;
     }
-    if (i == end) endCollapse = InlineItem::Collapsible;
   }
   if (text_.size() == startOffset) return appendEmptyTextItem(t);
   InlineItem& item = addItem(Type::Text, startOffset, static_cast<uint32_t>(text_.size()), &t);
@@ -434,7 +446,6 @@ String languageOf(const LayoutObject& object) {
 void InlineItemsBuilder::applyTextTransformAndSecurity(const LayoutText& t, String& text,
                                                        std::vector<VariableUnit>& variables) const {
   const ComputedStyle& s = t.style();
-  const String lang = languageOf(t);
   const StringView original = text.view();
   // Each code point on its own, so a length change is a unit; a language rule that only works in context (final sigma,
   // Lithuanian dots) keeps the length of its parts, or the whole text becomes one unit.
@@ -463,11 +474,13 @@ void InlineItemsBuilder::applyTextTransformAndSecurity(const LayoutText& t, Stri
       transformed = capitalize(original, previousCharacterForCapitalize(t));
       break;
     case style::ETextTransform::Uppercase: {
+      const String lang = languageOf(t);
       transformed = unicode::toUpper(text, lang.view());
       perCodePoint([&](const String& o) { return unicode::toUpper(o, lang.view()); }, transformed);
       break;
     }
     case style::ETextTransform::Lowercase: {
+      const String lang = languageOf(t);
       transformed = unicode::toLower(text, lang.view());
       perCodePoint([&](const String& o) { return unicode::toLower(o, lang.view()); }, transformed);
       break;
@@ -512,8 +525,13 @@ void InlineItemsBuilder::applyTextTransformAndSecurity(const LayoutText& t, Stri
     out.push_back(mask);
     const uint32_t domFrom = domOf(static_cast<uint32_t>(boundaries[b]));
     const uint32_t domTo = domOf(static_cast<uint32_t>(boundaries[b + 1]));
-    if (domTo - domFrom != 1) masked.push_back({at, at + 1, domFrom, domTo});
+    // Several clusters out of one DOM character ("SS" of ß) have the masks one unit: no clusters of no DOM text.
+    if (domFrom == domTo && !masked.empty()) masked.back().contentEnd = at + 1;
+    else masked.push_back({at, at + 1, domFrom, domTo});
   }
+  // Only what changed the length is a unit; the rest maps one to one.
+  const auto sameLength = [](const VariableUnit& v) { return v.contentEnd - v.contentStart == v.domEnd - v.domStart; };
+  masked.erase(std::remove_if(masked.begin(), masked.end(), sameLength), masked.end());
   variables = std::move(masked);
   text = String(StringView(out));
 }
@@ -550,7 +568,10 @@ void InlineItemsBuilder::appendText(LayoutText& t) {
       while (end > start && isCollapsibleSpace(v[end - 1])) --end;
       if (start == end) {
         mapSourceRange(source, 0, end, false);
-        return appendEmptyTextItem(t);
+        appendEmptyTextItem(t);
+        data_.items.back().isEmptyTextCombine = true;  // the box stays, as measured
+        data_.items.back().isBlockLevel = false;
+        return;
       }
       if (start) mapSourceRange(source, 0, start, false);
     }
@@ -656,11 +677,11 @@ void InlineItemsBuilder::appendBlockInInline(LayoutObject& o) {
 
 void InlineItemsBuilder::finish() {
   data_.textContent = String(StringView(text_));
-  data_.offsetMapping = mapping_.finish();
+  data_.offsetMapping = mapping_.finish(data_.textContent);
   data_.isEmptyInline = true;
   data_.isBlockLevel = true;
   for (InlineItem& item : data_.items) {
-    if (item.type == Type::Text && !item.length()) item.isEmptyItem = true;
+    if (item.type == Type::Text && !item.length()) item.isEmptyItem = !item.isEmptyTextCombine;
     if (item.type == Type::BidiControl) item.isEmptyItem = true;
     if (!item.isEmptyItem) data_.isEmptyInline = false;
     if (!item.isBlockLevel && !item.isEmptyItem) data_.isBlockLevel = false;

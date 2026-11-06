@@ -254,6 +254,11 @@ RefPtr<const InlineItemsData> buildItems(LayoutBox& block, LayoutObject* first, 
   data->language = languageOf(block);
   collectItems(*data, block, first, end);
   segmentBidi(*data, block.style());
+  // Where the first formatted line can start at the earliest (a marker alone does not make it, see LineBreaker).
+  const auto firstContent = std::find_if(data->items.begin(), data->items.end(), [](const InlineItem& i) {
+    return !i.isEmptyItem && i.type != Type::ListMarker;
+  });
+  data->firstContentItem = static_cast<uint32_t>(firstContent - data->items.begin());
   fonts::FontList& fonts = block.style().fontList();
   if (!fonts.fonts().empty()) computeScriptSegments(*data, fonts);
   shapeItems(*data);
@@ -333,6 +338,7 @@ RefPtr<const InlineItemsData> buildFirstLineItems(LayoutBox& block, const Inline
   data->hasUnicodeBidiPlainText = base.hasUnicodeBidiPlainText;
   data->isEmptyInline = base.isEmptyInline;
   data->isBlockLevel = base.isBlockLevel;
+  data->firstContentItem = base.firstContentItem;
   data->hasFloats = base.hasFloats;
   data->hasForcedBreak = base.hasForcedBreak;
   data->hasBlockInInline = base.hasBlockInInline;
@@ -435,8 +441,10 @@ void InlineNode::prepareLayoutIfNeeded() {
   });
 }
 
+// Validating walks every object of the formatting context, so it happens once per node, not once per line: the line
+// breaker asks for each line it starts. prepareLayoutIfNeeded() validates again where the tree may have changed.
 const RefPtr<const InlineItemsData>& InlineNode::itemsData(bool firstLine) {
-  prepareLayoutIfNeeded();
+  if (!data_) prepareLayoutIfNeeded();
   if (!firstLine || !box_ || !data_) return data_;
   auto* cache = dynamic_cast<InlineNodeCache*>(box_->algorithmData());
   if (cache && cache->data == data_ && cache->firstLineComputed) {
@@ -506,8 +514,8 @@ MinMaxSizesResult InlineNode::computeMinMaxSizes(WritingMode mode, const Constra
   };
   sizes.minSize = measure(LineBreaker::Mode::MinContent);
   sizes.maxSize = measure(LineBreaker::Mode::MaxContent);
-  // A negative text-indent can make min larger than max.
-  sizes.minSize = gfx::layoutMin(sizes.minSize, sizes.maxSize);
+  // A negative text-indent, or a hyphen at the end of the text, can make min larger than max: max follows, as measured.
+  sizes.maxSize = gfx::layoutMax(sizes.minSize, sizes.maxSize);
   return {sizes, dependsOnBlockConstraints};
 }
 

@@ -73,14 +73,15 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
                                        const char* language) {
   using LB = unicode::LineBreakClass;
   const size_t n = text.size();
-  marks_.assign(n + 1, 0);
   if (!n) return;
-  marks_[n] = 1;
   if (type == LineBreakType::BreakCharacter) {
+    // As measured, U+3000 stays on the line.
     for (size_t b : unicode::graphemeBoundaries(text))
-      if (b && (b == n || !isOtherSpaceSeparator(text[b]))) marks_[b] = 1;  // measured: U+3000 stays on the line
+      if (b && (b == n || !isOtherSpaceSeparator(text[b]))) offsets_.push_back(static_cast<uint32_t>(b));
     return;
   }
+  std::vector<uint8_t> marks(n + 1, 0);
+  marks[n] = 1;
   const bool breakAll = type == LineBreakType::BreakAll, keepAll = type == LineBreakType::KeepAll;
   const bool loose = strictness == style::ELineBreak::Loose;
   // ICU's answer is only needed around non-ASCII text: skip it for ASCII-only text, the common case.
@@ -99,8 +100,14 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
     std::u16string tailored(text);
     const bool cjkQuotes = options.language && strictness != style::ELineBreak::Strict;
     for (char16_t& c : tailored) {
-      // class BA in Chrome's ICU, where LB20a keeps no word-initial soft hyphen with its word
+      // Chrome's ICU is older than the tables here. There U+00AD is class BA, so LB20a keeps no word-initial soft
+      // hyphen with its word, while it does keep U+2012 and U+2013, which are BA here; U+2010 has the rule here. U+00B7
+      // and U+0387 are class AL there (IS here, what U+00A7 is not), U+FE51 is ID (CL here, what U+3042 is not). A probe
+      // of every code point assigned in both finds no other difference (word-initial.chrome.json has the pairs).
       if (c == 0xAD) c = 0x2012;
+      else if (c == 0x2012 || c == 0x2013) c = 0x2010;
+      else if (c == 0xB7 || c == 0x387) c = 0xA7;
+      else if (c == 0xFE51) c = 0x3042;
       else if (cjkQuotes && c == 0x201C) c = 0x3008;
       else if (cjkQuotes && c == 0x201D) c = 0x3009;
       else if (c >= 0x3000 && strictness != style::ELineBreak::Strict && unicode::lineBreakClass(c) == LB::CJ) c =
@@ -128,24 +135,24 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
     const bool isSpace = isBreakableSpace(ch), lastIsSpace = isBreakableSpace(last);
     if (afterEverySpace) {
       if (lastIsSpace || isOtherSpaceSeparator(last)) {
-        marks_[i] = 1;
+        marks[i] = 1;
         continue;
       }
       if (isSpace || isOtherSpaceSeparator(ch)) continue;  // the opportunity is after it
     } else {
       if (isSpace) continue;
       if (lastIsSpace) {
-        marks_[i] = 1;
+        marks[i] = 1;
         continue;
       }
     }
     if (last == '-' && isAsciiDigit(ch)) {
       // Blink's ShouldBreakAfter: a hyphen before a digit may be a minus sign: only after a letter or digit.
-      marks_[i] = i >= 2 && isAsciiAlnum(text[i - 2]);
+      marks[i] = i >= 2 && isAsciiAlnum(text[i - 2]);
       continue;
     }
     if (isAsciiPrintable(last) && isAsciiPrintable(ch)) {
-      marks_[i] = breakAll ? asciiBreakAll(last, ch) : asciiBreak(last, ch);
+      marks[i] = breakAll ? asciiBreakAll(last, ch) : asciiBreak(last, ch);
       continue;
     }
     if (ch <= 0x7F && last <= 0x7F) continue;
@@ -157,43 +164,42 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
       if (unicode::isMark(previous) && before) previous = decodeUtf16Backward(text, before);
       if (isKeepAllLetter(previous) && isKeepAllLetter(next)) continue;
     }
-    const LB lastClass = unicode::lineBreakClass(last), chClass = unicode::lineBreakClass(ch);
+    const LB lastClass = last == 0xAD ? LB::BA : unicode::lineBreakClass(last), chClass = unicode::lineBreakClass(ch);
     // ICU keeps the older UAX #14 LB12a: a break between BA and GL.
     if (lastClass == LB::BA && chClass == LB::GL) {
-      marks_[i] = 1;
+      marks[i] = 1;
       continue;
     }
     if (breakAll) {
       // Blink's table for break-all treats `+` like a letter, and a hyphen stays with the letter after it.
       const bool letter = chClass == LB::AL || chClass == LB::HL || chClass == LB::SA;
       if (last == '+' && letter) {
-        marks_[i] = 1;
+        marks[i] = 1;
         continue;
       }
       if (last == '-' && letter) continue;
       if (ch == '-' &&
           (lastClass == LB::AL || lastClass == LB::HL || lastClass == LB::SA || lastClass == LB::CM ||
            lastClass == LB::PO)) {
-        marks_[i] = 1;
+        marks[i] = 1;
         continue;
       }
     }
     if (!icu) continue;
-    marks_[i] = icu->at(i) != unicode::BreakOpportunity::None || looseAllows(i, last, ch);
+    marks[i] = icu->at(i) != unicode::BreakOpportunity::None || looseAllows(i, last, ch);
   }
+  for (size_t i = 1; i <= n; ++i)
+    if (marks[i]) offsets_.push_back(static_cast<uint32_t>(i));
 }
 
 uint32_t BreakOpportunities::next(uint32_t offset) const {
-  const size_t n = marks_.size();
-  for (size_t i = offset; i < n; ++i)
-    if (marks_[i]) return static_cast<uint32_t>(i);
-  return n ? static_cast<uint32_t>(n - 1) : 0;
+  const auto it = std::lower_bound(offsets_.begin(), offsets_.end(), offset);
+  return it != offsets_.end() ? *it : offsets_.empty() ? 0 : offsets_.back();
 }
 
 uint32_t BreakOpportunities::previous(uint32_t offset, uint32_t min) const {
-  for (size_t i = std::min<size_t>(offset, marks_.size() - 1); i > min; --i)
-    if (marks_[i]) return static_cast<uint32_t>(i);
-  return min;
+  const auto it = std::upper_bound(offsets_.begin(), offsets_.end(), offset);
+  return it != offsets_.begin() && *(it - 1) > min ? *(it - 1) : min;
 }
 
 std::shared_ptr<const BreakOpportunities> breakOpportunitiesFor(const InlineItemsData& d, LineBreakType type,

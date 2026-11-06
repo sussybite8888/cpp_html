@@ -17,8 +17,11 @@ class InlineNode final : public LayoutInputNode {
       : LayoutInputNode(block, true), first_(first), end_(end) {}
   // Builds lazily; ::first-line variant; a rebuild creates a new object (text fragments keep the old one alive).
   // The two variants have the same items and offsets: the first-line one has first-line styles and shape results.
+  // Only the first call on a node checks that what it was built from is still there, because that walks every object:
+  // a layout keeps one node for its lines (a copy made after that call is as good), not one per line.
   const RefPtr<const InlineItemsData>& itemsData(bool firstLine = false);
-  // Collect items, process white space (CSS Text 3 §4.1.1), resolve bidi levels, shape.
+  // Collect items, process white space (CSS Text 3 §4.1.1), resolve bidi levels, shape; or find them on the box when
+  // nothing changed. Call it again on a node that outlives a change to the tree.
   void prepareLayoutIfNeeded();
   // CSS Sizing 3 §4: the widest line with a break at every opportunity, and with breaks only where forced.
   MinMaxSizesResult computeMinMaxSizes(WritingMode, const class ConstraintSpace&, MinMaxSizesType);

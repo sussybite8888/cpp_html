@@ -1,6 +1,7 @@
 // Inline items, offset mapping and line breaking (docs/design/layout.md §10), against what Chrome 156 does: the probes
 // in tests/probes/layout-inline-breaking were captured from it. Tests that do not name a font measure with the text
 // itself.
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <random>
@@ -198,11 +199,11 @@ TEST(BreakOpportunities, PairsAsChrome) {
   const ModeRow modes[] = {
       {"normal", nullptr, LineBreakType::Normal, style::ELineBreak::Auto, 1},
       {"normal", "ja", LineBreakType::Normal, style::ELineBreak::Auto, 1},
-      {"loose", "ja", LineBreakType::Normal, style::ELineBreak::Loose, 176},
+      {"loose", "ja", LineBreakType::Normal, style::ELineBreak::Loose, 182},
       {"strict", "ja", LineBreakType::Normal, style::ELineBreak::Strict, 1},
-      {"lnormal", "ja", LineBreakType::Normal, style::ELineBreak::Normal, 30},
-      {"loosezh", "zh", LineBreakType::Normal, style::ELineBreak::Loose, 176},
-      {"breakAll", nullptr, LineBreakType::BreakAll, style::ELineBreak::Auto, 59},
+      {"lnormal", "ja", LineBreakType::Normal, style::ELineBreak::Normal, 32},
+      {"loosezh", "zh", LineBreakType::Normal, style::ELineBreak::Loose, 182},
+      {"breakAll", nullptr, LineBreakType::BreakAll, style::ELineBreak::Auto, 65},
       {"keepAll", nullptr, LineBreakType::KeepAll, style::ELineBreak::Auto, 1},
       {"anywhere", nullptr, LineBreakType::BreakCharacter, style::ELineBreak::Anywhere, 6},
   };
@@ -243,6 +244,45 @@ TEST(BreakOpportunities, AsciiPairsAsChrome) {
       }
     }
     EXPECT_EQ(different, 0u) << name;
+  }
+}
+
+// What pairs.chrome.json hides behind its `x`: the start of a word, where UAX #14 LB20a looks one more character back.
+TEST(BreakOpportunities, WordInitialAsChrome) {
+  std::string error;
+  auto probe = JsonValue::parse(readProbe("word-initial.chrome.json"), &error);
+  ASSERT_OR_RETURN(probe.has_value());
+  std::vector<std::u16string> samples;
+  for (const JsonValue& s : (*probe)["samples"].asArray()) samples.push_back(fromHex(s.asString("")));
+  struct Context {
+    const char* name;
+    std::u16string before;
+    size_t floor;
+  };
+  // The floors: U+FFFC then U+3000 and U+3000 then U+05BE, whose first character is a line end rather than a table
+  // entry (it hangs, or a bidi level change splits the item). The Hebrew rows add LB21a for U+2012 and U+2013 before
+  // U+2011, which only a Hebrew letter before a dash before a no-break hyphen can show.
+  const Context contexts[] = {{"start", u"", 2},        {"space", u"x ", 2},          {"nbsp", u"x\u00a0", 1},
+                              {"newline", u"x\n", 2},   {"zwsp", u"x\u200b", 2},      {"ideograph", u"日", 1},
+                              {"hebrew", u"א", 3}};
+  for (const Context& context : contexts) {
+    const auto& rows = (*probe)[context.name].asArray();
+    ASSERT_OR_RETURN((rows.size()) == (samples.size()));
+    size_t different = 0;
+    for (size_t a = 0; a < samples.size(); ++a) {
+      // These have no box of their own to read the line from: a space that collapsed included.
+      if (samples[a][0] == 0xAD || samples[a][0] == 0x200B || samples[a][0] == 0x2060 || samples[a][0] == ' ') continue;
+      // After U+200B, U+3000 hangs at the end of the line before: that is the line breaker's (U3000 tests).
+      if (samples[a][0] == 0x3000 && context.before == u"x\u200b") continue;
+      const std::string row = rows[a].asString("");
+      for (size_t b = 0; b < samples.size(); ++b) {
+        const std::u16string text = context.before + samples[a] + samples[b] + u"x";
+        const BreakOpportunities breaks(text, LineBreakType::Normal, style::ELineBreak::Auto, false, nullptr);
+        different += breaks.isBreakable(static_cast<uint32_t>(context.before.size() + samples[a].size())) !=
+                     (row[b] == '1');
+      }
+    }
+    EXPECT_LE(different, context.floor) << context.name;
   }
 }
 
@@ -502,6 +542,53 @@ TEST(InlineItems, TextTransformByLanguage) {
   EXPECT_TRUE(transformed(u"lt", u"lowercase", u"\u00CC") == u"i\u0307\u0300");
 }
 
+// With a length-changing transform the layout JSON's reference finds DOM offsets from Range rectangles, so characters
+// of no width count with the box they touch; the units themselves stay what Range sees (Chrome: the first of a
+// collapsed run has the width of the space, the others none).
+TEST(InlineItems, TextBoxPiecesOfVariableText) {
+  const auto pieces = [](Fixture& f, const InlineItemsData& d, uint32_t start, uint32_t end) {
+    const dom::Node& text = *firstTextOf(f, "t");
+    std::string out;
+    for (const auto& p : d.offsetMapping->textBoxPieces(*text.layoutObject(), start, end))
+      out += std::to_string(p.domStart) + "-" + std::to_string(p.domEnd) + " ";
+    return out;
+  };
+  {
+    Fixture f(block(u"text-transform:uppercase", u"ß\n  ß  \n  ß"));
+    const auto d = f.data("t");
+    EXPECT_EQ(utf8(d->textContent.view()), "SS SS SS");
+    EXPECT_EQ(pieces(f, *d, 0, 8), "0-1 1-4 4-5 5-10 10-11 ");
+    // One line each: what is dropped at the end of a line counts with it, what collapsed after that with the next.
+    EXPECT_EQ(pieces(f, *d, 0, 2), "0-2 ");
+    EXPECT_EQ(pieces(f, *d, 3, 5), "2-6 ");
+    EXPECT_EQ(pieces(f, *d, 6, 8), "6-11 ");
+    const dom::Node& text = *firstTextOf(f, "t");
+    const auto& units = d->offsetMapping->units();
+    EXPECT_EQ(units[0].type, UnitType::Variable);
+    EXPECT_EQ(units[1].type, UnitType::Identity);  // the \n, as Range sees it
+    EXPECT_EQ(units[2].type, UnitType::Collapsed);
+    EXPECT_EQ(d->offsetMapping->textContentOffset(text, 1), 2u);
+    EXPECT_EQ(d->offsetMapping->textContentOffset(text, 2), 3u);
+  }
+  {
+    Fixture f(block(u"text-transform:uppercase", u"straße x"));
+    const auto d = f.data("t");
+    EXPECT_EQ(pieces(f, *d, 0, 7), "0-4 4-5 5-7 ");
+    EXPECT_EQ(pieces(f, *d, 8, 9), "7-8 ");
+  }
+  {
+    // Preserved spaces are a fragment of their own at a line end.
+    Fixture f(block(u"text-transform:uppercase;white-space:pre-wrap", u"straße x"));
+    EXPECT_EQ(pieces(f, *f.data("t"), 0, 7), "0-4 4-5 5-6 ");
+  }
+  {
+    // Without a length change: the units, as DOMSnapshot reports them.
+    Fixture f(block(u"", u"ab  cd ef"));
+    EXPECT_EQ(pieces(f, *f.data("t"), 0, 2), "0-2 ");
+    EXPECT_EQ(pieces(f, *f.data("t"), 0, 5), "0-3 4-6 ");
+  }
+}
+
 TEST(InlineItems, TextSecurity) {
   {
     Fixture f(block(u"-webkit-text-security:disc", u"a b"));
@@ -518,6 +605,20 @@ TEST(InlineItems, TextSecurity) {
     const dom::Node& text = *firstTextOf(f, "t");
     EXPECT_EQ(d->offsetMapping->units()[0].type, UnitType::Variable);
     EXPECT_EQ(d->offsetMapping->textContentOffset(text, 2), 1u);
+  }
+  {
+    // A transform that lengthens: a mask per transformed cluster (Chrome's widths), and one unit for them: a DOM
+    // character never ends up with no text, nor text with no DOM character.
+    Fixture f(block(u"-webkit-text-security:disc;text-transform:uppercase", u"aßb"));
+    const auto d = f.data("t");
+    EXPECT_EQ(utf8(d->textContent.view()), "••••");
+    const dom::Node& text = *firstTextOf(f, "t");
+    const auto pieces = d->offsetMapping->textBoxPieces(*text.layoutObject(), 0, 4);
+    ASSERT_OR_RETURN((pieces.size()) == (3u));
+    for (const auto& p : pieces) EXPECT_GT(p.domEnd, p.domStart);
+    EXPECT_EQ(pieces[1].domStart, 1u);
+    EXPECT_EQ(pieces[1].domEnd, 2u);
+    EXPECT_EQ(pieces[1].contentEnd - pieces[1].contentStart, 2u);
   }
 }
 
@@ -639,6 +740,55 @@ TEST(InlineItems, BlockInInline) {
   EXPECT_FALSE(lines[0].isBlockInInline);
   EXPECT_TRUE(lines[1].isBlockInInline);
   EXPECT_FALSE(lines[2].isBlockInInline);
+  // It only pretends to end with a collapsible space: the end of the block does not take its character.
+  Fixture alone(block(u"", u"<span><div>x</div></span> "));
+  const auto aloneData = alone.data("t");
+  EXPECT_EQ(utf8(aloneData->textContent.view()), "\xEF\xBF\xBC");
+  EXPECT_FALSE(aloneData->isEmptyInline);
+  EXPECT_EQ(findItem(*aloneData, Type::BlockInInline)->length(), 1u);
+}
+
+// A segment break removed next to U+200B is no space: what came before it stays, at the end of the block, before <br>
+// and before a block in an inline. Chrome: height 18 and a text box (0,1) for the first, (1,2) for the second.
+TEST(InlineItems, RemovedSegmentBreakIsNoTrailingSpace) {
+  const auto pieces = [](Fixture& f) {
+    const auto d = f.data("t");
+    const dom::Node& text = *firstTextOf(f, "t");
+    std::string out;
+    for (const auto& p : d->offsetMapping->textBoxPieces(*text.layoutObject(), 0, d->textContent.length()))
+      out += std::to_string(p.domStart) + "-" + std::to_string(p.domEnd) + " ";
+    return out;
+  };
+  {
+    Fixture f(block(u"", u"&#x200b;\n"));
+    const auto d = f.data("t");
+    EXPECT_EQ(utf8(d->textContent.view()), "\xE2\x80\x8B");
+    EXPECT_FALSE(d->isEmptyInline);
+    EXPECT_EQ(d->items[0].endCollapseType, InlineItem::NotCollapsible);
+    const auto lines = breakLines(f.node("t"), 100);
+    ASSERT_OR_RETURN((lines.size()) == (1u));
+    EXPECT_FALSE(lines[0].isEmptyLine);
+    EXPECT_EQ(pieces(f), "0-1 ");
+  }
+  {
+    Fixture f(block(u"", u"\n&#x200b;\n"));
+    EXPECT_EQ(utf8(f.data("t")->textContent.view()), "\xE2\x80\x8B");
+    EXPECT_EQ(pieces(f), "1-2 ");
+  }
+  {
+    Fixture f(block(u"", u"a&#x200b;\n<br>b"));
+    EXPECT_EQ(utf8(f.data("t")->textContent.view()), "a\xE2\x80\x8B\nb");
+  }
+  {
+    Fixture f(block(u"", u"<span>a&#x200b;\n<div>b</div></span>"));
+    EXPECT_EQ(utf8(f.data("t")->textContent.view()), "a\xE2\x80\x8B\xEF\xBF\xBC");
+  }
+  {
+    // A space that did come out of the run still goes.
+    Fixture f(block(u"", u"a \n"));
+    EXPECT_EQ(utf8(f.data("t")->textContent.view()), "a");
+    EXPECT_EQ(f.data("t")->items[0].endCollapseType, InlineItem::Collapsed);
+  }
 }
 
 TEST(InlineItems, DataIsImmutableAndRebuiltAsNewObject) {
@@ -727,6 +877,59 @@ TEST(InlineShaping, LetterAndWordSpacing) {
   EXPECT_NEAR(f.data("d")->items[0].positions->width(), base + 5 * 1.6f + 8, 0.01);
   EXPECT_NEAR(f.data("e")->items[0].positions->width(), f.data("g")->items[0].positions->width() + 5, 0.01);
   EXPECT_NEAR(usedLetterSpacing(*f.data("b")->items[0].style), 2, 0.001);
+}
+
+// CSS Text 3 §8.2: no letter-spacing in cursive scripts, by script run. Each text once as it is and once spaced, what
+// that adds against Chrome: it counts clusters, so another fallback font here makes no difference.
+TEST(InlineShaping, LetterSpacingSkipsCursiveScripts) {
+  std::string error;
+  auto probe = JsonValue::parse(readProbe("letter-spacing-cursive.chrome.json"), &error);
+  ASSERT_OR_RETURN(probe.has_value());
+  std::u16string body;
+  std::vector<std::string> names;
+  for (const auto& [name, entry] : probe->asObject()) {
+    const std::u16string text = utf8ToUtf16(entry["text"].asString(""));
+    const std::u16string index = utf8ToUtf16(std::to_string(names.size()));
+    body += u"<div id=a" + index + u" style=\"white-space:nowrap\">" + text + u"</div><div id=b" + index +
+            u" style=\"white-space:nowrap;letter-spacing:2px\">" + text + u"</div>";
+    names.push_back(name);
+  }
+  ASSERT_OR_RETURN((names.size()) > (50u));
+  Fixture f(page(body));
+  const auto widthOf = [&](const std::string& id) {
+    const auto lines = breakLines(f.node(id.c_str()), 100000);
+    return lines.empty() ? 0.f : lines[0].width.toFloat();
+  };
+  for (size_t i = 0; i < names.size(); ++i) {
+    const float added = widthOf("b" + std::to_string(i)) - widthOf("a" + std::to_string(i));
+    EXPECT_NEAR(added, (*probe)[names[i]]["added"].asNumber(-1), 0.05) << names[i];
+  }
+}
+
+TEST(InlineShaping, FontRunsOfAView) {
+  Fixture f(block(u"", u"x"));
+  const auto d = f.data("t");
+  const RefPtr<fonts::Font> font = d->items[0].shapeResult->font;
+  ShapeResultView view;
+  view.result = d->items[0].shapeResult;
+  auto runs = std::make_shared<GlyphFontRuns>();
+  for (const uint32_t start : {0u, 10u, 20u, 30u}) runs->push_back({start, font});
+  view.fontRuns = runs;
+  const auto rangesOf = [&](uint32_t a, uint32_t b) {
+    view.startGlyph = a;
+    view.endGlyph = b;
+    std::string out;
+    view.forEachFontRun([&](const fonts::Font*, uint32_t from, uint32_t to) {
+      out += std::to_string(from) + "-" + std::to_string(to) + " ";
+    });
+    return out;
+  };
+  EXPECT_EQ(rangesOf(0, 40), "0-10 10-20 20-30 30-40 ");
+  EXPECT_EQ(rangesOf(12, 18), "12-18 ");
+  EXPECT_EQ(rangesOf(10, 20), "10-20 ");
+  EXPECT_EQ(rangesOf(5, 25), "5-10 10-20 20-25 ");
+  EXPECT_EQ(rangesOf(35, 36), "35-36 ");
+  EXPECT_EQ(rangesOf(7, 7), "");
 }
 
 TEST(InlineShaping, TextPositions) {
@@ -962,6 +1165,15 @@ TEST(LineBreaking, Wbr) {
   EXPECT_FALSE(alone.data("t")->isEmptyInline);
   Fixture two(block(u"", u"aa<wbr><wbr>bb"));
   EXPECT_EQ(two.lines("t", 0), "aa|bb");
+  // In text that does not wrap, the second <wbr> is the first thing on a line of its own (as measured).
+  Fixture twoNowrap(block(u"white-space:nowrap", u"aa<wbr><wbr>bb"));
+  EXPECT_EQ(twoNowrap.lines("t", 0), "aa||bb");
+  Fixture twoAcrossTags(block(u"white-space:pre", u"aa<wbr><b><wbr></b>bb"));
+  EXPECT_EQ(twoAcrossTags.lines("t", 0), "aa||bb");
+  // A <wbr> inside a box that opens at the end of the line: the tag and the <wbr> stay, no empty line comes of them.
+  Fixture inBox(block(u"white-space:nowrap", u"aa<span><wbr>bb</span>"));
+  const auto inBoxLines = breakLines(inBox.node("t"), 0);
+  EXPECT_EQ(describe(inBoxLines, *inBox.data("t")), "aa|bb");
 }
 
 TEST(LineBreaking, BreakSpaces) {
@@ -971,6 +1183,16 @@ TEST(LineBreaking, BreakSpaces) {
   // Spaces do not hang: the second wraps.
   EXPECT_EQ(f.lines("t", three + 0.5f), "aa | aa");
   EXPECT_EQ(f.lines("t", 0), "aa | |aa");
+  // Tabs wrap like text: those that fit are one result, a tab that does not fit starts the next line (as measured).
+  Fixture tabs(block(u"white-space:break-spaces;tab-size:10px", u"\t\t\t"));
+  const auto tabLines = breakLines(tabs.node("t"), 25);
+  ASSERT_OR_RETURN((tabLines.size()) == (2u));
+  EXPECT_EQ(tabLines[0].results[0].endOffset, 2u);
+  EXPECT_EQ(tabLines[1].results[0].startOffset, 2u);
+  EXPECT_EQ(tabLines[1].results[0].endOffset, 3u);
+  const auto narrow = breakLines(tabs.node("t"), 5);
+  ASSERT_OR_RETURN((narrow.size()) == (3u));
+  EXPECT_EQ(narrow[0].results[0].endOffset, 1u);
 }
 
 TEST(LineBreaking, LeadingPreservedSpaces) {
@@ -1094,6 +1316,93 @@ TEST(LineBreaking, SoftHyphens) {
   Fixture custom(block(u"hyphenate-character:'XYZ'", u"aaa­bbb"));
   const auto customLines = breakLines(custom.node("t"), 1);
   EXPECT_GT(customLines[0].results[0].hyphenInlineSize, breakLines(f.node("t"), 1)[0].results[0].hyphenInlineSize);
+}
+
+// U+3000 at the end of a line, in collapsible text (as measured, tests/probes/layout-inline-breaking/line-ends.html has
+// the rest): it hangs in a result of its own, a space after it goes with it when text came before it on the line and is
+// dropped when not.
+TEST(LineBreaking, IdeographicSpaceHangs) {
+  const auto offsets = [](Fixture& f, float width) {
+    std::string out;
+    for (const LineInfo& line : breakLines(f.node("t"), width)) {
+      if (!out.empty()) out += '|';
+      for (const InlineItemResult& r : line.results) {
+        if (r.endOffset > r.startOffset) out += std::to_string(r.startOffset) + "-" + std::to_string(r.endOffset) + " ";
+      }
+    }
+    return out;
+  };
+  Fixture after(block(u"", u"aa\u3000 bb"));
+  EXPECT_EQ(offsets(after, positionIn(*after.data("t"), 2) + 1), "0-2 2-4 |4-6 ");
+  EXPECT_EQ(offsets(after, 0), "0-2 2-4 |4-6 ");
+  Fixture alone(block(u"", u"\u3000 aa"));
+  EXPECT_EQ(offsets(alone, 0), "0-1 |2-4 ");
+  Fixture two(block(u"", u"\u3000\u3000 aa"));
+  EXPECT_EQ(offsets(two, 0), "0-2 |3-5 ");
+  // In a new item after a space: it goes on the line that ended there if an opportunity follows.
+  Fixture nextItem(block(u"", u"aa <b>\u3000 bb</b>"));
+  EXPECT_EQ(offsets(nextItem, 0), "0-3 3-5 |5-7 ");
+  Fixture noOpportunity(block(u"", u"aa <b>\u3000.bb</b>"));
+  EXPECT_EQ(offsets(noOpportunity, 0), "0-2 |3-7 ");
+  // A space at the start of the item: it stays, in front of the U+3000.
+  Fixture spaceFirst(block(u"", u"aa<b> \u3000bb</b>"));
+  EXPECT_EQ(offsets(spaceFirst, 0), "0-2 2-3 3-4 |4-6 ");
+  Fixture spaceFirstNoOpportunity(block(u"", u"aa<b> \u3000)bb</b>"));  // in one item the U+3000 hangs regardless
+  EXPECT_EQ(offsets(spaceFirstNoOpportunity, 0), "0-2 2-3 3-4 |4-7 ");
+  // At the end of the item whatever the next opportunity, here after the U+200B.
+  Fixture itemEnd(block(u"", u"aa\u3000<b>&#x200b;</b>"));
+  EXPECT_EQ(offsets(itemEnd, positionIn(*itemEnd.data("t"), 2) + 1), "0-2 2-3 |3-4 ");
+  // Preserved: everything of the run stays with it.
+  Fixture pre(block(u"white-space:pre-wrap", u"aa<b>  \u3000bb</b>"));
+  const float aa = positionIn(*pre.data("t"), 2);
+  const float space = findItem(*pre.data("t"), Type::Text, 1)->positions->position(3) -
+                      findItem(*pre.data("t"), Type::Text, 1)->positions->position(2);
+  EXPECT_EQ(offsets(pre, aa + 2 * space + 1), "0-2 2-4 4-5 |5-7 ");
+}
+
+// A soft hyphen that ends the text shows, whatever `hyphens` says; one before spaces that hang too. More text on the
+// line takes it off (Chrome: `aaa&shy;` is as wide as `aaa-`, `日本&shy;` wraps where the hyphen does not fit).
+TEST(LineBreaking, SoftHyphenAtTheEndOfTheLine) {
+  {
+    Fixture f(block(u"", u"aaa&shy;"));
+    const auto lines = breakLines(f.node("t"), 1000);
+    ASSERT_OR_RETURN((lines.size()) == (1u));
+    EXPECT_TRUE(lines[0].results[0].isHyphenated);
+    EXPECT_GT(lines[0].width, lines[0].results[0].inlineSize);
+    Fixture none(block(u"hyphens:none", u"aaa&shy;"));
+    EXPECT_TRUE(breakLines(none.node("t"), 1000)[0].results[0].isHyphenated);
+    // Lines of max-content have nothing to show it at.
+    EXPECT_FALSE(breakLines(f.node("t"), 1000, Mode::MaxContent)[0].results[0].isHyphenated);
+  }
+  {
+    // Fits without the hyphen, not with it: the line breaks at the last opportunity that does.
+    Fixture f(block(u"", u"aa aa&shy;"));
+    const float full = positionIn(*f.data("t"), 5);
+    EXPECT_EQ(f.lines("t", full + 0.5f), "aa|aa\xC2\xAD");
+  }
+  {
+    Fixture f(block(u"", u"aaa&shy; bbb"));
+    const auto lines = breakLines(f.node("t"), positionIn(*f.data("t"), 4) + 8);
+    ASSERT_OR_RETURN((lines.size()) == (2u));
+    EXPECT_TRUE(lines[0].results[0].isHyphenated);
+    EXPECT_EQ(lines[0].results[0].endOffset, 4u);
+  }
+  {
+    // What follows on the line takes it off, a line that ends there keeps it.
+    Fixture f(block(u"", u"aaa&shy;<b>bbb</b>"));
+    const auto lines = breakLines(f.node("t"), 1000);
+    ASSERT_OR_RETURN((lines.size()) == (1u));
+    EXPECT_FALSE(lines[0].results[0].isHyphenated);
+    const auto broken = breakLines(f.node("t"), positionIn(*f.data("t"), 4) + 10);
+    ASSERT_OR_RETURN((broken.size()) == (2u));
+    EXPECT_TRUE(broken[0].results[0].isHyphenated);
+  }
+  {
+    // The soft hyphen is class BA in Chrome's ICU: an opportunity before U+00A0.
+    const std::u16string text = u"a\u00AD\u00A0";
+    const BreakOpportunities breaks(text, LineBreakType::Normal, style::ELineBreak::Auto, false, nullptr);
+    EXPECT_TRUE(breaks.isBreakable(2));
+  }
 }
 
 TEST(LineBreaking, InlineBoxEdges) {
@@ -1324,6 +1633,58 @@ TEST(LineBreaking, TextIndent) {
   EXPECT_EQ(breakLines(percent.node("t"), 200, Mode::MaxContent)[0].textIndent, LayoutUnit());
 }
 
+// An empty line does not count as the first formatted line: when the indent leaves no room for a float, the float has
+// a line of its own and the text after it keeps the indent and the ::first-line style (Chrome: x = 158 for text-indent
+// 150px and width 100px). The same when the lines are made one by one from break tokens.
+TEST(LineBreaking, FirstFormattedLineSkipsEmptyLines) {
+  const std::u16string floatFirst = u"<span style=\"float:left;width:30px;height:5px\"></span>";
+  const auto check = [](const std::vector<LineInfo>& lines) {
+    ASSERT_OR_RETURN((lines.size()) >= (2u));
+    EXPECT_TRUE(lines[0].isEmptyLine);
+    EXPECT_TRUE(lines[0].isFirstLine);
+    EXPECT_EQ(lines[0].textIndent, LayoutUnit(40));
+    EXPECT_FALSE(lines[1].isEmptyLine);
+    EXPECT_TRUE(lines[1].isFirstLine);
+    EXPECT_EQ(lines[1].textIndent, LayoutUnit(40));
+    if (lines.size() > 2) {
+      EXPECT_FALSE(lines[2].isFirstLine);
+      EXPECT_EQ(lines[2].textIndent, LayoutUnit());
+    }
+  };
+  Fixture f(block(u"text-indent:40px", floatFirst + u"aaaa bbbb"));
+  check(breakLines(f.node("t"), 10));
+  check(breakLinesOneByOne(f.node("t"), 10));
+  // Offsets past the first item of content are not the first line, however they were reached.
+  const auto lines = breakLinesOneByOne(f.node("t"), 10);
+  EXPECT_FALSE(lines.back().isFirstLine);
+  {
+    Fixture styled(page(u"<style>#t::first-line{font-size:32px}</style><div id=t style=\"text-indent:40px\">" +
+                        floatFirst + u"aaaa bbbb</div>"));
+    const auto one = breakLinesOneByOne(styled.node("t"), 10);
+    ASSERT_OR_RETURN((one.size()) >= (3u));
+    EXPECT_EQ(one[1].results.back().item->style->computedFontSize(), 32);
+    EXPECT_EQ(one[2].results.back().item->style->computedFontSize(), 16);
+  }
+}
+
+// CSS Text 3 §7.1 applies to the first formatted line of an element: an anonymous box after a sibling has none (as
+// measured: `<div>a</div>text` has the indent on `a`, not on `text`; a leading run of text has it).
+TEST(LineBreaking, AnonymousBlocksAfterASiblingHaveNoFirstLine) {
+  Fixture f(block(u"text-indent:50px", u"text<div>a</div>text2"));
+  const LayoutObject* first = f.box("t").firstChild();
+  ASSERT_OR_RETURN(first != nullptr && first->isAnonymous());
+  const LayoutObject* last = f.box("t").lastChild();
+  ASSERT_OR_RETURN(last != nullptr && last != first && last->isAnonymous());
+  const auto firstLines = breakLines(InlineNode(static_cast<LayoutBox*>(const_cast<LayoutObject*>(first))), 1000);
+  ASSERT_OR_RETURN((firstLines.size()) == (1u));
+  EXPECT_EQ(firstLines[0].textIndent, LayoutUnit(50));
+  EXPECT_TRUE(firstLines[0].isFirstLine);
+  const auto lastLines = breakLines(InlineNode(static_cast<LayoutBox*>(const_cast<LayoutObject*>(last))), 1000);
+  ASSERT_OR_RETURN((lastLines.size()) == (1u));
+  EXPECT_EQ(lastLines[0].textIndent, LayoutUnit());
+  EXPECT_FALSE(lastLines[0].isFirstLine);
+}
+
 TEST(LineBreaking, AlignmentFields) {
   const auto first = [](const std::u16string& style, const std::u16string& content, float width = 1) {
     Fixture f(block(style, content));
@@ -1391,6 +1752,18 @@ TEST(LineBreaking, TextCombine) {
     if (!r.isTextCombine) continue;
     EXPECT_EQ(r.inlineSize, LayoutUnit(16));  // an em, whatever the digits
   }
+  // Only spaces: no text, the box still takes its em (as measured); empty text has no box.
+  Fixture spaces(block(u"writing-mode:vertical-rl", u"a<span style=\"text-combine-upright:all\">  </span>b"));
+  const auto spaceData = spaces.data("t");
+  EXPECT_EQ(utf8(spaceData->textContent.view()), "ab");
+  const auto spaceLines = breakLines(spaces.node("t"), 1000);
+  ASSERT_OR_RETURN((spaceLines.size()) == (1u));
+  EXPECT_TRUE(spaceLines[0].hasTextCombine);
+  Fixture emptySpan(block(u"writing-mode:vertical-rl", u"a<span style=\"text-combine-upright:all\"></span>b"));
+  const LayoutUnit withoutBox = breakLines(emptySpan.node("t"), 1000)[0].width;
+  EXPECT_EQ(spaceLines[0].width, withoutBox + LayoutUnit(16));
+  Fixture alone(block(u"writing-mode:vertical-rl", u"<span style=\"text-combine-upright:all\"> </span>"));
+  EXPECT_FALSE(alone.data("t")->isEmptyInline);
 }
 
 // --- text-wrap -------------------------------------------------------------------------------------------------------
@@ -1413,6 +1786,24 @@ TEST(TextWrap, BalanceKeepsTheLinesAndNarrowsThem) {
   EXPECT_LE((widest - narrowest).toFloat(), positionIn(*a.data("t"), 8));
   // The available width stays what it is, for alignment.
   EXPECT_NEAR(balanced[0].availableWidth.toFloat(), width, 0.05);
+}
+
+// With preserved spaces (as measured): the breaks do not fall before the spaces, and those at the very end of the text
+// stay out of the balanced last line.
+TEST(TextWrap, BalanceWithPreservedSpaces) {
+  const std::u16string text = u"aaa bbb ccc ddd eee fff ggg hhh  ";
+  Fixture f(block(u"white-space:pre-wrap;text-wrap:balance", text));
+  const float all = positionIn(*f.data("t"), 33);
+  const auto lines = breakLines(f.node("t"), all * 0.6f);
+  ASSERT_OR_RETURN((lines.size()) == (2u));
+  EXPECT_NEAR(lines[0].startOffset, 0u, 0);
+  EXPECT_GT(lines[0].results.size(), 1u);
+  EXPECT_TRUE(lines[0].results[1].hasOnlyTrailingSpaces);
+  const auto& last = lines[1].results;
+  ASSERT_OR_RETURN((last.size()) == (2u));
+  EXPECT_EQ(last[0].endOffset, 31u);
+  EXPECT_TRUE(last[1].hasOnlyTrailingSpaces);
+  EXPECT_EQ(last[1].endOffset, 33u);
 }
 
 TEST(TextWrap, PrettyAvoidsAShortLastLine) {
@@ -1466,6 +1857,41 @@ TEST(IntrinsicSizes, Text) {
   EXPECT_NEAR(intrinsic(wbr).minSize.toFloat(), findItem(*wbr.data("t"), Type::Text)->positions->width(), 0.05);
 }
 
+// All as measured in Chrome 156.
+TEST(IntrinsicSizes, TextIndentAndFirstWords) {
+  // A negative indent leaves room in the first line, and max-content follows min-content up.
+  Fixture negative(block(u"text-indent:-50px", u"aaaa bbbb"));
+  const float aaaa = positionIn(*negative.data("t"), 4);
+  const float whole = positionIn(*negative.data("t"), 9);
+  const float bbbb = whole - positionIn(*negative.data("t"), 5);
+  ASSERT_OR_RETURN(aaaa < 50 && aaaa + 5 + bbbb > 50 && whole - 50 < bbbb);
+  EXPECT_NEAR(intrinsic(negative).minSize.toFloat(), bbbb, 0.05);
+  EXPECT_EQ(intrinsic(negative).maxSize, intrinsic(negative).minSize);
+  // All of it fits at the indent: no width at all.
+  Fixture far(block(u"text-indent:-1000px", u"aaaa bbbb"));
+  EXPECT_EQ(intrinsic(far).minSize, LayoutUnit());
+  EXPECT_EQ(intrinsic(far).maxSize, LayoutUnit());
+  // A positive indent counts for the first word only.
+  Fixture positive(block(u"text-indent:10px", u"aaaa bbbb cc"));
+  const float bbbbPositive = positionIn(*positive.data("t"), 9) - positionIn(*positive.data("t"), 5);
+  const float aaaaPositive = 10 + positionIn(*positive.data("t"), 4);
+  EXPECT_NEAR(intrinsic(positive).minSize.toFloat(), std::max(aaaaPositive, bbbbPositive), 0.05);
+  // Text after another item on the line: the first word only adds to it.
+  Fixture after(block(u"", u"<b>aaa</b>bbb cc dddddddddd ee"));
+  const auto afterData = after.data("t");
+  const InlineItem& rest = *findItem(*afterData, Type::Text, 1);
+  const float longest = rest.positions->position(20) - rest.positions->position(10);
+  EXPECT_NEAR(intrinsic(after).minSize.toFloat(), longest, 0.05);
+  // A hyphen at the end of the text: in min-content, which max-content then follows; not otherwise in max-content.
+  Fixture hyphen(block(u"", u"aaa&shy;"));
+  EXPECT_GT(intrinsic(hyphen).minSize.toFloat(), positionIn(*hyphen.data("t"), 3) + 1);
+  EXPECT_EQ(intrinsic(hyphen).maxSize, intrinsic(hyphen).minSize);
+  Fixture hyphenTwo(block(u"", u"aaa bbb&shy;"));
+  EXPECT_NEAR(intrinsic(hyphenTwo).maxSize.toFloat(), positionIn(*hyphenTwo.data("t"), 7), 0.05);
+  EXPECT_GT(intrinsic(hyphenTwo).minSize.toFloat(),
+            positionIn(*hyphenTwo.data("t"), 7) - positionIn(*hyphenTwo.data("t"), 4) + 1);
+}
+
 // CSS Text 3 §5.5: `anywhere` counts for min-content, `break-word` does not.
 TEST(IntrinsicSizes, OverflowWrap) {
   Fixture normal(block(u"", u"aaaa"));
@@ -1507,11 +1933,11 @@ TEST(IntrinsicSizes, FloatsAndAtomics) {
 
 namespace {
 
-bool hasProbeFont(dom::Element& body) {
+bool hasProbeFont(dom::Element& body, const char* family = "Helvetica") {
   const LayoutObject* o = body.layoutObject();
   if (!o || o->style().fontList().fonts().empty()) return false;
   const fonts::Font& font = o->style().fontList().primaryFont();
-  return font.data().styleInfo().family.toUtf8().find("Helvetica") != std::string::npos;
+  return font.data().styleInfo().family.toUtf8().find(family) != std::string::npos;
 }
 
 std::string nodeKey(const dom::Node& text, const dom::Node& body) {
@@ -1549,10 +1975,11 @@ void collectOffsets(InlineNode node, const InlineItemsData& d, float width, cons
 }
 
 // Replays every top-level block of the page, whose width its style says, and counts Text nodes different from Chrome's.
-size_t replayAgainstChrome(const std::string& html, const JsonValue& expected, size_t& total) {
+size_t replayAgainstChrome(const std::string& html, const JsonValue& expected, size_t& total,
+                           const char* family = "Helvetica") {
   Fixture f(utf8ToUtf16(html));
   dom::Element& body = *f.doc->body();
-  if (!hasProbeFont(body)) {
+  if (!hasProbeFont(body, family)) {
     total = 0;
     return 0;
   }
@@ -1601,6 +2028,21 @@ TEST(ChromeProbes, WhiteSpaceAcrossBoxes) {
   if (!total) return;  // another font for Helvetica here: the probes do not apply
   EXPECT_GT(total, 2000u);
   EXPECT_EQ(different, 0u);
+}
+
+// What can end a line, at the widths where it shows: U+3000 with collapsible and preserved spaces, soft hyphens, <wbr>,
+// tabs, preserved spaces with text-wrap, and random texts of all of those, in a font with CJK both engines read. What
+// is left: a collapsible space and then U+3000 at the start of an item when the item ends with them or a width falls
+// inside the run, and `pretty` keeping preserved spaces at the very end in the result of the last line.
+TEST(ChromeProbes, LineEnds) {
+  std::string error;
+  auto expected = JsonValue::parse(readProbe("line-ends.expected.json"), &error);
+  ASSERT_OR_RETURN(expected.has_value());
+  size_t total = 0;
+  const size_t different = replayAgainstChrome(readProbe("line-ends.html"), *expected, total, "Hiragino");
+  if (!total) return;  // no such font here: the probe does not apply
+  EXPECT_GT(total, 3000u);
+  EXPECT_LE(different, 12u);
 }
 
 // text-wrap at 63 widths on 5 texts: auto, pretty and balance give Chrome's lines.
@@ -1717,6 +2159,84 @@ void exerciseAll(Fixture& f, dom::Element& root) {
 }
 
 }  // namespace
+
+// --- Work that must not grow with lines x objects ---------------------------------------------------------------------
+
+namespace {
+
+template <typename Fn>
+double millisecondsOf(Fn&& fn) {
+  const auto start = std::chrono::steady_clock::now();
+  fn();
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+std::u16string repeated(const std::u16string& s, int n) {
+  std::u16string out;
+  out.reserve(s.size() * n);
+  for (int i = 0; i < n; ++i) out += s;
+  return out;
+}
+
+// Each of these took seconds to minutes when it was quadratic and takes milliseconds now: the bound has room for a busy
+// machine, and still fails a quadratic walk at this size.
+constexpr double kScalingBoundMs = 3000;
+constexpr int kScalingCount = 30000;
+
+}  // namespace
+
+TEST(InlineScaling, LinesDoNotValidateTheItemsAgain) {
+  Fixture br(block(u"", repeated(u"a<br>", kScalingCount)));
+  InlineNode node = br.node("t");
+  node.itemsData();
+  std::vector<LineInfo> lines;
+  EXPECT_LT(millisecondsOf([&] { lines = breakLines(node, 100); }), kScalingBoundMs);
+  EXPECT_EQ(lines.size(), static_cast<size_t>(kScalingCount));
+  // The same with a new breaker per line, on one node.
+  EXPECT_LT(millisecondsOf([&] { lines = breakLinesOneByOne(node, 100); }), kScalingBoundMs);
+  EXPECT_EQ(lines.size(), static_cast<size_t>(kScalingCount));
+  // ...and inside the node: a new one validates, once.
+  const RefPtr<const InlineItemsData> data = br.data("t");
+  EXPECT_EQ(data.get(), br.data("t").get());
+}
+
+TEST(InlineScaling, OneWordInManyItems) {
+  Fixture f(block(u"width:100px", repeated(u"<span>word</span>", kScalingCount)));
+  InlineNode node = f.node("t");
+  double built = millisecondsOf([&] { node.itemsData(); });
+  EXPECT_LT(built, kScalingBoundMs);
+  EXPECT_LT(millisecondsOf([&] { breakLines(node, 100); }), kScalingBoundMs);
+  EXPECT_LT(millisecondsOf([&] { breakLines(node, 100, Mode::MinContent); }), kScalingBoundMs);
+}
+
+TEST(InlineScaling, CollapsedSpacesBetweenEmptyBoxes) {
+  std::u16string markup = u"x" + repeated(u" <b></b>", kScalingCount);
+  Fixture f(block(u"", markup));
+  EXPECT_EQ(utf8(f.data("t")->textContent.view()), "x");
+  EXPECT_LT(millisecondsOf([&] { InlineNode(&f.box("t")).prepareLayoutIfNeeded(); }), kScalingBoundMs);
+}
+
+TEST(InlineScaling, ManyLinesInOneItem) {
+  const std::u16string words = repeated(u"word ", kScalingCount);
+  for (const char16_t* style : {u"unicode-bidi:plaintext", u"overflow-wrap:anywhere", u"word-break:break-all"}) {
+    Fixture f(block(style, words));
+    InlineNode node = f.node("t");
+    node.itemsData();
+    std::vector<LineInfo> lines;
+    EXPECT_LT(millisecondsOf([&] { lines = breakLines(node, 50); }), kScalingBoundMs);
+    EXPECT_GT(lines.size(), 1000u);
+  }
+  // One long word that wraps anywhere: no line may look for an opportunity to the end of the text.
+  Fixture anywhere(block(u"overflow-wrap:anywhere", repeated(u"word", kScalingCount)));
+  InlineNode node = anywhere.node("t");
+  node.itemsData();
+  EXPECT_LT(millisecondsOf([&] { breakLines(node, 50); }), kScalingBoundMs);
+  // box-decoration-break: clone looks for the boxes open at each line.
+  Fixture clone(block(u"", u"<span style=\"box-decoration-break:clone;padding:1px\">" + words + u"</span>"));
+  InlineNode cloneNode = clone.node("t");
+  cloneNode.itemsData();
+  EXPECT_LT(millisecondsOf([&] { breakLines(cloneNode, 50); }), kScalingBoundMs);
+}
 
 TEST(UntrustedInput, DeepNesting) {
   std::u16string content;

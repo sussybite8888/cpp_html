@@ -1,10 +1,10 @@
 // Soft wrap opportunities between characters of many Unicode line break classes, by word-break/line-break mode and
 // language; the same probe runs in Chrome and in html_render, and compare_pairs.py compares them.
 const samples = ['a','1',',','.','-','(',')','"',"'",'/','%','$','!','?',':',';','#','+','=','_','&','*','@',
- ' ','­','¡','£','§','«','°','´','»','¿','×','é','Ā','́',
+ ' ','­','¡','£','§','«','°','·','·','´','»','¿','×','é','Ā','́',
  '‐','‑','‒','–','—','‘','’','“','”','†','•','…','‰','′','‹','›','⁄','€','⁠','™','−','​','‌','‍','●','★','✨',
  '　','、','。','々','〈','〉','「','」','〜','ぁ','あ','っ','ゝ','ァ','ア','・','ー','一','가','ᄀ','ᅡ','ᆨ',
- '！','（','）','，','？','Ａ','ａ','￥','א','י','־','ا','١','क','ा','ก','ำ','\u{1F600}','\u{1F3FD}','\u{1F1E6}','￼'];
+ '﹑','！','（','）','，','？','Ａ','ａ','￥','א','י','־','ا','١','क','ा','ก','ำ','\u{1F600}','\u{1F3FD}','\u{1F1E6}','￼'];
 const modes = [['normal','en',''],['normal','ja',''],['loose','ja','line-break:loose'],['strict','ja','line-break:strict'],['lnormal','ja','line-break:normal'],['loosezh','zh','line-break:loose'],['breakAll','en','word-break:break-all'],['keepAll','en','word-break:keep-all'],['anywhere','en','line-break:anywhere']];
 const out = {samples: samples.map(s => s.codePointAt(0).toString(16))};
 const host = document.createElement('div');

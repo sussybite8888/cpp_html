@@ -71,10 +71,34 @@ AutoSpaceType autoSpaceType(uint32_t c) {
   return AutoSpaceType::Other;
 }
 
+// Script of text at `offset` per the whole-text segmentation; the end of that segment comes back in `segmentEnd`.
+unicode::Script scriptAt(const InlineItemsData& d, uint32_t offset, uint32_t& segmentEnd) {
+  const auto& segments = d.scriptSegments;
+  auto it = std::upper_bound(segments.begin(), segments.end(), offset,
+                             [](uint32_t v, const InlineItemsData::ScriptSegment& s) { return v < s.end; });
+  if (it == segments.end()) {
+    segmentEnd = static_cast<uint32_t>(d.textContent.length());
+    return unicode::Script::Latin;
+  }
+  segmentEnd = it->end;
+  return it->script;
+}
+
+// CSS Text 3 §8.2 and its script categories: no letter-spacing in cursive scripts, where gaps break the joins. Chrome 156
+// follows that list exactly (letter-spacing-cursive.chrome.json measures the scripts that join and many that do not), by
+// script run: the digits and punctuation of an Arabic run get none, its spaces and no-break spaces do.
+bool isCursiveScript(unicode::Script s) {
+  using S = unicode::Script;
+  return s == S::Arabic || s == S::Hanifi_Rohingya || s == S::Mandaic || s == S::Mongolian || s == S::Nko ||
+         s == S::Phags_Pa || s == S::Syriac;
+}
+
 // Adds spacing to the last glyph (in glyph order) of every cluster, as Blink's ShapeResult::ApplySpacing: `at` gets the
 // spacing of the character at the cluster's logical start. Also text-autospace, inserted before the cluster on its
 // side.
-void applySpacing(fonts::ShapeResult& r, StringView text, const ComputedStyle& s, uint32_t start, uint32_t end) {
+void applySpacing(fonts::ShapeResult& r, const InlineItemsData& d, const ComputedStyle& s, uint32_t start,
+                  uint32_t end) {
+  const StringView text = d.textContent.view();
   const float letter = usedLetterSpacing(s), word = usedWordSpacing(s);
   const bool autoSpace = usesAutoSpace(s) &&
       !(!isHorizontalMode(s) && s.textOrientation() == style::ETextOrientation::Upright);
@@ -106,7 +130,10 @@ void applySpacing(fonts::ShapeResult& r, StringView text, const ComputedStyle& s
     const bool space = treatAsSpace(c);
     if (space && c != 0xA0) c = ' ';
     float spacing = 0;
-    if (letter && !treatAsZeroWidthSpace(c) && c != 0x200C && c != 0x200D) spacing += letter;
+    if (letter && !treatAsZeroWidthSpace(c) && c != 0x200C && c != 0x200D) {
+      uint32_t segmentEnd = 0;
+      if (space || !isCursiveScript(scriptAt(d, at, segmentEnd))) spacing += letter;
+    }
     if (word && space && (at || c == 0xA0)) spacing += word;
     if (needAutoSpace) {
       // Blink adds the space after the character on the left of the boundary (logical order for LTR text).
@@ -214,19 +241,6 @@ ShapedText rebased(const ShapedText& shaped, uint32_t fromStart, uint32_t toStar
   return {std::move(copy), shaped.fontRuns};
 }
 
-// Script of text at `offset` per the whole-text segmentation; the end of that segment comes back in `segmentEnd`.
-unicode::Script scriptAt(const InlineItemsData& d, uint32_t offset, uint32_t& segmentEnd) {
-  const auto& segments = d.scriptSegments;
-  auto it = std::upper_bound(segments.begin(), segments.end(), offset,
-                             [](uint32_t v, const InlineItemsData::ScriptSegment& s) { return v < s.end; });
-  if (it == segments.end()) {
-    segmentEnd = static_cast<uint32_t>(d.textContent.length());
-    return unicode::Script::Latin;
-  }
-  segmentEnd = it->end;
-  return it->script;
-}
-
 ShapedText shapeUncached(const InlineItemsData& d, const ComputedStyle& s, gfx::TextDirection dir, uint32_t start,
                          uint32_t end, bool startsLine) {
   const StringView text = d.textContent.view();
@@ -295,7 +309,7 @@ ShapedText shapeUncached(const InlineItemsData& d, const ComputedStyle& s, gfx::
     }
   }
   if (!result->font) result->font = RefPtr<fonts::Font>(const_cast<fonts::Font*>(&fonts.primaryFont()));
-  applySpacing(*result, text, s, start, end);
+  applySpacing(*result, d, s, start, end);
   std::shared_ptr<const GlyphFontRuns> runsOut;
   if (fontRuns.size() > 1) runsOut = std::make_shared<const GlyphFontRuns>(std::move(fontRuns));
   return {std::move(result), std::move(runsOut)};
@@ -334,7 +348,12 @@ void assignSlice(InlineItem& item, const ShapedText& shaped) {
   const auto [from, to] = glyphRangeFor(*shaped.result, item.startOffset, item.endOffset);
   slice->glyphs.assign(shaped.result->glyphs.begin() + from, shaped.result->glyphs.begin() + to);
   for (const fonts::ShapedGlyph& g : slice->glyphs) slice->width += g.advance;
-  ShapeResultView range = viewOf(shaped, from, to);
+  // Only the runs of this range: measuring it would walk every glyph before it, for every item of the shaped run.
+  ShapeResultView range;
+  range.result = shaped.result;
+  range.fontRuns = shaped.fontRuns;
+  range.startGlyph = from;
+  range.endGlyph = to;
   std::vector<GlyphFontRun> runs;
   range.forEachFontRun([&](const fonts::Font* font, uint32_t a, uint32_t) {
     runs.push_back({a - from, RefPtr<fonts::Font>(const_cast<fonts::Font*>(font))});

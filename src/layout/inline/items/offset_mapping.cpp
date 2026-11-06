@@ -4,6 +4,8 @@
 #include <algorithm>
 
 #include "layout/inline/items/offset_mapping_builder.h"
+#include "layout/layout_object.h"
+#include "style/computed_style.h"
 
 namespace web::layout {
 
@@ -82,12 +84,32 @@ std::vector<OffsetMapping::TextBoxPiece> OffsetMapping::textBoxPieces(const Layo
   const Range r = rangeFor(o);
   const Unit* first = units_.data() + r.first;
   const Unit* end = first + r.count;
+  // With a length-changing transform DOMSnapshot's offsets count in the transformed text, so the reference finds a
+  // box's DOM offsets from where Range puts each character (tools/chrome/layout_dump.js probeOffsets). The units here
+  // are what Range sees (Chrome gives the first of a collapsed run the width of the space, the others none), but a
+  // character of no width then counts with the box it touches: collapsed characters, a space dropped at a line end.
+  const bool probed = std::any_of(first, end, [](const Unit& u) { return u.type == UnitType::Variable; });
+  const style::EWhiteSpaceCollapse collapse = o.style().whiteSpaceCollapse();
+  const bool preserved = collapse == style::EWhiteSpaceCollapse::Preserve ||
+                         collapse == style::EWhiteSpaceCollapse::BreakSpaces;
   for (const Unit* u = std::lower_bound(first, end, contentStart,
                                         [](const Unit& a, uint32_t v) { return a.contentEnd <= v; });
        u != end && u->contentStart < contentEnd; ++u) {
     if (u->type == UnitType::Collapsed) continue;
     const uint32_t a = std::max(u->contentStart, contentStart), b = std::min(u->contentEnd, contentEnd);
-    if (a < b) pieces.push_back({a, b, u->firstDomOffset(a), u->lastDomOffset(b)});
+    if (a >= b) continue;
+    TextBoxPiece piece{a, b, u->firstDomOffset(a), u->lastDomOffset(b)};
+    if (probed) {
+      const Unit* const next = u + 1 != end ? u + 1 : nullptr;
+      if (pieces.empty() && u > first && (u - 1)->type == UnitType::Collapsed) piece.domStart = (u - 1)->domStart;
+      if (next && next->type == UnitType::Collapsed && b == u->contentEnd) {
+        piece.domEnd = next->domEnd;
+      } else if (b == contentEnd && b < text_.length() && text_[b] == u' ' && !preserved) {
+        const Unit& space = b < u->contentEnd ? *u : next ? *next : *u;
+        piece.domEnd = space.lastDomOffset(std::min(b + 1, space.contentEnd));
+      }
+    }
+    pieces.push_back(piece);
   }
   return pieces;
 }
@@ -166,8 +188,9 @@ void OffsetMappingBuilder::restoreTrailingSpace(uint32_t offset) {
   if (whole.domEnd > whole.domStart + 1) units_.insert(units_.begin() + static_cast<long>(i), rest);
 }
 
-std::unique_ptr<OffsetMapping> OffsetMappingBuilder::finish() {
+std::unique_ptr<OffsetMapping> OffsetMappingBuilder::finish(const String& text) {
   auto mapping = std::make_unique<OffsetMapping>();
+  mapping->text_ = text;
   // Collapsing and restoring can leave neighbours of one type: merge them, a text box splits only where Blink's does.
   std::vector<Unit> merged;
   merged.reserve(units_.size());

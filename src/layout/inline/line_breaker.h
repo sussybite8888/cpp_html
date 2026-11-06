@@ -6,7 +6,9 @@
 //
 // Results (line_info.h), beyond the obvious:
 //   * InlineItemResult::inlineSize of a hyphenated text excludes the hyphen, hyphenInlineSize is the hyphen's;
-//     LineInfo::width counts both.
+//     LineInfo::width counts both. Besides where a line breaks after U+00AD, a soft hyphen that ends the text shows.
+//   * Combined upright text of only spaces is a Text result with no characters, isTextCombine and the inlineSize of
+//     its box: it adds to the line like any other result, without a text fragment.
 //   * A collapsible space at the line end is out of the result (Blink's phase II): endOffset stops before it and
 //     trailingSpaceWidth says what it measured. Preserved trailing spaces are a result of their own with
 //     hasOnlyTrailingSpaces, hasHangingTrailingSpace and the paragraph's bidiLevel, unless they reach the end of an
@@ -98,7 +100,8 @@ class LineBreaker {
   void handleText(const InlineItem&, LineInfo&);
   void handleEmptyText(const InlineItem&, LineInfo&);
   bool handleLeadingPreservedSpaces(const InlineItem&, LineInfo&);
-  void handleTrailingSpaces(const InlineItem&, LineInfo&);
+  // `startsTheRun`: nothing of this text is on the line before these spaces.
+  void handleTrailingSpaces(const InlineItem&, LineInfo&, bool startsTheRun = false);
   bool handleTextForFastMinContent(InlineItemResult&, const InlineItem&, LineInfo&);
   BreakResult breakText(InlineItemResult&, const InlineItem&, LayoutUnit available, LayoutUnit availableWithHyphens,
                         LineInfo&);
@@ -158,7 +161,10 @@ class LineBreaker {
   bool forceNonEmptyIfLastLine_ = false;
   bool hasPendingFloat_ = false;  // a float of this line waits: later floats may not go above it (CSS 2.1 §9.5.1)
   gfx::TextDirection baseDirection_ = gfx::TextDirection::Ltr;
+  size_t paragraphEnd_ = 0;  // computeBaseDirection: `unicode-bidi: plaintext` looks once per paragraph
   LayoutUnit clonedBoxDecorationsInitialSize_;
+  std::vector<uint32_t> openTags_;  // recalcClonedBoxDecorations: the boxes open before item openTagsUpTo_
+  uint32_t openTagsUpTo_ = 0;
   std::optional<std::pair<uint32_t, size_t>> lastRewind_;  // (from item, to result index): rewind loop detector
 };
 

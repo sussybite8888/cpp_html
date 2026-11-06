@@ -79,6 +79,7 @@ class InlineItemsBuilder {
   std::u16string text_;
   OffsetMappingBuilder mapping_;
   std::vector<BidiContext> bidiContext_;
+  size_t collapseItem_ = 0, collapseScanEnd_ = 0;  // lastItemToCollapseWith: 1 + its result, how far it has looked
 };
 
 // Whether U+0020, U+000A, U+000D or U+0009: what CSS Text 3 §4.1.1 collapses (Blink's IsCollapsibleSpace).

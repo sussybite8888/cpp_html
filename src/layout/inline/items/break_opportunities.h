@@ -4,6 +4,7 @@
 // #14 (unicode::LineBreaker, which stands in for ICU's rules) with the keep-all and break-all rules on top.
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -19,14 +20,15 @@ class BreakOpportunities {
  public:
   BreakOpportunities(StringView text, LineBreakType, style::ELineBreak strictness, bool afterEverySpace,
                      const char* language);
-  bool isBreakable(uint32_t offset) const { return offset < marks_.size() && marks_[offset]; }
+  bool isBreakable(uint32_t offset) const { return std::binary_search(offsets_.begin(), offsets_.end(), offset); }
   // First opportunity at or after `offset`; the end of the text when none.
   uint32_t next(uint32_t offset) const;
   // Last opportunity at or before `offset` and after `min`; `min` when none.
   uint32_t previous(uint32_t offset, uint32_t min) const;
 
  private:
-  std::vector<uint8_t> marks_;
+  // Sorted: a word cut into many items, or that fills many lines, is not walked to its end for each of them.
+  std::vector<uint32_t> offsets_;
 };
 
 // The memoized table for these options.

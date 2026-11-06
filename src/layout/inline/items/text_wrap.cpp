@@ -1,4 +1,4 @@
-// CSS Text 4 §5.4 text-wrap-style, as Chrome 156 does it (measured over tests/probes/layout-inline-breaking/text-wrap*).
+// CSS Text 4 §5.4 text-wrap-style, as Chrome 156 does it (measured: tests/probes/layout-inline-breaking/text-wrap*).
 // Both only choose how wide each line may be: the line breaker then runs as usual with those widths.
 //   pretty:  Blink's ScoreLineBreaker: Knuth-Plass style scores as Android's minikin computes them, over the last 4
 //            lines of each paragraph, and only when `auto` leaves a last line of one word shorter than a third of it.
@@ -55,8 +55,9 @@ class TextWrapAlgorithms {
       if (widths.size() >= stopAt) return std::nullopt;
       LineInfo line;
       breaker.nextLine(&line);
-      if (line.hasOverflow || line.hasForcedBreak) return std::nullopt;
-      widths.push_back(line.width);
+      // A forced break at the very end of the text splits nothing.
+      if (line.hasOverflow || (line.hasForcedBreak && !breaker.isFinished())) return std::nullopt;
+      widths.push_back(line.width - line.hangWidth);
     }
     return widths;
   }
@@ -114,7 +115,7 @@ class TextWrapAlgorithms {
 
   // Opportunities over the given lines, with the first candidate at their start and the last at their end.
   static std::vector<Candidate> candidates(const LineBreaker& breaker, const std::vector<LineInfo>& lines,
-                                           float hyphenPenalty) {
+                                           float hyphenPenalty, bool balanced) {
     const InlineItemsData& data = *breaker.data_;
     const StringView text = data.textContent.view();
     std::vector<Candidate> out;
@@ -154,7 +155,7 @@ class TextWrapAlgorithms {
         }
         base += r.inlineSize;
         const bool lastOfLine = k + 1 == line.results.size();
-        if (r.canBreakAfter && !lastOfLine) {
+        if (r.canBreakAfter && !lastOfLine && !line.results[k + 1].hasOnlyTrailingSpaces) {
           // Inside a line, at the end of a result: a space there hangs if the line ended.
           uint32_t end = r.endOffset;
           LayoutUnit ifBreak = base;
@@ -180,7 +181,21 @@ class TextWrapAlgorithms {
         base += trailing;
       }
     }
-    out.push_back({lines.back().endOffset, base, base, 0});
+    // As measured, balance leaves preserved spaces at the very end of the text out of the last line.
+    LayoutUnit trailing;
+    if (balanced) {
+      for (size_t k = lines.back().results.size(); k;) {
+        const InlineItemResult& r = lines.back().results[--k];
+        if (r.item->endCollapseType == InlineItem::OpaqueToCollapsing) continue;
+        if (r.item->type == InlineItem::Type::Text && r.endOffset > r.startOffset && r.item->positions) {
+          uint32_t wordEnd = r.endOffset;
+          while (wordEnd > r.startOffset && isBreakableSpace(text[wordEnd - 1])) --wordEnd;
+          trailing = ceilOf(r.item->positions->position(r.endOffset) - r.item->positions->position(wordEnd));
+        }
+        break;
+      }
+    }
+    out.push_back({lines.back().endOffset, base, base - trailing, 0});
     return out;
   }
 
@@ -192,7 +207,7 @@ class TextWrapAlgorithms {
     const float fontSize = lines.front().lineStyle->computedFontSize();
     const float hyphenPenalty = 0.5f * fontSize * available.toFloat() * 4;
     const float linePenalty = hyphenPenalty * kLinePenaltyMultiplier;
-    const std::vector<Candidate> cand = candidates(breaker, lines, hyphenPenalty);
+    const std::vector<Candidate> cand = candidates(breaker, lines, hyphenPenalty, balanced);
     if (cand.size() < 3) return;
     if (!balanced) {
       // As measured, pretty changes nothing unless the last line is one word shorter than a third of the line.
@@ -282,7 +297,7 @@ void LineBreaker::applyTextWrap(LineInfo& line) {
     if (applicable) {
       const bool balanced = wrap == style::ETextWrapStyle::Balance;
       if (scoresApply) memo.prettyLines = TextWrapAlgorithms::scored(*this, available, balanced);
-      else if (balanced && !base.hasForcedBreak) memo.balancedRaw = TextWrapAlgorithms::balance(*this, available);
+      else if (balanced) memo.balancedRaw = TextWrapAlgorithms::balance(*this, available);
     }
     base.textWrapMemo = std::move(memo);
   }

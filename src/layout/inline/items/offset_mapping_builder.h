@@ -22,7 +22,7 @@ class OffsetMappingBuilder {
   // The code unit at text-content offset `offset` was removed from the text, or a space was inserted there again.
   void collapseTrailingSpace(uint32_t offset);
   void restoreTrailingSpace(uint32_t offset);
-  std::unique_ptr<OffsetMapping> finish();
+  std::unique_ptr<OffsetMapping> finish(const String& textContent);
 
  private:
   void append(OffsetMapping::UnitType, uint32_t domLength, uint32_t contentLength);

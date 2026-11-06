@@ -54,6 +54,7 @@ struct InlineItem {
   bool isForcedBreak = false;            // a preserved line feed or <br>: Control item holding U+000A
   // U+200B: a <wbr> (isEmptyItem false), or an opportunity that collapsing a space would lose (isEmptyItem true).
   bool isGeneratedBreak = false;
+  bool isEmptyTextCombine = false;  // `text-combine-upright` text that was all spaces: no text, its box still takes 1em
   uint32_t length() const { return endOffset - startOffset; }
   gfx::TextDirection direction() const { return bidiLevel & 1 ? gfx::TextDirection::Rtl : gfx::TextDirection::Ltr; }
 };
@@ -90,7 +91,8 @@ class OffsetMapping {
   uint32_t domOffsetFor(const LayoutObject&, uint32_t contentOffset, bool preferAfter) const;
 
   // The DOM view of a text fragment, as Blink's LayoutText::GetTextBoxInfo (what DOMSnapshot textBoxes report and the
-  // layout JSON compares): one piece per unit that is not collapsed, clamped to [contentStart, contentEnd).
+  // layout JSON compares): one piece per unit that is not collapsed, clamped to [contentStart, contentEnd). A text with
+  // a length-changing transform is reported as the reference probes it, see offset_mapping.cpp.
   struct TextBoxPiece {
     uint32_t contentStart, contentEnd, domStart, domEnd;
   };
@@ -102,6 +104,7 @@ class OffsetMapping {
     uint32_t first = 0, count = 0;
   };
   Range rangeFor(const LayoutObject&) const;
+  String text_;  // the text content
   std::vector<Unit> units_;
   std::unordered_map<const LayoutObject*, Range> objects_;
   std::unordered_map<const dom::Node*, std::vector<Range>> nodes_;
@@ -127,6 +130,7 @@ struct InlineItemsData final : RefCounted<InlineItemsData> {  // immutable once 
   bool hasUnicodeBidiPlainText = false;
   bool isEmptyInline = true;   // no item generates a line box (CSS 2.1 §9.4.2)
   bool isBlockLevel = true;    // only floats, out-of-flow boxes and text that collapsed away
+  uint32_t firstContentItem = 0;  // the first item that makes a line box: lines before it are empty
   bool hasFloats = false, hasForcedBreak = false, hasBlockInInline = false, hasClonedDecorations = false;
   // Memos filled during line breaking; they are functions of the immutable data above.
   mutable std::map<uint64_t, std::shared_ptr<const BreakOpportunities>> breakOpportunities;

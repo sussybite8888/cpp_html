@@ -3,6 +3,7 @@
 // Created by w0-layout; owned afterwards by layout-inline-breaking.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -38,10 +39,16 @@ struct ShapeResultView {
       fn(result->font.get(), startGlyph, endGlyph);
       return;
     }
-    for (size_t i = 0; i < fontRuns->size(); ++i) {
+    // From the run that holds the first glyph: a long text can have as many runs as lines.
+    const auto byStart = [](uint32_t v, const GlyphFontRun& r) { return v < r.startGlyph; };
+    size_t i = static_cast<size_t>(std::upper_bound(fontRuns->begin(), fontRuns->end(), startGlyph, byStart) -
+                                   fontRuns->begin());
+    i = i ? i - 1 : 0;
+    for (; i < fontRuns->size(); ++i) {
       const uint32_t from = (*fontRuns)[i].startGlyph;
+      if (from >= endGlyph) break;
       const uint32_t to = i + 1 < fontRuns->size() ? (*fontRuns)[i + 1].startGlyph : endGlyph;
-      if (to <= startGlyph || from >= endGlyph) continue;
+      if (to <= startGlyph) continue;
       fn((*fontRuns)[i].font.get(), from > startGlyph ? from : startGlyph, to < endGlyph ? to : endGlyph);
     }
   }
