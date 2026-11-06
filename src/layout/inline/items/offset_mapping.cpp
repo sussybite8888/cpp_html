@@ -57,7 +57,8 @@ OffsetMapping::DomPosition OffsetMapping::domPosition(uint32_t contentOffset, bo
 
 std::pair<uint32_t, uint32_t> OffsetMapping::textContentRange(const LayoutObject& o) const {
   const Range r = rangeFor(o);
-  return r.count ? std::pair(units_[r.first].contentStart, units_[r.first + r.count - 1].contentEnd) : std::pair(0u, 0u);
+  return r.count ? std::pair(units_[r.first].contentStart, units_[r.first + r.count - 1].contentEnd)
+      : std::pair(0u, 0u);
 }
 
 uint32_t OffsetMapping::domOffsetFor(const LayoutObject& o, uint32_t contentOffset, bool preferAfter) const {

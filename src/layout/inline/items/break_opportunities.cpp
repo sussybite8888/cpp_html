@@ -68,7 +68,8 @@ const char* breakLanguage(const String& locale) {
 
 }  // namespace
 
-BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, style::ELineBreak strictness, bool afterEverySpace,
+BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, style::ELineBreak strictness,
+                                       bool afterEverySpace,
                                        const char* language) {
   using LB = unicode::LineBreakClass;
   const size_t n = text.size();
@@ -89,18 +90,21 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
     unicode::LineBreakOptions options;
     options.wordBreak = breakAll ? unicode::WordBreakMode::BreakAll : unicode::WordBreakMode::Normal;
     // The Chinese and Japanese opportunities need the `normal` or `loose` keyword: `auto` is ICU's default rules there.
-    options.lineBreak = strictness == style::ELineBreak::Strict ? unicode::LineBreakMode::Strict : unicode::LineBreakMode::Normal;
+    options.lineBreak = strictness == style::ELineBreak::Strict ? unicode::LineBreakMode::Strict
+        : unicode::LineBreakMode::Normal;
     options.language = strictness == style::ELineBreak::Auto ? nullptr : language;
-    // CSS Text 3 §5.2: except with `strict`, small kana and U+30FC may start a line, in every language as measured: they
-    // are class ID (UAX #14 LB1 leaves CJ to the implementation; unicode::LineBreaker takes NS except for `loose`). ICU's
-    // `normal` and `loose` rules for ja and zh make U+201C an opening and U+201D a closing bracket.
+    // CSS Text 3 §5.2: except with `strict`, small kana and U+30FC may start a line, in every language as measured:
+    // they are class ID (UAX #14 LB1 leaves CJ to the implementation; unicode::LineBreaker takes NS except for
+    // `loose`). ICU's `normal` and `loose` rules for ja and zh make U+201C an opening and U+201D a closing bracket.
     std::u16string tailored(text);
     const bool cjkQuotes = options.language && strictness != style::ELineBreak::Strict;
     for (char16_t& c : tailored) {
-      if (c == 0xAD) c = 0x2012;  // class BA in Chrome's ICU, where LB20a keeps no word-initial soft hyphen with its word
+      // class BA in Chrome's ICU, where LB20a keeps no word-initial soft hyphen with its word
+      if (c == 0xAD) c = 0x2012;
       else if (cjkQuotes && c == 0x201C) c = 0x3008;
       else if (cjkQuotes && c == 0x201D) c = 0x3009;
-      else if (c >= 0x3000 && strictness != style::ELineBreak::Strict && unicode::lineBreakClass(c) == LB::CJ) c = 0x3042;
+      else if (c >= 0x3000 && strictness != style::ELineBreak::Strict && unicode::lineBreakClass(c) == LB::CJ) c =
+          0x3042;
     }
     icu.emplace(StringView(tailored), options);
     if (loose) {
@@ -113,7 +117,8 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
   const auto looseAllows = [&](size_t i, char16_t last, char16_t ch) {
     if (!looseIcu || looseIcu->at(i) == unicode::BreakOpportunity::None) return false;
     const LB lastClass = unicode::lineBreakClass(last), chClass = unicode::lineBreakClass(ch);
-    if (chClass == LB::IN || chClass == LB::CL || chClass == LB::CP || chClass == LB::EX || chClass == LB::IS || chClass == LB::SY)
+    if (chClass == LB::IN || chClass == LB::CL || chClass == LB::CP || chClass == LB::EX || chClass == LB::IS ||
+        chClass == LB::SY)
       return ch == 0xFF01 || ch == 0xFF1F || ch == 0x203C || ch == 0xFF1A || ch == 0xFF1B;
     if (chClass == LB::PO) return lastClass == LB::ID || lastClass == LB::H2 || lastClass == LB::H3;
     return true;
@@ -166,7 +171,9 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
         continue;
       }
       if (last == '-' && letter) continue;
-      if (ch == '-' && (lastClass == LB::AL || lastClass == LB::HL || lastClass == LB::SA || lastClass == LB::CM || lastClass == LB::PO)) {
+      if (ch == '-' &&
+          (lastClass == LB::AL || lastClass == LB::HL || lastClass == LB::SA || lastClass == LB::CM ||
+           lastClass == LB::PO)) {
         marks_[i] = 1;
         continue;
       }
@@ -195,9 +202,11 @@ std::shared_ptr<const BreakOpportunities> breakOpportunitiesFor(const InlineItem
   // The language only matters for `line-break` values other than auto. Of the block when the style does not say.
   const char* language = breakLanguage(!s.fontDescription().locale.isEmpty() ? s.fontDescription().locale : d.language);
   const uint64_t key = static_cast<uint64_t>(type) | (static_cast<uint64_t>(strictness) << 4) |
-                       (static_cast<uint64_t>(afterEverySpace) << 8) | (static_cast<uint64_t>(language ? language[0] : 0) << 9);
+                       (static_cast<uint64_t>(afterEverySpace) << 8) |
+                           (static_cast<uint64_t>(language ? language[0] : 0) << 9);
   std::shared_ptr<const BreakOpportunities>& slot = d.breakOpportunities[key];
-  if (!slot) slot = std::make_shared<const BreakOpportunities>(d.textContent.view(), type, strictness, afterEverySpace, language);
+  if (!slot) slot =
+      std::make_shared<const BreakOpportunities>(d.textContent.view(), type, strictness, afterEverySpace, language);
   return slot;
 }
 

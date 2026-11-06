@@ -112,7 +112,8 @@ void collectItems(InlineItemsData& d, LayoutBox& block, LayoutObject* first, Lay
 // UAX #9 §5.2 as ICU's adjustWSLevels finishes it, which is what Chrome's items see: explicit formatting characters and
 // BN take the level of what follows them, and L1 at the paragraph level: separators and the whitespace before them or
 // at the end of a paragraph take the paragraph level.
-void adjustLevelsLikeIcu(StringView text, std::vector<uint8_t>& levels, size_t start, size_t end, uint8_t paragraphLevel) {
+void adjustLevelsLikeIcu(StringView text, std::vector<uint8_t>& levels, size_t start, size_t end,
+                         uint8_t paragraphLevel) {
   using C = unicode::BidiClass;
   const auto classAt = [&](size_t i) {
     const char16_t c = text[i];
@@ -125,7 +126,8 @@ void adjustLevelsLikeIcu(StringView text, std::vector<uint8_t>& levels, size_t s
     return c == C::BN || c == C::LRE || c == C::RLE || c == C::LRO || c == C::RLO || c == C::PDF;
   };
   const auto isSpaceLike = [&](C c) {
-    return c == C::WS || c == C::B || c == C::S || isBnOrExplicit(c) || c == C::LRI || c == C::RLI || c == C::FSI || c == C::PDI;
+    return c == C::WS || c == C::B || c == C::S || isBnOrExplicit(c) || c == C::LRI || c == C::RLI || c == C::FSI ||
+        c == C::PDI;
   };
   size_t i = end;
   while (i > start) {
@@ -209,7 +211,8 @@ void segmentBidi(InlineItemsData& d, const ComputedStyle& blockStyle) {
     }
     return;
   }
-  const unicode::Direction forced = direction == gfx::TextDirection::Rtl ? unicode::Direction::Rtl : unicode::Direction::Ltr;
+  const unicode::Direction forced = direction == gfx::TextDirection::Rtl ? unicode::Direction::Rtl
+      : unicode::Direction::Ltr;
   unicode::BidiParagraph paragraph = unicode::resolveLevels(text, plaintext ? nullptr : &forced);
   // Paragraphs end at bidi class B (UAX #9 P1); with `plaintext` each has its own level.
   for (size_t start = 0; start < text.size();) {
@@ -311,7 +314,8 @@ RefPtr<const InlineItemsData> buildFirstLineItems(LayoutBox& block, const Inline
   style::StyleEngine* engine = block.view().styleEngine();
   dom::Element* element = firstLineElement(block);
   if (!engine || !element || !usesFirstLineRules(*engine, *element)) return nullptr;
-  std::shared_ptr<const ComputedStyle> blockFirstLine = engine->ensureComputedStyle(*element, dom::PseudoKey(dom::PseudoId::FirstLine));
+  std::shared_ptr<const ComputedStyle> blockFirstLine =
+      engine->ensureComputedStyle(*element, dom::PseudoKey(dom::PseudoId::FirstLine));
   if (!blockFirstLine) return nullptr;
   // ::first-line rules elsewhere in the document give this element a style equal in everything lines depend on.
   const ComputedStyle& plain = block.style();
@@ -397,7 +401,8 @@ void InlineNode::prepareLayoutIfNeeded() {
     size_t index = 0;
     walkInlineObjects(first, end_, [&](LayoutObject& o, bool entering) {
       if (!entering || !valid) return;
-      valid = index < cache->objects.size() && cache->objects[index].first == &o && cache->objects[index].second == &o.style() &&
+      valid = index < cache->objects.size() && cache->objects[index].first == &o &&
+          cache->objects[index].second == &o.style() &&
               !((o.isText() || o.isInline()) && o.needsLayout());
       ++index;
     });
@@ -488,7 +493,10 @@ MinMaxSizesResult InlineNode::computeMinMaxSizes(WritingMode mode, const Constra
       }
       floats = floatsLeft + floatsRight;
       // What hangs at the end of a line takes no room in min-content (CSS Text 3 §4.1.3); max-content has no such end.
-      result = gfx::layoutMax(result, (breakerMode == LineBreaker::Mode::MinContent ? line.width - line.hangWidth : line.width) + floats);
+      result =
+          gfx::layoutMax(result,
+                         (breakerMode == LineBreaker::Mode::MinContent ? line.width - line.hangWidth : line.width) +
+                             floats);
       result = gfx::layoutMax(result, floatsBefore);
       if (line.hasForcedBreak) {
         // A forced break ends the row of floats beside this line.

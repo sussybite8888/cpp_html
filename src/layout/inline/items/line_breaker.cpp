@@ -1,7 +1,7 @@
-// LineBreaker (docs/design/layout.md §10): fills LineInfo per line, following Blink's LineBreaker state by state because
-// the fragment offsets of the layout JSON expose its decisions (trailing spaces, which item a break falls in).
+// LineBreaker (docs/design/layout.md §10): fills LineInfo per line, following Blink's LineBreaker state by state
+// because the fragment offsets of the layout JSON expose its decisions (trailing spaces, which item a break falls in).
 //   CSS Text 3 §4.1.2  phase II: collapsible spaces at the line start and end go, preserved ones hang.
-//   CSS Text 3 §5      soft wrap opportunities (BreakOpportunities), §5.2 word-break and line-break, §5.5 overflow-wrap.
+//   CSS Text 3 §5      soft wrap opportunities (BreakOpportunities), §5.2 word-break, line-break, §5.5 overflow-wrap.
 //   CSS Text 3 §5.3    soft hyphens and hyphenate-character.
 //   CSS 2.1 §9.5.1     floats on the line, through LineFloatHandler.
 #include "layout/inline/line_breaker.h"
@@ -34,7 +34,9 @@ enum ShapeLineOption : unsigned {
 };
 
 LayoutUnit snappedWidth(float width) { return LayoutUnit::fromFloatCeil(width); }
-LayoutUnit resultWidth(const InlineItemResult& r) { return r.inlineSize + (r.isHyphenated ? r.hyphenInlineSize : LayoutUnit()); }
+LayoutUnit resultWidth(const InlineItemResult& r) {
+  return r.inlineSize + (r.isHyphenated ? r.hyphenInlineSize : LayoutUnit());
+}
 
 bool isTrailableItemType(Type t) {
   return t != Type::AtomicInline && t != Type::OutOfFlowPositioned && t != Type::InitialLetterBox &&
@@ -63,7 +65,8 @@ bool isFullwidthPunctuation(char16_t c) {
   return !unicode::isLetter(c) && !unicode::isNumber(c);
 }
 
-unsigned countExpansionOpportunities(StringView text, gfx::TextDirection dir, style::ETextJustify justify, bool& afterExpansion) {
+unsigned countExpansionOpportunities(StringView text, gfx::TextDirection dir, style::ETextJustify justify,
+                                     bool& afterExpansion) {
   unsigned count = 0;
   const bool cjk = justify == style::ETextJustify::Auto || justify == style::ETextJustify::InterCharacter;
   const auto visit = [&](uint32_t c) {
@@ -88,7 +91,8 @@ unsigned countExpansionOpportunities(StringView text, gfx::TextDirection dir, st
 
 }  // namespace
 
-LineBreaker::LineBreaker(InlineNode node, Mode mode, const ConstraintSpace& space, const LineLayoutOpportunity& opportunity,
+LineBreaker::LineBreaker(InlineNode node, Mode mode, const ConstraintSpace& space,
+                         const LineLayoutOpportunity& opportunity,
                          const InlineBreakToken* token, ExclusionSpace*)
     : node_(node), mode_(mode), space_(space), opportunity_(opportunity) {
   if (token) {
@@ -110,7 +114,9 @@ LayoutUnit LineBreaker::availableWidth() const {
   return gfx::layoutMin(width, LayoutUnit::nearlyMax());
 }
 
-LayoutUnit LineBreaker::lineAvailableWidth() const { return gfx::layoutMin(opportunity_.availableInlineSize(), LayoutUnit::nearlyMax()); }
+LayoutUnit LineBreaker::lineAvailableWidth() const {
+  return gfx::layoutMin(opportunity_.availableInlineSize(), LayoutUnit::nearlyMax());
+}
 
 void LineBreaker::moveToNextOf(const InlineItem& item) {
   textOffset_ = item.endOffset;
@@ -140,10 +146,12 @@ bool LineBreaker::canBreakAfterLast(const LineInfo& line) const {
 
 bool LineBreaker::isBreakable(uint32_t offset) const { return breaks_ && breaks_->isBreakable(offset); }
 
-void LineBreaker::computeCanBreakAfter(InlineItemResult& r) const { r.canBreakAfter = autoWrap_ && isBreakable(r.endOffset); }
+void LineBreaker::computeCanBreakAfter(InlineItemResult& r) const {
+  r.canBreakAfter = autoWrap_ && isBreakable(r.endOffset);
+}
 
-// After text that did not wrap, in what does: an opportunity after a space is controlled by the box of the space (CSS Text 3
-// §5.1), which does not wrap.
+// After text that did not wrap, in what does: an opportunity after a space is controlled by the box of the space (CSS
+// Text 3 §5.1), which does not wrap.
 void LineBreaker::computeCanBreakAfterNoWrap(InlineItemResult& r) const {
   if (!r.endOffset || !isBreakableSpace(text()[r.endOffset - 1])) computeCanBreakAfter(r);
 }
@@ -249,9 +257,13 @@ void LineBreaker::prepareNextLine(LineInfo& line) {
 
   // Blink's LineInfo::ComputeNeedsAccurateEndPosition: where the end of the line decides where everything goes.
   switch (lineStyle.textAlign()) {
-    case style::ETextAlign::End: line.needsAccurateEndPosition = baseDirection_ == gfx::TextDirection::Ltr; break;
+    case style::ETextAlign::End:
+      line.needsAccurateEndPosition = baseDirection_ == gfx::TextDirection::Ltr;
+      break;
     case style::ETextAlign::Start:
-    case style::ETextAlign::MatchParent: line.needsAccurateEndPosition = baseDirection_ == gfx::TextDirection::Rtl; break;
+    case style::ETextAlign::MatchParent:
+      line.needsAccurateEndPosition = baseDirection_ == gfx::TextDirection::Rtl;
+      break;
     case style::ETextAlign::Left:
     case style::ETextAlign::WebkitLeft: break;
     default: line.needsAccurateEndPosition = true; break;
@@ -274,8 +286,8 @@ void LineBreaker::breakLine(LineInfo& line) {
   // In min-content the line overflows at the first opportunity: no need to look for what fits.
   if (mode_ == Mode::MinContent) state_ = State::Overflow;
   while (state_ != State::Done) {
-    // Also at the end of the items, because the last item may have caused the overflow. Text that does not wrap counts as
-    // well: there can be an opportunity before it, or a <wbr>.
+    // Also at the end of the items, because the last item may have caused the overflow. Text that does not wrap counts
+    // as well: there can be an opportunity before it, or a <wbr>.
     if (state_ == State::Continue && position_ > availableWidthToFit()) handleOverflow(line);
     // Overflowing already: the first opportunity after the last item ends the line.
     if (state_ == State::Overflow && canBreakAfterLast(line)) state_ = State::Trailing;
@@ -298,8 +310,8 @@ void LineBreaker::breakLine(LineInfo& line) {
       case Type::BlockInInline: handleBlockInInline(item, line); continue;
       default: break;
     }
-    // Items from here on are not trailable: break at the earliest opportunity if the line is done. Boxes that start right
-    // before the item stay with it (finishLine takes them off).
+    // Items from here on are not trailable: break at the earliest opportunity if the line is done. Boxes that start
+    // right before the item stay with it (finishLine takes them off).
     if (state_ == State::Trailing) {
       size_t last = line.results.size();
       while (last && line.results[last - 1].item->type == Type::OpenTag) --last;
@@ -321,15 +333,15 @@ void LineBreaker::breakLine(LineInfo& line) {
   }
 }
 
-// --- Text -------------------------------------------------------------------------------------------------------------
+// --- Text ------------------------------------------------------------------------------------------------------------
 
 void LineBreaker::handleEmptyText(const InlineItem& item, LineInfo& line) {
   addItem(item, line);
   moveToNextOf(item);
 }
 
-// CSS Text 3 §4.1.2: preserved spaces at the start of the text or after a forced break keep their width. They are a result
-// of their own, as measured in Chrome (a text box ends after them), and an opportunity follows them. Blink's
+// CSS Text 3 §4.1.2: preserved spaces at the start of the text or after a forced break keep their width. They are a
+// result of their own, as measured in Chrome (a text box ends after them), and an opportunity follows them. Blink's
 // InsertBreakOpportunityAfterLeadingPreservedSpaces.
 bool LineBreaker::handleLeadingPreservedSpaces(const InlineItem& item, LineInfo& line) {
   const StringView t = text();
@@ -374,10 +386,12 @@ void LineBreaker::handleText(const InlineItem& item, LineInfo& line) {
   InlineItemResult& r = addItem(item, line);
   r.shouldCreateLineBox = true;
   const ComputedStyle& style = *item.style;
-  r.isTextCombine = style.textCombineUpright() == style::ETextCombineUpright::All && !gfx::isHorizontal(style.writingMode());
+  r.isTextCombine = style.textCombineUpright() == style::ETextCombineUpright::All &&
+      !gfx::isHorizontal(style.writingMode());
   if (r.isTextCombine) line.hasTextCombine = true;
   if (autoWrap_ && !r.isTextCombine) {
-    if (mode_ == Mode::MinContent && !breakSpaces_ && isBreakableSpace(text()[textOffset_]) && line.results.size() > 1) {
+    if (mode_ == Mode::MinContent && !breakSpaces_ && isBreakableSpace(text()[textOffset_]) &&
+        line.results.size() > 1) {
       // Nothing fits in min-content: these spaces are the end of what is on the line, and hang.
       line.results.pop_back();
       state_ = State::Trailing;
@@ -431,7 +445,8 @@ bool LineBreaker::handleTextForFastMinContent(InlineItemResult& r, const InlineI
   std::shared_ptr<const BreakOpportunities> breaks = breaks_;
   if (breakAnywhereIfOverflow_ && !overrideBreakAnywhere_) {
     // `overflow-wrap: anywhere` and `word-break: break-word`: every character boundary counts.
-    breaks = breakOpportunitiesFor(*data_, LineBreakType::BreakCharacter, currentStyle_->lineBreak(), false, *currentStyle_);
+    breaks =
+        breakOpportunitiesFor(*data_, LineBreakType::BreakCharacter, currentStyle_->lineBreak(), false, *currentStyle_);
   }
   uint32_t start = r.startOffset, lastEnd = 0;
   LayoutUnit width;
@@ -473,7 +488,8 @@ void LineBreaker::handleTrailingSpaces(const InlineItem& item, LineInfo& line) {
       return;
     }
     if (!line.results.empty() && line.results.back().item == &item) {
-      line.results.back().trailingSpaceWidth = snappedWidth(item.positions->position(offset + 1) - item.positions->position(offset));
+      line.results.back().trailingSpaceWidth =
+          snappedWidth(item.positions->position(offset + 1) - item.positions->position(offset));
     }
     ++offset;
     trailingWhitespace_ = Whitespace::Collapsed;
@@ -511,17 +527,20 @@ void LineBreaker::handleTrailingSpaces(const InlineItem& item, LineInfo& line) {
 }
 
 // The view of [start, end) of a text item: a sub-range of its shape result, or, when an edge cuts what the shaper made
-// depend on the other side (HarfBuzz's unsafe-to-break), a new result with that edge shaped again. CSS Text 3 §4 asks for
-// shaping to work on the line's own text; this is ShapingLineBreaker's reshaping.
+// depend on the other side (HarfBuzz's unsafe-to-break), a new result with that edge shaped again. CSS Text 3 §4 asks
+// for shaping to work on the line's own text; this is ShapingLineBreaker's reshaping.
 ShapeResultView LineBreaker::lineView(const InlineItem& item, uint32_t start, uint32_t end, unsigned options) const {
   const TextPositions& p = *item.positions;
   ShapedText whole{item.shapeResult, item.fontRuns};
-  // CSS Text 4 §4.2: fullwidth punctuation next to each other lose half their width without the shaper saying that the two
-  // depend on each other. An opening bracket that starts a line has its whole width (as measured): shaped on its own.
+  // CSS Text 4 §4.2: fullwidth punctuation next to each other lose half their width without the shaper saying that the
+  // two depend on each other. An opening bracket that starts a line has its whole width (as measured): shaped on its
+  // own.
   const StringView t = text();
-  const bool startCuts = start > item.startOffset && start < t.size() && !(options & kDontReshapeStart) && isFullwidthPunctuation(t[start - 1]) &&
-                         isFullwidthPunctuation(t[start]) && item.style->textSpacingTrim() != style::ETextSpacingTrim::SpaceAll;
-  const bool reshapeStart = start > item.startOffset && (!p.isSafeToBreak(start) || startCuts) && !(options & kDontReshapeStart);
+  const bool startCuts = start > item.startOffset && start < t.size() && !(options & kDontReshapeStart) &&
+                         isFullwidthPunctuation(t[start - 1]) && isFullwidthPunctuation(t[start]) &&
+                         item.style->textSpacingTrim() != style::ETextSpacingTrim::SpaceAll;
+  const bool reshapeStart = start > item.startOffset && (!p.isSafeToBreak(start) || startCuts) &&
+      !(options & kDontReshapeStart);
   const bool reshapeEnd = end < item.endOffset && !p.isSafeToBreak(end) &&
                           !((options & kDontReshapeEndIfAtSpace) && isBreakableSpace(t[end]));
   const auto [from, to] = glyphRangeFor(*item.shapeResult, start, end);
@@ -559,7 +578,8 @@ ShapeResultView LineBreaker::lineView(const InlineItem& item, uint32_t start, ui
     return out;
   }
   // Reshape from the edge to the nearest safe point.
-  const uint32_t firstSafe = reshapeStart ? std::min(std::max(p.nextSafe(start), start + (startCuts ? 1 : 0)), end) : start;
+  const uint32_t firstSafe = reshapeStart ? std::min(std::max(p.nextSafe(start), start + (startCuts ? 1 : 0)), end)
+      : start;
   const uint32_t lastSafe = reshapeEnd ? std::max(p.previousSafe(end), firstSafe) : end;
   const ComputedStyle& style = *item.style;
   const gfx::TextDirection dir = item.direction();
@@ -618,9 +638,10 @@ ShapeResultView LineBreaker::shapeToEnd(const InlineItem& item, uint32_t start, 
   return lineView(item, start, item.endOffset, options);
 }
 
-// Blink's ShapingLineBreaker::ShapeLine: the last opportunity that fits `available`, or the first one after if none does.
-// Spaces after an opportunity's word hang: an opportunity after spaces fits when its word does, and the result stops at
-// the end of the word, leaving the spaces to handleTrailingSpaces. False: kNoResultIfOverflow and it overflows.
+// Blink's ShapingLineBreaker::ShapeLine: the last opportunity that fits `available`, or the first one after if none
+// does. Spaces after an opportunity's word hang: an opportunity after spaces fits when its word does, and the result
+// stops at the end of the word, leaving the spaces to handleTrailingSpaces. False: kNoResultIfOverflow and it
+// overflows.
 bool LineBreaker::shapeLine(const InlineItem& item, uint32_t start, LayoutUnit available, unsigned options,
                             LineBreakResultData& out) {
   const TextPositions& p = *item.positions;
@@ -651,9 +672,10 @@ bool LineBreaker::shapeLine(const InlineItem& item, uint32_t start, LayoutUnit a
       ++o;
     }
   };
-  // The end of the text before spaces the opportunity comes after. When the text starts with those spaces, what is before
-  // this item ends the line and the spaces hang behind it. As measured they then are a result of their own when not all
-  // fit, and are cut after the first space when they do (Blink's non-hangable run end looks back over the item's start).
+  // The end of the text before spaces the opportunity comes after. When the text starts with those spaces, what is
+  // before this item ends the line and the spaces hang behind it. As measured they then are a result of their own when
+  // not all fit, and are cut after the first space when they do (Blink's non-hangable run end looks back over the
+  // item's start).
   const auto wordEnd = [&](uint32_t o) {
     if (breakSpaces_ || !o || !isHangingSpace(t[o - 1])) return o;
     uint32_t e = o;
@@ -690,7 +712,8 @@ bool LineBreaker::shapeLine(const InlineItem& item, uint32_t start, LayoutUnit a
     if (isOverflow || snappedWidth(view.width) <= available) {
       out.breakOffset = end;
       out.isOverflow = isOverflow;
-      out.isHyphenated = end == opportunity && softHyphenEnabled_ && end > start && end < t.size() && t[end - 1] == kSoftHyphen;
+      out.isHyphenated = end == opportunity && softHyphenEnabled_ && end > start && end < t.size() &&
+          t[end - 1] == kSoftHyphen;
       out.shape = std::move(view);
       return true;
     }
@@ -769,7 +792,7 @@ LineBreaker::BreakResult LineBreaker::breakText(InlineItemResult& r, const Inlin
   return width <= availableWithHyphens ? BreakResult::Success : BreakResult::Overflow;
 }
 
-// --- Other items ------------------------------------------------------------------------------------------------------
+// --- Other items -----------------------------------------------------------------------------------------------------
 
 void LineBreaker::handleForcedBreak(const InlineItem& item, LineInfo& line) {
   // CSS Text 3 §5.1: a forced break, even when the line overflowed before it.
@@ -808,7 +831,8 @@ void LineBreaker::handleControlItem(const InlineItem& item, LineInfo& line) {
     r.shouldCreateLineBox = true;
     r.hasOnlyTrailingSpaces = true;
     const uint32_t start = textOffset_;
-    ShapedText tabs = shapeTabs(*item.style, *line.lineStyle, item.direction(), start, item.endOffset - start, position_.toFloat());
+    ShapedText tabs =
+        shapeTabs(*item.style, *line.lineStyle, item.direction(), start, item.endOffset - start, position_.toFloat());
     r.inlineSize = snappedWidth(tabs.result->width);
     if (breakSpaces_ && item.endOffset - start > 1 && position_ + r.inlineSize > availableWidthToFit()) {
       // `break-spaces`: tabs wrap like text, so one by one when not all fit (as measured).
@@ -837,12 +861,15 @@ void LineBreaker::handleControlItem(const InlineItem& item, LineInfo& line) {
     InlineItemResult& r = addItem(item, line);
     r.shouldCreateLineBox = !item.isEmptyItem;
     r.canBreakAfter = !item.isEmptyItem;
-    for (size_t i = 0; i + 1 < line.results.size() && !r.canBreakAfter; ++i) r.canBreakAfter = line.results[i].shouldCreateLineBox;
+    for (size_t i = 0; i + 1 < line.results.size() && !r.canBreakAfter; ++i) {
+      r.canBreakAfter = line.results[i].shouldCreateLineBox;
+    }
     trailingWhitespace_ = Whitespace::Unknown;
     moveToNextOf(item);
     return;
   }
-  // U+000C and U+000D with preserved white space: ignored (CSS Text 3 §4.1, csswg-drafts#855). No result: nothing shows.
+  // U+000C and U+000D with preserved white space: ignored (CSS Text 3 §4.1, csswg-drafts#855). No result: nothing
+  // shows.
   moveToNextOf(item);
 }
 
@@ -948,8 +975,9 @@ void LineBreaker::handleBlockInInline(const InlineItem& item, LineInfo& line) {
   state_ = State::Done;
 }
 
-// CSS 2.1 §9.5.1 rule 5 and 6: a float goes next to the line when it fits and no earlier float of the line waits. Blink's
-// HandleFloat with the placement behind LineFloatHandler; min- and max-content take floats in computeMinMaxSizes.
+// CSS 2.1 §9.5.1 rule 5 and 6: a float goes next to the line when it fits and no earlier float of the line waits.
+// Blink's HandleFloat with the placement behind LineFloatHandler; min- and max-content take floats in
+// computeMinMaxSizes.
 void LineBreaker::handleFloat(const InlineItem& item, LineInfo& line) {
   auto* box = static_cast<LayoutBox*>(item.object);
   addItem(item, line).canBreakAfter = autoWrap_;
@@ -1050,10 +1078,10 @@ void LineBreaker::handleCloseTag(const InlineItem& item, LineInfo& line) {
   computeCanBreakAfter(line.results[index]);
 }
 
-// --- Overflow and rewinding -------------------------------------------------------------------------------------------
+// --- Overflow and rewinding ------------------------------------------------------------------------------------------
 
-// The last item does not fit. Finds the latest break opportunity that fits, going back over the items and into text that
-// can break; else lets the line overflow (CSS Text 3 §5: until the first opportunity).
+// The last item does not fit. Finds the latest break opportunity that fits, going back over the items and into text
+// that can break; else lets the line overflow (CSS Text 3 §5: until the first opportunity).
 void LineBreaker::handleOverflow(LineInfo& line) {
   const LayoutUnit available = availableWidthToFit();
   std::vector<InlineItemResult>& results = line.results;
@@ -1066,7 +1094,8 @@ void LineBreaker::handleOverflow(LineInfo& line) {
   for (size_t i = results.size(); i;) {
     InlineItemResult& r = results[--i];
     if (r.item->style && r.item->style->textWrapMode() == style::ETextWrapMode::Wrap &&
-        (r.item->style->overflowWrap() != style::EOverflowWrap::Normal || r.item->style->wordBreak() == style::EWordBreak::BreakWord))
+        (r.item->style->overflowWrap() != style::EOverflowWrap::Normal ||
+         r.item->style->wordBreak() == style::EWordBreak::BreakWord))
       hasBreakAnywhereIfOverflow = true;
     // Try to break after this item.
     if (i + 1 < results.size() && r.canBreakAfter) {
@@ -1264,7 +1293,7 @@ void LineBreaker::rewindOverflow(size_t newEnd, LineInfo& line) {
   state_ = State::Trailing;
 }
 
-// --- The end of the line ----------------------------------------------------------------------------------------------
+// --- The end of the line ---------------------------------------------------------------------------------------------
 
 // CSS Text 3 §4.1.2: finds a collapsible space at the end of the line.
 void LineBreaker::computeTrailingCollapsibleSpace(LineInfo& line) {
@@ -1405,8 +1434,8 @@ void LineBreaker::finishLine(LineInfo& line) {
   // A generated break is there only for a rewind to find it: no fragment comes of it. The line box of a <wbr> stays.
   bool hasWbr = false;
   for (const InlineItemResult& r : results) hasWbr = hasWbr || (r.item->isGeneratedBreak && r.shouldCreateLineBox);
-  results.erase(std::remove_if(results.begin(), results.end(), [](const InlineItemResult& r) { return r.item->isGeneratedBreak; }),
-                results.end());
+  const auto isGenerated = [](const InlineItemResult& r) { return r.item->isGeneratedBreak; };
+  results.erase(std::remove_if(results.begin(), results.end(), isGenerated), results.end());
   // Open tags at the end of a line that breaks start the next line instead: a box does not begin where it has nothing.
   if (!isFinished() && !line.hasForcedBreak && !results.empty() && results.back().item->type == Type::OpenTag) {
     size_t keep = results.size();
@@ -1483,7 +1512,8 @@ void LineBreaker::finishLine(LineInfo& line) {
   for (InlineItemResult& r : results) {
     if (r.item->type != Type::Text || r.endOffset == r.startOffset || r.hasOnlyTrailingSpaces) continue;
     r.expansionOpportunityCount = countExpansionOpportunities(t.substr(r.startOffset, r.endOffset - r.startOffset),
-                                                              r.item->direction(), lineStyle.textJustify(), afterExpansion);
+                                                              r.item->direction(), lineStyle.textJustify(),
+                                                                  afterExpansion);
     expansion += r.expansionOpportunityCount;
   }
   line.expansionOpportunityCount = expansion;

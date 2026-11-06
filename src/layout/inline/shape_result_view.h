@@ -50,7 +50,8 @@ struct ShapeResultView {
   std::vector<RefPtr<fonts::Font>> usedFonts() const;
 };
 
-// Caret data of one shaped text range (Blink's ShapeResult::CharacterPositionData), by UTF-16 code unit of [start, end].
+// Caret data of one shaped text range (Blink's ShapeResult::CharacterPositionData), by UTF-16 code unit of [start,
+// end].
 class TextPositions {
  public:
   uint32_t start() const { return start_; }

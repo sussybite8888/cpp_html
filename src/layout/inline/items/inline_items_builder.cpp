@@ -43,7 +43,9 @@ bool preservesWhiteSpaces(const ComputedStyle& s) {
   using C = style::EWhiteSpaceCollapse;
   return s.whiteSpaceCollapse() == C::Preserve || s.whiteSpaceCollapse() == C::BreakSpaces;
 }
-bool preservesBreaks(const ComputedStyle& s) { return s.whiteSpaceCollapse() == style::EWhiteSpaceCollapse::PreserveBreaks; }
+bool preservesBreaks(const ComputedStyle& s) {
+  return s.whiteSpaceCollapse() == style::EWhiteSpaceCollapse::PreserveBreaks;
+}
 
 bool moveToEndOfCollapsibleSpaces(StringView s, uint32_t& i) {
   bool hasNewline = s[i] == '\n';
@@ -219,7 +221,8 @@ void InlineItemsBuilder::mapSourceRange(Source& s, uint32_t from, uint32_t to, b
   if (!s.variables) return plain(to - from);
   while (from < to) {
     while (s.nextVariable < s.variables->size() && (*s.variables)[s.nextVariable].contentEnd <= from) ++s.nextVariable;
-    if (s.nextVariable == s.variables->size() || (*s.variables)[s.nextVariable].contentStart >= to) return plain(to - from);
+    if (s.nextVariable == s.variables->size() ||
+        (*s.variables)[s.nextVariable].contentStart >= to) return plain(to - from);
     const VariableUnit& v = (*s.variables)[s.nextVariable];
     if (from < v.contentStart) {
       plain(v.contentStart - from);
@@ -247,9 +250,9 @@ void InlineItemsBuilder::appendEmptyTextItem(LayoutText& t) {
   item.isBlockLevel = true;
 }
 
-// CSS Text 3 §4.1.1 phase I for `white-space-collapse: collapse` (Blink's AppendCollapseWhitespace): the text alternates
-// space runs and other runs. The first run interacts with the previous item: it may collapse into its trailing space or
-// make a segment break rule remove that space; later runs only see this text.
+// CSS Text 3 §4.1.1 phase I for `white-space-collapse: collapse` (Blink's AppendCollapseWhitespace): the text
+// alternates space runs and other runs. The first run interacts with the previous item: it may collapse into its
+// trailing space or make a segment break rule remove that space; later runs only see this text.
 void InlineItemsBuilder::appendCollapseWhitespace(Source& s, uint32_t start, uint32_t end, LayoutText& t) {
   const StringView text = s.text.substr(0, end);
   uint8_t endCollapse = InlineItem::NotCollapsible;
@@ -420,7 +423,8 @@ String languageOf(const LayoutObject& object) {
   if (!locale.isEmpty()) return locale;
   for (const LayoutObject* o = &object; o; o = o->parent()) {
     if (const dom::Node* node = o->node()) {
-      const dom::Element* element = node->isElementNode() ? static_cast<const dom::Element*>(node) : node->parentElement();
+      const dom::Element* element = node->isElementNode() ? static_cast<const dom::Element*>(node)
+          : node->parentElement();
       return element ? element->computeInheritedLanguage().string() : String();
     }
   }

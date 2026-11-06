@@ -1,7 +1,7 @@
 // CSS Text 4 §5.4 text-wrap-style, as Chrome 156 does it (measured over tests/probes/layout-inline-breaking/text-wrap*).
 // Both only choose how wide each line may be: the line breaker then runs as usual with those widths.
-//   pretty:  Blink's ScoreLineBreaker: Knuth-Plass style scores as Android's minikin computes them, over the last 4 lines
-//            of each paragraph, and only when `auto` leaves a last line of one word shorter than a third of the line.
+//   pretty:  Blink's ScoreLineBreaker: Knuth-Plass style scores as Android's minikin computes them, over the last 4
+//            lines of each paragraph, and only when `auto` leaves a last line of one word shorter than a third of it.
 //   balance: the same scores with the last line counting like any other, over the first paragraph of the block when it
 //            has at most 6 lines. Where the scores do not work (break-spaces, a ::first-line that changes metrics),
 //            Blink's ParagraphLineBreaker: the narrowest width that keeps the number of lines, by bisection.
@@ -45,8 +45,8 @@ class TextWrapAlgorithms {
  public:
   static LineLayoutOpportunity opportunityOf(LayoutUnit width) { return {LayoutUnit(), width, LayoutUnit(), width}; }
 
-  // How many lines at `width`; nullopt when they do not end by `stopAt` lines, overflow or do something balancing cannot
-  // handle.
+  // How many lines at `width`; nullopt when they do not end by `stopAt` lines, overflow or do something balancing
+  // cannot handle.
   static std::optional<std::vector<LayoutUnit>> breakLines(const LineBreaker& owner, LayoutUnit width, size_t stopAt) {
     LineBreaker breaker(owner.node_, LineBreaker::Mode::Content, owner.space_, opportunityOf(width), nullptr, nullptr);
     breaker.textWrapDisabled_ = true;
@@ -79,9 +79,11 @@ class TextWrapAlgorithms {
 
   // The widths of the lines to change: the last lines of each paragraph (pretty), or all lines of a short paragraph
   // (balance). `tooLong`: balance met a paragraph with more lines than the scores handle.
-  static std::vector<std::pair<uint32_t, int32_t>> scored(const LineBreaker& owner, LayoutUnit available, bool balanced) {
+  static std::vector<std::pair<uint32_t,
+      int32_t>> scored(const LineBreaker& owner, LayoutUnit available, bool balanced) {
     std::vector<std::pair<uint32_t, int32_t>> out;
-    LineBreaker breaker(owner.node_, LineBreaker::Mode::Content, owner.space_, opportunityOf(available), nullptr, nullptr);
+    LineBreaker breaker(owner.node_, LineBreaker::Mode::Content, owner.space_, opportunityOf(available), nullptr,
+                        nullptr);
     breaker.textWrapDisabled_ = true;
     std::vector<LineInfo> window;  // the most recent lines of this paragraph
     bool dropped = false;
@@ -111,7 +113,8 @@ class TextWrapAlgorithms {
   static LayoutUnit ceilOf(float v) { return LayoutUnit::fromFloatCeil(v); }
 
   // Opportunities over the given lines, with the first candidate at their start and the last at their end.
-  static std::vector<Candidate> candidates(const LineBreaker& breaker, const std::vector<LineInfo>& lines, float hyphenPenalty) {
+  static std::vector<Candidate> candidates(const LineBreaker& breaker, const std::vector<LineInfo>& lines,
+                                           float hyphenPenalty) {
     const InlineItemsData& data = *breaker.data_;
     const StringView text = data.textContent.view();
     std::vector<Candidate> out;
@@ -122,7 +125,8 @@ class TextWrapAlgorithms {
       for (size_t k = 0; k < line.results.size(); ++k) {
         const InlineItemResult& r = line.results[k];
         const InlineItem& item = *r.item;
-        if (item.type == InlineItem::Type::Text && r.endOffset > r.startOffset && item.positions && !r.hasOnlyTrailingSpaces) {
+        if (item.type == InlineItem::Type::Text && r.endOffset > r.startOffset && item.positions &&
+            !r.hasOnlyTrailingSpaces) {
           const ComputedStyle& s = *item.style;
           if (s.textWrapMode() == style::ETextWrapMode::Wrap) {
             LineBreakType type = LineBreakType::Normal;
@@ -171,7 +175,8 @@ class TextWrapAlgorithms {
           else trailing += r.trailingSpaceWidth;
           if (r.isHyphenated) hyphen += r.hyphenInlineSize;
         }
-        out.push_back({lines[l + 1].startOffset, base + trailing, base - hanging + hyphen, hyphen != LayoutUnit() ? hyphenPenalty : 0});
+        out.push_back({lines[l + 1].startOffset, base + trailing, base - hanging + hyphen, hyphen != LayoutUnit()
+                      ? hyphenPenalty : 0});
         base += trailing;
       }
     }
@@ -179,8 +184,10 @@ class TextWrapAlgorithms {
     return out;
   }
 
-  // minikin's OptimalLineBreaker as Blink's ScoreLineBreaker::ComputeScores runs it, then the widths of the chosen lines.
-  static void optimize(const LineBreaker& breaker, const std::vector<LineInfo>& lines, LayoutUnit available, bool balanced,
+  // minikin's OptimalLineBreaker as Blink's ScoreLineBreaker::ComputeScores runs it, then the widths of the chosen
+  // lines.
+  static void optimize(const LineBreaker& breaker, const std::vector<LineInfo>& lines, LayoutUnit available,
+                       bool balanced,
                        std::vector<std::pair<uint32_t, int32_t>>& out) {
     const float fontSize = lines.front().lineStyle->computedFontSize();
     const float hyphenPenalty = 0.5f * fontSize * available.toFloat() * 4;
@@ -220,7 +227,8 @@ class TextWrapAlgorithms {
           additional = kLastLinePenaltyMultiplier * cand[j].penalty;
           // A last line of one word shorter than a third of the line is avoided (measured: Chrome always does it, in
           // tests/probes/layout-inline-breaking/text-wrap): the typographic orphans `pretty` is about.
-          if (j + 1 == i && (cand[i].ifBreak - cand[j].noBreak).toFloat() * 3 < widthOf(scores[j].line)) widthScore = kScoreOverfull;
+          if (j + 1 == i && (cand[i].ifBreak - cand[j].noBreak).toFloat() * 3 < widthOf(scores[j].line)) widthScore =
+              kScoreOverfull;
         } else {
           widthScore = delta * delta;
         }
@@ -262,11 +270,13 @@ void LineBreaker::applyTextWrap(LineInfo& line) {
     bool seenContent = false;
     for (const InlineItem& item : base.items) {
       if (item.type == InlineItem::Type::InitialLetterBox) applicable = false;
-      // A float at the start of the block is beside the first line from the start; a later one changes lines as they go.
+      // A float at the start of the block is beside the first line from the start; a later one changes lines as they
+      // go.
       if (item.type == InlineItem::Type::Floating && seenContent) applicable = false;
       if (item.type == InlineItem::Type::Text && item.length()) seenContent = true;
       if (item.type == InlineItem::Type::AtomicInline) seenContent = true;
-      if (item.type == InlineItem::Type::Text && item.style->whiteSpaceCollapse() == style::EWhiteSpaceCollapse::BreakSpaces)
+      if (item.type == InlineItem::Type::Text &&
+          item.style->whiteSpaceCollapse() == style::EWhiteSpaceCollapse::BreakSpaces)
         scoresApply = false;
     }
     if (applicable) {
@@ -277,9 +287,12 @@ void LineBreaker::applyTextWrap(LineInfo& line) {
     base.textWrapMemo = std::move(memo);
   }
   const InlineItemsData::TextWrapMemo& memo = *base.textWrapMemo;
-  if (memo.balancedRaw >= 0) overrideAvailableWidth_ = gfx::layoutMin(LayoutUnit::fromRawValue(memo.balancedRaw), available);
+  if (memo.balancedRaw >= 0) overrideAvailableWidth_ =
+      gfx::layoutMin(LayoutUnit::fromRawValue(memo.balancedRaw), available);
   if (!memo.prettyLines.empty()) {
-    const auto it = std::lower_bound(memo.prettyLines.begin(), memo.prettyLines.end(), std::pair<uint32_t, int32_t>(textOffset_, INT32_MIN));
+    const auto it =
+        std::lower_bound(memo.prettyLines.begin(), memo.prettyLines.end(), std::pair<uint32_t,
+                         int32_t>(textOffset_, INT32_MIN));
     if (it != memo.prettyLines.end() && it->first == textOffset_)
       overrideAvailableWidth_ = gfx::layoutMin(LayoutUnit::fromRawValue(it->second) + line.textIndent, available);
   }

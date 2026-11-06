@@ -9,9 +9,10 @@
 //     LineInfo::width counts both.
 //   * A collapsible space at the line end is out of the result (Blink's phase II): endOffset stops before it and
 //     trailingSpaceWidth says what it measured. Preserved trailing spaces are a result of their own with
-//     hasOnlyTrailingSpaces, hasHangingTrailingSpace and the paragraph's bidiLevel, unless they reach the end of an item
-//     that fits or has no opportunity before that (then they are in its result). LineInfo::hangWidth sums what is at the
-//     end of the line either way; min-content leaves it out always, text-align as measured only when !isLastLine.
+//     hasOnlyTrailingSpaces, hasHangingTrailingSpace and the paragraph's bidiLevel, unless they reach the end of an
+//     item that fits or has no opportunity before that (then they are in its result). LineInfo::hangWidth sums what is
+//     at the end of the line either way; min-content leaves it out always, text-align as measured only when
+//     !isLastLine.
 //   * Atomic inlines come with layoutResult laid out in Content mode; inlineSize includes their margins, also given in
 //     marginInlineStart/End. Blocks in inlines come alone on a line (isBlockInInline) and are left to the caller.
 //   * Open and close tags come with borders, padding and margins per box-decoration-break; shape is only for text and
@@ -99,7 +100,8 @@ class LineBreaker {
   bool handleLeadingPreservedSpaces(const InlineItem&, LineInfo&);
   void handleTrailingSpaces(const InlineItem&, LineInfo&);
   bool handleTextForFastMinContent(InlineItemResult&, const InlineItem&, LineInfo&);
-  BreakResult breakText(InlineItemResult&, const InlineItem&, LayoutUnit available, LayoutUnit availableWithHyphens, LineInfo&);
+  BreakResult breakText(InlineItemResult&, const InlineItem&, LayoutUnit available, LayoutUnit availableWithHyphens,
+                        LineInfo&);
   bool shapeLine(const InlineItem&, uint32_t start, LayoutUnit available, unsigned options, LineBreakResultData&);
   ShapeResultView lineView(const InlineItem&, uint32_t start, uint32_t end, unsigned options) const;
   ShapeResultView shapeToEnd(const InlineItem&, uint32_t start, unsigned options) const;

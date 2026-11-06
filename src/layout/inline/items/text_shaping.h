@@ -15,8 +15,8 @@ struct ShapedText {
   std::shared_ptr<const GlyphFontRuns> fontRuns;  // null when the result uses one font
 };
 
-// Script runs of the whole text content (Blink's RunSegmenter over InlineNodeData::text_content). Latin-1 text has none:
-// it is all Latin, without looking at it, as Blink treats 8-bit text.
+// Script runs of the whole text content (Blink's RunSegmenter over InlineNodeData::text_content). Latin-1 text has
+// none: it is all Latin, without looking at it, as Blink treats 8-bit text.
 void computeScriptSegments(InlineItemsData&, fonts::FontList& blockFonts);
 
 // text[start, end) in one style and direction, with the whole text as shaping context (none before it if `startsLine`).
@@ -37,7 +37,8 @@ float usedWordSpacing(const style::ComputedStyle&);
 void shapeItems(InlineItemsData&);
 
 // Tabs: U+0009 at inline position `position` from the line start (Blink's Font::TabWidth and CSS Text 3 §4.2).
-ShapedText shapeTabs(const style::ComputedStyle&, const style::ComputedStyle& lineStyle, gfx::TextDirection, uint32_t start,
+ShapedText shapeTabs(const style::ComputedStyle&, const style::ComputedStyle& lineStyle, gfx::TextDirection,
+                     uint32_t start,
                      uint32_t length, float position);
 
 // A hyphen or other generated string in the style's fonts (CSS Text 3 §5.3 hyphenate-character).
@@ -45,8 +46,8 @@ ShapedText shapeGeneratedText(const style::ComputedStyle&, gfx::TextDirection, S
 
 // Blink's ListMarker::WidthOfSymbol: disc, circle and square scale with the ascent, disclosure triangles with the size.
 float symbolMarkerWidth(const style::ComputedStyle&);
-// What an inside symbol marker takes on the line, as measured in Chrome 156 for sizes from 10 to 50px and several fonts:
-// the symbol with margins of -1px and 1em, a disclosure triangle with a margin of 0.4em after it.
+// What an inside symbol marker takes on the line, as measured in Chrome 156 for sizes from 10 to 50px and several
+// fonts: the symbol with margins of -1px and 1em, a disclosure triangle with a margin of 0.4em after it.
 float symbolMarkerAdvance(const style::ComputedStyle&);
 
 // Empties the shape cache (tests).

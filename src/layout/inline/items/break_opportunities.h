@@ -1,7 +1,7 @@
 // Soft wrap opportunities of a text content (CSS Text 3 §5), computed once per set of options, as Blink's
-// LazyLineBreakIterator answers them: preserved or not, spaces break after their run; ASCII pairs follow a table measured
-// from Chrome 156 (tests/probes/layout-inline-breaking/ascii-pairs.chrome.json); everything else follows UAX #14
-// (unicode::LineBreaker, which stands in for ICU's rules) with the keep-all and break-all rules on top.
+// LazyLineBreakIterator answers them: preserved or not, spaces break after their run; ASCII pairs follow a table
+// measured from Chrome 156 (tests/probes/layout-inline-breaking/ascii-pairs.chrome.json); everything else follows UAX
+// #14 (unicode::LineBreaker, which stands in for ICU's rules) with the keep-all and break-all rules on top.
 #pragma once
 
 #include <memory>
@@ -17,7 +17,8 @@ enum class LineBreakType : uint8_t { Normal, BreakAll, KeepAll, BreakCharacter }
 
 class BreakOpportunities {
  public:
-  BreakOpportunities(StringView text, LineBreakType, style::ELineBreak strictness, bool afterEverySpace, const char* language);
+  BreakOpportunities(StringView text, LineBreakType, style::ELineBreak strictness, bool afterEverySpace,
+                     const char* language);
   bool isBreakable(uint32_t offset) const { return offset < marks_.size() && marks_[offset]; }
   // First opportunity at or after `offset`; the end of the text when none.
   uint32_t next(uint32_t offset) const;

@@ -15,8 +15,8 @@ class LayoutBox;
 class LayoutInline;
 class LayoutText;
 
-// The language of a text: its style's locale, and while the `lang` attribute does not reach that (reported as a contract
-// change), the element's inherited language (HTML §3.2.6.2).
+// The language of a text: its style's locale, and while the `lang` attribute does not reach that (reported as a
+// contract change), the element's inherited language (HTML §3.2.6.2).
 String languageOf(const LayoutObject&);
 
 class InlineItemsBuilder {

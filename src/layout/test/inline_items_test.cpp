@@ -1,5 +1,6 @@
-// Inline items, offset mapping and line breaking (docs/design/layout.md §10), against what Chrome 156 does: the probes in
-// tests/probes/layout-inline-breaking were captured from it. Tests that do not name a font measure with the text itself.
+// Inline items, offset mapping and line breaking (docs/design/layout.md §10), against what Chrome 156 does: the probes
+// in tests/probes/layout-inline-breaking were captured from it. Tests that do not name a font measure with the text
+// itself.
 #include <fstream>
 #include <map>
 #include <random>
@@ -62,7 +63,8 @@ LineLayoutOpportunity opportunityFor(float width) {
   return {LayoutUnit(), w, LayoutUnit(), w};
 }
 
-std::vector<LineInfo> breakLines(InlineNode node, float width, Mode mode = Mode::Content, LineFloatHandler* handler = nullptr) {
+std::vector<LineInfo> breakLines(InlineNode node, float width, Mode mode = Mode::Content, LineFloatHandler* handler =
+                                 nullptr) {
   const ConstraintSpace space = spaceFor(width);
   ExclusionSpace exclusions;
   LineBreaker breaker(node, mode, space, opportunityFor(width), nullptr, &exclusions);
@@ -101,7 +103,8 @@ std::string describe(const std::vector<LineInfo>& lines, const InlineItemsData& 
     for (const InlineItemResult& r : lines[i].results) {
       switch (r.item->type) {
         case Type::Text: out += utf8(text.substr(r.startOffset, r.endOffset - r.startOffset)); break;
-        case Type::Control: out += r.item->isForcedBreak ? "<n>" : text[r.item->startOffset] == '\t' ? "<t>" : "<c>"; break;
+        case Type::Control: out += r.item->isForcedBreak
+            ? "<n>" : text[r.item->startOffset] == '\t' ? "<t>" : "<c>"; break;
         case Type::AtomicInline: out += "<a>"; break;
         case Type::BlockInInline: out += "<block>"; break;
         default: break;
@@ -143,7 +146,8 @@ struct Fixture {
 
 // One block: <!doctype html> and the UA's body margin do not matter here.
 std::u16string page(const std::u16string& body) {
-  return u"<!doctype html><html lang=en><meta charset=utf-8><style>body{margin:0;font:16px sans-serif}</style><body>" + body;
+  return u"<!doctype html><html lang=en><meta charset=utf-8><style>body{margin:0;font:16px sans-serif}</style><body>" +
+      body;
 }
 std::u16string block(const std::u16string& style, const std::u16string& content) {
   return page(u"<div id=t style=\"" + style + u"\">" + content + u"</div>");
@@ -172,10 +176,11 @@ dom::Node* firstTextOf(Fixture& f, const char* id) {
 
 }  // namespace
 
-// --- Soft wrap opportunities ------------------------------------------------------------------------------------------
+// --- Soft wrap opportunities -----------------------------------------------------------------------------------------
 
 // The opportunity between two characters of many line break classes, per mode and language, as Chrome has it. What is
-// left is `loose`, whose classes ICU's rule file decides pair by pair, and a few break-all rows; the floors keep it there.
+// left is `loose`, whose classes ICU's rule file decides pair by pair, and a few break-all rows; the floors keep it
+// there.
 TEST(BreakOpportunities, PairsAsChrome) {
   std::string error;
   auto probe = JsonValue::parse(readProbe("pairs.chrome.json"), &error);
@@ -296,7 +301,7 @@ TEST(BreakOpportunities, Modes) {
   EXPECT_EQ(empty.next(0), 0u);
 }
 
-// --- Items and white space --------------------------------------------------------------------------------------------
+// --- Items and white space -------------------------------------------------------------------------------------------
 
 TEST(InlineItems, CollapsesWhiteSpace) {
   Fixture f(block(u"", u"  a   b \n c  "));
@@ -410,7 +415,8 @@ TEST(InlineItems, CollapsesAcrossBoxes) {
 }
 
 TEST(InlineItems, OpaqueItems) {
-  Fixture f(block(u"", u"a <span style=\"position:absolute\"></span> b <span style=\"float:left\"></span> c <img width=5 height=5> d"));
+  Fixture f(block(u"",
+                  u"a <span style=\"position:absolute\"></span> b <span style=\"float:left\"></span> c <img width=5 height=5> d"));
   const auto d = f.data("t");
   // Out-of-flow and float items: U+FFFC that collapsing looks through; an image stops it.
   EXPECT_EQ(utf8(d->textContent.view()), "a ￼b ￼c ￼ d");
@@ -486,7 +492,8 @@ TEST(InlineItems, TextTransformOffsetMapping) {
 
 TEST(InlineItems, TextTransformByLanguage) {
   const auto transformed = [](const char16_t* lang, const char16_t* transform, const std::u16string& text) {
-    Fixture f(page(std::u16string(u"<div id=t lang=") + lang + u" style=\"text-transform:" + transform + u"\">" + text + u"</div>"));
+    Fixture f(page(std::u16string(u"<div id=t lang=") + lang + u" style=\"text-transform:" + transform + u"\">" +
+                   text + u"</div>"));
     return std::u16string(f.data("t")->textContent.view());
   };
   EXPECT_TRUE(transformed(u"tr", u"uppercase", u"i\u0131") == u"\u0130I");
@@ -595,7 +602,9 @@ TEST(InlineItems, UnicodeBidiControls) {
     EXPECT_EQ(d->items[0].bidiLevel, 0);
     bool overridden = false;
     for (const InlineItem& item : d->items)
-      overridden = overridden || (item.type == Type::Text && d->textContent.view().substr(item.startOffset, 2) == u"cd" && (item.bidiLevel & 1));
+      overridden = overridden ||
+          (item.type == Type::Text && d->textContent.view().substr(item.startOffset, 2) == u"cd" &&
+           (item.bidiLevel & 1));
     EXPECT_TRUE(overridden);
   }
   {
@@ -682,7 +691,7 @@ TEST(InlineItems, FirstLineVariant) {
   }
 }
 
-// --- Shaping ----------------------------------------------------------------------------------------------------------
+// --- Shaping ---------------------------------------------------------------------------------------------------------
 
 TEST(InlineShaping, SharesResultsThroughTheCache) {
   clearInlineShapeCache();
@@ -794,12 +803,13 @@ TEST(InlineShaping, Tabs) {
   EXPECT_NEAR(tabWidth("l"), 4 * (space + 3) - (a + 3), 0.05);
 }
 
-// --- The line breaker -------------------------------------------------------------------------------------------------
+// --- The line breaker ------------------------------------------------------------------------------------------------
 
-// CSS Text 3 §4: a line is shaped as a line. Where a break cuts what the shaper made depend on the other side, the edge is
-// shaped again: the line measures what its text measures on its own.
+// CSS Text 3 §4: a line is shaped as a line. Where a break cuts what the shaper made depend on the other side, the edge
+// is shaped again: the line measures what its text measures on its own.
 TEST(LineBreaking, ReshapesAtLineEdges) {
-  for (const char16_t* text : {u"AVAVAVAVAV", u"fifififififi", u"ToToToToTo", u"\u0627\u0644\u0639\u0631\u0628\u064A\u0629"}) {
+  for (const char16_t* text
+       : {u"AVAVAVAVAV", u"fifififififi", u"ToToToToTo", u"\u0627\u0644\u0639\u0631\u0628\u064A\u0629"}) {
     Fixture f(block(u"word-break:break-all", text));
     const auto d = f.data("t");
     const InlineItem& whole = d->items[0];
@@ -816,8 +826,8 @@ TEST(LineBreaking, ReshapesAtLineEdges) {
   }
 }
 
-// Fullwidth punctuation loses half its width next to other punctuation (`text-spacing-trim: normal`), not at the start of a
-// line: the 16px font has opening brackets of 16px.
+// Fullwidth punctuation loses half its width next to other punctuation (`text-spacing-trim: normal`), not at the start
+// of a line: the 16px font has opening brackets of 16px.
 TEST(LineBreaking, ContextualSpacingAtLineStart) {
   Fixture f(block(u"font-family:'Hiragino Sans';width:50px", u"\u300C\u3042\u300D\u3001\u300C\u3044\u300D\u3002"));
   const auto lines = breakLines(f.node("t"), 50);
@@ -914,7 +924,8 @@ TEST(LineBreaking, PreservedSpacesHang) {
   EXPECT_EQ(breakLines(f.node("t"), 1000)[0].results.size(), 1u);
 }
 
-// CSS Text 3 §4.1.3, as measured: hangWidth is what is left out of min-content; text-align leaves it out on lines that wrap.
+// CSS Text 3 §4.1.3, as measured: hangWidth is what is left out of min-content; text-align leaves it out on lines that
+// wrap.
 TEST(LineBreaking, HangWidth) {
   const auto hang = [](const std::u16string& style, const std::u16string& content, float width) {
     Fixture f(block(style, content));
@@ -1105,7 +1116,8 @@ TEST(LineBreaking, InlineBoxEdges) {
   EXPECT_EQ(open->padding.inlineStart, LayoutUnit(10));
   EXPECT_EQ(open->borders.inlineStart, LayoutUnit(1));
   // An end edge counts for what fits: text that fits by itself goes down with its box.
-  const float aa = findItem(*d, Type::Text, 0)->positions->width(), bb = findItem(*d, Type::Text, 1)->positions->width();
+  const float aa = findItem(*d, Type::Text, 0)->positions->width(), bb =
+      findItem(*d, Type::Text, 1)->positions->width();
   EXPECT_EQ(f.lines("t", aa + 16 + bb + 1), "aa|bb|cc");
   EXPECT_EQ(f.lines("t", aa + 16 + bb + 16 + 1), "aa bb|cc");
   // A negative margin brings the position back.
@@ -1174,7 +1186,8 @@ TEST(LineBreaking, ListMarkers) {
     ASSERT_OR_RETURN(marker != nullptr);
     EXPECT_NEAR(marker->positions->width(), symbolMarkerAdvance(*marker->style), 0.01);
   }
-  // As measured: the symbol with margins of -1 and 1em; a disclosure triangle 0.66em and 0.4em, each cut to a layout unit.
+  // As measured: the symbol with margins of -1 and 1em; a disclosure triangle 0.66em and 0.4em, each cut to a layout
+  // unit.
   const InlineItem* disclosure = nullptr;
   const auto closed = f.data("c");
   for (const InlineItem& item : closed->items)
@@ -1190,7 +1203,8 @@ class FakeFloats final : public LineFloatHandler {
   int calls = 0;
   LayoutUnit lastUsed;
   LayoutUnit floatInlineSize(LayoutBox&) override { return size; }
-  std::optional<LineLayoutOpportunity> placeFloatOnLine(LayoutBox&, LayoutUnit used, const LineLayoutOpportunity& current) override {
+  std::optional<LineLayoutOpportunity> placeFloatOnLine(LayoutBox&, LayoutUnit used,
+                                                        const LineLayoutOpportunity& current) override {
     ++calls;
     lastUsed = used;
     if (!accept) return std::nullopt;
@@ -1238,7 +1252,8 @@ TEST(LineBreaking, FloatsInterruptTheLine) {
   }
   {
     // The handler refuses (rule 5 or clearance): same; and the next float may not go above it.
-    Fixture g(block(u"", u"a<span style=\"float:left;width:5px\"></span>b<span style=\"float:left;width:5px\"></span>c"));
+    Fixture g(block(u"",
+                    u"a<span style=\"float:left;width:5px\"></span>b<span style=\"float:left;width:5px\"></span>c"));
     FakeFloats floats;
     floats.size = LayoutUnit(5);
     floats.accept = false;
@@ -1274,7 +1289,9 @@ TEST(LineBreaking, BreakTokensResume) {
       u"aa<img width=20 height=5>bb <img width=20 height=5> cc",
       u"aa<wbr>bb<wbr>cc dd",
   };
-  const std::u16string styles[] = {u"", u"white-space:pre-wrap", u"overflow-wrap:anywhere", u"word-break:break-all", u"text-wrap:balance", u"text-wrap:pretty"};
+  const std::u16string styles[] =
+      {u"", u"white-space:pre-wrap", u"overflow-wrap:anywhere", u"word-break:break-all", u"text-wrap:balance",
+          u"text-wrap:pretty"};
   for (const std::u16string& content : contents) {
     for (const std::u16string& style : styles) {
       Fixture f(block(style, content), false);
@@ -1366,7 +1383,7 @@ TEST(LineBreaking, TextCombine) {
   }
 }
 
-// --- text-wrap --------------------------------------------------------------------------------------------------------
+// --- text-wrap -------------------------------------------------------------------------------------------------------
 
 TEST(TextWrap, BalanceKeepsTheLinesAndNarrowsThem) {
   const std::u16string text = u"aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp";
@@ -1407,7 +1424,7 @@ TEST(TextWrap, PrettyAvoidsAShortLastLine) {
   EXPECT_EQ(s.lines("t", width), "aaaaaa bbbbbb cccccc dddddd eeeeee ffffff|g");
 }
 
-// --- Min- and max-content ---------------------------------------------------------------------------------------------
+// --- Min- and max-content --------------------------------------------------------------------------------------------
 
 namespace {
 MinMaxSizes intrinsic(Fixture& f, const char* id = "t") {
@@ -1460,9 +1477,11 @@ TEST(IntrinsicSizes, FloatsAndAtomics) {
   Fixture f(block(u"", u"ab<span style=\"float:left;width:100px;height:1px\"></span>cd"));
   EXPECT_NEAR(intrinsic(f).maxSize.toFloat(), 100 + abcd, 0.1);
   EXPECT_NEAR(intrinsic(f).minSize.toFloat(), 100, 0.1);
-  Fixture both(block(u"", u"<span style=\"float:left;width:100px;height:1px\"></span><span style=\"float:right;width:50px;height:1px\"></span>abcd"));
+  Fixture both(block(u"",
+                     u"<span style=\"float:left;width:100px;height:1px\"></span><span style=\"float:right;width:50px;height:1px\"></span>abcd"));
   EXPECT_NEAR(intrinsic(both).maxSize.toFloat(), 150 + abcd, 0.1);
-  Fixture cleared(block(u"", u"<span style=\"float:left;width:100px;height:1px\"></span><span style=\"float:left;clear:left;width:50px;height:1px\"></span>abcd"));
+  Fixture cleared(block(u"",
+                        u"<span style=\"float:left;width:100px;height:1px\"></span><span style=\"float:left;clear:left;width:50px;height:1px\"></span>abcd"));
   EXPECT_NEAR(intrinsic(cleared).maxSize.toFloat(), std::max(100.f, 50 + abcd), 0.1);
   Fixture atomic(block(u"", u"<img width=30 height=5 style=\"margin:0 5px\"><img width=20 height=5>"));
   EXPECT_EQ(intrinsic(atomic).minSize, LayoutUnit(40));
@@ -1471,7 +1490,7 @@ TEST(IntrinsicSizes, FloatsAndAtomics) {
   EXPECT_LE(intrinsic(indent).minSize, intrinsic(indent).maxSize);
 }
 
-// --- Against Chrome ---------------------------------------------------------------------------------------------------
+// --- Against Chrome --------------------------------------------------------------------------------------------------
 
 namespace {
 
@@ -1500,7 +1519,8 @@ std::string nodeKey(const dom::Node& text, const dom::Node& body) {
 
 // What the lines of one block say about their Text nodes: "start-end ..." per node, in the terms of the layout JSON
 // (ARCHITECTURE.md §14.2), so without the line-box code.
-void collectOffsets(InlineNode node, const InlineItemsData& d, float width, const dom::Node& body, std::map<std::string, std::string>& out) {
+void collectOffsets(InlineNode node, const InlineItemsData& d, float width, const dom::Node& body,
+                    std::map<std::string, std::string>& out) {
   for (const LineInfo& line : breakLines(node, width)) {
     for (const InlineItemResult& r : line.results) {
       if ((r.item->type != Type::Text && r.item->type != Type::Control) || r.endOffset <= r.startOffset) continue;
@@ -1542,7 +1562,8 @@ size_t replayAgainstChrome(const std::string& html, const JsonValue& expected, s
     const auto it = ours.find(key);
     if (it == ours.end() || it->second != value.asString("")) {
       ++different;
-      if (different < 6) printf("  %s: chrome %s, ours %s\n", key.c_str(), value.asString("").c_str(), it == ours.end() ? "-" : it->second.c_str());
+      if (different < 6) printf("  %s: chrome %s, ours %s\n", key.c_str(), value.asString("").c_str(), it == ours.end()
+                                ? "-" : it->second.c_str());
     }
   }
   for (const auto& [key, value] : ours) {
@@ -1604,7 +1625,8 @@ TEST(ChromeProbes, IntrinsicSizes) {
     if (className != "mi" && className != "ma") continue;
     if (!box.firstChild() || box.firstChild()->isBox()) continue;  // a block: not a formatting context of inlines
     ++total;
-    const MinMaxSizes sizes = InlineNode(&box).computeMinMaxSizes(WritingMode::HorizontalTb, space, MinMaxSizesType::Content).sizes;
+    const MinMaxSizes sizes =
+        InlineNode(&box).computeMinMaxSizes(WritingMode::HorizontalTb, space, MinMaxSizesType::Content).sizes;
     const float ours = (className == "mi" ? sizes.minSize : sizes.maxSize).toFloat();
     if (std::abs(ours - width.asNumber(0)) > 0.05) {
       ++different;
@@ -1615,7 +1637,7 @@ TEST(ChromeProbes, IntrinsicSizes) {
   EXPECT_LE(different, 2u);
 }
 
-// --- Untrusted input --------------------------------------------------------------------------------------------------
+// --- Untrusted input -------------------------------------------------------------------------------------------------
 
 namespace {
 
@@ -1653,7 +1675,8 @@ void exerciseAll(Fixture& f, dom::Element& root) {
     stack.pop_back();
     for (dom::Node* c = n->firstChild(); c; c = c->nextSibling()) stack.push_back(c);
     LayoutObject* o = n->layoutObject();
-    if (o && o->isBox() && !o->isReplaced() && o->firstChild() && static_cast<LayoutBox*>(o)->isBlockContainer()) blocks.push_back(static_cast<LayoutBox*>(o));
+    if (o && o->isBox() && !o->isReplaced() && o->firstChild() &&
+        static_cast<LayoutBox*>(o)->isBlockContainer()) blocks.push_back(static_cast<LayoutBox*>(o));
   }
   (void)f;
   for (LayoutBox* box : blocks) {
@@ -1663,7 +1686,8 @@ void exerciseAll(Fixture& f, dom::Element& root) {
     InlineNode node(box);
     for (float width : {0.f, 1.f, 37.5f, 300.f, 1e7f}) {
       checkInvariants(node, width, Mode::Content);
-      EXPECT_EQ(describe(breakLines(node, width), *node.itemsData()), describe(breakLinesOneByOne(node, width), *node.itemsData()));
+      EXPECT_EQ(describe(breakLines(node, width), *node.itemsData()),
+                describe(breakLinesOneByOne(node, width), *node.itemsData()));
     }
     checkInvariants(node, 0, Mode::MinContent);
     checkInvariants(node, LayoutUnit::max().toFloat(), Mode::MaxContent);
@@ -1691,7 +1715,8 @@ TEST(UntrustedInput, DeepNesting) {
   EXPECT_EQ(f.lines("t", 1000), "text");
   // Bidi isolates deeper than UAX #9's limit of 125 levels: fall back, and no crash.
   std::u16string isolates;
-  for (int i = 0; i < 300; ++i) isolates += i & 1 ? u"<span dir=rtl style=\"unicode-bidi:isolate\">" : u"<span dir=ltr style=\"unicode-bidi:embed\">";
+  for (int i = 0; i < 300; ++i) isolates += i & 1
+      ? u"<span dir=rtl style=\"unicode-bidi:isolate\">" : u"<span dir=ltr style=\"unicode-bidi:embed\">";
   isolates += u"aא";
   Fixture b(block(u"", isolates));
   checkInvariants(b.node("t"), 10, Mode::Content);
@@ -1712,15 +1737,19 @@ TEST(UntrustedInput, HostileCharacters) {
       std::u16string(5000, u'x'),
   };
   const std::u16string styles[] = {
-      u"", u"white-space:pre-wrap", u"white-space:break-spaces", u"text-transform:uppercase", u"text-transform:capitalize",
-      u"-webkit-text-security:disc", u"direction:rtl;unicode-bidi:plaintext", u"word-break:break-all;overflow-wrap:anywhere",
-      u"text-wrap:balance", u"text-wrap:pretty", u"writing-mode:vertical-rl", u"hyphens:manual;hyphenate-character:'\xD800'",
+      u"", u"white-space:pre-wrap", u"white-space:break-spaces", u"text-transform:uppercase",
+          u"text-transform:capitalize",
+      u"-webkit-text-security:disc", u"direction:rtl;unicode-bidi:plaintext",
+          u"word-break:break-all;overflow-wrap:anywhere",
+      u"text-wrap:balance", u"text-wrap:pretty", u"writing-mode:vertical-rl",
+          u"hyphens:manual;hyphenate-character:'\xD800'",
   };
   for (const std::u16string& text : texts) {
     for (const std::u16string& style : styles) {
       std::u16string markup = page(u"<div id=t style=\"" + style + u"\"></div>");
       Fixture f(markup, false);
-      static_cast<dom::Element*>(f.doc->getElementById(AtomicString("t")))->setTextContent(String(text), *std::make_unique<ExceptionState>());
+      static_cast<dom::Element*>(f.doc->getElementById(AtomicString("t")))->setTextContent(String(text),
+          *std::make_unique<ExceptionState>());
       f.view->treeBuilder().rebuildAll(*f.doc);
       f.view->layout();
       exerciseAll(f, *f.doc->body());
@@ -1731,12 +1760,15 @@ TEST(UntrustedInput, HostileCharacters) {
 TEST(UntrustedInput, HostileStyles) {
   const std::u16string styles[] = {
       u"letter-spacing:1e30px",  u"letter-spacing:-1e30px", u"word-spacing:1e30px", u"word-spacing:-1e30px",
-      u"tab-size:0;white-space:pre", u"tab-size:1e30;white-space:pre", u"tab-size:-1;white-space:pre", u"tab-size:1e30px;white-space:pre",
-      u"font-size:0", u"font-size:1e9px", u"font-size:1e-9px", u"text-indent:1e30px", u"text-indent:-1e30px", u"text-indent:1e30%",
+      u"tab-size:0;white-space:pre", u"tab-size:1e30;white-space:pre", u"tab-size:-1;white-space:pre",
+          u"tab-size:1e30px;white-space:pre",
+      u"font-size:0", u"font-size:1e9px", u"font-size:1e-9px", u"text-indent:1e30px", u"text-indent:-1e30px",
+          u"text-indent:1e30%",
       u"padding:0 1e30px", u"margin:0 -1e30px", u"border:1e30px solid", u"letter-spacing:calc(1e30px * 1e30)",
   };
   for (const std::u16string& style : styles) {
-    Fixture f(page(u"<div id=t style=\"" + style + u"\">a\tb c<span style=\"" + style + u"\">d e</span> \n<img width=5 height=5 style=\"" + style + u"\">f</div>"));
+    Fixture f(page(u"<div id=t style=\"" + style + u"\">a\tb c<span style=\"" + style +
+                   u"\">d e</span> \n<img width=5 height=5 style=\"" + style + u"\">f</div>"));
     exerciseAll(f, *f.doc->body());
   }
 }
@@ -1747,24 +1779,36 @@ TEST(UntrustedInput, Sweeps) {
   const std::u16string pieces[] = {
       u"aa", u"bb cc", u" ", u"  ", u"\n", u"\t", u"-", u"­", u"​", u"　", u"אב", u"اب", u"日本", u"\U0001F600",
       u"é", u"‍", u"‮", u"⁧", u"⁩", u"<br>", u"<wbr>", u"<b>", u"</b>", u"<span>", u"</span>", u"<bdi>", u"</bdi>",
-      u"<bdo dir=rtl>", u"</bdo>", u"<img width=7 height=7>", u"<div>", u"</div>", u"<span style=\"display:inline-block\">",
-      u"<span style=\"float:left;width:9px\">", u"<span style=\"position:absolute\">", u"<span style=\"white-space:nowrap\">",
-      u"<span style=\"white-space:pre-wrap\">", u"<span style=\"white-space:break-spaces\">", u"<span style=\"white-space:pre\">",
+      u"<bdo dir=rtl>", u"</bdo>", u"<img width=7 height=7>", u"<div>", u"</div>",
+          u"<span style=\"display:inline-block\">",
+      u"<span style=\"float:left;width:9px\">", u"<span style=\"position:absolute\">",
+          u"<span style=\"white-space:nowrap\">",
+      u"<span style=\"white-space:pre-wrap\">", u"<span style=\"white-space:break-spaces\">",
+          u"<span style=\"white-space:pre\">",
       u"<span style=\"text-transform:uppercase\">ß", u"<span style=\"padding:0 4px;margin:0 -9px\">",
-      u"<span style=\"font-size:30px\">", u"<span style=\"unicode-bidi:isolate-override;direction:rtl\">", u"<span style=\"unicode-bidi:plaintext\">",
-      u"<span style=\"box-decoration-break:clone;padding:0 3px\">", u"<ruby>", u"<rt>", u"</ruby>", u"<table><tr><td>", u"</table>",
-      u"<span style=\"display:contents\">", u"<span style=\"display:none\">", u"<select><option>o</select>", u"<li>", u"<q>",
-      u"<span style=\"text-combine-upright:all\">12", u"<span style=\"-webkit-text-security:disc\">", u"<span style=\"letter-spacing:-30px\">",
-      u"<span style=\"text-orientation:upright\">", u"<span style=\"direction:rtl\">", u"<span style=\"font-size:0\">", u"<input>",
+      u"<span style=\"font-size:30px\">", u"<span style=\"unicode-bidi:isolate-override;direction:rtl\">",
+          u"<span style=\"unicode-bidi:plaintext\">",
+      u"<span style=\"box-decoration-break:clone;padding:0 3px\">", u"<ruby>", u"<rt>", u"</ruby>", u"<table><tr><td>",
+          u"</table>",
+      u"<span style=\"display:contents\">", u"<span style=\"display:none\">", u"<select><option>o</select>", u"<li>",
+          u"<q>",
+      u"<span style=\"text-combine-upright:all\">12", u"<span style=\"-webkit-text-security:disc\">",
+          u"<span style=\"letter-spacing:-30px\">",
+      u"<span style=\"text-orientation:upright\">", u"<span style=\"direction:rtl\">", u"<span style=\"font-size:0\">",
+          u"<input>",
   };
   const std::u16string pageStyles[] = {
-      u"", u"#t::first-line{font-size:30px;text-transform:uppercase}", u"#t::first-letter{font-size:30px}", u"#t::first-letter{float:left}",
+      u"", u"#t::first-line{font-size:30px;text-transform:uppercase}", u"#t::first-letter{font-size:30px}",
+          u"#t::first-letter{float:left}",
       u"#t::before{content:'b e f'}#t::after{content:counter(c)}", u"#t{display:list-item;list-style-position:inside}",
-      u"#t{display:list-item;list-style:inside disclosure-closed;text-indent:-9px}", u"#t{text-overflow:ellipsis;overflow:hidden}",
+      u"#t{display:list-item;list-style:inside disclosure-closed;text-indent:-9px}",
+          u"#t{text-overflow:ellipsis;overflow:hidden}",
   };
   const std::u16string blockStyles[] = {
-      u"", u"text-wrap:balance", u"text-wrap:pretty", u"white-space:pre-wrap", u"overflow-wrap:anywhere", u"word-break:break-all",
-      u"direction:rtl", u"unicode-bidi:plaintext", u"text-align:justify", u"text-indent:5px each-line", u"writing-mode:vertical-rl",
+      u"", u"text-wrap:balance", u"text-wrap:pretty", u"white-space:pre-wrap", u"overflow-wrap:anywhere",
+          u"word-break:break-all",
+      u"direction:rtl", u"unicode-bidi:plaintext", u"text-align:justify", u"text-indent:5px each-line",
+          u"writing-mode:vertical-rl",
   };
   std::u16string keep;
   exercisedBlocks = 0;
@@ -1773,7 +1817,8 @@ TEST(UntrustedInput, Sweeps) {
     const int count = 1 + static_cast<int>(random() % 20);
     for (int i = 0; i < count; ++i) content += pieces[random() % std::size(pieces)];
     if (round == 3) keep = content;
-    Fixture f(u"<style>" + pageStyles[random() % std::size(pageStyles)] + u"</style>" + block(blockStyles[random() % std::size(blockStyles)], content));
+    Fixture f(u"<style>" + pageStyles[random() % std::size(pageStyles)] + u"</style>" +
+              block(blockStyles[random() % std::size(blockStyles)], content));
     exerciseAll(f, *f.doc->body());
     if (web::testing::currentTestFailed()) {
       printf("failed with %s\n", String(content).toUtf8().c_str());
