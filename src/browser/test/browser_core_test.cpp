@@ -1136,7 +1136,9 @@ void compareFullPage(const char* name) {
 
 // Chrome's captureBeyondViewport: vh and the ICB keep the configured viewport, a fixed box stays where the viewport is.
 TEST(Headless, FullPageKeepsTheLayoutViewport) { compareFullPage("full_page_vh"); }
+#if CPP_HTML_ENABLE_JS  // The page scrolls itself from a load handler.
 TEST(Headless, FullPageOfAScrolledPageStartsAtTheDocumentOrigin) { compareFullPage("full_page_scrolled"); }
+#endif
 TEST(Headless, FullPageIncludesDocumentWidth) { compareFullPage("full_page_wide"); }
 
 // A frame's `resize` listener removes the frame in the first layout (the Window goes while the step is running).
