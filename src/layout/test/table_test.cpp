@@ -223,7 +223,9 @@ TEST(LayoutTableProbes, Cases) {
   const std::map<std::string, std::string> skipped = {
       {"flex-table", "layout-flex"}, {"flexbl", "layout-flex"}, {"x-tab-in-flex-col", "layout-flex"}, {"rm-flex-cell", "layout-flex"},
       {"r-flexchild", "layout-flex"}, {"grid-table", "layout-grid"}, {"abs-table", "layout-positioned"}, {"s64", "layout-positioned"},
-      {"img-pct", "layout-replaced-forms"}, {"rm-select-in-cell", "layout-replaced-forms"},
+      {"img-pct", "layout-replaced-forms"}, {"rm-select-in-cell", "layout-replaced-forms"}, {"rc8", "layout-replaced-forms"},
+      {"rc10", "layout-replaced-forms"}, {"rc15", "layout-replaced-forms"}, {"rc16", "layout-replaced-forms"},
+      {"rc11", "no SVG in this test binary"}, {"rc12", "no SVG in this test binary"},
       {"anon-inline-parent", "layout-tree: isBlockInInline of an anonymous inline-table"},
       {"rule-attrs2", "html-elements-core: rules makes the table border-collapse: collapse"},
       {"x-email", "base: parseHTMLDimension(\"0\")"}, {"x-hn", "base: parseHTMLDimension(\"0\")"},
@@ -384,6 +386,16 @@ TEST(TableFixup, DisplayChangesRebuildTheAnonymousBoxes) {
     EXPECT_RECT(p.rect("e"), 16, 0, 8, 20);
     EXPECT_RECT(p.rect("p"), 0, 0, 1280, 20);
   }
+}
+
+TEST(TableFixup, ReplacedElementsAndFormControlsAreNoTableParts) {
+  // Chrome: rc1, rc3, rc5.
+  Page p("<div id=r style=display:table-row><canvas style=display:table-cell;width:10px;height:10px></canvas><div style=display:table-cell>x</div></div>"
+         "<div id=b><canvas style=display:table-row;width:10px;height:10px></canvas></div>"
+         "<div id=t style=display:table><canvas style=display:table-cell;width:10px;height:10px></canvas><button style=display:table-cell></button></div>");
+  EXPECT_EQ(dumpChildren(p.box("r")), "anon-cell(canvas-cell) div-cell(\"x\")");
+  EXPECT_EQ(dumpChildren(p.box("b")), "canvas-row");
+  EXPECT_EQ(dumpChildren(p.box("t")).substr(0, 25), "anon-group(anon-row(anon-");
 }
 
 TEST(TableFixup, JunkInColumnsHasNoBox) {

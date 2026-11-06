@@ -17,6 +17,7 @@
 
 #include "layout/layout_object.h"
 #include "layout/layout_tree_builder.h"
+#include "layout/table/table_structure.h"
 
 namespace web::layout {
 
@@ -33,7 +34,7 @@ bool isTableInternalDisplay(EDisplay d) {
          d == EDisplay::TableColumnGroup || d == EDisplay::TableCaption;
 }
 
-bool isTableInternal(const LayoutObject& o) { return o.isBox() && isTableInternalDisplay(o.style().display()); }
+bool isTableInternal(const LayoutObject& o) { return canBeTablePart(o) && isTableInternalDisplay(o.style().display()); }
 
 // The boxes this file makes.
 bool isAnonymousTablePart(const LayoutObject& o) {
@@ -53,7 +54,7 @@ Context contextOf(const LayoutBox& box) {
 
 // A child that can stay where it is in this context.
 bool belongsIn(const LayoutObject& o, Context context) {
-  if (!o.isBox()) return context == Context::Other;
+  if (!canBeTablePart(o)) return context == Context::Other;
   const EDisplay d = o.style().display();
   switch (context) {
     case Context::Table:

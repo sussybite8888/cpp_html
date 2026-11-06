@@ -46,5 +46,7 @@ PhysicalRect tableGridRect(const PhysicalBoxFragment& table);
 // the cells. Null when it has not been through a table's layout.
 const LayoutBox* tableOfPart(const LayoutBox& tablePart);
 const TableCellSlot* tableCellSlot(const LayoutBox& cell);
+// How far vertical-align has moved the contents of a laid out cell: what geometry that is not in the cell's fragment has to add.
+LayoutUnit tableCellContentShift(const LayoutBox& cell);
 
 }  // namespace web::layout

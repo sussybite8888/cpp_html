@@ -3,6 +3,7 @@
 
 #include <algorithm>
 
+#include "dom/element.h"
 #include "html/elements/tables/html_table_elements.h"
 
 namespace web::layout {
@@ -35,12 +36,12 @@ void placeSectionCells(TableStructure& s, TableSectionSlot& section, uint32_t se
   const uint32_t endRow = [&] {
     uint32_t count = 0;
     for (const LayoutObject* c = section.box->firstChild(); c; c = c->nextSibling())
-      if (c->isBox() && c->style().display() == style::EDisplay::TableRow) ++count;
+      if (c->style().display() == style::EDisplay::TableRow && canBeTablePart(*c)) ++count;
     return section.firstRow + count;
   }();
   std::vector<uint32_t> occupiedUntil;
   for (LayoutObject* r = section.box->firstChild(); r; r = r->nextSibling()) {
-    if (!r->isBox() || r->style().display() != style::EDisplay::TableRow) continue;
+    if (r->style().display() != style::EDisplay::TableRow || !canBeTablePart(*r)) continue;
     const auto rowIndex = static_cast<uint32_t>(s.rows.size());
     TableRowSlot row;
     row.box = static_cast<LayoutBox*>(r);
@@ -48,7 +49,7 @@ void placeSectionCells(TableStructure& s, TableSectionSlot& section, uint32_t se
     row.section = sectionIndex;
     uint32_t column = 0;
     for (LayoutObject* c = r->firstChild(); c; c = c->nextSibling()) {
-      if (!c->isBox() || c->style().display() != style::EDisplay::TableCell) continue;
+      if (c->style().display() != style::EDisplay::TableCell || !canBeTablePart(*c)) continue;
       auto* box = static_cast<LayoutBox*>(c);
       while (column < occupiedUntil.size() && occupiedUntil[column] > rowIndex) ++column;
       TableCellSlot cell;
@@ -78,6 +79,19 @@ void placeSectionCells(TableStructure& s, TableSectionSlot& section, uint32_t se
 
 }  // namespace
 
+bool canBeTablePart(const LayoutObject& o) {
+  if (!o.isBox() || o.isReplaced() || static_cast<const LayoutBox&>(o).foreignLayoutAlgorithm()) return false;
+  if (!o.node() || o.isPseudoElement() || !o.node()->isElementNode()) return true;
+  const auto& element = static_cast<const dom::Element&>(*o.node());
+  if (!element.isHTMLElement()) return true;
+  static const AtomicString kNames[] = {AtomicString("input"), AtomicString("select"), AtomicString("button"), AtomicString("textarea"),
+                                        AtomicString("fieldset"), AtomicString("legend"), AtomicString("meter"), AtomicString("progress"),
+                                        AtomicString("marquee")};
+  for (const AtomicString& name : kNames)
+    if (element.localName() == name) return false;
+  return true;
+}
+
 void TableStructure::build(LayoutBox& table, bool isFixedLayout) {
   *this = TableStructure();
   LayoutBox* header = nullptr;
@@ -91,7 +105,7 @@ void TableStructure::build(LayoutBox& table, bool isFixedLayout) {
   };
   using D = style::EDisplay;
   for (LayoutObject* c = table.firstChild(); c; c = c->nextSibling()) {
-    if (!c->isBox()) continue;
+    if (!canBeTablePart(*c)) continue;
     auto* box = static_cast<LayoutBox*>(c);
     const D display = box->style().display();
     if (display == D::TableCaption) {
@@ -112,7 +126,7 @@ void TableStructure::build(LayoutBox& table, bool isFixedLayout) {
       const size_t groupIndex = columnSlots.size();
       columnSlots.push_back(group);
       for (LayoutObject* k = box->firstChild(); k; k = k->nextSibling()) {
-        if (!k->isBox() || k->style().display() != D::TableColumn) continue;
+        if (k->style().display() != D::TableColumn || !canBeTablePart(*k)) continue;
         TableColumnSlot slot;
         slot.box = static_cast<LayoutBox*>(k);
         slot.group = box;

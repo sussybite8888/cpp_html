@@ -65,6 +65,10 @@ struct TableStructure {
   mutable std::vector<std::pair<const LayoutBox*, uint32_t>> cellIndex_;  // made when asked, sorted by box
 };
 
+// Whether a box with a table display value is a table part. As measured, what is not made of block boxes in the first place (replaced
+// elements, form controls, legends) stays what it is whatever `display` says: a block-level box.
+bool canBeTablePart(const LayoutObject&);
+
 // CSS 2.1 §17.5.5: a row in a collapsed row or row group.
 bool isCollapsedRow(const TableStructure&, const TableRowSlot&);
 

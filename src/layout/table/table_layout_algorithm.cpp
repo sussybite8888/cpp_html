@@ -1087,6 +1087,14 @@ const TableCellSlot* tableCellSlot(const LayoutBox& cell) {
   return data ? data->structure.findCell(cell) : nullptr;
 }
 
+LayoutUnit tableCellContentShift(const LayoutBox& cell) {
+  const LayoutBox* table = tableOfPart(cell);
+  const auto* data = table ? dynamic_cast<const TableAlgorithmData*>(table->algorithmData()) : nullptr;
+  if (!data) return LayoutUnit();
+  const auto shift = data->cellShifts.find(&cell);
+  return shift != data->cellShifts.end() ? shift->second : LayoutUnit();
+}
+
 // Row groups and rows get their fragments from layoutTable. These are for a box that got here anyway: nothing is known of a table
 // around it, so it is laid out as what is left of it.
 RefPtr<const LayoutResult> layoutTableRowGroup(const BlockNode& node, const ConstraintSpace& space, const BlockBreakToken* token) {

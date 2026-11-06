@@ -658,7 +658,23 @@
     "m-fixed-auto-c": "<table style=\"table-layout:fixed;width:auto;border-spacing:0\"><tr><td style=\"width:50%;padding:10px\"><i style=\"width:100px;height:5px\"></i></td><td><i style=\"width:10px;height:5px\"></i></td></tr></table>",
     "m-fixed-auto-d": "<table style=\"table-layout:fixed;width:auto;border-spacing:0\"><tr><td style=\"width:70px\"><i style=\"width:100px;height:5px\"></i></td><td><i style=\"width:10px;height:5px\"></i></td><td><i style=\"width:30px;height:5px\"></i></td></tr></table>",
     "n-fixed-auto-c": "<div style=\"float:left\"><table style=\"table-layout:fixed;width:auto;border-spacing:0\"><tr><td style=\"width:50%;padding:10px\"><i style=\"width:100px;height:5px\"></i></td><td><i style=\"width:10px;height:5px\"></i></td></tr></table></div>",
-    "n-fixed-auto-d": "<div style=\"float:left\"><table style=\"table-layout:fixed;width:auto;border-spacing:0\"><tr><td style=\"width:70px\"><i style=\"width:100px;height:5px\"></i></td><td><i style=\"width:10px;height:5px\"></i></td><td><i style=\"width:30px;height:5px\"></i></td></tr></table></div>"
+    "n-fixed-auto-d": "<div style=\"float:left\"><table style=\"table-layout:fixed;width:auto;border-spacing:0\"><tr><td style=\"width:70px\"><i style=\"width:100px;height:5px\"></i></td><td><i style=\"width:10px;height:5px\"></i></td><td><i style=\"width:30px;height:5px\"></i></td></tr></table></div>",
+    "rc1": "<div style=\"display:table-row\"><canvas style=\"display:table-cell;width:10px;height:10px\"></canvas><div style=\"display:table-cell\">x</div></div>",
+    "rc2": "<div>a<canvas style=\"display:table-cell;width:10px;height:10px\"></canvas>b</div>",
+    "rc3": "<div><canvas style=\"display:table-row;width:10px;height:10px\"></canvas><div style=\"display:table-cell\">x</div></div>",
+    "rc4": "<div style=\"display:table\"><canvas style=\"display:table-caption;width:10px;height:10px\"></canvas><div style=\"display:table-cell\">x</div></div>",
+    "rc5": "<div style=\"display:table\"><canvas style=\"display:table-cell;width:10px;height:10px\"></canvas><canvas style=\"display:table-cell;width:10px;height:10px\"></canvas></div>",
+    "rc6": "<div><canvas style=\"display:table;width:10px;height:10px\"></canvas></div>",
+    "rc7": "<div style=\"display:table\"><button style=\"display:table-cell\">b</button><div style=\"display:table-cell\">x</div></div>",
+    "rc8": "<div style=\"display:table\"><input style=\"display:table-cell;width:20px\"><div style=\"display:table-cell\">x</div></div>",
+    "rc9": "<div style=\"display:table\"><fieldset style=\"display:table-cell\">b</fieldset><div style=\"display:table-cell\">x</div></div>",
+    "rc10": "<div style=\"display:table\"><select style=\"display:table-cell\"><option>o</select><div style=\"display:table-cell\">x</div></div>",
+    "rc11": "<div style=\"display:table\"><svg style=\"display:table-cell;width:10px;height:10px\"></svg><div style=\"display:table-cell\">x</div></div>",
+    "rc12": "<div style=\"display:table-row\"><svg style=\"display:table-cell;width:10px;height:10px\"></svg><div style=\"display:table-cell\">x</div></div>",
+    "rc13": "<div style=\"display:table\"><img style=\"display:table-cell;width:10px;height:10px\"><div style=\"display:table-cell\">x</div></div>",
+    "rc14": "<button style=\"display:table\"><div style=\"display:table-cell\">x</div></button>",
+    "rc15": "<select style=\"display:table-row\"></select>",
+    "rc16": "<legend style=\"display:table-cell\">x</legend><fieldset><legend style=\"display:table-cell\">x</legend>y</fieldset>"
   },
   "result": {
     "pct-auto-table": "[[\"table\",0,0,24,104],[\"tbody\",2,2,20,100],[\"tr\",2,2,20,100],[\"td\",2,2,8,100],[\"div\",2,42,8,20],[\"td\",12,2,10,100],[\"div\",12,2,10,100]]",
@@ -1319,6 +1335,22 @@
     "m-fixed-auto-c": "[[\"table\",0,0,240,25],[\"tbody\",0,0,240,25],[\"tr\",0,0,240,25],[\"td\",0,0,120,25],[\"i\",10,10,100,5],[\"td\",120,0,120,25],[\"i\",120,10,10,5]]",
     "m-fixed-auto-d": "[[\"table\",0,0,140,5],[\"tbody\",0,0,140,5],[\"tr\",0,0,140,5],[\"td\",0,0,100,5],[\"i\",0,0,100,5],[\"td\",100,0,10,5],[\"i\",100,0,10,5],[\"td\",110,0,30,5],[\"i\",110,0,30,5]]",
     "n-fixed-auto-c": "[[\"div\",0,0,240,25],[\"table\",0,0,240,25],[\"tbody\",0,0,240,25],[\"tr\",0,0,240,25],[\"td\",0,0,120,25],[\"i\",10,10,100,5],[\"td\",120,0,120,25],[\"i\",120,10,10,5]]",
-    "n-fixed-auto-d": "[[\"div\",0,0,140,5],[\"table\",0,0,140,5],[\"tbody\",0,0,140,5],[\"tr\",0,0,140,5],[\"td\",0,0,100,5],[\"i\",0,0,100,5],[\"td\",100,0,10,5],[\"i\",100,0,10,5],[\"td\",110,0,30,5],[\"i\",110,0,30,5]]"
+    "n-fixed-auto-d": "[[\"div\",0,0,140,5],[\"table\",0,0,140,5],[\"tbody\",0,0,140,5],[\"tr\",0,0,140,5],[\"td\",0,0,100,5],[\"i\",0,0,100,5],[\"td\",100,0,10,5],[\"i\",100,0,10,5],[\"td\",110,0,30,5],[\"i\",110,0,30,5]]",
+    "rc1": "[[\"div\",0,0,18,20],[\"canvas\",0,5,10,10],[\"div\",10,0,8,20]]",
+    "rc2": "[[\"div\",0,0,1280,50],[\"canvas\",0,20,10,10]]",
+    "rc3": "[[\"div\",0,0,1280,30],[\"canvas\",0,0,10,10],[\"div\",0,10,8,20]]",
+    "rc4": "[[\"div\",0,0,18,20],[\"canvas\",0,5,10,10],[\"div\",10,0,8,20]]",
+    "rc5": "[[\"div\",0,0,10,20],[\"canvas\",0,0,10,10],[\"canvas\",0,10,10,10]]",
+    "rc6": "[[\"div\",0,0,1280,10],[\"canvas\",0,0,10,10]]",
+    "rc7": "[[\"div\",0,0,31.421875,21],[\"button\",0,0,23.421875,21],[\"div\",23.421875,0,8,21]]",
+    "rc8": "[[\"div\",0,0,36,21],[\"input\",0,0,28,21],[\"div\",28,0,8,21]]",
+    "rc9": "[[\"div\",0,0,48.90625,39.59375],[\"fieldset\",2,0,36.90625,39.59375],[\"div\",40.90625,0,8,39.59375]]",
+    "rc10": "[[\"div\",0,0,38,20],[\"select\",0,1,30,19],[\"option\"],[\"div\",30,0,8,20]]",
+    "rc11": "[[\"div\",0,0,18,20],[\"svg\",0,5,10,10],[\"div\",10,0,8,20]]",
+    "rc12": "[[\"div\",0,0,18,20],[\"svg\",0,5,10,10],[\"div\",10,0,8,20]]",
+    "rc13": "[[\"div\",0,0,18,20],[\"img\",0,5,10,10],[\"div\",10,0,8,20]]",
+    "rc14": "[[\"button\",0,0,22.671875,21],[\"div\",8,3,6.671875,15]]",
+    "rc15": "[[\"select\",0,1,22,19]]",
+    "rc16": "[[\"legend\",0,0,1280,20],[\"fieldset\",2,20,1276,57.59375],[\"legend\",16,20,12,20]]"
   }
 }

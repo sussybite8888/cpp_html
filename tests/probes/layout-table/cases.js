@@ -661,6 +661,22 @@ const cases = {
   "m-fixed-auto-d": "<table style=\"table-layout:fixed;width:auto;border-spacing:0\"><tr><td style=\"width:70px\"><i style=\"width:100px;height:5px\"></i></td><td><i style=\"width:10px;height:5px\"></i></td><td><i style=\"width:30px;height:5px\"></i></td></tr></table>",
   "n-fixed-auto-c": "<div style=\"float:left\"><table style=\"table-layout:fixed;width:auto;border-spacing:0\"><tr><td style=\"width:50%;padding:10px\"><i style=\"width:100px;height:5px\"></i></td><td><i style=\"width:10px;height:5px\"></i></td></tr></table></div>",
   "n-fixed-auto-d": "<div style=\"float:left\"><table style=\"table-layout:fixed;width:auto;border-spacing:0\"><tr><td style=\"width:70px\"><i style=\"width:100px;height:5px\"></i></td><td><i style=\"width:10px;height:5px\"></i></td><td><i style=\"width:30px;height:5px\"></i></td></tr></table></div>",
+  "rc1": "<div style=\"display:table-row\"><canvas style=\"display:table-cell;width:10px;height:10px\"></canvas><div style=\"display:table-cell\">x</div></div>",
+  "rc2": "<div>a<canvas style=\"display:table-cell;width:10px;height:10px\"></canvas>b</div>",
+  "rc3": "<div><canvas style=\"display:table-row;width:10px;height:10px\"></canvas><div style=\"display:table-cell\">x</div></div>",
+  "rc4": "<div style=\"display:table\"><canvas style=\"display:table-caption;width:10px;height:10px\"></canvas><div style=\"display:table-cell\">x</div></div>",
+  "rc5": "<div style=\"display:table\"><canvas style=\"display:table-cell;width:10px;height:10px\"></canvas><canvas style=\"display:table-cell;width:10px;height:10px\"></canvas></div>",
+  "rc6": "<div><canvas style=\"display:table;width:10px;height:10px\"></canvas></div>",
+  "rc7": "<div style=\"display:table\"><button style=\"display:table-cell\">b</button><div style=\"display:table-cell\">x</div></div>",
+  "rc8": "<div style=\"display:table\"><input style=\"display:table-cell;width:20px\"><div style=\"display:table-cell\">x</div></div>",
+  "rc9": "<div style=\"display:table\"><fieldset style=\"display:table-cell\">b</fieldset><div style=\"display:table-cell\">x</div></div>",
+  "rc10": "<div style=\"display:table\"><select style=\"display:table-cell\"><option>o</select><div style=\"display:table-cell\">x</div></div>",
+  "rc11": "<div style=\"display:table\"><svg style=\"display:table-cell;width:10px;height:10px\"></svg><div style=\"display:table-cell\">x</div></div>",
+  "rc12": "<div style=\"display:table-row\"><svg style=\"display:table-cell;width:10px;height:10px\"></svg><div style=\"display:table-cell\">x</div></div>",
+  "rc13": "<div style=\"display:table\"><img style=\"display:table-cell;width:10px;height:10px\"><div style=\"display:table-cell\">x</div></div>",
+  "rc14": "<button style=\"display:table\"><div style=\"display:table-cell\">x</div></button>",
+  "rc15": "<select style=\"display:table-row\"></select>",
+  "rc16": "<legend style=\"display:table-cell\">x</legend><fieldset><legend style=\"display:table-cell\">x</legend>y</fieldset>",
 };
 const result = {};
 for (const [name, markup] of Object.entries(cases)) {
