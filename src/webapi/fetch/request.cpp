@@ -44,7 +44,8 @@ Request::~Request() = default;
 RefPtr<Request> Request::create(dom::ExecutionContext& context, const RequestInfo& input, const RequestInit& init,
                                 ExceptionState& es) {
   RefPtr<Request> request = adoptRef(new Request());
-  request->context_ = &context;
+  request->context_.set(&context);
+  request->clientURL_ = context.url();
   loader::ResourceRequest& r = request->request_;
   RefPtr<Request> inputRequest;
   RefPtr<dom::AbortSignal> signal;
@@ -211,7 +212,7 @@ const loader::ResourceRequest& Request::resourceRequest() {
   request_.headers = headers_->list();
   // Fetch §5.4 step 14 stored the referrer as "client" (the document URL), "no-referrer" or a URL.
   if (referrer_ == "about:client")
-    request_.referrer = context_->url();
+    request_.referrer = clientURL_;
   else if (referrer_.isEmpty())
     request_.referrer = url::URL();
   else
@@ -229,13 +230,19 @@ const loader::ResourceRequest& Request::resourceRequest() {
 // Fetch §5.4 clone(): a used or locked body is a TypeError; the clone gets a copy of the request, a tee of the body
 // and a signal that follows this one.
 RefPtr<Request> Request::clone(ExceptionState& es) {
-  dom::ExecutionContext& context = *context_;
+  dom::ExecutionContext* ctx = context_.get();
+  if (!ctx) {
+    es.throwTypeError(String("Cannot clone a Request whose execution context is gone"));
+    return nullptr;
+  }
+  dom::ExecutionContext& context = *ctx;
   if (body_.used || (body_.isStream() && std::get<RefPtr<ReadableStream>>(body_.source)->locked())) {
     es.throwTypeError(String("Request body is already used"));
     return nullptr;
   }
   RefPtr<Request> copy = adoptRef(new Request());
-  copy->context_ = context_;
+  copy->context_.set(ctx);
+  copy->clientURL_ = clientURL_;
   copy->request_ = resourceRequest();
   copy->destination_ = destination_;
   copy->referrer_ = referrer_;
@@ -247,7 +254,9 @@ RefPtr<Request> Request::clone(ExceptionState& es) {
 
 RefPtr<Promise> Request::consume(BodyConsumeType type) {
   body_.contentType = String::fromUtf8(headers_->list().get("content-type").value_or(""));
-  return body_.consume(*context_, type);
+  dom::ExecutionContext* ctx = context_.get();
+  if (!ctx) return detachedRejection();
+  return body_.consume(*ctx, type);
 }
 
 }  // namespace web::webapi

@@ -135,7 +135,8 @@ class XMLHttpRequest final : public XMLHttpRequestEventTarget, public loader::Re
   String decodedText() const;
   RefPtr<dom::Document> parseDocument(bool htmlAllowed);
 
-  dom::ExecutionContext* context_;
+  dom::ExecutionContext* context_;  // null once the context is destroyed (it may be freed: never touch it then)
+  bool windowContext_;              // captured at construction so it stays valid after context_ is cleared
   RefPtr<XMLHttpRequestUpload> upload_;
   State state_ = State::Unsent;
   std::string method_;

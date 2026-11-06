@@ -33,7 +33,7 @@ void XMLHttpRequestEventTarget::traceJS(JSTracer& tracer) const {
 
 // --- construction -----------------------------------------------------------------------------------------------
 
-XMLHttpRequest::XMLHttpRequest(dom::ExecutionContext& context) : context_(&context), upload_(XMLHttpRequestUpload::create()) {
+XMLHttpRequest::XMLHttpRequest(dom::ExecutionContext& context) : context_(&context), windowContext_(context.isWindowContext()), upload_(XMLHttpRequestUpload::create()) {
   context.addContextDestroyedObserver(this);
   observing_ = true;
 }
@@ -48,6 +48,7 @@ RefPtr<XMLHttpRequest> XMLHttpRequest::create(dom::ExecutionContext& context, Ex
 void XMLHttpRequest::contextDestroyed(dom::ExecutionContext&) {
   observing_ = false;
   terminateFetch();
+  context_ = nullptr;  // the context is about to be freed (a retired iframe); open() and send() now throw
   sendFlag_ = false;
   RefPtr<XMLHttpRequest> keep = std::move(keepAlive_);
 }
@@ -75,7 +76,7 @@ void XMLHttpRequest::open(const std::string& method, const String& u, ExceptionS
 // XHR §4.5.1 open(method, url, async, username, password).
 void XMLHttpRequest::open(const std::string& method, const String& u, bool async, const std::optional<String>& username,
                           const std::optional<String>& password, ExceptionState& es) {
-  if (context_->isContextDestroyed()) {  // XHR §4.5.1 step 1: a detached document cannot open requests
+  if (!context_ || context_->isContextDestroyed()) {  // XHR §4.5.1 step 1: a detached document cannot open requests
     es.throwDOMException(DOMExceptionCode::InvalidStateError, "The document is detached.");
     return;
   }
@@ -99,7 +100,7 @@ void XMLHttpRequest::open(const std::string& method, const String& u, bool async
     return;
   }
   // 7. A synchronous request in a window may not use a timeout or a response type (InvalidAccessError).
-  if (!async && context_->isWindowContext() && (timeoutMs_ != 0 || responseType_ != XMLHttpRequestResponseType::Empty)) {
+  if (!async && windowContext_ && (timeoutMs_ != 0 || responseType_ != XMLHttpRequestResponseType::Empty)) {
     es.throwDOMException(DOMExceptionCode::InvalidAccessError,
                          timeoutMs_ != 0 ? "Synchronous requests must not set a timeout."
                                          : "Synchronous requests from a document must not set a response type.");
@@ -186,7 +187,7 @@ void XMLHttpRequest::setRequestHeader(const std::string& name, const std::string
 }
 
 void XMLHttpRequest::setTimeout(unsigned long ms, ExceptionState& es) {
-  if (context_->isWindowContext() && !async_ && state_ != State::Unsent) {
+  if (windowContext_ && !async_ && state_ != State::Unsent) {
     es.throwDOMException(DOMExceptionCode::InvalidAccessError, "Timeouts cannot be set for synchronous requests made from a document.");
     return;
   }
@@ -206,7 +207,7 @@ void XMLHttpRequest::setResponseType(XMLHttpRequestResponseType type, ExceptionS
     es.throwDOMException(DOMExceptionCode::InvalidStateError, "The response type cannot be set if the object's state is LOADING or DONE.");
     return;
   }
-  if (context_->isWindowContext() && !async_ && state_ != State::Unsent) {
+  if (windowContext_ && !async_ && state_ != State::Unsent) {
     es.throwDOMException(DOMExceptionCode::InvalidAccessError, "The response type cannot be changed for synchronous requests made from a document.");
     return;
   }
@@ -252,7 +253,7 @@ loader::ResourceRequest XMLHttpRequest::buildRequest() const {
 
 // XHR §4.5.6 send(body).
 void XMLHttpRequest::send(const std::optional<XMLHttpRequestBodyVariant>& body, ExceptionState& es) {
-  if (context_->isContextDestroyed()) {
+  if (!context_ || context_->isContextDestroyed()) {
     es.throwDOMException(DOMExceptionCode::InvalidStateError, "The document is detached.");
     return;
   }
@@ -327,6 +328,7 @@ void XMLHttpRequest::send(const std::optional<XMLHttpRequestBodyVariant>& body, 
     fireProgress(*upload_, "loadstart", 0, static_cast<double>(requestBody_->size()));
     if (generation != generation_ || !sendFlag_) return;
   }
+  if (!context_) return;  // a loadstart handler retired the frame; contextDestroyed() already ended the request
   // Chrome parity: only http(s), data: and blob: are fetchable (file: from a page is a network error).
   if (!(url_.isHttpFamily() || url_.isDataURL() || url_.isBlobURL())) {
     RefPtr<XMLHttpRequest> self(this);
@@ -372,7 +374,7 @@ void XMLHttpRequest::applyResponse(const loader::ResourceResponse& r) {
   response_ = r;
   haveResponse_ = true;
   loader::ResourceRequest request;
-  request.origin = context_->origin();
+  if (context_) request.origin = context_->origin();
   if (r.url.isHttpFamily() && isCrossOriginResponse(request, r))
     response_.headers = loader::corsFilteredHeaders(r.headers, withCredentials_);
   loader::HttpHeaders filtered;

@@ -8,6 +8,7 @@
 #pragma once
 
 #include "dom/abort_controller.h"
+#include "dom/execution_context.h"
 #include "loader/resource_loader.h"
 #include "url/url.h"
 #include "webapi/file/blob.h"
@@ -130,6 +131,35 @@ struct RequestInit {
   bool isEmpty() const;
 };
 
+// A non-owning reference to the creating context that clears itself when the context is destroyed (a retired
+// iframe's document is freed while script can still hold its Request / Response objects). get() is null then, and
+// every use must cope: reject, throw, or fall back on data captured at construction.
+class ContextHandle final : public dom::ContextDestroyedObserver {
+ public:
+  ContextHandle() = default;
+  ContextHandle(const ContextHandle&) = delete;
+  ContextHandle& operator=(const ContextHandle&) = delete;
+  ~ContextHandle() override { set(nullptr); }
+  void set(dom::ExecutionContext* context) {
+    if (context_) context_->removeContextDestroyedObserver(this);
+    context_ = context && !context->isContextDestroyed() ? context : nullptr;
+    if (context_) context_->addContextDestroyedObserver(this);
+  }
+  dom::ExecutionContext* get() const { return context_; }
+  void contextDestroyed(dom::ExecutionContext&) override { context_ = nullptr; }
+
+ private:
+  dom::ExecutionContext* context_ = nullptr;
+};
+
+// What a body read answers when the creating context is gone.
+inline RefPtr<Promise> detachedRejection() {
+  PromiseRejection r;
+  r.kind = ExceptionState::Kind::TypeError;
+  r.message = String("The execution context of this body is no longer available");
+  return Promise::rejected(std::move(r));
+}
+
 class Request;
 using RequestInfo = std::variant<RefPtr<Request>, String>;
 
@@ -157,7 +187,7 @@ class Request final : public RefCounted<Request>, public ScriptWrappable {
   RequestDuplex duplex() const { return RequestDuplex::Half; }
   RefPtr<Request> clone(ExceptionState&);
   // Body mixin. body() is null until webapi-streams lands (kBodyStreamsAvailable).
-  RefPtr<ReadableStream> body() { return kBodyStreamsAvailable && !body_.isNull() ? body_.stream(*context_) : nullptr; }
+  RefPtr<ReadableStream> body() { return kBodyStreamsAvailable && !body_.isNull() && context_.get() ? body_.stream(*context_.get()) : nullptr; }
   bool bodyUsed() const { return body_.used; }
   RefPtr<Promise> arrayBuffer() { return consume(BodyConsumeType::ArrayBuffer); }
   RefPtr<Promise> blob() { return consume(BodyConsumeType::Blob); }
@@ -174,7 +204,8 @@ class Request final : public RefCounted<Request>, public ScriptWrappable {
  private:
   Request() = default;
   RefPtr<Promise> consume(BodyConsumeType);
-  dom::ExecutionContext* context_ = nullptr;  // the creating context (workers and windows alike)
+  ContextHandle context_;  // the creating context (workers and windows alike); null once it is destroyed
+  url::URL clientURL_;     // the creating context's URL, for referrer "client"
   loader::ResourceRequest request_;
   RequestDestination destination_ = RequestDestination::Empty;
   RefPtr<Headers> headers_;
@@ -218,7 +249,7 @@ class Response final : public RefCounted<Response>, public ScriptWrappable {
   Headers& headers() { return *headers_; }
   RefPtr<Response> clone(ExceptionState&);
   // Body mixin; json() resolves through js::ScriptPromiseResolver::resolveWithJSON (JS_ParseJSON semantics).
-  RefPtr<ReadableStream> body() { return kBodyStreamsAvailable && !body_.isNull() ? body_.stream(*context_) : nullptr; }
+  RefPtr<ReadableStream> body() { return kBodyStreamsAvailable && !body_.isNull() && context_.get() ? body_.stream(*context_.get()) : nullptr; }
   bool bodyUsed() const { return body_.used; }
   RefPtr<Promise> arrayBuffer() { return consume(BodyConsumeType::ArrayBuffer); }
   RefPtr<Promise> blob() { return consume(BodyConsumeType::Blob); }
@@ -232,7 +263,7 @@ class Response final : public RefCounted<Response>, public ScriptWrappable {
  private:
   Response() = default;
   RefPtr<Promise> consume(BodyConsumeType);
-  dom::ExecutionContext* context_ = nullptr;
+  ContextHandle context_;  // null once the creating context is destroyed
   ResponseType type_ = ResponseType::Default;
   std::vector<url::URL> urlList_;
   bool redirected_ = false;

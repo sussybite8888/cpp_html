@@ -34,7 +34,7 @@ RefPtr<Response> Response::create(dom::ExecutionContext& context, const std::opt
     return nullptr;
   }
   RefPtr<Response> response = adoptRef(new Response());
-  response->context_ = &context;
+  response->context_.set(&context);
   response->type_ = ResponseType::Default;
   response->status_ = init.status;
   response->statusText_ = init.statusText;
@@ -62,7 +62,7 @@ RefPtr<Response> Response::create(dom::ExecutionContext& context, const std::opt
 // Fetch §5.5 error(): a network error response with immutable headers.
 RefPtr<Response> Response::error(dom::ExecutionContext& context) {
   RefPtr<Response> response = adoptRef(new Response());
-  response->context_ = &context;
+  response->context_.set(&context);
   response->type_ = ResponseType::Error;
   response->status_ = 0;
   response->headers_ = Headers::create(Headers::Guard::Immutable, loader::HttpHeaders());
@@ -83,7 +83,7 @@ RefPtr<Response> Response::redirect(dom::ExecutionContext& context, const String
     return nullptr;
   }
   RefPtr<Response> response = adoptRef(new Response());
-  response->context_ = &context;
+  response->context_.set(&context);
   response->status_ = status;
   loader::HttpHeaders headers;
   headers.append("location", parsed.serialize());
@@ -115,7 +115,7 @@ RefPtr<Response> Response::json(dom::ExecutionContext& context, const String& se
 // opaque-redirect additionally keeps the URL.
 RefPtr<Response> Response::fromResource(dom::ExecutionContext& context, const loader::ResourceResponse& r, Bytes body, ResponseType type) {
   RefPtr<Response> response = adoptRef(new Response());
-  response->context_ = &context;
+  response->context_.set(&context);
   response->type_ = type;
   if (type != ResponseType::Opaque) {
     response->urlList_ = r.redirectChain;
@@ -142,13 +142,18 @@ String Response::url() const {
 
 // Fetch §5.5 clone(): a used or locked body is a TypeError.
 RefPtr<Response> Response::clone(ExceptionState& es) {
-  dom::ExecutionContext& context = *context_;
+  dom::ExecutionContext* ctx = context_.get();
+  if (!ctx) {
+    es.throwTypeError(String("Cannot clone a Response whose execution context is gone"));
+    return nullptr;
+  }
+  dom::ExecutionContext& context = *ctx;
   if (body_.used || (body_.isStream() && std::get<RefPtr<ReadableStream>>(body_.source)->locked())) {
     es.throwTypeError(String("Response body is already used"));
     return nullptr;
   }
   RefPtr<Response> copy = adoptRef(new Response());
-  copy->context_ = context_;
+  copy->context_.set(ctx);
   copy->type_ = type_;
   copy->urlList_ = urlList_;
   copy->redirected_ = redirected_;
@@ -161,7 +166,9 @@ RefPtr<Response> Response::clone(ExceptionState& es) {
 
 RefPtr<Promise> Response::consume(BodyConsumeType type) {
   body_.contentType = String::fromUtf8(headers_->list().get("content-type").value_or(""));
-  return body_.consume(*context_, type);
+  dom::ExecutionContext* ctx = context_.get();
+  if (!ctx) return detachedRejection();
+  return body_.consume(*ctx, type);
 }
 
 }  // namespace web::webapi
