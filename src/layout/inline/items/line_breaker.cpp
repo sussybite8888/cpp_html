@@ -158,7 +158,21 @@ bool LineBreaker::canBreakAfterLast(const LineInfo& line) const {
 bool LineBreaker::isBreakable(uint32_t offset) const { return breaks_ && breaks_->isBreakable(offset); }
 
 void LineBreaker::computeCanBreakAfter(InlineItemResult& r) const {
-  r.canBreakAfter = autoWrap_ && isBreakable(r.endOffset);
+  if (!autoWrap_) {
+    r.canBreakAfter = false;
+    return;
+  }
+  r.canBreakAfter = isBreakable(r.endOffset);
+  // As measured, what comes before an atomic inline breaks before it whatever it is: `(`, `"` and U+00A0 too, though
+  // not before U+FFFC in text (UAX #14 LB20 comes after LB14 and LB19 there).
+  const StringView t = text();
+  if (r.canBreakAfter || r.endOffset != r.item->endOffset || r.endOffset >= t.size() || t[r.endOffset] != 0xFFFC) return;
+  for (size_t i = r.itemIndex + 1; i < data_->items.size(); ++i) {
+    const Type type = data_->items[i].type;
+    if (type == Type::OpenTag || type == Type::CloseTag) continue;
+    r.canBreakAfter = type == Type::AtomicInline;
+    return;
+  }
 }
 
 // After text that did not wrap, in what does: an opportunity after a space is controlled by the box of the space (CSS
@@ -329,11 +343,22 @@ void LineBreaker::breakLine(LineInfo& line) {
       default: break;
     }
     // Items from here on are not trailable: break at the earliest opportunity if the line is done. Boxes that start
-    // right before the item stay with it (finishLine takes them off).
+    // right before the item stay with it (finishLine takes them off), and a box with nothing in it does not hide the
+    // opportunity before it (as measured: `a <span></span><img>` breaks before the image).
     if (state_ == State::Trailing) {
-      size_t last = line.results.size();
-      while (last && line.results[last - 1].item->type == Type::OpenTag) --last;
-      if (last && line.results[last - 1].canBreakAfter) return;
+      const std::vector<InlineItemResult>& results = line.results;
+      size_t last = results.size();
+      while (last) {
+        if (results[last - 1].item->type == Type::OpenTag) {
+          --last;
+        } else if (results[last - 1].item->type == Type::CloseTag && last >= 2 &&
+                   results[last - 2].item->object == results[last - 1].item->object) {
+          last -= 2;
+        } else {
+          break;
+        }
+      }
+      if (last && results[last - 1].canBreakAfter) return;
     }
     if (item.type == Type::AtomicInline || item.type == Type::InitialLetterBox) {
       handleAtomicInline(item, line);
@@ -699,11 +724,12 @@ bool LineBreaker::shapeLine(const InlineItem& item, uint32_t start, LayoutUnit a
   const float startPosition = p.position(start);
   const float distance = (LayoutUnit::fromFloatFloor(startPosition) + available).toFloat() - startPosition;
   const uint32_t candidate = p.offsetForDistance(start, distance);
-  // CSS Text 3 §5.3 asks for a hyphen only where a line breaks. Chrome also shows one at the end of the text, whatever
-  // `hyphens` says, and takes it off when more of the line follows (max-content lays out no lines: it has none).
-  const auto endsInSoftHyphen = [&](uint32_t end) {
+  // CSS Text 3 §5.3 asks for a hyphen only where a line breaks. Chrome also shows one at the end of the text and before
+  // spaces that hang, whatever `hyphens` says, and takes it off when more of the line follows (max-content lays out no
+  // lines: it has none).
+  const auto endsInSoftHyphen = [&](uint32_t end, bool beforeHangingSpaces = false) {
     if (end <= start || t[end - 1] != kSoftHyphen || mode_ == Mode::MaxContent) return false;
-    return end == t.size() || softHyphenEnabled_;
+    return end == t.size() || beforeHangingSpaces || softHyphenEnabled_;
   };
   if (candidate >= itemEnd) {
     out.breakOffset = itemEnd;
@@ -769,7 +795,7 @@ bool LineBreaker::shapeLine(const InlineItem& item, uint32_t start, LayoutUnit a
     if (isOverflow || snappedWidth(view.width) <= available) {
       out.breakOffset = end;
       out.isOverflow = isOverflow;
-      out.isHyphenated = endsInSoftHyphen(end);  // also before the spaces that hang after it
+      out.isHyphenated = endsInSoftHyphen(end, end != opportunity);
       out.shape = std::move(view);
       return true;
     }
@@ -811,6 +837,9 @@ LineBreaker::BreakResult LineBreaker::breakText(InlineItemResult& r, const Inlin
   r.hyphenShape = nullptr;
   r.hyphenInlineSize = LayoutUnit();
   LayoutUnit width;
+  // Room for a hyphen that does not fit is taken from `available` until a break before it fits with its hyphen; the
+  // bound is for what hostile sizes could make of that.
+  constexpr int kMaxHyphenAttempts = 64;
   for (int attempt = 0;; ++attempt) {
     if (!shapeLine(item, r.startOffset, available.clampNegativeToZero(), options, result)) {
       // This line will be rewound and broken again: long enough to overflow is enough.
@@ -823,7 +852,7 @@ LineBreaker::BreakResult LineBreaker::breakText(InlineItemResult& r, const Inlin
     width = r.inlineSize;
     if (!result.isHyphenated) break;
     shapeHyphen(r, item);
-    if (attempt == 0 && !result.isOverflow && r.inlineSize <= available) {
+    if (attempt < kMaxHyphenAttempts && !result.isOverflow && r.inlineSize <= available) {
       const LayoutUnit spaceForHyphen = availableWithHyphens - r.inlineSize;
       if (spaceForHyphen >= LayoutUnit() && r.hyphenInlineSize > spaceForHyphen) {
         // The hyphen does not fit: try again leaving room for it.
@@ -1020,9 +1049,8 @@ void LineBreaker::handleAtomicInline(const InlineItem& item, LineInfo& line) {
   }
   r.shouldCreateLineBox = true;
   position_ += r.inlineSize;
-  computeCanBreakAfter(r);
-  // As measured: an opportunity before a space that follows, even when that space does not wrap.
-  if (autoWrap_ && r.endOffset < text().size() && isBreakableSpace(text()[r.endOffset])) r.canBreakAfter = true;
+  // As measured: an opportunity after it whatever follows, even a space that does not wrap, unlike after U+FFFC in text.
+  r.canBreakAfter = autoWrap_;
   trailingWhitespace_ = Whitespace::None;
   moveToNextOf(item);
 }

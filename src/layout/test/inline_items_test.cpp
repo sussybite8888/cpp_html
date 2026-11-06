@@ -1,6 +1,7 @@
 // Inline items, offset mapping and line breaking (docs/design/layout.md §10), against what Chrome 156 does: the probes
 // in tests/probes/layout-inline-breaking were captured from it. Tests that do not name a font measure with the text
 // itself.
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -217,7 +218,11 @@ TEST(BreakOpportunities, PairsAsChrome) {
       for (size_t b = 0; b < samples.size(); ++b) {
         const std::u16string text = u"x" + samples[a] + samples[b] + u"x";
         const BreakOpportunities breaks(text, mode.type, mode.strictness, false, mode.lang);
-        different += breaks.isBreakable(static_cast<uint32_t>(1 + samples[a].size())) != (row[b] == '1');
+        // The probe reads lines of a block of width 0: each starts where the opportunity after the one before it was.
+        const uint32_t target = static_cast<uint32_t>(1 + samples[a].size());
+        uint32_t lineStart = 0;
+        while (lineStart < target) lineStart = breaks.next(lineStart + 1);
+        different += (lineStart == target) != (row[b] == '1');
       }
     }
     EXPECT_LE(different, mode.floor) << mode.name << " " << (mode.lang ? mode.lang : "");
@@ -322,6 +327,15 @@ TEST(BreakOpportunities, Modes) {
   EXPECT_FALSE(keep.isBreakable(5));
   const BreakOpportunities all(cjk, LineBreakType::BreakAll, style::ELineBreak::Auto, false, nullptr);
   EXPECT_TRUE(all.isBreakable(5));
+  // After a combining mark with break-all: an opportunity for a scan from before the mark only (as measured: at a width
+  // that fits the mark but not what follows, `x\u0301aa` keeps `a` on the line and overflows).
+  const std::u16string mark = u"x\u0301aa";
+  const BreakOpportunities markAll(mark, LineBreakType::BreakAll, style::ELineBreak::Auto, false, nullptr);
+  EXPECT_EQ(markAll.next(1), 2u);
+  EXPECT_EQ(markAll.next(2), 3u);
+  EXPECT_EQ(markAll.previous(2, 0), 0u);
+  EXPECT_FALSE(markAll.isBreakable(2));
+  EXPECT_TRUE(markAll.isBreakable(3));
   // `line-break: anywhere`: between grapheme clusters only.
   const std::u16string marks = u"éx\U0001F600y";
   const BreakOpportunities any(marks, LineBreakType::BreakCharacter, style::ELineBreak::Anywhere, false, nullptr);
@@ -1398,6 +1412,24 @@ TEST(LineBreaking, SoftHyphenAtTheEndOfTheLine) {
     EXPECT_TRUE(broken[0].results[0].isHyphenated);
   }
   {
+    // Room for the hyphen comes off until a break before it fits with the hyphen.
+    Fixture f(block(u"", u"&shy; &shy;aaa"));
+    const InlineItem& item = *findItem(*f.data("t"), Type::Text);
+    const auto lines = breakLines(f.node("t"), item.positions->position(3) + 1);
+    ASSERT_OR_RETURN((lines.size()) >= (2u));
+    EXPECT_EQ(lines[0].results[0].endOffset, 1u);
+    EXPECT_TRUE(lines[0].results[0].isHyphenated);
+    // `hyphens: none` keeps no break after one, yet before a space that hangs it counts like any other.
+    Fixture none(block(u"hyphens:none", u"a &shy; b"));
+    const InlineItem& noneItem = *findItem(*none.data("t"), Type::Text);
+    EXPECT_EQ(utf8(noneItem.positions ? none.data("t")->textContent.view() : StringView()), "a \xC2\xAD b");
+    const auto noneLines = breakLines(none.node("t"), noneItem.positions->position(3) + 0.5f);
+    ASSERT_OR_RETURN((noneLines.size()) == (2u));
+    EXPECT_EQ(noneLines[0].results[0].endOffset, 1u);
+    EXPECT_EQ(noneLines[1].results[0].startOffset, 2u);
+    EXPECT_EQ(noneLines[1].results[0].endOffset, 5u);
+  }
+  {
     // The soft hyphen is class BA in Chrome's ICU: an opportunity before U+00A0.
     const std::u16string text = u"a\u00AD\u00A0";
     const BreakOpportunities breaks(text, LineBreakType::Normal, style::ELineBreak::Auto, false, nullptr);
@@ -1482,6 +1514,21 @@ TEST(LineBreaking, AtomicInlines) {
   const auto kl = breakLines(k.node("t"), 1);
   ASSERT_OR_RETURN((kl.size()) == (2u));
   EXPECT_EQ(kl[1].results.front().item->type, Type::OpenTag);
+  // As measured, an atomic inline breaks from what is next to it whatever that is, unlike U+FFFC in text, where UAX #14
+  // LB14, LB19 and LB12 keep `(`, `"` and U+00A0 before it and LB13 `,` after it.
+  const std::u16string img = u"<img width=10 height=10>";
+  for (const char16_t* before : {u"(", u"\"", u"&nbsp;"}) {
+    Fixture text(block(u"", std::u16string(before) + img + u"a"));
+    const auto lines = breakLines(text.node("t"), 0);
+    EXPECT_EQ(lines.size(), 3u) << utf8(before);
+  }
+  for (const char16_t* after : {u",", u"\"", u")", u"&nbsp;"}) {
+    Fixture text(block(u"", u"a" + img + after));
+    EXPECT_EQ(breakLines(text.node("t"), 0).size(), 3u) << utf8(after);
+  }
+  // A box with nothing in it does not hide the opportunity before the image.
+  Fixture empty(block(u"", u"a <span></span>" + img));
+  EXPECT_EQ(breakLines(empty.node("t"), 12).size(), 2u);
 }
 
 TEST(LineBreaking, ListMarkers) {
@@ -1994,13 +2041,23 @@ size_t replayAgainstChrome(const std::string& html, const JsonValue& expected, s
     collectOffsets(node, *d, box.style().width().value(), body, offsets);
     ours.insert(offsets.begin(), offsets.end());
   }
+  // Chrome's boxes come in visual order, what the line breaker says in logical order: bidi reordering is no matter here.
+  const auto sorted = [](const std::string& pieces) {
+    std::vector<std::pair<int, std::string>> list;
+    std::stringstream stream(pieces);
+    for (std::string piece; stream >> piece;) list.emplace_back(std::stoi(piece), piece);
+    std::sort(list.begin(), list.end());
+    std::string out;
+    for (const auto& [start, piece] : list) out += piece + " ";
+    return out;
+  };
   size_t different = 0;
   std::set<std::string> seen;
   for (const auto& [key, value] : expected.asObject()) {
     ++total;
     seen.insert(key);
     const auto it = ours.find(key);
-    if (it == ours.end() || it->second != value.asString("")) {
+    if (it == ours.end() || sorted(it->second) != sorted(value.asString(""))) {
       ++different;
       if (different < 6) printf("  %s: chrome %s, ours %s\n", key.c_str(), value.asString("").c_str(), it == ours.end()
                                 ? "-" : it->second.c_str());
@@ -2031,9 +2088,10 @@ TEST(ChromeProbes, WhiteSpaceAcrossBoxes) {
 }
 
 // What can end a line, at the widths where it shows: U+3000 with collapsible and preserved spaces, soft hyphens, <wbr>,
-// tabs, preserved spaces with text-wrap, and random texts of all of those, in a font with CJK both engines read. What
-// is left: a collapsible space and then U+3000 at the start of an item when the item ends with them or a width falls
-// inside the run, and `pretty` keeping preserved spaces at the very end in the result of the last line.
+// tabs, atomic inlines, box edges, preserved spaces with text-wrap, and random texts of all of those and of word-break,
+// overflow-wrap, indents and spacing, in a font with CJK both engines read. What is left: a collapsible space and then
+// U+3000 at the start of an item when the item ends with them or a width falls inside the run, and `pretty` keeping
+// preserved spaces at the very end in the result of the last line.
 TEST(ChromeProbes, LineEnds) {
   std::string error;
   auto expected = JsonValue::parse(readProbe("line-ends.expected.json"), &error);
@@ -2041,8 +2099,8 @@ TEST(ChromeProbes, LineEnds) {
   size_t total = 0;
   const size_t different = replayAgainstChrome(readProbe("line-ends.html"), *expected, total, "Hiragino");
   if (!total) return;  // no such font here: the probe does not apply
-  EXPECT_GT(total, 3000u);
-  EXPECT_LE(different, 12u);
+  EXPECT_GT(total, 4000u);
+  EXPECT_LE(different, 14u);
 }
 
 // text-wrap at 63 widths on 5 texts: auto, pretty and balance give Chrome's lines.

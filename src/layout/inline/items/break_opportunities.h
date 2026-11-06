@@ -20,15 +20,23 @@ class BreakOpportunities {
  public:
   BreakOpportunities(StringView text, LineBreakType, style::ELineBreak strictness, bool afterEverySpace,
                      const char* language);
-  bool isBreakable(uint32_t offset) const { return std::binary_search(offsets_.begin(), offsets_.end(), offset); }
+  bool isBreakable(uint32_t offset) const {
+    return std::binary_search(offsets_.begin(), offsets_.end(), offset) && !isOnlyFromBefore(offset);
+  }
   // First opportunity at or after `offset`; the end of the text when none.
   uint32_t next(uint32_t offset) const;
   // Last opportunity at or before `offset` and after `min`; `min` when none.
   uint32_t previous(uint32_t offset, uint32_t min) const;
 
  private:
+  bool isOnlyFromBefore(uint32_t offset) const {
+    return std::binary_search(onlyFromBefore_.begin(), onlyFromBefore_.end(), offset);
+  }
   // Sorted: a word cut into many items, or that fills many lines, is not walked to its end for each of them.
   std::vector<uint32_t> offsets_;
+  // `word-break: break-all`, as Blink's iterator: after a combining mark there is an opportunity for a scan that comes
+  // from before the mark, whose class it takes, but not for one that starts there, where the class is the mark's.
+  std::vector<uint32_t> onlyFromBefore_;
 };
 
 // The memoized table for these options.

@@ -188,18 +188,26 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
     if (!icu) continue;
     marks[i] = icu->at(i) != unicode::BreakOpportunity::None || looseAllows(i, last, ch);
   }
-  for (size_t i = 1; i <= n; ++i)
-    if (marks[i]) offsets_.push_back(static_cast<uint32_t>(i));
+  for (size_t i = 1; i <= n; ++i) {
+    if (!marks[i]) continue;
+    offsets_.push_back(static_cast<uint32_t>(i));
+    if (breakAll && i < n && unicode::lineBreakClass(text[i - 1]) == LB::CM)
+      onlyFromBefore_.push_back(static_cast<uint32_t>(i));
+  }
 }
 
 uint32_t BreakOpportunities::next(uint32_t offset) const {
-  const auto it = std::lower_bound(offsets_.begin(), offsets_.end(), offset);
+  auto it = std::lower_bound(offsets_.begin(), offsets_.end(), offset);
+  if (it != offsets_.end() && *it == offset && isOnlyFromBefore(offset)) ++it;
   return it != offsets_.end() ? *it : offsets_.empty() ? 0 : offsets_.back();
 }
 
 uint32_t BreakOpportunities::previous(uint32_t offset, uint32_t min) const {
-  const auto it = std::upper_bound(offsets_.begin(), offsets_.end(), offset);
-  return it != offsets_.begin() && *(it - 1) > min ? *(it - 1) : min;
+  for (auto it = std::upper_bound(offsets_.begin(), offsets_.end(), offset); it != offsets_.begin() && *(it - 1) > min;
+       --it) {
+    if (!isOnlyFromBefore(*(it - 1))) return *(it - 1);
+  }
+  return min;
 }
 
 std::shared_ptr<const BreakOpportunities> breakOpportunitiesFor(const InlineItemsData& d, LineBreakType type,
