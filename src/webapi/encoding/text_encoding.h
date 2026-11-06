@@ -1,6 +1,5 @@
 // Encoding Standard §7 API objects: TextEncoder and TextDecoder. The stream variants (TextEncoderStream,
-// TextDecoderStream) live in streams/text_streams.h. Owner after wave 0: webapi-url-encoding-file.
-// Wave 0: stubs over encoding::utf8Encode / encoding::TextDecoder (text_encoding.cpp).
+// TextDecoderStream) live in streams/text_streams.h (webapi-streams). Owner: webapi-url-encoding-file.
 #pragma once
 
 #include <memory>
@@ -22,9 +21,16 @@ class TextEncoder final : public RefCounted<TextEncoder>, public ScriptWrappable
   static RefPtr<TextEncoder> create(dom::ExecutionContext&, ExceptionState&);
   String encoding() const { return "utf-8"; }
   Bytes encode(const String& input) const;  // Uint8Array; USVString input (lone surrogates -> U+FFFD)
-  // bufferMode "inPlace" (js.md §5): `destination` is the caller's Uint8Array storage for the call.
+  // §7.1 encodeInto(): UTF-8 encodes `source` into `destination` until the next code point would not fit.
   TextEncoderEncodeIntoResult encodeInto(const String& source, std::span<uint8_t> destination) const;
 };
+
+// Manifest impl of TextEncoder.encodeInto (bufferMode "inPlace": `view` is js::ArrayBufferViewRef, whose `bytes` is
+// the caller's Uint8Array storage for the call; duck-typed so this header needs no QuickJS types).
+template <class View>
+TextEncoderEncodeIntoResult textEncoderEncodeInto(TextEncoder& encoder, const String& source, View&& view) {
+  return encoder.encodeInto(source, std::span<uint8_t>(view.bytes));
+}
 
 struct TextDecoderOptions {
   bool fatal = false;
@@ -38,20 +44,22 @@ class TextDecoder final : public RefCounted<TextDecoder>, public ScriptWrappable
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  // Encoding §7.2: RangeError for an unknown label or "replacement".
+  // §7.2: RangeError for an unknown label or "replacement".
   static RefPtr<TextDecoder> create(dom::ExecutionContext&, const String& label, const TextDecoderOptions&,
                                     ExceptionState&);
   ~TextDecoder() override;
   String encoding() const;  // lowercase canonical name ("utf-8", "windows-1252")
   bool fatal() const { return fatal_; }
   bool ignoreBOM() const { return ignoreBOM_; }
-  // `input` is the AllowSharedBufferSource bytes (copied by the binding); TypeError on a fatal error.
-  String decode(ByteSpan input, const TextDecodeOptions&, ExceptionState&);
+  // `input` is the AllowSharedBufferSource bytes (copied by the binding); absent = empty. TypeError on a fatal
+  // error. With `stream` the incomplete tail is kept for the next call; a call without it flushes.
+  String decode(const std::optional<Bytes>& input, const TextDecodeOptions&, ExceptionState&);
 
  private:
   TextDecoder(encoding::EncodingId, bool fatal, bool ignoreBOM);
   encoding::EncodingId encoding_;
   bool fatal_, ignoreBOM_;
+  std::unique_ptr<encoding::TextDecoder> decoder_;
 };
 
 }  // namespace web::webapi

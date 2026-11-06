@@ -1,0 +1,58 @@
+{
+ "interfaces": {
+  "Blob": {
+   "idl": [
+    "FileAPI.idl"
+   ],
+   "header": "webapi/file/blob.h",
+   "class": "web::webapi::Blob",
+   "unimplemented": [
+    "stream",
+    "textStream"
+   ]
+  },
+  "File": {
+   "idl": [
+    "FileAPI.idl",
+    "entries-api.idl"
+   ],
+   "header": "webapi/file/blob.h",
+   "class": "web::webapi::File"
+  },
+  "FileList": {
+   "idl": [
+    "FileAPI.idl"
+   ],
+   "header": "webapi/file/blob.h",
+   "class": "web::webapi::FileList"
+  },
+  "FileReader": {
+   "idl": [
+    "FileAPI.idl"
+   ],
+   "header": "webapi/file/blob.h",
+   "class": "web::webapi::FileReader",
+   "active": true
+  }
+ },
+ "dictionaries": {
+  "BlobPropertyBag": {
+   "header": "webapi/file/blob.h",
+   "struct": "web::webapi::BlobPropertyBag"
+  },
+  "FilePropertyBag": {
+   "header": "webapi/file/blob.h",
+   "struct": "web::webapi::FilePropertyBag"
+  }
+ },
+ "enums": {
+  "EndingType": {
+   "header": "webapi/file/blob.h",
+   "enum": "web::webapi::EndingType",
+   "values": {
+    "transparent": "Transparent",
+    "native": "Native"
+   }
+  }
+ }
+}

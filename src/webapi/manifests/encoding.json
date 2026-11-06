@@ -1,0 +1,12 @@
+{
+ "interfaces": {
+  "TextEncoder": {"idl": ["encoding.idl"], "header": "webapi/encoding/text_encoding.h", "class": "web::webapi::TextEncoder",
+                  "members": {"encodeInto": {"impl": "web::webapi::textEncoderEncodeInto", "bufferMode": "inPlace"}}},
+  "TextDecoder": {"idl": ["encoding.idl"], "header": "webapi/encoding/text_encoding.h", "class": "web::webapi::TextDecoder"}
+ },
+ "dictionaries": {
+  "TextDecoderOptions": {"header": "webapi/encoding/text_encoding.h", "struct": "web::webapi::TextDecoderOptions"},
+  "TextDecodeOptions": {"header": "webapi/encoding/text_encoding.h", "struct": "web::webapi::TextDecodeOptions"},
+  "TextEncoderEncodeIntoResult": {"header": "webapi/encoding/text_encoding.h", "struct": "web::webapi::TextEncoderEncodeIntoResult"}
+ }
+}

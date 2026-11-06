@@ -1,0 +1,19 @@
+{
+ "interfaces": {
+  "FormData": {
+   "idl": [
+    "xhr.idl"
+   ],
+   "header": "webapi/formdata/form_data.h",
+   "class": "web::webapi::FormData",
+   "members": {
+    "constructor": {
+     "custom": true
+    },
+    "delete": {
+     "impl": "remove"
+    }
+   }
+  }
+ }
+}

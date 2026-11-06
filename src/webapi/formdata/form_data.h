@@ -1,14 +1,15 @@
-// FormData (XMLHttpRequest Standard §4.3) and the multipart/form-data and urlencoded encoders shared with form
-// submission. Owner after wave 0: webapi-url-encoding-file.
-// Wave 0: stubs (form_data.cpp).
+// FormData (XMLHttpRequest Standard §4.3) and the multipart/form-data and urlencoded encoders shared with fetch and
+// XHR bodies. html encodes its own form submissions (it cannot link webapi) but reaches FormData through the
+// html::FormDataBridge installed by form_data.cpp. Owner: webapi-url-encoding-file.
 #pragma once
 
-#include "html/forms/entry_list.h"
+#include "html/elements/forms/html_form_element.h"
 #include "webapi/file/blob.h"
 
 namespace web::webapi {
 
-using FormDataEntryValue = std::variant<String, RefPtr<File>>;
+// IDL (File or USVString), in IDL order.
+using FormDataEntryValue = std::variant<RefPtr<File>, String>;
 
 class FormData final : public RefCounted<FormData>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
@@ -19,13 +20,15 @@ class FormData final : public RefCounted<FormData>, public ScriptWrappable {
     FormDataEntryValue value;
   };
   // XHR §4.3 constructor: with a form, its entry list (InvalidStateError when re-entered); with a submitter that
-  // is not a submit button of that form, TypeError / NotFoundError as the spec says.
-  static RefPtr<FormData> create(dom::ExecutionContext&, dom::Element* form, dom::Element* submitter, ExceptionState&);
+  // is not a submit button TypeError, with one whose form owner is another form NotFoundError.
+  static RefPtr<FormData> create(dom::ExecutionContext&, html::HTMLFormElement* form, html::HTMLElement* submitter,
+                                 ExceptionState&);
   static RefPtr<FormData> create() { return makeRef<FormData>(); }
+  static RefPtr<FormData> create(std::vector<Entry> entries);
 
   void append(const String& name, const String& value);
   void append(const String& name, Blob& blob, const std::optional<String>& filename);
-  void remove(const String& name);                         // IDL delete()
+  void remove(const String& name);  // IDL delete()
   std::optional<FormDataEntryValue> get(const String& name) const;
   std::vector<FormDataEntryValue> getAll(const String& name) const;
   bool has(const String& name) const;
@@ -46,7 +49,7 @@ class FormData final : public RefCounted<FormData>, public ScriptWrappable {
 // ("----WebKitFormBoundary" + 16 alphanumerics); returns the body and sets `contentType` (with the boundary).
 Bytes encodeMultipart(const std::vector<FormData::Entry>& entries, std::string& contentType,
                       const std::string& boundary = std::string());
-// URL Standard §5.2 application/x-www-form-urlencoded serializer over the entries (files contribute their name).
+// HTML §4.10.21.7 application/x-www-form-urlencoded over the entries (files contribute their name).
 std::string encodeUrlEncoded(const std::vector<FormData::Entry>& entries);
 
 }  // namespace web::webapi

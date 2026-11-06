@@ -1,0 +1,54 @@
+{
+ "interfaces": {
+  "URL": {
+   "idl": [
+    "url.idl",
+    "FileAPI.idl"
+   ],
+   "header": "webapi/url/dom_url.h",
+   "class": "web::webapi::DOMURL",
+   "members": {
+    "createObjectURL": {
+     "custom": true
+    }
+   }
+  },
+  "URLSearchParams": {
+   "idl": [
+    "url.idl"
+   ],
+   "header": "webapi/url/dom_url.h",
+   "class": "web::webapi::URLSearchParams",
+   "members": {
+    "delete": {
+     "impl": "remove"
+    }
+   }
+  },
+  "URLPattern": {
+   "idl": [
+    "urlpattern.idl"
+   ],
+   "header": "webapi/url/url_pattern.h",
+   "class": "web::webapi::URLPattern"
+  }
+ },
+ "dictionaries": {
+  "URLPatternInit": {
+   "header": "webapi/url/url_pattern.h",
+   "struct": "web::webapi::URLPatternInit"
+  },
+  "URLPatternOptions": {
+   "header": "webapi/url/url_pattern.h",
+   "struct": "web::webapi::URLPatternOptions"
+  },
+  "URLPatternResult": {
+   "header": "webapi/url/url_pattern.h",
+   "struct": "web::webapi::URLPatternResult"
+  },
+  "URLPatternComponentResult": {
+   "header": "webapi/url/url_pattern.h",
+   "struct": "web::webapi::URLPatternComponentResult"
+  }
+ }
+}
