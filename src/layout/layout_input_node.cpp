@@ -2,6 +2,8 @@
 // Created by w0-layout; owned afterwards by layout-block-sizing.
 #include "layout/layout_input_node.h"
 
+#include <algorithm>
+
 #include "dom/document.h"
 #include "layout/container/container_hook.h"
 #include "layout/fragment/box_fragment_builder.h"
@@ -54,7 +56,7 @@ ConstraintSpace spaceForView(const LayoutBox& view, const ConstraintSpace& given
 
 ConstraintSpace ownSpaceFrom(const LayoutBox& box, const ConstraintSpace& given) {
   const WritingDirectionMode own(box.style().writingDirection());
-  ConstraintSpaceBuilder b(given, own, box.establishesNewFormattingContext());
+  ConstraintSpaceBuilder b(given, own, establishesNewFormattingContextAfterPropagation(box));
   // In the giver's writing mode, as setAvailableSize takes them.
   b.setAvailableSize(given.availableSize());
   b.setPercentageResolutionSize(given.percentageResolutionSize());
@@ -115,16 +117,30 @@ RefPtr<const LayoutResult> reusedResult(const LayoutBox& box, const ConstraintSp
   return LayoutResult::cloneWithSpace(previous, space);
 }
 
-// CSS Position 3 §4: whether the only thing out of date in the box is out of flow, so that nothing in flow can change.
-bool onlyOutOfFlowIsDirty(const LayoutBox& box) {
-  if (box.formattingContextKind() != FormattingContextKind::Block || box.isScrollContainer() || box.isView()) return false;
+// CSS Position 3 §4: whether all that is out of date in the box is out of flow, so that nothing in flow can change. A box
+// that was not out of flow in its last layout, or has not had one, is a change to the flow whatever it is now.
+bool onlyOutOfFlowIsDirty(const LayoutBox& box, bool& foundOutOfFlow) {
+  if (box.formattingContextKind() != FormattingContextKind::Block || isScrollContainerAfterPropagation(box) || box.isView())
+    return false;
   for (const LayoutObject* c = box.firstChild(); c; c = c->nextSibling()) {
     if (!c->selfOrDescendantNeedsLayout()) continue;
     if (!c->isBox()) return false;
     const auto& child = static_cast<const LayoutBox&>(*c);
-    if (child.isOutOfFlowPositioned() && !child.isListMarker()) continue;
-    if (child.needsLayout() || child.layoutResults().size() != 1 || !child.firstFragment() ||
-        child.firstFragment()->extensionData() || !onlyOutOfFlowIsDirty(child)) {
+    const PhysicalBoxFragment* last = child.firstFragment();
+    if (child.isOutOfFlowPositioned() && !child.isListMarker()) {
+      const RefPtr<const LayoutResult>& own = box.layoutResults()[0];
+      // With another containing block than at the last layout it goes to another fragment, and what it passes on itself to
+      // one further up may have changed: only a full pass sees to all of that.
+      if (!last || last->boxType() != PhysicalBoxFragment::BoxType::OutOfFlowPositioned || !own->outOfFlowChildPosition(child) ||
+          child.containingBlock() != child.fragmentContainer() || !child.layoutResults()[0]->outOfFlowDescendants().empty()) {
+        return false;
+      }
+      foundOutOfFlow = true;
+      continue;
+    }
+    // An atomic inline is in a line box: simplified layout does not go through those.
+    if (child.isInlineLevel() || child.needsLayout() || child.layoutResults().size() != 1 || !last || last->extensionData() ||
+        !onlyOutOfFlowIsDirty(child, foundOutOfFlow)) {
       return false;
     }
   }
@@ -148,9 +164,9 @@ RefPtr<const LayoutResult> BlockNode::layout(const ConstraintSpace& given, const
   if (!token && !box->needsLayout() && box->childNeedsLayout() && space.cacheSlot() == CacheSlot::Layout &&
       box->layoutResults().size() == 1 && box->layoutResults()[0] &&
       box->layoutResults()[0]->status() == LayoutResult::Status::Success &&
-      box->layoutResults()[0]->constraintSpace() == space && !box->layoutResults()[0]->fragment().extensionData() &&
-      onlyOutOfFlowIsDirty(*box)) {
-    return simplifiedLayout(*box->layoutResults()[0], space);
+      box->layoutResults()[0]->constraintSpace() == space && !box->layoutResults()[0]->fragment().extensionData()) {
+    bool foundOutOfFlow = false;
+    if (onlyOutOfFlowIsDirty(*box, foundOutOfFlow) && foundOutOfFlow) return simplifiedLayout(*box->layoutResults()[0], space);
   }
   // Container queries: the hook may restyle and rebuild the subtree before any child is laid out (layout.md §7). The
   // algorithms enumerate children after this, so what it replaced is not seen.
@@ -167,7 +183,12 @@ RefPtr<const LayoutResult> BlockNode::layout(const ConstraintSpace& given, const
         result = runAlgorithm(*this, forced, token);
       }
     }
-    if (result->status() != LayoutResult::Status::Success) return result;
+    if (result->status() != LayoutResult::Status::Success) {
+      // The pass took the dirty bits off the children it got to, and this box still has the result from before the change:
+      // the next pass has to know, or it would find nothing to do.
+      if (wasDirty && !box->needsLayout()) box->setNeedsLayout();
+      return result;
+    }
   }
   if (space.cacheSlot() == CacheSlot::Measure) {
     // A box measured while dirty: what it had from the last real layout is out of date, and the flags are gone now.
@@ -252,7 +273,8 @@ MinMaxSizesResult BlockNode::computeIntrinsicSizes(MinMaxSizesType type, const C
 
 // layout.md §7, Blink's SimplifiedLayoutAlgorithm: the in-flow fragments stay. A child with something dirty below it gets
 // a new fragment the same way, and what is dirty goes back in as a candidate at the static position its parent knew,
-// up to its containing block. The rest of the result is the old one.
+// up to its containing block. The rest of the result is the old one, also the candidates that have nothing new: when this
+// box moves later, on a result that is still good, they have to move with it.
 RefPtr<const LayoutResult> BlockNode::simplifiedLayout(const LayoutResult& previous, const ConstraintSpace& space) const {
   LayoutBox* box = box_;
   const PhysicalBoxFragment& old = previous.fragment();
@@ -271,25 +293,42 @@ RefPtr<const LayoutResult> BlockNode::simplifiedLayout(const LayoutResult& previ
   builder.setBoxType(old.boxType());
   const WritingModeConverter converter(wd, old.size());
   const auto logical = [&](const PhysicalFragmentLink& link) { return converter.toLogical(link.offset, link.fragment->size()); };
-  for (const PhysicalFragmentLink& link : old.children()) {
+  const auto boxOf = [](const PhysicalFragmentLink& link) -> LayoutBox* {
     const LayoutObject* object = link.fragment->isBox() ? link.fragment->layoutObject() : nullptr;
-    if (!object || !object->isBox() || !object->selfOrDescendantNeedsLayout()) {
+    return object && object->isBox() ? const_cast<LayoutBox*>(static_cast<const LayoutBox*>(object)) : nullptr;
+  };
+  const auto isOutOfFlow = [](const LayoutBox* b) { return b && b->isOutOfFlowPositioned() && !b->isListMarker(); };
+  for (const PhysicalFragmentLink& link : old.children()) {
+    LayoutBox* child = boxOf(link);
+    if (isOutOfFlow(child)) continue;  // below, when it has not come back as a candidate
+    if (!child || !child->selfOrDescendantNeedsLayout()) {
       builder.addChild(link.fragment, logical(link));
       continue;
     }
-    const auto& child = const_cast<LayoutBox&>(static_cast<const LayoutBox&>(*object));
-    if (child.isOutOfFlowPositioned() && !child.isListMarker()) continue;  // goes back in as a candidate below or above
-    RefPtr<const LayoutResult> fresh = BlockNode(const_cast<LayoutBox*>(&child))
-                                           .simplifiedLayout(*child.layoutResults()[0], child.layoutResults()[0]->constraintSpace());
+    const LayoutResult& last = *child->layoutResults()[0];
+    RefPtr<const LayoutResult> fresh = BlockNode(child).simplifiedLayout(last, last.constraintSpace());
     builder.addResult(*fresh, logical(link));
   }
   for (LayoutObject* c = box->firstChild(); c; c = c->nextSibling()) {
-    if (!c->isBox() || c->isListMarker() || !c->isOutOfFlowPositioned() || !c->selfOrDescendantNeedsLayout()) continue;
+    if (!c->isBox() || !isOutOfFlow(static_cast<LayoutBox*>(c)) || !c->selfOrDescendantNeedsLayout()) continue;
     auto* child = static_cast<LayoutBox*>(c);
-    builder.addOutOfFlowChildCandidate(BlockNode(child), child->staticPosition().offset, child->staticPosition().edges);
+    const StaticPosition* position = previous.outOfFlowChildPosition(*child);
+    builder.addOutOfFlowChildCandidate(BlockNode(child), position->offset, position->edges);
+  }
+  std::vector<const LayoutBox*> candidates;
+  for (const OutOfFlowCandidate& c : builder.outOfFlowCandidates()) candidates.push_back(c.node.box());
+  std::sort(candidates.begin(), candidates.end());
+  const auto isCandidate = [&](const LayoutBox* b) { return std::binary_search(candidates.begin(), candidates.end(), b); };
+  for (const PhysicalFragmentLink& link : old.children()) {
+    if (const LayoutBox* child = boxOf(link); isOutOfFlow(child) && !isCandidate(child)) builder.addChild(link.fragment, logical(link));
   }
   const RefPtr<const LayoutResult> fresh = builder.toBoxFragment();
-  RefPtr<const LayoutResult> result = LayoutResult::cloneWithFragment(previous, *fresh);
+  std::vector<OutOfFlowCandidate> passedOn = fresh->outOfFlowDescendants();
+  for (const OutOfFlowCandidate& c : passedOn) candidates.push_back(c.node.box());
+  std::sort(candidates.begin(), candidates.end());
+  for (const OutOfFlowCandidate& c : previous.outOfFlowDescendants())
+    if (!isCandidate(c.node.box())) passedOn.push_back(c);
+  RefPtr<const LayoutResult> result = LayoutResult::cloneWithFragment(previous, *fresh, std::move(passedOn));
   box->setLayoutResult(result, 0);
   box->clearNeedsLayout();
   return result;

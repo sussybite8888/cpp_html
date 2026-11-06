@@ -2,7 +2,11 @@
 // layout-block-sizing). The expected boxes marked "Chrome" were read from Chrome 156 on the same markup with
 // tools/chrome/chrome_ref.mjs.
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "dom/document.h"
 #include "dom/element.h"
@@ -971,6 +975,484 @@ TEST(AnchorQuery, OutOfFlowAnchorsLeaveEarlierOnesBehind) {
   q.set(name, third, nullptr);
   EXPECT_EQ(q.candidates(name)->size(), 1u);
   EXPECT_EQ(q.find(name)->treeOrder, 3u);
+}
+
+// --- What the verifier found: all numbers below were read from Chrome 156 on the same markup ------------------------------
+
+namespace {
+
+constexpr const char* kFloat10 = "float:left;width:10px;height:10px";
+
+std::string floatBox(const char* id) { return std::string("<div id=") + id + " style='" + kFloat10 + "'></div>"; }
+
+gfx::DoubleRect bodyRect(Page& p) {
+  return mapLocalQuadsToViewport(*p.doc->body()->layoutObject())[0].boundingBox();
+}
+
+gfx::DoubleRect markerRect(Page& p, const char* id) {
+  const LayoutObject* marker = p.el(id).layoutObject()->firstChild();
+  if (!marker || !marker->isListMarker()) return {};
+  return mapLocalQuadsToViewport(*marker)[0].boundingBox();
+}
+
+}  // namespace
+
+TEST(BlockFlowBfc, SelfCollapsingBoxIsPastTheMarginsThroughIt) {
+  Page wrapper("<div style='height:10px'></div><div id=w><div id=e style='margin-top:20px'>" + floatBox("f") + "</div></div><div id=n style='height:10px'></div>");
+  EXPECT_RECT(wrapper.rect("w"), 0, 30, 1280, 0);
+  EXPECT_RECT(wrapper.rect("f"), 0, 30, 10, 10);
+  EXPECT_RECT(wrapper.rect("n"), 0, 30, 1280, 10);
+  EXPECT_RECT(bodyRect(wrapper), 0, 0, 1280, 40);
+  Page endMargin("<div style='height:10px'></div><div id=w><div id=e style='margin:20px 0 50px'>" + floatBox("f") + "</div></div><div id=n style='height:10px'></div>");
+  EXPECT_RECT(endMargin.rect("e"), 0, 60, 1280, 0);
+  EXPECT_RECT(endMargin.rect("f"), 0, 60, 10, 10);
+  EXPECT_RECT(endMargin.rect("n"), 0, 60, 1280, 10);
+  // Its own end margin comes after it, also with floats inside.
+  Page own("<div id=r style='overflow:hidden'><div id=e style='margin:5px 0 40px'><div id=f style='" + std::string(kFloat10) + ";margin-top:3px'></div></div><div id=n style='height:10px'></div></div>");
+  EXPECT_RECT(own.rect("r"), 0, 0, 1280, 50);
+  EXPECT_RECT(own.rect("e"), 0, 5, 1280, 0);
+  EXPECT_RECT(own.rect("f"), 0, 8, 10, 10);
+  EXPECT_RECT(own.rect("n"), 0, 40, 1280, 10);
+  Page clearance("<div style='height:10px'></div><div id=f style='float:left;width:10px;height:40px'></div><div id=e style='clear:left;margin:5px 0 7px'>" + floatBox("g") + "</div><div id=n style='height:10px'></div>");
+  EXPECT_RECT(clearance.rect("e"), 0, 50, 1280, 0);
+  EXPECT_RECT(clearance.rect("g"), 0, 50, 10, 10);
+  EXPECT_RECT(clearance.rect("n"), 0, 52, 1280, 10);
+}
+
+TEST(BlockFlowBfc, ABodyOfOnlyEmptyBlocksHasTheirMargins) {
+  Page one("<div id=a style='margin:10px 0'><div id=b style='margin:20px 0'></div></div><div id=o style='position:absolute;width:10px;height:10px'></div>");
+  EXPECT_RECT(bodyRect(one), 0, 20, 1280, 0);
+  EXPECT_RECT(one.rect("b"), 0, 20, 1280, 0);
+  EXPECT_RECT(one.rect("o"), 0, 20, 10, 10);
+  Page two("<div id=a style='margin:10px 0'></div><div id=o style='position:absolute;width:10px;height:10px'></div><div id=b style='margin:20px 0'></div>" + floatBox("f"));
+  EXPECT_RECT(bodyRect(two), 0, 20, 1280, 0);
+  EXPECT_RECT(two.rect("o"), 0, 20, 10, 10);
+  EXPECT_RECT(two.rect("f"), 0, 20, 10, 10);
+  Page row("<div id=c><div id=r style='margin-top:20px'>" + floatBox("a") + floatBox("b") + "</div></div><div id=n style='height:5px'></div>");
+  EXPECT_RECT(row.rect("a"), 0, 20, 10, 10);
+  EXPECT_RECT(row.rect("b"), 10, 20, 10, 10);
+  EXPECT_RECT(row.rect("n"), 0, 20, 1280, 5);
+  Page paragraph("<style>body{margin:8px}</style><p id=p></p>" + floatBox("f"));
+  EXPECT_RECT(paragraph.rect("f"), 8, 16, 10, 10);
+  EXPECT_RECT(bodyRect(paragraph), 8, 16, 1264, 0);
+}
+
+TEST(BlockListMarkers, GoWithTheLineBesideEarlierFloats) {
+  Page p("<div style='float:left;width:100px;height:100px'></div><ul><li id=a>beside<li id=b>second</ul><ol><li id=c>num</ol>");
+  EXPECT_NEAR(markerRect(p, "a").x, 83, 0.02);
+  EXPECT_NEAR(markerRect(p, "b").x, 83, 0.02);
+  EXPECT_NEAR(markerRect(p, "c").x + markerRect(p, "c").width, 100, 0.02);
+  // Down to where the float ends.
+  Page below("<div style='float:right;width:100px;height:100px'></div><div style='float:left;width:50px;height:30px'></div><ul style='margin:0;padding-left:20px'><li id=a>one<li id=b>two<li id=c>three<li id=d><div>block</div><li id=e><p style='margin:0'>para</p></ul>");
+  EXPECT_NEAR(markerRect(below, "a").x, 33, 0.02);
+  EXPECT_NEAR(markerRect(below, "b").x, 33, 0.02);
+  EXPECT_NEAR(markerRect(below, "c").x, 3, 0.02);
+  EXPECT_NEAR(markerRect(below, "d").x, 3, 0.02);
+  EXPECT_NEAR(markerRect(below, "e").x, 3, 0.02);
+  // Mirrored in a right-to-left list.
+  Page rtl("<div style='width:400px;height:100px'><div style='float:right;width:100px;height:60px'></div><ul dir=rtl style='margin:0;padding:0 30px 0 0'><li id=a>rtl<li id=b>two<li id=c>three<li id=d>four</ul></div>");
+  EXPECT_NEAR(markerRect(rtl, "a").x, 310, 0.02);
+  EXPECT_NEAR(markerRect(rtl, "c").x, 310, 0.02);
+  EXPECT_NEAR(markerRect(rtl, "d").x, 380, 0.02);
+  // Without a line to sit on, and with a block in front of the line.
+  Page empty("<div style='width:400px;height:100px'><div style='float:left;width:100px;height:60px'></div><ul style='margin:0;padding:0'><li id=a></li><li id=b><div style='height:10px'></div>x</li></ul></div>");
+  EXPECT_NEAR(markerRect(empty, "a").x, 83, 0.02);
+  EXPECT_NEAR(markerRect(empty, "b").x, 83, 0.02);
+  EXPECT_NEAR(markerRect(empty, "b").y, 30, 1.5);
+  // Only as far as the float reaches past the content edge.
+  Page past("<div style='width:400px;height:100px'><div style='float:left;width:100px;height:60px'></div><ul style='margin:0;padding-left:150px'><li id=a>past</li></ul></div>");
+  EXPECT_NEAR(markerRect(past, "a").x, 133, 0.02);
+  // A float as wide as all: the line goes below it, and so does the marker's place.
+  Page wide("<div style='width:400px;height:100px'><div style='float:left;width:400px;height:60px'></div><ul style='margin:0;padding-left:20px'><li id=a>below</li></ul></div>");
+  EXPECT_NEAR(markerRect(wide, "a").x, 3, 0.02);
+  EXPECT_RECT(wide.rect("a"), 20, 0, 380, 80);
+  // A float of its own does not count.
+  Page own("<ul style='margin:0;padding-left:40px'><li id=a><div style='float:left;width:50px;height:50px'></div>own float</li></ul>");
+  EXPECT_NEAR(markerRect(own, "a").x, 23, 0.02);
+}
+
+TEST(BlockListMarkers, ListStyleImageFailedAndValid) {
+  TEST_SKIP_UNTIL("layout-replaced-forms");
+  // A failed image falls back to the symbol, a valid one has its natural size.
+  Page p("<ul style='margin:0'><li id=a style='list-style-image:url(nonexistent.png);font:16px/18px Helvetica'>broken</li></ul>");
+  EXPECT_RECT(p.rect("a"), 40, 0, 1240, 18);
+}
+
+TEST(BlockLineClamp, EndsWhereTheClampCameTo) {
+  const std::string style = "<style>.c{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:120px}</style>";
+  // A block after the last line shown: no margins after it, and the block goes on where the flow has it.
+  Page next(style + "<div class=c id=a><p id=a1 style='margin:0 0 5px'>one<br>two</p><p id=a2>second</p></div><div id=a3>after</div>");
+  EXPECT_RECT(next.rect("a"), 0, 0, 120, 40);
+  EXPECT_RECT(next.rect("a2"), 0, 56, 120, 20);
+  EXPECT_RECT(next.rect("a3"), 0, 40, 1280, 20);
+  EXPECT_TRUE(next.box("a2").firstFragment()->isHiddenForPaint());
+  EXPECT_FALSE(next.box("a1").firstFragment()->isHiddenForPaint());
+  EXPECT_EQ(next.box("a").scrollableArea()->scrollableOverflowRect().height(), LayoutUnit(92));
+  Page padded(style + "<div class=c id=a><p id=a1 style='margin:0 0 5px;padding-bottom:7px'>one<br>two</p><p id=a2>second</p></div>");
+  EXPECT_RECT(padded.rect("a"), 0, 0, 120, 47);
+  EXPECT_RECT(padded.rect("a2"), 0, 63, 120, 20);
+  // Nothing after the lines: nothing is clamped.
+  Page exact(style + "<div class=c id=a><p id=a1 style='margin:0 0 5px'>one<br>two</p></div>");
+  EXPECT_RECT(exact.rect("a"), 0, 0, 120, 45);
+  // A line after them in the child is something after them.
+  Page line(style + "<div class=c id=a><p id=a1 style='margin:0 0 5px'>one<br>two<br>three</p></div>");
+  EXPECT_RECT(line.rect("a"), 0, 0, 120, 40);
+  EXPECT_EQ(line.box("a").scrollableArea()->scrollableOverflowRect().height(), LayoutUnit(60));
+  Page nested(style + "<div class=c id=a><div id=a0 style='margin-bottom:9px;padding-bottom:1px'><p id=a1 style='margin:0 0 5px'>one<br>two<br>three</p><p id=a2 style='margin:3px 0'>four<br>five</p></div><p id=a3>six<br>seven</p></div>");
+  EXPECT_RECT(nested.rect("a"), 0, 0, 120, 41);
+  EXPECT_RECT(nested.rect("a0"), 0, 0, 120, 41);
+  EXPECT_RECT(nested.rect("a2"), 0, 45, 120, 20);
+  EXPECT_RECT(nested.rect("a3"), 0, 57, 120, 20);
+  // A block past the clamp has the size of its first line, the others in its overflow.
+  Page hidden(style + "<div class=c id=a><div id=a1>one<br>two</div><div id=a2>hidden<br>lines<br>here</div><div id=a3>third</div></div>");
+  EXPECT_RECT(hidden.rect("a"), 0, 0, 120, 40);
+  EXPECT_RECT(hidden.rect("a2"), 0, 40, 120, 20);
+  EXPECT_RECT(hidden.rect("a3"), 0, 60, 120, 20);
+  EXPECT_EQ(hidden.box("a").scrollableArea()->scrollableOverflowRect().height(), LayoutUnit(100));
+}
+
+TEST(BlockTextBoxTrim, GoesInUntilSomethingStopsIt) {
+  Page p("<style>.t{text-box:trim-both cap alphabetic}</style><div id=l class=t><div id=l1 style='padding-top:1px'>pad child</div></div><div id=m class=t><div id=m1 style='padding-bottom:1px'>pad child</div></div><div id=n class=t><div id=n1 style='border-top:1px solid'>pad child</div></div><div id=o class=t><div id=o1 style='display:flow-root'>flow child</div></div><div id=p class=t><div id=p1 style='overflow:hidden'>clip child</div></div><div id=s class=t><div id=s1 style='display:flex'>flex child</div></div><div id=x class=t><div id=x1></div><div id=x2>y</div></div><div id=z class=t><div id=z1 style='display:flow-root;padding-top:2px'>fr pad</div></div>");
+  EXPECT_NEAR(p.rect("l").height, 16, 0.02);
+  EXPECT_NEAR(p.rect("m").height, 17.484375, 0.02);
+  EXPECT_NEAR(p.rect("n").height, 16, 0.02);
+  EXPECT_NEAR(p.rect("o").height, 11.484375, 0.02);
+  EXPECT_NEAR(p.rect("p").height, 11.484375, 0.02);
+  EXPECT_NEAR(p.rect("s").height, 20, 0.02);
+  EXPECT_NEAR(p.rect("x").height, 15, 0.02);
+  EXPECT_NEAR(p.rect("z").height, 17, 0.02);
+}
+
+TEST(BlockTextBoxTrim, ScrollableOverflowHasTheUntrimmedLines) {
+  Page p("<style>.t{text-box:trim-both cap alphabetic;overflow:hidden}</style><div id=a class=t>clip</div><div id=b class=t style='text-box-trim:trim-start'>clip<br>two</div><div id=c class=t style='padding:5px'>clip<br>two</div><div id=d class=t><div>clip</div></div>");
+  const auto bottom = [&](const char* id) { return p.box(id).scrollableArea()->scrollableOverflowRect().bottom().round(); };
+  EXPECT_EQ(bottom("a"), 20);
+  EXPECT_EQ(bottom("b"), 40);
+  EXPECT_EQ(bottom("c"), 46);
+  EXPECT_EQ(bottom("d"), 16);  // with a block in between it is the trimmed one
+}
+
+TEST(BlockTextBoxTrim, VerticalLinesAndTheClampedLine) {
+  Page p("<div id=a style='writing-mode:vertical-rl;height:60px;text-box:trim-both cap alphabetic'><span id=a1>vert</span></div><div id=b style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;width:50px;text-box:trim-both cap alphabetic'>clamp<br>clamp</div>");
+  EXPECT_RECT(p.rect("a"), 0, 0, 11.484375, 60);
+  EXPECT_NEAR(p.rect("a1").x, -4, 0.02);
+  EXPECT_NEAR(p.rect("b").height, 11.484375, 0.02);
+}
+
+TEST(BlockOverflow, MarginBoxesOfFloatsAtomicInlinesAndWhatCollapsesThrough) {
+  Page p("<style>.s{overflow:auto;width:100px;height:60px}.b{width:200px;height:200px}</style>"
+         "<div id=a class=s><div class=b style='float:left;margin:10px'></div></div>"
+         "<div id=b class=s style='padding:10px'><div class=b style='float:left;margin:10px'></div></div>"
+         "<div id=c class=s><div class=b style='display:inline-block;margin:10px'></div></div>"
+         "<div id=d class=s style='padding:10px'><div class=b style='display:inline-block;margin:10px'></div></div>"
+         "<div id=e class=s style='white-space:nowrap'><span style='margin-right:300px'>x</span></div>"
+         "<div id=j class=s><div><div class=b style='margin:10px'></div></div></div>"
+         "<div id=k class=s><div><div><div class=b style='margin:10px 10px 30px'></div></div></div></div>"
+         "<div id=n class=s style='padding:5px'><div><div class=b style='margin:10px'></div></div></div>"
+         "<div id=o class=s><div style='margin-bottom:5px'><div class=b style='margin:10px'></div></div></div>"
+         "<div id=q class=s><div style='overflow:hidden'><div class=b style='margin:10px'></div></div></div>"
+         "<div id=t class=s><div class=b style='float:right;margin:10px'></div></div>"
+         "<div id=u class=s><div class=b style='float:left;margin:10px'></div><div class=b style='float:left;margin:10px'></div></div>"
+         "<div id=v class=s><div class=b style='float:left;margin:-10px'></div></div>"
+         "<div id=w class=s><div class=b style='float:left;margin:10px;position:relative;left:50px;top:50px'></div></div>"
+         "<div id=z class=s><div style='float:left;width:10px;height:10px;margin-bottom:300px'></div></div>"
+         "<div id=aa class=s><div><div class=b style='float:left;margin:10px'></div></div></div>"
+         "<div id=ah class=s style='white-space:nowrap'><span style='display:inline-block;width:300px;margin-right:50px'>x</span></div>");
+  const auto expect = [&](const char* id, int width, int height) {
+    const PhysicalRect o = p.box(id).scrollableArea()->scrollableOverflowRect();
+    EXPECT_EQ(o.right().round(), width);
+    EXPECT_EQ(o.bottom().round(), height);
+  };
+  expect("a", 220, 220);
+  expect("b", 240, 240);
+  expect("j", 210, 220);
+  expect("k", 210, 240);
+  expect("n", 215, 230);
+  expect("o", 210, 220);
+  expect("q", 100, 220);
+  expect("t", 100, 220);
+  expect("u", 220, 440);
+  expect("v", 190, 190);
+  expect("w", 260, 260);
+  expect("z", 100, 310);
+  expect("aa", 210, 210);
+  // Lines end after the end margin of what is last on them. Their block sizes depend on the font's strut.
+  EXPECT_EQ(p.box("c").scrollableArea()->scrollableOverflowRect().right().round(), 220);
+  EXPECT_EQ(p.box("d").scrollableArea()->scrollableOverflowRect().right().round(), 240);
+  EXPECT_EQ(p.box("ah").scrollableArea()->scrollableOverflowRect().right().round(), 350);
+  EXPECT_GT(p.box("e").scrollableArea()->scrollableOverflowRect().right().round(), 300);
+}
+
+// CSS Overflow 3 §3.3: what the viewport takes, the box does not have (Document::ViewportDefiningElement).
+TEST(BlockOverflow, BodyGivesItsOverflowToTheViewport) {
+  const auto document = [](Page& p) { return p.view->documentRect(); };
+  Page hiddenX("<style>html,body{height:100%}body{overflow-x:hidden}</style><div style='height:3000px;width:50px'>tall</div>");
+  EXPECT_EQ(document(hiddenX).height, LayoutUnit(3000));
+  Page autoBoth("<style>html,body{height:100%}body{overflow:auto}</style><div style='height:3000px;width:2000px'>tall</div>");
+  EXPECT_EQ(document(autoBoth).width, LayoutUnit(2000));
+  EXPECT_EQ(document(autoBoth).height, LayoutUnit(3000));
+  Page hidden("<style>body{overflow:hidden}</style><div style='height:3000px;width:3000px'>tall</div>");
+  EXPECT_EQ(document(hidden).width, LayoutUnit(3000));
+  EXPECT_EQ(document(hidden).height, LayoutUnit(3000));
+  Page clip("<style>body{overflow:clip;height:50px}</style><div style='height:3000px;width:3000px'>tall</div>");
+  EXPECT_EQ(document(clip).width, LayoutUnit(3000));
+  EXPECT_EQ(document(clip).height, LayoutUnit(3000));
+  Page scroll("<style>body{overflow:scroll;height:100px;margin:5px}</style><div style='height:300px;width:2000px'>x</div>");
+  EXPECT_EQ(document(scroll).width, LayoutUnit(2005));
+  EXPECT_EQ(document(scroll).height, LayoutUnit(720));
+  // It is no formatting context either: margins go through it.
+  Page margins("<style>body{margin:8px;overflow:hidden}</style><div id=a style='margin-top:20px;height:3000px;width:50px'>x</div><div id=f style='float:left;width:10px;height:10px'></div>");
+  EXPECT_RECT(bodyRect(margins), 8, 20, 1264, 3000);
+  EXPECT_RECT(margins.rect("f"), 8, 3020, 10, 10);
+  EXPECT_EQ(document(margins).height, LayoutUnit(3030));
+  EXPECT_FALSE(margins.box("a").firstFragment()->isFormattingContextRoot());
+  EXPECT_FALSE(static_cast<LayoutBox*>(margins.doc->body()->layoutObject())->firstFragment()->isFormattingContextRoot());
+  // And the mapper does not clip what is in it.
+  Page clipped("<style>html,body{height:100%}body{overflow:hidden}</style><div id=a style='height:3000px;width:50px'>x</div>");
+  const std::vector<gfx::DoubleQuad> quads = mapLocalQuadsToViewport(clipped.box("a"), kApplyClips);
+  EXPECT_NEAR(quads[0].boundingBox().height, 3000, 0.02);
+}
+
+TEST(BlockOverflow, BodyKeepsItsOverflowWhenTheRootHasOneOrItHasContainment) {
+  const auto document = [](Page& p) { return p.view->documentRect(); };
+  Page root("<style>html{overflow:hidden}body{margin:8px;overflow:scroll;height:100px}</style><div id=a style='margin-top:20px;height:3000px;width:50px'>x</div>");
+  EXPECT_EQ(document(root).height, LayoutUnit(720));
+  EXPECT_RECT(root.rect("a"), 8, 28, 50, 3000);
+  EXPECT_RECT(bodyRect(root), 8, 8, 1264, 100);
+  Page contained("<style>body{overflow:hidden;contain:paint;height:100px}</style><div style='height:3000px;width:3000px'>x</div>");
+  EXPECT_EQ(document(contained).width, LayoutUnit(1280));
+  EXPECT_EQ(document(contained).height, LayoutUnit(720));
+  // The root's own overflow is always the viewport's.
+  Page clipRoot("<style>html{overflow:clip}html,body{height:100%}</style><div style='height:3000px;width:50px'>x</div>");
+  EXPECT_EQ(document(clipRoot).height, LayoutUnit(3000));
+}
+
+TEST(BlockOverflow, BodyOfAQuirksModePageToo) {
+  Page p("<style>body{margin:0;overflow:hidden}</style><div id=a style='margin-top:30px;height:3000px;width:3000px'>x</div>", true);
+  EXPECT_RECT(p.rect("a"), 0, 30, 3000, 3000);
+  EXPECT_EQ(p.view->documentRect().width, LayoutUnit(3000));
+  EXPECT_EQ(p.view->documentRect().height, LayoutUnit(3030));
+}
+
+// CSS Motion Path 1, with a containing block of definite size; see the note in geometry_mapper.cpp for the others.
+TEST(GeometryMapper, OffsetPathsFromChrome) {
+  Page p("<style>div{width:100px;height:50px}</style><div></div>"
+         "<div id=wrap style='width:400px;height:200px;margin:20px;border:5px solid;padding:7px;position:relative'>"
+         "<div id=b style='margin:3px;offset-path:circle(50px);offset-distance:0%'></div>"
+         "<div id=c style='position:absolute;left:30px;top:40px;offset-path:circle(50px);offset-distance:0%'></div>"
+         "<div id=d style='offset-path:ray(90deg);offset-distance:50px'></div>"
+         "<div id=e style='offset-path:inset(10px);offset-distance:25%'></div>"
+         "<div id=f style='offset-path:ray(90deg);offset-position:auto;offset-distance:50px'></div>"
+         "<div id=g style='offset-path:ray(90deg);offset-position:10px 20px;offset-distance:50px'></div>"
+         "<div id=h style='offset-path:circle(50px);offset-position:10px 20px;offset-distance:0%'></div>"
+         "<div id=i style='offset-path:circle(50px);offset-position:auto;offset-distance:0%'></div>"
+         "<div id=j style=\"offset-path:path('M10 10 L110 10');offset-position:10px 20px;offset-distance:0%\"></div>"
+         "<div id=k style=\"offset-path:path('M10 10 L110 10');offset-anchor:0 0;offset-distance:0%\"></div>"
+         "<div id=l style=\"offset-path:path('M10 10 L110 10');offset-anchor:0 0;transform-origin:0 0;offset-distance:0%\"></div>"
+         "<div id=m style=\"offset-path:path('M0 0 L100 100');offset-distance:0%\"></div>"
+         "<div id=n style=\"offset-path:path('M0 0 Q 100 0 100 100');offset-distance:0%\"></div>"
+         "<div id=o style=\"offset-path:path('M0 0 Q 100 0 100 100');offset-distance:100%\"></div>"
+         "<div id=p style=\"offset-path:path('M0 0 C 0 100 100 100 100 0');offset-distance:50%\"></div>"
+         "<div id=q style=\"offset-path:path('M0 0 L100 0 L100 100 Z');offset-distance:-10%\"></div>"
+         "<div id=r style='offset-path:content-box;offset-distance:25%'></div>"
+         "<div id=s style='offset-path:padding-box;offset-distance:25%'></div>"
+         "<div id=t style='offset-path:circle(50px) content-box;offset-distance:0%'></div>"
+         "<div id=u style='offset-path:xywh(10px 20px 50px 50px);offset-distance:25%'></div>"
+         "<div id=v style='offset-path:polygon(0 0,100px 0,100px 100px);offset-distance:25%'></div>"
+         "<div id=w style='offset-path:ellipse(50px 20px);offset-distance:0%'></div>"
+         "<div id=x style='offset-path:ray(0deg contain);offset-distance:100%'></div>"
+         "<div id=y style='offset-path:ray(45deg farthest-corner);offset-distance:100%'></div>"
+         "<div id=z style='offset-path:ray(0deg sides);offset-rotate:reverse;offset-distance:10%'></div></div>");
+  EXPECT_RECT(p.rect("b"), 257, 132, 50, 100);
+  EXPECT_RECT(p.rect("c"), 257, 132, 50, 100);
+  EXPECT_RECT(p.rect("d"), 232, 157, 100, 50);
+  EXPECT_RECT(p.rect("e"), 284, 55, 100, 50);
+  EXPECT_RECT(p.rect("f"), 32, 213, 100, 50);
+  EXPECT_RECT(p.rect("g"), 30, 65, 100, 50);
+  EXPECT_RECT(p.rect("h"), 55, 40, 50, 100);
+  EXPECT_RECT(p.rect("i"), 57, 338, 50, 100);
+  EXPECT_RECT(p.rect("j"), -8, 423, 100, 50);
+  EXPECT_RECT(p.rect("k"), 42, 498, 100, 50);
+  EXPECT_RECT(p.rect("l"), 42, 548, 100, 50);
+  EXPECT_RECT(p.rect("m"), -21.03125, 534.96875, 106.0625, 106.0625);
+  EXPECT_RECT(p.rect("n"), -18, 613, 100, 50);
+  EXPECT_RECT(p.rect("o"), 107, 738, 50, 100);
+  EXPECT_RECT(p.rect("p"), 32, 788, 100, 50);
+  EXPECT_RECT(p.rect("q"), 3.109375, 759.109375, 106.0625, 106.0625);
+  EXPECT_RECT(p.rect("r"), 282, 57, 100, 50);
+  EXPECT_RECT(p.rect("s"), 289, 50, 100, 50);
+  EXPECT_RECT(p.rect("t"), 257, 132, 50, 100);
+  EXPECT_RECT(p.rect("u"), 30, 65, 100, 50);
+  EXPECT_RECT(p.rect("v"), 55.359375, 45, 100, 50);
+  EXPECT_RECT(p.rect("w"), 257, 132, 50, 100);
+  EXPECT_RECT(p.rect("x"), 207, 70, 50, 100);
+  EXPECT_RECT(p.rect("y"), 348.5, -40.578125, 106.0625, 106.0625);
+  EXPECT_RECT(p.rect("z"), 207, 120.796875, 50, 100);
+}
+
+TEST(GeometryMapper, OffsetPathCountsInScrollableOverflow) {
+  Page p("<style>div{width:100px;height:50px}</style><div id=s style='overflow:auto;width:200px;height:100px'><div style=\"offset-path:path('M0 0 L0 3000');offset-distance:100%\"></div></div><div id=t style='overflow:auto;width:200px;height:100px'><div style=\"margin-top:3000px;offset-path:path('M0 0 L0 -3000');offset-distance:100%\"></div></div>");
+  EXPECT_EQ(p.box("s").scrollableArea()->scrollableOverflowRect().height(), LayoutUnit(3050));
+  EXPECT_EQ(p.box("t").scrollableArea()->scrollableOverflowRect().height(), LayoutUnit(3050));
+}
+
+TEST(GeometryMapper, ThreeDRenderingContextsAddUp) {
+  Page p("<div style='transform-style:preserve-3d;transform:rotateY(45deg);width:100px;height:40px'><div id=a style='transform:translateZ(30px);width:30px;height:30px'></div></div><div style='transform-style:preserve-3d;overflow:hidden;transform:rotateY(45deg);width:100px;height:40px'><div id=b style='transform:translateZ(30px);width:30px;height:30px'></div></div><div style='transform:rotateX(30deg);width:100px;height:40px'><div id=c style='transform:translateZ(30px);width:30px;height:30px'></div></div><div style='transform-style:preserve-3d;width:100px;height:40px'><div style='transform-style:preserve-3d;transform:rotateY(30deg);margin-left:10px;width:50px;height:40px'><div id=d style='transform:rotateY(30deg) translateZ(20px);width:30px;height:30px'></div></div></div>");
+  EXPECT_RECT(p.rect("a"), 35.859375, 0, 21.21875, 30);
+  EXPECT_RECT(p.rect("b"), 14.640625, 40, 21.21875, 30);  // a grouping property flattens it
+  EXPECT_RECT(p.rect("c"), 0, 82.671875, 30, 25.984375);  // transform-style: flat
+  EXPECT_RECT(p.rect("d"), 36.15625, 120, 15, 30);
+}
+
+// --- Incremental layout comes out as a fresh one ---------------------------------------------------------------------
+
+TEST(BlockCaching, AnAbortedPassKeepsTheChangeForTheNextOne) {
+  const std::string before = "<div id=a><div id=f style='float:left;width:50px;height:50px'></div><p id=b style='margin:10px 0'>text</p><div id=c>y</div></div>";
+  Page p(before);
+  p.setStyle("b", "margin:10px 0;height:80px");
+  EXPECT_RECT(p.rect("a"), 0, 10, 1280, 110);
+  EXPECT_RECT(p.rect("c"), 0, 100, 1280, 20);
+  p.setStyle("f", "float:right;width:50px;height:50px");
+  EXPECT_RECT(p.rect("f"), 1230, 10, 50, 50);
+  EXPECT_RECT(p.rect("a"), 0, 10, 1280, 110);
+}
+
+TEST(BlockCaching, BecomingOutOfFlowIsAChangeToTheFlow) {
+  Page p("<div id=a><div id=n style='height:30px'>nav</div><div id=c style='height:100px'></div></div><div id=e>after</div>");
+  p.setStyle("n", "height:30px;position:absolute");
+  EXPECT_RECT(p.rect("a"), 0, 0, 1280, 100);
+  EXPECT_RECT(p.rect("c"), 0, 0, 1280, 100);
+  EXPECT_RECT(p.rect("e"), 0, 100, 1280, 20);
+  p.setStyle("n", "height:30px;position:static");
+  EXPECT_RECT(p.rect("a"), 0, 0, 1280, 130);
+  EXPECT_RECT(p.rect("c"), 0, 30, 1280, 100);
+  p.setStyle("n", "height:30px;position:fixed;top:0");
+  EXPECT_RECT(p.rect("a"), 0, 0, 1280, 100);
+  EXPECT_RECT(p.rect("c"), 0, 0, 1280, 100);
+  // Nested below a box that stays, and in a box that goes by its content.
+  Page q("<div id=s style='float:left'><div id=w><div id=i style='width:200px;height:10px'></div></div></div>");
+  EXPECT_RECT(q.rect("s"), 0, 0, 200, 10);
+  q.setStyle("i", "width:200px;height:10px;position:absolute");
+  EXPECT_RECT(q.rect("s"), 0, 0, 0, 0);
+}
+
+TEST(BlockCaching, ABoxThatAppearsOutOfFlowGetsItsStaticPosition) {
+  Page p("<div id=c><div style='height:40px'></div><div id=o style='display:none;position:absolute;width:5px;height:5px'></div><div id=n style='height:10px'></div></div>");
+  p.setStyle("o", "position:absolute;width:5px;height:5px");
+  EXPECT_RECT(p.rect("o"), 0, 40, 5, 5);
+  EXPECT_RECT(p.rect("n"), 0, 40, 1280, 10);
+}
+
+TEST(BlockCaching, SimplifiedLayoutKeepsWhatItDoesNotChange) {
+  // What it passed on to a containing block further up moves with the box later.
+  Page moved("<div id=a style='height:10px'></div><div id=f style='float:left;width:50px'><div style='height:5px'></div><div id=o style='position:absolute;width:5px;height:5px'></div></div>");
+  moved.setStyle("o", "position:absolute;width:7px;height:5px");
+  EXPECT_RECT(moved.rect("o"), 0, 15, 7, 5);
+  moved.setStyle("a", "height:30px");
+  EXPECT_RECT(moved.rect("o"), 0, 35, 7, 5);
+  // Another containing block than the last time.
+  Page below("<div id=r style='position:relative;left:3px'><div id=o style='position:fixed;left:5px;top:0;width:5px;height:5px'></div><div style='height:5px'></div></div>");
+  below.setStyle("o", "position:absolute;left:5px;top:0;width:5px;height:5px");
+  EXPECT_RECT(below.rect("o"), 8, 0, 5, 5);
+  // What comes out of a box that was laid out again is newer than what the last result had.
+  Page fixedInside("<div id=a style='position:absolute;width:100px'><div style='height:5px'></div><div id=o style='position:fixed;width:5px;height:5px'></div></div>");
+  fixedInside.setStyle("a", "position:absolute;width:100px;padding:4px");
+  EXPECT_RECT(fixedInside.rect("o"), 4, 9, 5, 5);
+  // Not a matter for a parent that is a line.
+  Page atomic("<div style='height:7px'></div><span id=s style='display:inline-block;width:20px;height:5px'><div id=o style='position:absolute;top:1px;width:5px;height:5px'></div></span>");
+  atomic.setStyle("o", "position:absolute;top:2px;width:9px;height:5px");
+  EXPECT_RECT(atomic.rect("o"), 0, 2, 9, 5);
+  // The static position is the one in the parent, whatever a containing block further up made of it.
+  Page margins("<div id=p style='margin-top:10px'>text<div id=o style='position:absolute;width:5px;height:5px'></div></div>");
+  const gfx::DoubleRect before = margins.rect("o");
+  margins.setStyle("o", "position:absolute;width:6px;height:5px");
+  EXPECT_RECT(margins.rect("o"), before.x, before.y, 6, 5);
+}
+
+namespace {
+
+// A small tree of boxes in the styles that matter to the caching paths: floats, margins that collapse, new formatting
+// contexts, boxes in and out of flow, and text.
+struct IncrementalCase {
+  static constexpr int kNodes = 9;
+  std::vector<std::string> styles = std::vector<std::string>(kNodes);
+  std::vector<int> parents = std::vector<int>(kNodes);
+  std::vector<std::string> texts = std::vector<std::string>(kNodes);
+
+  std::string markup() const {
+    std::string out;
+    const std::function<void(int)> add = [&](int i) {
+      out += "<div id=n" + std::to_string(i) + " style='" + styles[i] + "'>" + texts[i];
+      for (int c = i + 1; c < kNodes; ++c)
+        if (parents[c] == i) add(c);
+      out += "</div>";
+    };
+    for (int c = 0; c < kNodes; ++c)
+      if (parents[c] < 0) add(c);
+    return out;
+  }
+};
+
+struct Random {
+  uint32_t state;
+  uint32_t next() {  // xorshift32
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+  }
+  int below(int n) { return static_cast<int>(next() % static_cast<uint32_t>(n)); }
+  template <size_t N>
+  const char* pick(const char* const (&list)[N]) { return list[below(N)]; }
+};
+
+std::string randomStyle(Random& r) {
+  static const char* const kPosition[] = {"", "", "", "", "position:relative;left:3px", "position:absolute;left:5px", "position:absolute", "position:absolute;top:7px;width:30px", "position:fixed;top:4px", "display:none"};
+  static const char* const kFloat[] = {"", "", "", "float:left;width:40px;height:20px", "float:right;width:60px", "float:left"};
+  static const char* const kClear[] = {"", "", "", "clear:left", "clear:both"};
+  static const char* const kMargin[] = {"", "", "margin:10px 0", "margin-top:20px", "margin-bottom:15px", "margin:-5px 0 8px", "margin-left:10px"};
+  static const char* const kSize[] = {"", "", "", "height:30px", "height:80px", "width:50%", "width:200px", "min-height:25px", "height:0"};
+  static const char* const kBox[] = {"", "", "", "", "padding:4px", "border-top:2px solid", "overflow:hidden", "display:flow-root", "display:inline-block", "padding-bottom:1px"};
+  return std::string(r.pick(kPosition)) + ";" + r.pick(kFloat) + ";" + r.pick(kClear) + ";" + r.pick(kMargin) + ";" + r.pick(kSize) + ";" + r.pick(kBox);
+}
+
+}  // namespace
+
+TEST(BlockCaching, IncrementalEqualsFresh) {
+  const char* const fromEnvironment = std::getenv("BLOCK_INCREMENTAL_SEEDS");
+  const int seeds = fromEnvironment ? std::atoi(fromEnvironment) : 150;
+  static const char* const kTexts[] = {"", "", "text", "two words"};
+  for (int seed = 1; seed <= seeds; ++seed) {
+    Random r{static_cast<uint32_t>(seed) * 2654435761u + 1};
+    IncrementalCase c;
+    for (int i = 0; i < IncrementalCase::kNodes; ++i) {
+      c.parents[i] = i == 0 ? -1 : r.below(i + 1) - 1;
+      c.styles[i] = randomStyle(r);
+      c.texts[i] = r.pick(kTexts);
+    }
+    Page incremental(c.markup());
+    for (int step = 0; step < 3; ++step) {
+      const int node = r.below(IncrementalCase::kNodes);
+      c.styles[node] = randomStyle(r);
+      const std::string id = "n" + std::to_string(node);
+      incremental.setStyle(id.c_str(), c.styles[node].c_str());
+      Page fresh(c.markup());
+      for (int i = 0; i < IncrementalCase::kNodes; ++i) {
+        const std::string name = "n" + std::to_string(i);
+        const LayoutObject* a = incremental.el(name.c_str()).layoutObject();
+        const LayoutObject* b = fresh.el(name.c_str()).layoutObject();
+        EXPECT_EQ(a != nullptr, b != nullptr);
+        if (!a || !b) continue;
+        const gfx::DoubleRect x = incremental.rect(name.c_str()), y = fresh.rect(name.c_str());
+        const bool same = std::abs(x.x - y.x) < 0.02 && std::abs(x.y - y.y) < 0.02 && std::abs(x.width - y.width) < 0.02 && std::abs(x.height - y.height) < 0.02;
+        if (!same) {
+          printf("seed %d step %d changed n%d, n%d: incremental [%g %g %g %g] fresh [%g %g %g %g]\n  %s\n", seed, step, node, i, x.x, x.y,
+                 x.width, x.height, y.x, y.y, y.width, y.height, c.markup().c_str());
+        }
+        EXPECT_TRUE(same);
+      }
+    }
+  }
 }
 
 // --- Hostile input -----------------------------------------------------------------------------------------------------

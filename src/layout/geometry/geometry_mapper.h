@@ -35,8 +35,13 @@ void setFrameOwnerLookup(FrameOwnerLookup);
 // `transform-origin` in the `transform-box`, with the perspective of the box containing it (zoom is in the computed
 // values). Identity when none apply.
 gfx::Transform transformForBox(const LayoutBox&, size_t fragmentIndex = 0);
-// The same for a border box of the given size, for a fragment the box does not have yet.
-gfx::Transform transformForBoxOfSize(const LayoutBox&, PhysicalSize);
+// The same for a border box of the given size, for a fragment the box does not have yet. The containing block is needed for
+// offset-path; a container building its own fragment says what it is going to be, otherwise its fragment is used.
+struct OffsetPathContainer {
+  PhysicalSize size;
+  PhysicalBoxStrut borders, padding;
+};
+gfx::Transform transformForBoxOfSize(const LayoutBox&, PhysicalSize, const OffsetPathContainer* = nullptr);
 
 enum MapFlags : uint32_t { kIncludeScroll = 1, kIncludeSticky = 2, kIncludeAnchorScroll = 4, kApplyClips = 8,
   kStopAtFrameRoot = 16, kIncludeChildFrameOffset = 32, kUseBorderBox = 0, kUseContentBox = 64, kUsePaddingBox = 128 };

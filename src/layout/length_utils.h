@@ -90,6 +90,11 @@ bool autoInlineSizeShouldFitContent(const LayoutBox&);
 // HTML quirks: the root and <body> fill the viewport; <body> and table cells ignore quirky margins at their edges.
 bool isQuirkyAndFillsViewport(const LayoutBox&);
 bool isQuirkyContainer(const LayoutBox&);
+// CSS Overflow 3 §3.3: the viewport has the overflow of the root or, when that is visible, of the first <body> child of the
+// root (unless either has containment, as in Blink's Document::ViewportDefiningElement). The box does not clip or scroll.
+bool overflowPropagatesToViewport(const LayoutBox&);
+bool isScrollContainerAfterPropagation(const LayoutBox&);
+bool establishesNewFormattingContextAfterPropagation(const LayoutBox&);
 // CSS 2.1 §10.3 in the other direction (CSS Writing Modes 4 §7.3): what an orthogonal flow root gets for its inline axis
 // when its containing block's block size is indefinite. Takes the parent's definite limits and the initial containing block.
 LayoutUnit orthogonalFallbackInlineSize(const style::ComputedStyle& parent, const LayoutBox& child);

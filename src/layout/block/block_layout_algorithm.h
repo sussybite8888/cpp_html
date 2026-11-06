@@ -78,7 +78,6 @@ class BlockLayoutAlgorithm final : public InlineLayoutClient {
   void handleOutOfFlow(LayoutBox&, const PreviousInflowPosition&);
   void handleFloat(LayoutBox&, const PreviousInflowPosition&);
   void placeFloat(LayoutBox&, BfcOffset origin);
-  void layoutHiddenChild(LayoutBox&, const PreviousInflowPosition&);
   ConstraintSpace floatSpace(LayoutBox&) const;
   bool hasClearancePastAdjoiningFloats(uint8_t adjoining, const style::ComputedStyle& child) const;
   InflowChildData computeChildData(const PreviousInflowPosition&, LayoutBox&, bool isNewFc);
@@ -95,11 +94,13 @@ class BlockLayoutAlgorithm final : public InlineLayoutClient {
   RefPtr<const LayoutResult> layoutMarker(LayoutBox&) const;
   LayoutUnit markerInlineOffset(const LayoutBox&, LayoutUnit markerInlineSize) const;
   LayoutUnit markerAscent(const LayoutResult&) const;
+  LayoutUnit markerFloatOffset(LayoutUnit blockOffset) const;
   void addMarker(LayoutBox&, const LayoutResult&, LayoutUnit blockOffset);
   bool positionListMarkerAtChild(const LayoutResult&, LayoutUnit& contentBlockOffset, PreviousInflowPosition&);
   bool positionListMarkerWithoutLineBoxes(PreviousInflowPosition&);
 
   // text-box-trim (CSS Inline 3 §6.3).
+  LayoutUnit centralBaselineOffset() const;
   LayoutUnit firstLineTrim(InlineNode) const;
   LayoutUnit lastLineTrim(const InlineLineResult&) const;
 
@@ -127,8 +128,10 @@ class BlockLayoutAlgorithm final : public InlineLayoutClient {
   LayoutUnit currentLineTop_, currentLineBlockSize_;
   size_t exclusionCountAtQuery_ = 0;
   bool floatPlacedOnLine_ = false, inlineHasFloats_ = false;
-  // line-clamp: lines left to show; at 0 the rest is hidden.
+  // line-clamp: lines left to show; at 0 the rest is hidden and this box ends where the last one shown did.
+  bool isPastLineClamp() const { return linesUntilClamp_ && *linesUntilClamp_ <= 0; }
   std::optional<int> linesUntilClamp_;
+  std::optional<LayoutUnit> clampBlockEnd_;
   bool lineClampBox_ = false;
   bool trimStart_ = false, trimEnd_ = false;
   LayoutBox* lastInflowChild_ = nullptr;

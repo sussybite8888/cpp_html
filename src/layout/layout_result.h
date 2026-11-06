@@ -3,6 +3,7 @@
 #pragma once
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "base/ref_counted.h"
@@ -32,12 +33,16 @@ class LayoutResult final : public RefCounted<LayoutResult> {
     // Out-of-flow descendants whose containing block is an ancestor; static positions are relative to this box.
     std::vector<OutOfFlowCandidate> outOfFlowDescendants;
     std::optional<int> linesUntilClamp;  // what is left of `-webkit-line-clamp` after this box
+    bool endsAtLineClamp = false;        // something in this box comes after the last line shown
+    // Static positions in this fragment of its out-of-flow children, sorted by box. Simplified layout puts them back from here.
+    std::vector<std::pair<const LayoutBox*, StaticPosition>> outOfFlowChildren;
   };
   static RefPtr<const LayoutResult> create(Init init) { return adoptRef(new LayoutResult(std::move(init))); }
   // Same result with a new space, BFC offset and block offset of its floats (re-offset reuse, layout.md §7).
   static RefPtr<const LayoutResult> cloneWithSpace(const LayoutResult&, const ConstraintSpace&);
-  // `previous` with the fragment and the out-of-flow descendants of `fresh`: what simplified layout makes.
-  static RefPtr<const LayoutResult> cloneWithFragment(const LayoutResult& previous, const LayoutResult& fresh);
+  // `previous` with the fragment of `fresh` and these out-of-flow descendants: what simplified layout makes.
+  static RefPtr<const LayoutResult> cloneWithFragment(const LayoutResult& previous, const LayoutResult& fresh,
+                                                      std::vector<OutOfFlowCandidate> outOfFlowDescendants);
 
   Status status() const { return init_.status; }
   const PhysicalBoxFragment& fragment() const { return *init_.fragment; }
@@ -59,6 +64,8 @@ class LayoutResult final : public RefCounted<LayoutResult> {
   const ConstraintSpace& constraintSpace() const { return init_.space; }
   const std::vector<OutOfFlowCandidate>& outOfFlowDescendants() const { return init_.outOfFlowDescendants; }
   std::optional<int> linesUntilClamp() const { return init_.linesUntilClamp; }
+  bool endsAtLineClamp() const { return init_.endsAtLineClamp; }
+  const StaticPosition* outOfFlowChildPosition(const LayoutBox&) const;
 
  private:
   explicit LayoutResult(Init init) : init_(std::move(init)) {}

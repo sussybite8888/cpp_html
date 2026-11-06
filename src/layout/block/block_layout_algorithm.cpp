@@ -2,6 +2,9 @@
 // See the header for the protocol. Deliberate deviations from the plain spec, all Chrome's:
 //   * A self-collapsing child of a box whose BFC offset is unknown sits at offset 0 of that box, not where CSS 2.1 §8.3.1
 //     would put it if its parent's margin ended up elsewhere (Blink's CalculateLogicalOffset).
+//   * A self-collapsing child in a box that knows its BFC offset is after all the margins that collapsed through it, those of
+//     its descendants too but not its own end margin, and what floats in it goes by that as well. CSS 2.1 §8.3.1 would have
+//     it at the position it would have with a non-zero bottom border.
 //   * An outside marker counts for the block size of its list item when it has no line to sit on (csswg-drafts#2418).
 // Owned by layout-block-sizing (replaces the wave-0 stack of children).
 #include "layout/block/block_layout_algorithm.h"
@@ -99,10 +102,13 @@ BlockLayoutAlgorithm::BlockLayoutAlgorithm(const BlockNode& node, const Constrai
   intrinsicBlockSize_ = bsp_.blockStart;
   linesUntilClamp_ = lineClampFor(*box_, space_);
   lineClampBox_ = linesUntilClamp_.has_value() && !space_.lineClampCount();
-  trimStart_ = space_.shouldTextBoxTrimStart() || style_.textBoxTrim() == style::ETextBoxTrim::TrimStart ||
-               style_.textBoxTrim() == style::ETextBoxTrim::TrimBoth;
-  trimEnd_ = space_.shouldTextBoxTrimEnd() || style_.textBoxTrim() == style::ETextBoxTrim::TrimEnd ||
-             style_.textBoxTrim() == style::ETextBoxTrim::TrimBoth;
+  // CSS Inline 3 §6.3: the first and last formatted lines of what the box has, as long as nothing is between it and them: as
+  // measured, border or padding of a block on the way stops it, and it goes on into a block container that is a formatting
+  // context root but not into a flex container or a table.
+  trimStart_ = (space_.shouldTextBoxTrimStart() && bp_.blockStart == LayoutUnit()) ||
+               style_.textBoxTrim() == style::ETextBoxTrim::TrimStart || style_.textBoxTrim() == style::ETextBoxTrim::TrimBoth;
+  trimEnd_ = (space_.shouldTextBoxTrimEnd() && bp_.blockEnd == LayoutUnit()) ||
+             style_.textBoxTrim() == style::ETextBoxTrim::TrimEnd || style_.textBoxTrim() == style::ETextBoxTrim::TrimBoth;
 }
 
 // --- BFC offset ------------------------------------------------------------------------------------------------------
@@ -198,11 +204,11 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::layoutChildren(PreviousInflow
 }
 
 BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleBlockChild(LayoutBox& child, PreviousInflowPosition& previous) {
-  if (linesUntilClamp_ && *linesUntilClamp_ <= 0) {
-    layoutHiddenChild(child, previous);
-    return Status::Success;
-  }
-  bool newFc = child.establishesNewFormattingContext() || child.style().writingMode() != wd_.mode;
+  // CSS Overflow 4 §5, as measured: when something comes after the last line shown (a block here, a line or a block in a
+  // child below), this box ends where the line or block with that last line ended, without its margins. Without anything
+  // after it nothing is clamped.
+  if (isPastLineClamp() && !clampBlockEnd_) clampBlockEnd_ = previous.logicalBlockOffset;
+  bool newFc = establishesNewFormattingContextAfterPropagation(child) || child.style().writingMode() != wd_.mode;
   // The children of a line-clamped -webkit-box are in a block flow, even though the box is a flex container to the tree.
   if (newFc && lineClampBox_ && !child.isScrollContainer() && !child.isReplaced() && child.style().writingMode() == wd_.mode &&
       child.formattingContextKind() == FormattingContextKind::Block && child.style().display() != style::EDisplay::FlowRoot &&
@@ -210,19 +216,6 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleBlockChild(LayoutBox& c
     newFc = false;
   }
   return newFc ? handleNewFormattingContext(child, previous) : handleInflow(child, previous);
-}
-
-// CSS Overflow 4 §5: what comes after the last line shown stays out of the way, and is not painted.
-void BlockLayoutAlgorithm::layoutHiddenChild(LayoutBox& child, const PreviousInflowPosition& previous) {
-  ConstraintSpaceBuilder b(space_, WritingDirectionMode(child.style().writingDirection()), true);
-  b.setAvailableSize(childAvailable_);
-  b.setPercentageResolutionSize(childPercent_);
-  b.setReplacedPercentageResolutionBlockSize(replacedChildPercentBlock_);
-  if (!autoInlineSizeShouldFitContent(child)) b.setInlineAutoBehavior(AutoSizeBehavior::StretchImplicit);
-  b.setIsHiddenForPaint(true);
-  const ConstraintSpace childSpace = b.toConstraintSpace();
-  const RefPtr<const LayoutResult> result = BlockNode(&child).layout(childSpace);
-  builder_.addResult(*result, {bsp_.inlineStart, previous.logicalBlockOffset});
 }
 
 // --- In-flow children ------------------------------------------------------------------------------------------------
@@ -278,6 +271,10 @@ ConstraintSpace BlockLayoutAlgorithm::createChildSpace(LayoutBox& child, const I
   b.setReplacedPercentageResolutionBlockSize(replacedChildPercentBlock_);
   const bool hasBfc = isBfcResolved();
   b.setBaselineAlgorithmType(space_.baselineAlgorithmType());
+  // CSS Overflow 4 §5: what comes after the last line shown goes on in the flow, and is not painted.
+  if (space_.isHiddenForPaint() || isPastLineClamp()) b.setIsHiddenForPaint(true);
+  if (child.formattingContextKind() == FormattingContextKind::Block)
+    b.setShouldTextBoxTrim(trimStart_, trimEnd_ && lastInflowChild_ == &child);
   if (isNewFc) {
     b.setStretchIgnoresBlockMargins(!space_.isNewFormattingContext() && bsp_.blockStart == LayoutUnit(),
                                     !space_.isNewFormattingContext() && bsp_.blockEnd == LayoutUnit());
@@ -295,8 +292,8 @@ ConstraintSpace BlockLayoutAlgorithm::createChildSpace(LayoutBox& child, const I
     clearance = gfx::layoutMax(clearance, exclusion_.clearanceOffset(resolvedClear(s, wd_.direction)));
     b.setClearanceOffset(clearance);
     b.setAllowsBfcAbort(true);
-    if (linesUntilClamp_) b.setLineClampCount(linesUntilClamp_);
-    b.setShouldTextBoxTrim(trimStart_, trimEnd_ && lastInflowChild_ == &child);
+    // As measured, a block past the clamp point has the block size of its first line, with the others in its overflow.
+    if (linesUntilClamp_) b.setLineClampCount(std::max(*linesUntilClamp_, 1));
     b.setStretchIgnoresBlockMargins(!space_.isNewFormattingContext() && bsp_.blockStart == LayoutUnit(),
                                     !space_.isNewFormattingContext() && bsp_.blockEnd == LayoutUnit());
   }
@@ -366,7 +363,7 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::finishInflow(LayoutBox& child
   // Once more when the child aborted, was cleared, or has floats placed by an expectation while we know better now.
   bool relayout = aborted || selfCollapsingChildHadClearance;
   if (isBfcResolved() && !childBfc && isSelfCollapsing && result->adjoiningObjectTypes()) {
-    childBfc = data.bfcOffsetEstimate.blockOffset + data.marginStrut.sum();
+    childBfc = data.bfcOffsetEstimate.blockOffset + result->endMarginStrut().sum();
     relayout = true;
   }
   if (relayout) {
@@ -391,21 +388,21 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::finishInflow(LayoutBox& child
     if (!space_.forcedBfcBlockOffset()) abortWhenBfcBlockOffsetUpdated_ = true;
   }
 
-  // Where the fragment goes. A self-collapsing child that knows no position has the one its margins give it here; with
-  // our own position still unknown it goes at our start, as Blink does.
+  // Where the fragment goes. A self-collapsing child that knows no position is past the margins that collapsed through it,
+  // those inside it too but not its own end margin (as measured: the same strut that places its floats above). With our own
+  // position still unknown it goes at our start, as Blink does.
   LayoutUnit blockOffset;
   if (childBfc && isBfcResolved()) blockOffset = *childBfc - *builder_.bfcBlockOffset();
-  else if (isBfcResolved()) blockOffset = previous.logicalBlockOffset + data.marginStrut.sum();
+  else if (isBfcResolved()) blockOffset = previous.logicalBlockOffset + result->endMarginStrut().sum();
 
   if (!finalSelfCollapsing && !positionListMarkerAtChild(*result, blockOffset, previous)) return Status::Abort;
-  propagateBaselineFromBlockChild(child, fragment, blockOffset);
+  if (!isPastLineClamp()) propagateBaselineFromBlockChild(child, fragment, blockOffset);
   const LogicalOffset offset = logicalFromBfc({data.bfcOffsetEstimate.lineOffset, LayoutUnit()}, childSize.inlineSize);
   addChildResult(child, *result, {offset.inlineOffset, blockOffset}, data.margins);
   if (result->linesUntilClamp()) linesUntilClamp_ = result->linesUntilClamp();
-  if (!finalSelfCollapsing) {
-    placedInflowContent_ = true;
-    trimStart_ = false;
-  }
+  if (result->endsAtLineClamp() && !clampBlockEnd_) clampBlockEnd_ = blockOffset + childSize.blockSize;
+  if (!finalSelfCollapsing) placedInflowContent_ = true;
+  trimStart_ = false;  // Only the first child gets it, even when that has no line (as measured).
   previous = computeInflowPosition(previous, child, data, blockOffset, *result, selfCollapsingChildHadClearance);
   return Status::Success;
 }
@@ -414,8 +411,14 @@ void BlockLayoutAlgorithm::addChildResult(LayoutBox& child, const LayoutResult& 
                                           const BoxStrut& margins) {
   const LogicalOffset relative = computeRelativeOffset(child.style(), wd_, childAvailable_);
   // A self-collapsing child has margins nothing separates from what is next to it: no margin box for the end padding of
-  // a scroll container to come after.
-  builder_.addResult(result, offset + relative, result.isSelfCollapsing() ? nullptr : &margins, relative);
+  // a scroll container to come after. For the others the end margin is what collapsed through the child too (as measured).
+  BoxStrut marginBox = margins;
+  if (!result.isSelfCollapsing()) {
+    MarginStrut end = result.endMarginStrut();
+    end.append(margins.blockEnd, false);
+    marginBox.blockEnd = end.sum();
+  }
+  builder_.addResult(result, offset + relative, result.isSelfCollapsing() ? nullptr : &marginBox, relative);
   if (result.hasDescendantThatDependsOnPercentageBlockSize()) builder_.setHasDescendantThatDependsOnPercentageBlockSize();
   lastChildRect_ = {offset, toLogicalSize(result.fragment().size(), wd_.mode)};
 }
@@ -560,7 +563,7 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleNewFormattingContext(La
   const LogicalSize childSize = toLogicalSize(result.fragment().size(), wd_.mode);
   LogicalOffset offset = logicalFromBfc(placement.bfcOffset, childSize.inlineSize);
   if (!positionListMarkerAtChild(result, offset.blockOffset, previous)) return Status::Abort;
-  propagateBaselineFromBlockChild(child, result.fragment(), offset.blockOffset);
+  if (!isPastLineClamp()) propagateBaselineFromBlockChild(child, result.fragment(), offset.blockOffset);
   addChildResult(child, result, offset, placement.margins);
   placedInflowContent_ = true;
   trimStart_ = false;
@@ -642,7 +645,8 @@ void BlockLayoutAlgorithm::placeFloat(LayoutBox& child, BfcOffset origin) {
   exclusion_.add(area);
   const LogicalOffset offset = logicalFromBfc(bfc, size.inlineSize);
   const LogicalOffset relative = computeRelativeOffset(s, wd_, childAvailable_);
-  builder_.addResult(*result, offset + relative);
+  // Its margin box counts for the end padding of a scroll container, like that of in-flow content (as measured).
+  builder_.addResult(*result, offset + relative, &margins, relative);
   // A float does not make the parent's percentages matter unless it depends on them itself.
   if (result->hasDescendantThatDependsOnPercentageBlockSize()) builder_.setHasDescendantThatDependsOnPercentageBlockSize();
 }
@@ -793,16 +797,23 @@ LayoutUnit BlockLayoutAlgorithm::firstLineTrim(InlineNode node) const {
     const style::TextBoxEdge& edge = style_.textBoxEdge();
     using Edge = style::TextBoxEdge::Edge;
     const float over = edge.over == Edge::Cap ? metrics.capHeight : edge.over == Edge::Ex ? metrics.xHeight : metrics.ascent;
-    return line.metrics.ascent - LayoutUnit(over);
+    return line.metrics.ascent + centralBaselineOffset() - LayoutUnit::fromFloatCeil(over);
   }
   return LayoutUnit();
+}
+
+// The metrics of a line in vertical text are around the central baseline, and the edges are measured from the alphabetic one.
+LayoutUnit BlockLayoutAlgorithm::centralBaselineOffset() const {
+  if (fontBaselineOf(style_) != FontBaseline::Central) return LayoutUnit();
+  const fonts::ScaledMetrics& metrics = style_.primaryFontMetrics();
+  return LayoutUnit((metrics.ascent - metrics.descent) / 2);
 }
 
 LayoutUnit BlockLayoutAlgorithm::lastLineTrim(const InlineLineResult& line) const {
   const fonts::ScaledMetrics& metrics = style_.primaryFontMetrics();
   using Edge = style::TextBoxEdge::Edge;
   const float under = style_.textBoxEdge().under == Edge::Alphabetic ? 0 : metrics.descent;
-  return line.metrics.descent - LayoutUnit(under);
+  return line.metrics.descent - centralBaselineOffset() - LayoutUnit::fromFloatCeil(under);
 }
 
 BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleInlineChildren(InlineNode node, PreviousInflowPosition& previous) {
@@ -843,7 +854,10 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleInlineChildren(InlineNo
       continue;
     }
     if (line.isEmptyLine) continue;
-    if (line.isHiddenByLineClamp) continue;
+    if (line.isHiddenByLineClamp) {
+      if (!clampBlockEnd_) clampBlockEnd_ = previous.logicalBlockOffset;
+      continue;
+    }
     placedInflowContent_ = true;
     if (unpositionedMarker_ && line.baseline) {
       // CSS Lists 3 §3.5: the marker's baseline on the line's. A marker reaching further above it needs the line lower,
@@ -859,7 +873,10 @@ BlockLayoutAlgorithm::Status BlockLayoutAlgorithm::handleInlineChildren(InlineNo
     trimStart_ = false;
     previous.logicalBlockOffset = line.blockEnd();
     previous.marginStrut = MarginStrut();
-    if (trimEnd_ && lines.isFinished()) previous.logicalBlockOffset -= lastLineTrim(line);
+    // As measured, the lines still count for what a scroll container can scroll to as if the first one had not moved up.
+    if (trim != LayoutUnit()) builder_.setUntrimmedLinesBlockEnd(previous.logicalBlockOffset + trim);
+    const bool lastShown = linesUntilClamp_ && static_cast<int>(lines.linesPlaced()) == *linesUntilClamp_;
+    if (trimEnd_ && (lines.isFinished() || lastShown)) previous.logicalBlockOffset -= lastLineTrim(line);
     if (line.baseline) {
       std::optional<LayoutUnit> first = builder_.firstBaseline();
       if (!first) first = line.baseline;
@@ -940,10 +957,21 @@ LayoutUnit BlockLayoutAlgorithm::markerAscent(const LayoutResult& result) const 
   return fragment.firstBaseline().value_or(toLogicalSize(fragment.size(), wd_.mode).blockSize);
 }
 
+// Blink's ComputeIntrudedFloatOffset: the marker keeps its distance from the line, and the line goes around the floats that
+// came before this box. Its own floats are not in the space it was given, and do not move the marker (as measured).
+LayoutUnit BlockLayoutAlgorithm::markerFloatOffset(LayoutUnit blockOffset) const {
+  const ExclusionSpace& before = space_.exclusionSpace();
+  if (!before.hasFloats()) return LayoutUnit();
+  const BfcOffset origin{contentLineLeft(), fragmentBfcBlockOffset() + blockOffset};
+  const LayoutOpportunity o = before.findLayoutOpportunity(origin, childAvailable_.inlineSize, LayoutUnit());
+  return wd_.isLtr() ? o.start.lineOffset - origin.lineOffset
+                     : origin.lineOffset + childAvailable_.inlineSize - o.lineEndOffset();
+}
+
 void BlockLayoutAlgorithm::addMarker(LayoutBox& marker, const LayoutResult& result, LayoutUnit blockOffset) {
   const LogicalSize size = toLogicalSize(result.fragment().size(), wd_.mode);
   // Outside the principal box, so from its border edge, whatever padding it has (as measured).
-  builder_.addResult(result, {markerInlineOffset(marker, size.inlineSize), blockOffset});
+  builder_.addResult(result, {markerInlineOffset(marker, size.inlineSize) + markerFloatOffset(blockOffset), blockOffset});
 }
 
 bool BlockLayoutAlgorithm::positionListMarkerAtChild(const LayoutResult& result, LayoutUnit& contentBlockOffset,
@@ -1031,6 +1059,11 @@ RefPtr<const LayoutResult> BlockLayoutAlgorithm::finishLayout(PreviousInflowPosi
     endStrut = MarginStrut();
   } else {
     intrinsicBlockSize_ = gfx::layoutMax(intrinsicBlockSize_, previous.logicalBlockOffset);
+  }
+  if (clampBlockEnd_) {
+    intrinsicBlockSize_ = *clampBlockEnd_ + bsp_.blockEnd;
+    endStrut = MarginStrut();
+    builder_.setEndsAtLineClamp();
   }
   intrinsicBlockSize_ = clampIntrinsicBlockSize(endStrut);
   const LayoutUnit blockSize = computeBlockSizeForFragment(space_, node_, bp_, intrinsicBlockSize_, inlineSize_);
@@ -1184,7 +1217,7 @@ MinMaxSizesResult computeMinMaxSizesBlockFlow(const BlockNode& node, const Const
       auto* child = static_cast<LayoutBox*>(c);
       c = c->nextSibling();
       const style::ComputedStyle& cs = child->style();
-      const bool isNewFc = child->establishesNewFormattingContext() || cs.writingMode() != wd.mode;
+      const bool isNewFc = establishesNewFormattingContextAfterPropagation(*child) || cs.writingMode() != wd.mode;
       const style::EClear clear = resolvedClear(cs, direction);
       if (clear != style::EClear::None && (floatLeft != LayoutUnit() || floatRight != LayoutUnit())) {
         commitFloats(clear == style::EClear::Both || clear == style::EClear::Left,

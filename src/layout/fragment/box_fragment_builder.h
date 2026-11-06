@@ -56,6 +56,8 @@ class BoxFragmentBuilder {
   void setHasDescendantThatDependsOnPercentageBlockSize() { hasPercentageBlockSizeDescendant_ = true; }
   void clearHasDescendantThatDependsOnPercentageBlockSize() { hasPercentageBlockSizeDescendant_ = false; }
   void setLinesUntilClamp(std::optional<int> v) { linesUntilClamp_ = v; }
+  void setEndsAtLineClamp() { endsAtLineClamp_ = true; }
+  void setUntrimmedLinesBlockEnd(LayoutUnit v) { untrimmedLinesBlockEnd_ = v; }
   void setIsHiddenForPaint(bool v) { isHiddenForPaint_ = v; }  // the space says it to begin with
   void setAnnotationOverflow(LayoutUnit v) { annotationOverflow_ = v; }
   void setBreakToken(RefPtr<const BlockBreakToken> t) { breakToken_ = std::move(t); }
@@ -123,6 +125,9 @@ class BoxFragmentBuilder {
        isHiddenForPaint_ = false, isFirstForNode_ = true, isLastForNode_ = true;
   uint8_t adjoiningObjectTypes_ = kAdjoiningNone;
   std::optional<int> linesUntilClamp_;
+  bool endsAtLineClamp_ = false;
+  std::vector<std::pair<const LayoutBox*, StaticPosition>> outOfFlowChildren_;
+  std::optional<LayoutUnit> untrimmedLinesBlockEnd_;
   size_t fragmentIndex_ = 0;
   RefPtr<const BlockBreakToken> breakToken_;
   BreakAppeal breakAppeal_ = BreakAppeal::Perfect;

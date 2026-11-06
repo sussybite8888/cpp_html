@@ -19,7 +19,7 @@ struct ClipAxes {
 };
 
 ClipAxes clipAxesOf(const LayoutObject& o) {
-  if (!o.isBox() || o.isView()) return {};
+  if (!o.isBox() || o.isView() || overflowPropagatesToViewport(static_cast<const LayoutBox&>(o))) return {};
   const style::ComputedStyle& s = o.style();
   return {s.overflowX() != style::EOverflow::Visible, s.overflowY() != style::EOverflow::Visible};
 }
@@ -38,7 +38,7 @@ PhysicalRect boundingRect(const gfx::Transform& t, const PhysicalRect& r) {
 
 // CSS Overflow 3 §2.2: what a child box adds to its container's scrollable overflow, in its own coordinates: its border
 // box and, along the axes it does not clip, what it has of its own; transforms count.
-PhysicalRect scrollableOverflowForPropagation(const PhysicalBoxFragment& child) {
+PhysicalRect scrollableOverflowForPropagation(const PhysicalBoxFragment& child, const OffsetPathContainer& container) {
   PhysicalRect overflow{{}, child.size()};
   const LayoutObject* o = child.layoutObject();
   PhysicalRect own = child.scrollableOverflow();
@@ -47,10 +47,28 @@ PhysicalRect scrollableOverflowForPropagation(const PhysicalBoxFragment& child) 
   if (clip.y) { own.offset.top = LayoutUnit(); own.size.height = child.size().height; }
   overflow.uniteEvenIfEmpty(own);
   if (o && o->isBox()) {
-    const gfx::Transform t = transformForBoxOfSize(static_cast<const LayoutBox&>(*o), child.size());
+    const gfx::Transform t = transformForBoxOfSize(static_cast<const LayoutBox&>(*o), child.size(), &container);
     if (!t.isIdentity()) overflow = boundingRect(t, overflow);
   }
   return overflow;
+}
+
+// The line goes on after the end margin of what is last on it (as measured; Blink's line box has that inline size).
+PhysicalRect withInlineEndMargin(PhysicalRect r, const PhysicalBoxFragment& child, WritingDirectionMode wd,
+                                 LayoutUnit percentBase) {
+  const LayoutObject* o = child.layoutObject();
+  if (!o || !child.isLastForNode()) return r;
+  const PhysicalBoxStrut margins = computePhysicalMargins(o->style(), percentBase);
+  if (wd.isHorizontal()) {
+    if (wd.isLtr()) r.size.width += margins.right.clampNegativeToZero();
+    else { r.offset.left -= margins.left.clampNegativeToZero(); r.size.width += margins.left.clampNegativeToZero(); }
+  } else if (!wd.isInlineReversedPhysically()) {
+    r.size.height += margins.bottom.clampNegativeToZero();
+  } else {
+    r.offset.top -= margins.top.clampNegativeToZero();
+    r.size.height += margins.top.clampNegativeToZero();
+  }
+  return r;
 }
 
 // What decorations reach outside the border box (CSS Backgrounds 3 §7.1 shadows, CSS UI 4 §4 outlines). An estimate on
@@ -128,8 +146,8 @@ void BoxFragmentBuilder::addOutOfFlowChildCandidate(BlockNode node, LogicalOffse
   c.node = node;
   c.staticPosition.offset = staticPosition;
   c.staticPosition.edges = edges;
-  // Simplified layout finds it here when only this box changed: what its parent knew of the flow has not.
-  node.box()->setStaticPosition(c.staticPosition);
+  // Simplified layout finds it in the result when only this box changed: what its parent knew of the flow has not.
+  outOfFlowChildren_.emplace_back(node.box(), c.staticPosition);
   oofCandidates_.push_back(c);
 }
 
@@ -199,7 +217,7 @@ PhysicalBoxFragment::BoxType BoxFragmentBuilder::computeBoxType() const {
   if (box->isOutOfFlowPositioned()) return BT::OutOfFlowPositioned;
   if (box->isFloating()) return BT::Floating;
   if (box->isInlineLevel()) return BT::AtomicInline;
-  if (!box->isView() && box->establishesNewFormattingContext()) return BT::BlockFlowRoot;
+  if (!box->isView() && establishesNewFormattingContextAfterPropagation(*box)) return BT::BlockFlowRoot;
   return BT::Normal;
 }
 
@@ -214,8 +232,9 @@ void BoxFragmentBuilder::computeOverflow(const std::vector<PhysicalFragmentLink>
   const PhysicalRect paddingBox{{borders.left, borders.top},
                                 {(size.width - borders.horizontalSum()).clampNegativeToZero(),
                                  (size.height - borders.verticalSum()).clampNegativeToZero()}};
+  const OffsetPathContainer self{size, borders, padding};
   const ClipAxes clip = box ? clipAxesOf(*box) : ClipAxes{};
-  const bool isScroller = box && (box->isView() || box->isScrollContainer());
+  const bool isScroller = box && (box->isView() || isScrollContainerAfterPropagation(*box));
   const bool cutsAtOrigin = isScroller || clip.x || clip.y;
   const WritingDirectionMode wd = writingDirection_;
   const bool hasLeftOverflow = wd.isHorizontal() ? !wd.isLtr() : wd.isFlippedBlocks();
@@ -235,7 +254,7 @@ void BoxFragmentBuilder::computeOverflow(const std::vector<PhysicalFragmentLink>
   for (const PhysicalFragmentLink& link : children) {
     if (link.fragment->isBox()) {
       const auto& child = static_cast<const PhysicalBoxFragment&>(*link.fragment);
-      const PhysicalRect r = scrollableOverflowForPropagation(child).moved(link.offset);
+      const PhysicalRect r = scrollableOverflowForPropagation(child, self).moved(link.offset);
       overflow.uniteEvenIfEmpty(adjust(r));
       inkRect.unite(r);
       inkRect.unite(child.inkOverflow().moved(link.offset));
@@ -251,7 +270,11 @@ void BoxFragmentBuilder::computeOverflow(const std::vector<PhysicalFragmentLink>
       if (inLine.fragment->isBox()) {
         const auto& child = static_cast<const PhysicalBoxFragment&>(*inLine.fragment);
         inkRect.unite(child.inkOverflow().moved(r.offset));
-        r = scrollableOverflowForPropagation(child).moved(r.offset);
+        const LayoutUnit percentBase = wd.isHorizontal() ? paddingBox.width() - padding.horizontalSum()
+                                                         : paddingBox.height() - padding.verticalSum();
+        const PhysicalRect marginEnd = withInlineEndMargin(r, child, wd, percentBase);
+        r = scrollableOverflowForPropagation(child, self).moved(r.offset);
+        r.uniteEvenIfEmpty(marginEnd);
       } else {
         inkRect.unite(r);
       }
@@ -283,6 +306,11 @@ void BoxFragmentBuilder::computeOverflow(const std::vector<PhysicalFragmentLink>
     const LayoutUnit left = bounds->x() - padding.left, top = bounds->y() - padding.top;
     const LayoutUnit right = bounds->right() + padding.right, bottom = bounds->bottom() + padding.bottom;
     overflow.uniteEvenIfEmpty(adjust({{left, top}, {right - left, bottom - top}}));
+  }
+  if (isScroller && untrimmedLinesBlockEnd_) {
+    const WritingModeConverter converter(writingDirection_, size);
+    const LogicalRect lines{{LayoutUnit(), LayoutUnit()}, {LayoutUnit(), *untrimmedLinesBlockEnd_}};
+    overflow.uniteEvenIfEmpty(converter.toPhysical(lines));
   }
   if (box) {
     const PhysicalBoxStrut outsets = decorationOutsets(box->style());
@@ -322,11 +350,12 @@ RefPtr<const LayoutResult> BoxFragmentBuilder::toBoxFragment() {
   init.isHiddenForPaint = isHiddenForPaint_;
   init.isFirstForNode = isFirstForNode_;
   init.isLastForNode = isLastForNode_;
-  init.isFormattingContextRoot = space_.isNewFormattingContext() || (box && box->establishesNewFormattingContext());
+  init.isFormattingContextRoot =
+      space_.isNewFormattingContext() || (box && establishesNewFormattingContextAfterPropagation(*box));
   if (box) {
     const style::ComputedStyle& s = box->style();
     init.hasLayer = box->isView() || box->isDocumentElement() || s.position() != style::EPosition::Static ||
-                    box->isScrollContainer() || s.opacity() < 1 || !s.transform().empty() || s.translate() ||
+                    isScrollContainerAfterPropagation(*box) || s.opacity() < 1 || !s.transform().empty() || s.translate() ||
                     s.rotate() || s.scale() || s.establishesStackingContext();
   }
   init.children.reserve(children_.size());
@@ -357,6 +386,10 @@ RefPtr<const LayoutResult> BoxFragmentBuilder::toBoxFragment() {
   result.adjoiningObjectTypes = adjoiningObjectTypes_;
   result.hasDescendantThatDependsOnPercentageBlockSize = hasPercentageBlockSizeDescendant_;
   result.linesUntilClamp = linesUntilClamp_;
+  result.endsAtLineClamp = endsAtLineClamp_;
+  std::sort(outOfFlowChildren_.begin(), outOfFlowChildren_.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+  result.outOfFlowChildren = std::move(outOfFlowChildren_);
   result.annotationOverflow = annotationOverflow_;
   result.breakAppeal = breakAppeal_;
   // Candidates OutOfFlowLayoutPart did not take propagate to the parent with physical static positions.

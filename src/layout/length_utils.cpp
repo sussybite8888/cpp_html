@@ -250,7 +250,7 @@ LayoutUnit computeInlineSizeForFragment(const ConstraintSpace& space, const Bloc
   LayoutUnit minSize = resolveInlineLength(space, s, bp, intrinsic, logicalWidthLength(s, LengthKind::Min), LengthKind::Min);
   const LayoutUnit maxSize = resolveInlineLength(space, s, bp, intrinsic, logicalWidthLength(s, LengthKind::Max), LengthKind::Max);
   // CSS Sizing 4 §5.1 automatic minimum size with an aspect ratio.
-  if (usesRatio && autoSize && isAutoLike(logicalWidthLength(s, LengthKind::Min)) && !node.box()->isScrollContainer())
+  if (usesRatio && autoSize && isAutoLike(logicalWidthLength(s, LengthKind::Min)) && !isScrollContainerAfterPropagation(*node.box()))
     minSize = gfx::layoutMax(minSize, intrinsic().sizes.minSize);
   return gfx::layoutMax(gfx::layoutMax(minSize, gfx::layoutMin(extent, maxSize)), bp.inlineSum());
 }
@@ -279,7 +279,7 @@ LayoutUnit computeBlockSizeForFragment(const ConstraintSpace& space, const Block
   MinMaxSizes limits = computeMinMaxBlockSizes(space, node, bp, intrinsicBlockSize);
   // CSS Sizing 4 §5.1: min-height auto with a ratio does not let the content overflow, unless the box scrolls.
   if (fromRatio && intrinsicBlockSize != kIndefiniteSize && isAutoLike(logicalHeightLength(s, LengthKind::Min)) &&
-      !node.box()->isScrollContainer()) {
+      !isScrollContainerAfterPropagation(*node.box())) {
     limits.minSize = gfx::layoutMax(limits.minSize, intrinsicBlockSize);
   }
   return gfx::layoutMax(gfx::layoutMax(limits.minSize, gfx::layoutMin(extent, limits.maxSize)), bp.blockSum());
@@ -525,7 +525,7 @@ MinMaxSizesResult computeMinAndMaxContentContribution(WritingMode containerWriti
 }
 
 LayoutUnit contentBasedMinimumInlineSize(const ConstraintSpace& space, const BlockNode& node, const BoxStrut& bp) {
-  if (node.box()->isScrollContainer()) return bp.inlineSum();
+  if (isScrollContainerAfterPropagation(*node.box())) return bp.inlineSum();
   const style::ComputedStyle& s = node.style();
   const auto intrinsic = [&]() { return node.computeIntrinsicSizes(MinMaxSizesType::Content, space); };
   LayoutUnit size = node.isReplaced() ? computeReplacedSize(node, space, bp).inlineSize : intrinsic().sizes.minSize;
@@ -623,6 +623,39 @@ bool isQuirkyAndFillsViewport(const LayoutBox& box) {
   if (box.isOutOfFlowPositioned() || box.isFloating()) return false;
   const dom::Node* node = box.node();
   return node && !box.isPseudoElement() && node == box.view().document().body() && box.parent() && box.parent()->isDocumentElement();
+}
+
+bool overflowPropagatesToViewport(const LayoutBox& box) {
+  if (box.isDocumentElement()) return true;
+  const style::ComputedStyle& s = box.style();
+  if (s.overflowX() == style::EOverflow::Visible && s.overflowY() == style::EOverflow::Visible) return false;
+  const LayoutObject* parent = box.parent();
+  if (!parent || !parent->isDocumentElement() || !isHTMLElementNamed(box, {"body", "frameset"})) return false;
+  if (const_cast<dom::Document&>(box.node()->document()).body() != box.node()) return false;
+  const style::ComputedStyle& root = parent->style();
+  const auto anyContainment = [](const style::ComputedStyle& c) {
+    const style::ContainFlags f = style::containFlags(c);
+    return f.size || f.inlineSize || f.layout || f.style || f.paint;
+  };
+  return root.overflowX() == style::EOverflow::Visible && root.overflowY() == style::EOverflow::Visible &&
+         isHTMLElementNamed(static_cast<const LayoutBox&>(*parent), {"html"}) && !anyContainment(root) && !anyContainment(s);
+}
+
+bool isScrollContainerAfterPropagation(const LayoutBox& box) {
+  return box.isScrollContainer() && !overflowPropagatesToViewport(box);
+}
+
+// LayoutBox::establishesNewFormattingContext() goes by the box being a scroll container; the rest of its reasons are what is
+// left for a <body> that gave its overflow away.
+bool establishesNewFormattingContextAfterPropagation(const LayoutBox& box) {
+  if (!box.establishesNewFormattingContext()) return false;
+  if (box.isDocumentElement() || !box.isScrollContainer() || !overflowPropagatesToViewport(box)) return true;
+  const style::ComputedStyle& s = box.style();
+  const style::EDisplay display = s.display();
+  const FormattingContextKind parent = box.parentBox()->formattingContextKind();
+  return box.isFloating() || box.isOutOfFlowPositioned() || (display != style::EDisplay::Block && display != style::EDisplay::ListItem) ||
+         parent == FormattingContextKind::Flex || parent == FormattingContextKind::Grid || s.columnCount().has_value() ||
+         !s.columnWidth().isAuto();
 }
 
 bool isQuirkyContainer(const LayoutBox& box) {
