@@ -19,6 +19,7 @@ namespace {
 constexpr int kMaxReflectionDepth = 2;
 constexpr int kMaxFrameDepth = 32;
 constexpr int64_t kMaxMaskPixels = 1 << 25;
+constexpr int kMaxPlaneSide = 16384;
 
 gfx::FilterChain scaledFilters(const gfx::FilterChain& chain, float scale, bool backdrop) {
   gfx::FilterChain out = chain;
@@ -189,31 +190,41 @@ class Interpreter {
                                         static_cast<float>(clip.height)));
   }
 
-  // A plane whose bounds dwarf the canvas keeps only what its warp can show.
+  // The current clip in the device space the layer options are written in.
+  gfx::IntRect deviceClip() const {
+    gfx::IntRect clip = canvas_.clipBounds();
+    clip.x -= static_cast<int>(std::lround(surfaceShift_.x));
+    clip.y -= static_cast<int>(std::lround(surfaceShift_.y));
+    return clip;
+  }
+
+  // A plane whose bounds dwarf the canvas keeps only what its warp can show, and never exceeds the largest side a canvas
+  // may have (gfx's coverage rasteriser only handles rows up to 32767; a page can make a plane far taller).
   void limitPlaneBounds(gfx::LayerOptions& o) const {
     if (!o.transform) return;
-    gfx::IntRect limit(0, 0, canvas_.width(), canvas_.height());
+    gfx::IntRect clip = deviceClip();
     int64_t area = static_cast<int64_t>(o.bounds.width) * o.bounds.height;
-    int64_t canvasArea = static_cast<int64_t>(limit.width) * limit.height;
-    if (area <= std::max<int64_t>(canvasArea * 4, 1 << 20)) return;
-    std::optional<gfx::Transform> inverse = o.transform->inverse();
-    if (!inverse || o.transform->hasPerspective()) return;   // ExtCanvas still caps the surface size
-    gfx::Rect mapped = inverse->mapRect(gfx::Rect(static_cast<float>(limit.x), static_cast<float>(limit.y),
-                                                  static_cast<float>(limit.width), static_cast<float>(limit.height)));
-    if (!std::isfinite(mapped.x + mapped.y + mapped.width + mapped.height)) return;
-    gfx::IntRect visible = gfx::enclosingIntRect(mapped).inflated(2, 2).intersection(o.bounds);
-    if (!visible.isEmpty()) o.bounds = visible;
+    int64_t clipArea = static_cast<int64_t>(clip.width) * clip.height;
+    if (area > std::max<int64_t>(clipArea * 4, 1 << 20) || o.bounds.width > kMaxPlaneSide || o.bounds.height > kMaxPlaneSide) {
+      if (std::optional<gfx::Transform> inverse = o.transform->inverse()) {
+        gfx::Rect mapped = inverse->mapRect(gfx::Rect(static_cast<float>(clip.x), static_cast<float>(clip.y), static_cast<float>(clip.width),
+                                                      static_cast<float>(clip.height)));
+        if (std::isfinite(mapped.x + mapped.y + mapped.width + mapped.height)) {
+          gfx::IntRect visible = gfx::enclosingIntRect(mapped).inflated(2, 2).intersection(o.bounds);
+          if (!visible.isEmpty()) o.bounds = visible;
+        }
+      }
+    }
+    o.bounds.width = std::min(o.bounds.width, kMaxPlaneSide);
+    o.bounds.height = std::min(o.bounds.height, kMaxPlaneSide);
   }
 
   // A group only needs what can reach the current clip, grown by what its filters spread. A huge masked box then renders its
   // masks for the visible part alone. (A plane or a reflection can bring any part of the group into view.)
   void limitGroupBounds(gfx::LayerOptions& o, const LayerParams& p) const {
     if (p.transform3d || p.reflection || o.bounds.isEmpty()) return;
-    gfx::IntRect clip = canvas_.clipBounds();
-    clip.x -= static_cast<int>(std::lround(surfaceShift_.x));
-    clip.y -= static_cast<int>(std::lround(surfaceShift_.y));
     int outset = static_cast<int>(std::ceil(filterChainOutset(o.filters))) + 2;
-    gfx::IntRect visible = o.bounds.intersection(clip.inflated(outset, outset));
+    gfx::IntRect visible = o.bounds.intersection(deviceClip().inflated(outset, outset));
     if (!visible.isEmpty()) o.bounds = visible;
   }
 
@@ -303,6 +314,7 @@ class Interpreter {
   size_t runLayer(const DisplayList& list, const std::vector<uint32_t>& ends, size_t index, int depth) {
     const LayerParams& p = std::get<BeginLayerItem>(list.items()[index]).params;
     const size_t end = ends[index];
+    if (p.transform3d && !p.transform3d->isInvertible()) return end;   // a singular plane has no area on screen
     if (!p.bounds.isEmpty() && p.backdropFilters.empty()) {
       gfx::Rect reach = p.bounds;
       if (p.reflection) reach = reach.unionRect(p.reflection->mirror().mapRect(reach));
@@ -326,7 +338,11 @@ class Interpreter {
       gfx::Transform toDevice = gfx::Transform::fromAffine(base);
       std::optional<gfx::Transform> fromDevice = toDevice.inverse();
       mirror = toDevice * gfx::Transform::fromAffine(p.reflection->mirror()) * fromDevice.value_or(gfx::Transform());
-      copy.bounds = o.bounds;
+      // What the mirror brings into view of the group (it is its own inverse); nothing more is worth a surface.
+      gfx::IntRect clip = deviceClip();
+      gfx::Rect seen = mirror.mapRect(gfx::Rect(static_cast<float>(clip.x), static_cast<float>(clip.y), static_cast<float>(clip.width), static_cast<float>(clip.height)));
+      copy.bounds = o.bounds.intersection(gfx::enclosingIntRect(seen).inflated(2, 2));
+      if (copy.bounds.isEmpty()) copy.bounds = gfx::IntRect(o.bounds.x, o.bounds.y, 1, 1);
       copy.transform = mirror;
       copy.isolate = true;
       if (p.reflection->maskList) {

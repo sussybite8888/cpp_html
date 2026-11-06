@@ -1179,6 +1179,17 @@ TEST(PaintTransforms, SingularAndHugeMatricesDoNotCrash) {
   EXPECT_TRUE(px != nullptr);
 }
 
+TEST(PaintTransforms, TallPlanesWithAShapeStayBounded) {
+  // A plane far taller than a canvas may be, with a clip shape over all of it, and one whose matrix has no area at all.
+  Page p("#a{width:50px;height:100000px;background:#f00;transform-origin:0 0;clip-path:inset(0);"
+         "transform:matrix3d(1,0,0,.0001, 0,1,0,0, 0,0,1,0, 0,0,0,1)}", "<div id=a></div>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 10, 10, kRed);
+  Page q("body{backdrop-filter:blur(4px);transform:matrix3d(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,0)}#a{height:100000px;background:#f00}", "<div id=a></div>");
+  px = q.paint();
+  EXPECT_PIXEL(px, 10, 10, kWhite);
+}
+
 // --- child frames, foreign content, raster ------------------------------------------------------------------------------
 
 TEST(PaintFrames, ChildFrameListDrawsAtTheContentBox) {
