@@ -97,6 +97,13 @@ bool staysOffFirstLine(const LayoutObject& o) {
   return true;
 }
 
+// A block-in-inline wrapper an inline was just inserted into: normalization is about to take that inline out of it.
+bool startsWithInline(const LayoutObject& wrapper) {
+  for (const LayoutObject* c = wrapper.firstChild(); c; c = c->nextSibling())
+    if (!staysOffFirstLine(*c)) return c->isInlineLevel();
+  return false;
+}
+
 }  // namespace
 
 // The element's ::first-letter style, from a stored style (hand-built) or its rules; null when no rule targets it.
@@ -157,7 +164,8 @@ LayoutText* LayoutTreeBuilder::findFirstLetterText(LayoutObject& box, size_t& le
       enter = false;
     } else if (o->isBox()) {
       if (o->isInlineLevel() || !isFirstLetterContainer(*o)) return nullptr;  // atomic inlines, tables, flex, grid
-      if (o->parent()->isInline()) return nullptr;                            // a block inside an inline ends the line
+      if (o->parent()->isInline() && !(o->isAnonymousBox() && startsWithInline(*o)))
+        return nullptr;  // a block inside an inline ends the line
       // In-flow content in front of a block is a line of its own, wrapped or (children not normalized yet) about to be.
       // An anonymous parent may be about to go, so what is in front of it counts as well.
       if (!o->isAnonymousBox()) {

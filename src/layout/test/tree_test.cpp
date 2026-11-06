@@ -964,6 +964,124 @@ TEST(LayoutTreeUpdate, ContentAndMarkerPositionChangesRebuild) {
   EXPECT_TRUE(p.obj("l").firstChild()->isInline());
 }
 
+TEST(LayoutTreeUpdate, FirstLetterFindsAnInlineInsertedBeforeABlockInInline) {
+  // The inline lands in the block-in-inline wrapper and leaves it only at the end of the update, after the search.
+  Page p(u"<!doctype html><style>#o::first-letter{color:red}</style><body><div id=o><i id=i><div id=d>x</div></i></div>"
+         u"<div id=h hidden><q id=q>j</q></div>");
+  EXPECT_TRUE(p.el("o").pseudoElementLayoutObject(dom::PseudoKey(dom::PseudoId::FirstLetter)) == nullptr);
+  ExceptionState es;
+  p.el("i").insertBefore(&p.el("q"), &p.el("d"), es);
+  p.update();
+  EXPECT_TRUE(p.el("o").pseudoElementLayoutObject(dom::PseudoKey(dom::PseudoId::FirstLetter)) != nullptr);
+  const std::string incremental = p.dumpView();
+  p.view->treeBuilder().rebuildAll(*p.doc);
+  EXPECT_EQ(incremental, p.dumpView());
+}
+
+TEST(LayoutTreeUpdate, ListStyleChangesUpdateMarkers) {
+  // Each class change must give the tree a rebuild gives, and what Chrome shows. list-style asks only for layout, so nothing
+  // but the comparison with what attachMarker would make can notice these.
+  const char16_t* const sheet =
+      u"<!doctype html><style>.none{list-style-type:none}.dec{list-style-type:decimal}.img{list-style-image:linear-gradient(red,blue)}"
+      u".img2{list-style-image:linear-gradient(blue,red)}.imgnone{list-style-image:linear-gradient(red,blue);list-style-type:none}"
+      u".in{list-style-position:inside}</style><body>";
+  auto cls = dom::QualifiedName::attribute(AtomicString("class"));
+  const std::string kDisc = "Marker ::marker\n  Text \"\xE2\x80\xA2 \"\nText \"t\"\n";
+  const std::string kOne = "Marker ::marker\n  Text \"1. \"\nText \"t\"\n";
+  const std::string kImage = "Marker ::marker\n  Replaced anon\nText \"t\"\n";
+  const std::string kNothing = "Text \"t\"\n";
+  const struct {
+    const char* from;
+    const char* to;
+    std::string want;
+  } kCases[] = {
+      {"none", "dec", kOne},    {"none", "img", kImage},     {"none", "", kDisc},    {"", "img", kImage},
+      {"img", "", kDisc},       {"", "none", kNothing},      {"img", "none", kNothing}, {"dec", "none", kNothing},
+      {"", "dec", kOne},        {"dec", "", kDisc},          {"imgnone", "none", kNothing}, {"imgnone", "dec", kOne},
+      {"none", "imgnone", kImage}, {"dec", "img", kImage},
+  };
+  for (const auto& c : kCases) {
+    const std::string name = std::string(c.from) + " to " + c.to;
+    for (bool onParent : {false, true}) {  // the property is inherited: a list changing its class is the common page
+      Page p(std::u16string(sheet) + u"<ul id=u><li id=l>t</li></ul>");
+      dom::Element& e = p.el(onParent ? "u" : "l");
+      e.setAttribute(cls, AtomicString(c.from));
+      p.update();
+      e.setAttribute(cls, AtomicString(c.to));
+      p.update();
+      EXPECT_EQ(p.dump("l"), c.want) << name;
+      const std::string incremental = p.dumpView();
+      p.view->treeBuilder().rebuildAll(*p.doc);
+      EXPECT_EQ(incremental, p.dumpView()) << name;
+    }
+  }
+}
+
+TEST(LayoutTree, MarkerWithInitialListStyleImageShowsItsType) {
+  // `initial` clears the StyleImage of an inherited list-style-image: the bullet comes back.
+  Page p(u"<!doctype html><style>ul{list-style-image:linear-gradient(red,blue)}li{list-style-image:initial}</style><body><ul><li id=l>t</li></ul>");
+  EXPECT_EQ(p.dump("l"), "Marker ::marker\n  Text \"\xE2\x80\xA2 \"\nText \"t\"\n");
+}
+
+TEST(LayoutTreeUpdate, MarkerImageFollowsItsValue) {
+  // Another image is another child; a restyle with the same image keeps the box, as each resolve makes a new StyleImage.
+  Page p(u"<!doctype html><style>li{list-style-image:linear-gradient(red,blue)}li.b{list-style-image:linear-gradient(blue,red)}"
+         u"li.c{color:red}</style><body><ul><li id=l>t</li></ul>");
+  auto cls = dom::QualifiedName::attribute(AtomicString("class"));
+  const LayoutObject* marker = p.el("l").pseudoElementLayoutObject(dom::PseudoKey(dom::PseudoId::Marker));
+  ASSERT_TRUE(marker && marker->firstChild());
+  p.el("l").setAttribute(cls, AtomicString("c"));
+  p.update();
+  EXPECT_TRUE(p.el("l").pseudoElementLayoutObject(dom::PseudoKey(dom::PseudoId::Marker)) == marker);
+  p.el("l").setAttribute(cls, AtomicString("b"));
+  p.update();
+  marker = p.el("l").pseudoElementLayoutObject(dom::PseudoKey(dom::PseudoId::Marker));
+  ASSERT_TRUE(marker && marker->firstChild());
+  ASSERT_TRUE(marker->style().listStyleImage() != nullptr);
+  EXPECT_TRUE(static_cast<const LayoutGeneratedImage*>(marker->firstChild())->image() == marker->style().listStyleImage());
+}
+
+TEST(LayoutTreeUpdate, MarkersNestedInPseudosFollowListStyle) {
+  // ::before::marker has no stored style: no difference is ever merged for it, and only a comparison can see it change.
+  Page p(u"<!doctype html><style>#a::before{content:'x';display:list-item}#a.none{list-style-type:none}#a.in{list-style-position:inside}"
+         u"#a.img{list-style-image:linear-gradient(red,blue)}#a.red{color:red}.c{display:contents}</style><body><div id=a>t</div>");
+  auto cls = dom::QualifiedName::attribute(AtomicString("class"));
+  dom::PseudoKey before(dom::PseudoId::Before);
+  dom::PseudoKey nested(dom::PseudoId::Marker, AtomicString(), &before);
+  dom::Element& a = p.el("a");
+  auto kindOf = [&]() -> std::string {
+    const LayoutObject* m = a.pseudoElementLayoutObject(nested);
+    if (!m) return "none";
+    const LayoutObject* child = m->firstChild();
+    std::string kind = m->isListMarker() ? "outside" : "inside";
+    return kind + (child && !child->isText() ? " image" : "");
+  };
+  auto matchesRebuild = [&](const char* name) {
+    const std::string incremental = p.dumpView();
+    p.view->treeBuilder().rebuildAll(*p.doc);
+    EXPECT_EQ(incremental, p.dumpView()) << name;
+  };
+  EXPECT_EQ(kindOf(), std::string("outside"));
+  for (const auto& [c, want] : std::vector<std::pair<const char*, const char*>>{{"in", "inside"}, {"", "outside"}, {"none", "none"}, {"", "outside"},
+                                                                               {"img", "outside image"}, {"", "outside"}, {"c none", "none"},
+                                                                               {"c", "outside"}, {"c in", "inside"}}) {
+    a.setAttribute(cls, AtomicString(c));
+    p.update();
+    EXPECT_EQ(kindOf(), std::string(want)) << c;
+    matchesRebuild(c);
+  }
+  // A marker that stays keeps following its ::before, whose style is what it inherits from.
+  a.setAttribute(cls, AtomicString(""));
+  p.update();
+  const LayoutObject* kept = a.pseudoElementLayoutObject(nested);
+  ASSERT_TRUE(kept != nullptr);
+  const style::StyleColor black = kept->style().color();
+  a.setAttribute(cls, AtomicString("red"));
+  p.update();
+  EXPECT_TRUE(a.pseudoElementLayoutObject(nested) == kept);
+  EXPECT_FALSE(kept->style().color() == black);
+}
+
 TEST(LayoutTree, GeneratedChildrenOnFormControls) {
   // Chrome: not in text controls or a platform <select>; a checkbox and a <button> do generate them.
   Page p(u"<!doctype html><style>*::before{content:'g'}</style><body><input id=t><textarea id=a></textarea><select id=s></select>"
@@ -1025,11 +1143,12 @@ TEST(LayoutTreeUpdate, RandomMutationsMatchAFullRebuild) {
   const std::u16string markup =
       u"<!doctype html><style>.b{display:block}.i{display:inline}.f{float:left}.c{display:contents}.n{display:none}.a{position:absolute}"
       u".l{display:list-item}.ib{display:inline-block}.fx{display:flex}.p{white-space:pre}.m{list-style-position:inside}"
-      u".g::before{content:'G' counter(x)}.g::after{content:'H'}.t{counter-increment:x}#e3::first-letter,#e5::first-letter,#e7::first-letter,#e9::first-letter,#e10::first-letter,#e12::first-letter{color:red}"
+      u".g::before{content:'G' counter(x)}.g::after{content:'H'}.t{counter-increment:x}.ln{list-style-type:none}.ld{list-style-type:decimal}"
+      u".li{list-style-image:linear-gradient(red,blue)}.lp::before{content:'P';display:list-item}#e3::first-letter,#e5::first-letter,#e7::first-letter,#e9::first-letter,#e10::first-letter,#e12::first-letter{color:red}"
       u"::backdrop{display:block}</style><body>"
       u"<div id=r>a <b id=e0>b<i id=e1> c </i></b> <i id=e2>\"</i><div id=e3>d<span id=e4>e</span> </div> f<p id=e5> g</p><dialog id=e6>h<q id=e7>j</q></dialog>"
       u"<dialog id=e8><span id=e9>k</span></dialog><ul id=e10><li id=e11>l</li> <li id=e12> m</li></ul></div>";
-  const char* classes[] = {"", "b", "i", "f", "c", "n", "a", "l", "ib", "fx", "p", "m", "g", "t", "c g", "b g", "l g", "f g", "i g t", "l m g"};
+  const char* classes[] = {"", "b", "i", "f", "c", "n", "a", "l", "ib", "fx", "p", "m", "g", "t", "c g", "b g", "l g", "f g", "i g t", "l m g", "ln", "ld", "li", "l ln", "l ld", "l li", "ln li", "lp", "lp m", "lp ln", "lp li", "c lp"};
   const int kElements = 13;
   std::vector<std::string> ids;
   for (int i = 0; i < kElements; ++i) ids.push_back("e" + std::to_string(i));

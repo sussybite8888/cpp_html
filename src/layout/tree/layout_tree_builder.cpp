@@ -653,7 +653,13 @@ void LayoutTreeBuilder::refreshDerivedStyles(dom::Element& element, LayoutObject
   if (object) refreshAnonymous(*object);
   element.forEachPseudoElementData([&](const dom::PseudoKey& key, const auto&, LayoutObject*) {
     LayoutObject* o = element.pseudoElementLayoutObject(key);
-    const auto& ps = element.pseudoElementStyle(key);
+    std::shared_ptr<const style::ComputedStyle> ps = element.pseudoElementStyle(key);
+    if (o && !ps && key.id == dom::PseudoId::Marker) {  // not stored: resolved from what it is the marker of
+      const auto& outer = key.parent ? element.pseudoElementStyle(*key.parent) : s;
+      const LayoutObject* outerBox = key.parent ? element.pseudoElementLayoutObject(*key.parent) : nullptr;
+      if (outer) ps = markerStyle(element, key, *outer);
+      else if (outerBox) ps = markerStyle(element, key, outerBox->style());
+    }
     if (!o || !ps) return;
     if (key.id == dom::PseudoId::FirstLetter) return;  // updateFirstLetter
     if (ps->isDisplayContents()) {  // its box is a plain inline: see attachPseudo
@@ -667,13 +673,40 @@ void LayoutTreeBuilder::refreshDerivedStyles(dom::Element& element, LayoutObject
   });
 }
 
+// CSS Lists 3 §3: whether a marker of this element, or of one of its generated boxes, should now be there or not, or be
+// another kind of box. The same decisions as attachElementContents and attachPseudo, through planMarker.
+bool LayoutTreeBuilder::markersOutOfDate(dom::Element& element) const {
+  const std::shared_ptr<const style::ComputedStyle>& s = element.computedStyle();
+  if (!s || s->isDisplayNone()) return false;
+  const dom::PseudoKey key(dom::PseudoId::Marker);
+  if (const LayoutObject* object = element.layoutObject(); object && object->canHaveChildren()) {
+    const LayoutObject* existing = element.pseudoElementLayoutObject(key);
+    if (canHaveGeneratedChildren(element, *s) && styleIsListItem(*s)) {
+      if (!markerIsCurrent(existing, planMarker(element, key, *s, *object))) return true;
+    } else if (existing) {
+      return true;
+    }
+  }
+  bool stale = false;
+  element.forEachPseudoElementData([&](const dom::PseudoKey& outer, const auto& stored, LayoutObject* box) {
+    if (stale || !box || outer.id == dom::PseudoId::Marker) return;
+    const dom::PseudoKey nested(dom::PseudoId::Marker, AtomicString(), &outer);
+    const LayoutObject* existing = element.pseudoElementLayoutObject(nested);
+    const style::ComputedStyle& itemStyle = stored ? *stored : box->style();
+    if (styleIsListItem(itemStyle)) stale = !markerIsCurrent(existing, planMarker(element, nested, itemStyle, *box));
+    else stale = existing != nullptr;
+  });
+  return stale;
+}
+
 void LayoutTreeBuilder::applyStyleChange(const style::StyleRecalcChange& change) {
   dom::Element* element = change.element;
   if (!element) return;
   const std::shared_ptr<const style::ComputedStyle>& s = element->computedStyle();
   LayoutObject* object = element->layoutObject();
   // The merged difference includes the generated boxes': a changed `content` or marker position rebuilds them too.
-  if (change.reattach || change.diff.reattach || (s && !object && !s->isDisplayNone() && !s->isDisplayContents())) {
+  if (change.reattach || change.diff.reattach || (s && !object && !s->isDisplayNone() && !s->isDisplayContents()) ||
+      markersOutOfDate(*element)) {
     detachSubtree(*element);
     if (element == view_.document().documentElement()) needsDocumentSync_ = true;  // no parent box to reconcile
     else reconcileFrom(*element);

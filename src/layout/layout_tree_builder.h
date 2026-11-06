@@ -73,6 +73,7 @@ class LayoutTreeBuilder {
   void syncDocument(dom::Document&);
   void syncLogicalText(dom::Text&, LayoutText&);
   void applyStyleChange(const style::StyleRecalcChange&);
+  bool markersOutOfDate(dom::Element&) const;
   void refreshDerivedStyles(dom::Element&, LayoutObject* object, const style::StyleDifference&);
   void destroyObject(LayoutObject&);
   void detachElementPseudos(dom::Element&);
@@ -93,6 +94,18 @@ class LayoutTreeBuilder {
   void moveChild(LayoutObject& child, LayoutObject& newParent, LayoutObject* before);
 
   // tree/generated_content.cpp
+  struct MarkerPlan {
+    std::shared_ptr<const style::ComputedStyle> style;
+    RefPtr<style::StyleImage> image;
+    bool generates = false;
+    bool inside = false;
+    bool normal = false;  // `content: normal`: the children come from list-style, not from `content`
+    bool showsImage = false;
+  };
+  std::shared_ptr<const style::ComputedStyle> markerStyle(dom::Element&, const dom::PseudoKey&,
+                                                          const style::ComputedStyle& itemStyle) const;
+  MarkerPlan planMarker(dom::Element&, const dom::PseudoKey&, const style::ComputedStyle& itemStyle, const LayoutObject& item) const;
+  static bool markerIsCurrent(const LayoutObject* existing, const MarkerPlan&);
   void attachMarker(dom::Element&, const dom::PseudoKey* outer, const style::ComputedStyle& itemStyle, LayoutObject&);
   LayoutObject* attachPseudo(dom::Element&, const dom::PseudoKey&, std::shared_ptr<const style::ComputedStyle>,
                              AttachContext&);

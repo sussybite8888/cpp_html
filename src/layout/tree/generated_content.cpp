@@ -105,40 +105,69 @@ void LayoutTreeBuilder::attachGeneratedContent(const style::ComputedStyle& style
   markChildListChanged(box);
 }
 
-// CSS Lists 3 §3.1-§3.5: `content: normal` shows list-style-image, else list-style-type; other `content` values generate
-// like ::before. An outside marker is a LayoutListMarker, first child of the list item; an inside one an inline.
+// The style of a ::marker: the stored one, or resolved for those style recalc does not store (nested in a pseudo-element,
+// on an inline list item). CSS Lists 3 §3.1 applies even with no engine to ask (hand-built styles).
+std::shared_ptr<const style::ComputedStyle> LayoutTreeBuilder::markerStyle(dom::Element& element, const PseudoKey& key,
+                                                                           const style::ComputedStyle& itemStyle) const {
+  std::shared_ptr<const style::ComputedStyle> s = element.pseudoElementStyle(key);
+  if (!s && view_.styleEngine()) s = view_.styleEngine()->resolvePseudoStyle(element, key, itemStyle);
+  if (s) return s;
+  style::ComputedStyleBuilder b = style::ComputedStyleBuilder::inheriting(itemStyle);
+  b.setDisplay(itemStyle.listStylePosition() == style::EListStylePosition::Inside ? style::EDisplay::Inline
+                                                                                  : style::EDisplay::InlineBlock);
+  return b.build();
+}
+
+// CSS Lists 3 §3.1-§3.5: `content: normal` shows list-style-image, else list-style-type, and nothing with neither; other
+// `content` values generate like ::before. An outside marker is a LayoutListMarker, an inside one an inline.
+LayoutTreeBuilder::MarkerPlan LayoutTreeBuilder::planMarker(dom::Element& element, const PseudoKey& key,
+                                                            const style::ComputedStyle& itemStyle, const LayoutObject& item) const {
+  MarkerPlan plan;
+  plan.style = markerStyle(element, key, itemStyle);
+  const style::ComputedStyle& s = *plan.style;
+  if (s.isDisplayNone() || s.contentData().isNone()) return plan;
+  plan.normal = s.contentData().isNormal();
+  if (plan.normal) plan.image = s.listStyleImage();
+  plan.showsImage = plan.image && !plan.image->errorOccurred();
+  if (plan.normal && !plan.showsImage && s.listStyleType().kind == style::ListStyleType::Kind::None) return plan;
+  plan.generates = true;
+  plan.inside = s.display() == style::EDisplay::Inline || item.isInline();
+  return plan;
+}
+
+// Whether `existing` is what attachMarker would make from `plan`. A style change does not say so by itself: list-style
+// only asks for layout, and a nested marker's style is not stored, so no difference is ever merged for it. Compares with
+// the style the marker box still has, which is the one it was built from: StyleImage objects are new on each resolve,
+// their values are not, and the marker text follows the style when the counters run.
+bool LayoutTreeBuilder::markerIsCurrent(const LayoutObject* existing, const MarkerPlan& plan) {
+  if (!existing || !plan.generates) return !existing && !plan.generates;
+  if (existing->isListMarker() == plan.inside) return false;
+  const style::ComputedStyle& old = existing->style();
+  if (!(old.contentData() == plan.style->contentData())) return false;
+  if (!plan.normal) return true;
+  const LayoutObject* child = existing->firstChild();
+  const bool hasImage = child && child->kind() == LayoutObjectKind::Replaced;
+  if (hasImage != plan.showsImage) return false;
+  return !hasImage || old.listStyleImageValue() == plan.style->listStyleImageValue();
+}
+
 void LayoutTreeBuilder::attachMarker(dom::Element& element, const PseudoKey* outer, const style::ComputedStyle& itemStyle,
                                      LayoutObject& item) {
   PseudoKey key(PseudoId::Marker, AtomicString(), outer);
-  std::shared_ptr<const style::ComputedStyle> s = element.pseudoElementStyle(key);
-  if (!s && view_.styleEngine()) s = view_.styleEngine()->resolvePseudoStyle(element, key, itemStyle);
-  if (!s) {
-    // No ::marker rule reaches it (nested pseudos, hand-built styles): CSS Lists 3 §3.1 applies anyway.
-    style::ComputedStyleBuilder b = style::ComputedStyleBuilder::inheriting(itemStyle);
-    b.setDisplay(itemStyle.listStylePosition() == style::EListStylePosition::Inside ? style::EDisplay::Inline
-                                                                                    : style::EDisplay::InlineBlock);
-    s = b.build();
-  }
-  if (s->isDisplayNone()) return;
-  const style::ContentData& content = s->contentData();
-  if (content.isNone()) return;
-  const bool normal = content.isNormal();
-  // The computed value stands in for the StyleImage while no image factory is installed.
-  RefPtr<style::StyleImage> image = normal ? s->listStyleImage() : nullptr;
-  const bool showsImage = normal && (image ? !image->errorOccurred() : s->listStyleImageValue().get() != nullptr);
-  if (normal && !showsImage && s->listStyleType().kind == style::ListStyleType::Kind::None) return;
-  const bool inside = s->display() == style::EDisplay::Inline || item.isInline();
+  MarkerPlan plan = planMarker(element, key, itemStyle, item);
+  if (!plan.generates) return;
+  const std::shared_ptr<const style::ComputedStyle>& s = plan.style;
   std::unique_ptr<LayoutObject> owned;
-  if (inside) owned = std::make_unique<LayoutInline>(&element, s, key);
+  if (plan.inside) owned = std::make_unique<LayoutInline>(&element, s, key);
   else owned = std::make_unique<LayoutListMarker>(element, s, key);
   LayoutObject* marker = owned.get();
   item.insertChild(std::move(owned), item.firstChild());
-  if (!normal) {
+  if (!plan.normal) {
     attachGeneratedContent(*s, *marker);
-  } else if (showsImage) {
+  } else if (plan.showsImage) {
     style::ComputedStyleBuilder b = style::ComputedStyleBuilder::inheriting(*s);
     b.setDisplay(style::EDisplay::Inline);
-    marker->insertChild(std::make_unique<LayoutGeneratedImage>(b.build(), image), nullptr);
+    marker->insertChild(std::make_unique<LayoutGeneratedImage>(b.build(), plan.image), nullptr);
   } else {
     marker->insertChild(std::make_unique<LayoutText>(nullptr, s, String()), nullptr);  // CounterTree fills it
   }
