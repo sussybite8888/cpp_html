@@ -1,0 +1,19 @@
+{
+ "interfaces": {
+  "MediaList": {"idl": ["cssom.idl"], "header": "bindings/custom/css/css_glue.h", "class": "web::css::MediaList", "members": {"mediaText": {"get": "mediaText", "set": "setMediaText"}}},
+  "StyleSheet": {"idl": ["cssom.idl"], "header": "bindings/custom/css/css_glue.h", "class": "web::bindings::csscustom::StyleSheetBase", "members": {"ownerNode": {"custom": true}}},
+  "CSSStyleSheet": {"idl": ["cssom.idl"], "header": "bindings/custom/css/css_glue.h", "class": "web::css::CSSStyleSheet", "members": {"constructor": {"custom": true}, "rules": {"get": "cssRules"}, "addRule": {"impl": "web::bindings::csscustom::addRule"}, "removeRule": {"impl": "web::bindings::csscustom::removeRule"}}},
+  "StyleSheetList": {"idl": ["cssom.idl"], "custom": true},
+  "CSSRuleList": {"idl": ["cssom.idl"], "header": "bindings/custom/css/css_glue.h", "class": "web::css::CSSRuleList"},
+  "CSSStyleDeclaration": {"idl": ["cssom.idl"], "header": "bindings/custom/css/css_glue.h", "class": "web::css::CSSStyleDeclaration"},
+  "CSSStyleProperties": {"idl": ["cssom.idl"], "custom": true},
+  "CSS": {"idl": ["cssom.idl", "css-conditional.idl", "css-properties-values-api.idl"], "header": "bindings/custom/css/css_glue.h", "freeFunctions": "web::bindings::csscustom", "members": {"escape": {"impl": "cssEscape"}, "supports": {"impl": "cssSupports"}, "registerProperty": {"impl": "registerProperty"}}}
+ },
+ "partials": {
+  "LinkStyle": {"idl": ["cssom.idl"], "header": "bindings/custom/css/css_glue.h", "freeFunctions": "web::bindings::csscustom", "members": {"sheet": {"get": "linkSheet"}}},
+  "ElementCSSInlineStyle": {"idl": ["cssom.idl"], "header": "bindings/custom/css/css_glue.h", "freeFunctions": "web::bindings::csscustom", "members": {"style": {"custom": true}}}
+ },
+ "dictionaries": {
+  "PropertyDefinition": {"header": "bindings/custom/css/css_glue.h", "struct": "web::bindings::csscustom::PropertyDefinition"}
+ }
+}
