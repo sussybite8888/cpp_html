@@ -1,6 +1,8 @@
 // Box tree operations, dirty bits and containing blocks (docs/design/layout.md §2). Created by w0-layout; owned
 // afterwards by layout-tree.
 #include "layout/layout_object.h"
+#include "layout/forms/form_control_layout.h"
+#include "layout/replaced/replaced_sizing.h"
 
 #include "dom/character_data.h"
 #include "dom/document.h"
@@ -308,6 +310,8 @@ FormattingContextKind LayoutBox::formattingContextKind() const {
   if (node() && node()->isElementNode() && !isPseudoElement()) {
     const auto& e = static_cast<const dom::Element&>(*node());
     if (e.isHTMLElement() && e.localName() == AtomicString("fieldset")) return FormattingContextKind::Fieldset;
+    // Form controls share the Fieldset context kind: forms/ sizes them (layoutFieldset hands them to layoutFormControl).
+    if (e.isHTMLElement() && formControlHasOwnLayout(e)) return FormattingContextKind::Fieldset;
     if (e.isHTMLElement() && e.localName() == AtomicString("frameset")) return FormattingContextKind::Frameset;
   }
   return FormattingContextKind::Block;
@@ -427,14 +431,8 @@ gfx::IntrinsicSize LayoutGeneratedImage::intrinsicSize() const {
   return image_ ? image_->intrinsicSize(style().effectiveZoom()) : gfx::IntrinsicSize();
 }
 
-// CSS 2.1 §10.3.2 / HTML §15.4.1: the default object size is 300x150 for canvas, iframe, video, embed and object;
-// images get their natural size from layout-replaced-forms.
-gfx::IntrinsicSize LayoutReplaced::intrinsicSize() const {
-  if (replacedKind_ == ReplacedKind::Image || replacedKind_ == ReplacedKind::FormControl ||
-      replacedKind_ == ReplacedKind::Other)
-    return {};
-  return {300.f, 150.f, 2.f};
-}
+// CSS Images 3 §4, HTML §15.4: natural size and ratio of the element's content (replaced/replaced_sizing.cpp).
+gfx::IntrinsicSize LayoutReplaced::intrinsicSize() const { return replacedNaturalSize(*this); }
 
 LayoutListMarker::LayoutListMarker(dom::Element& listItem, std::shared_ptr<const style::ComputedStyle> style,
                                    const dom::PseudoKey& key)

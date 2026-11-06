@@ -2,11 +2,25 @@
  * macOS theme additions to Blink's html.css (ARCHITECTURE.md §15): the defaults Chrome applies on macOS from its
  * platform theme rather than from html.css. Every rule is measured against Chrome 156 (getComputedStyle of the form
  * controls; style-cascade). layout-replaced-forms extends this sheet with the form-control geometry it measures on
- * tests/pages/forms.
+ * tests/pages/forms (sizes that depend on the font are computed by src/layout/forms/form_control_layout.cpp).
  */
 @namespace "http://www.w3.org/1999/xhtml";
 
 /* Radio buttons are round in the macOS theme (border-top-left-radius: 50% with appearance: auto). */
 input[type="radio" i] {
     border-radius: 50%;
+}
+
+/* The control font. html.css gives a <select> `font: -internal-auto-base(-webkit-small-control, inherit)`, which the
+ * cascade resolves to the inherited font; Chrome's select is Arial 13.3333px like the other controls. */
+select, select:not(:-internal-list-box) {
+    font: -webkit-small-control;
+}
+
+/* A drop-down <select> shows its selected label from the menulist's inner box; its options are not rendered
+ * (HTMLOptionElement::LayoutObjectIsNeeded is false outside a list box and a customizable select). !important beats
+ * html.css's `select:not(:-internal-list-box):not([multiple]) option` rules of customizable select. */
+select:not(:-internal-list-box) option,
+select:not(:-internal-list-box) optgroup {
+    display: none !important;
 }
