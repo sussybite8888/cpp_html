@@ -287,11 +287,11 @@ void paintCanvasBackgroundImages(PaintContext& ctx) {
   if (!source || !source->isBox()) return;
   const BoxPaintProperties* p = ctx.trees().propertiesFor(*source);
   if (!p || p->ownEffect) return;   // with an effect it is a stacking context: its own order is the right one
-  const auto& box = static_cast<const layout::LayoutBox&>(*source);
-  const PhysicalBoxFragment* fragment = box.firstFragment();
+  const auto& sourceBox = static_cast<const layout::LayoutBox&>(*source);
+  const PhysicalBoxFragment* fragment = sourceBox.firstFragment();
   if (!fragment) return;
   // An empty <body> paints no decorations of its own, but what it propagated still covers the canvas.
-  const layout::LayoutObject* root = box.parent();
+  const layout::LayoutObject* root = sourceBox.parent();
   if (fragment->size().width <= layout::LayoutUnit() || fragment->size().height <= layout::LayoutUnit()) {
     if (!root || !root->isDocumentElement() || !root->isBox()) return;   // the root element itself: nothing to place against
     const auto& rootBox = static_cast<const layout::LayoutBox&>(*root);
@@ -300,7 +300,7 @@ void paintCanvasBackgroundImages(PaintContext& ctx) {
     const style::ComputedStyle& s = source->style();
     box::BackgroundOptions options;
     options.paintColor = false;
-    gfx::Rect rootRect = box::snappedRect(p->paintOffset - (layout::fragmentOffsetInRoot(box, 0) - layout::fragmentOffsetInRoot(rootBox, 0)), rootBox.size());
+    gfx::Rect rootRect = box::snappedRect(p->paintOffset - (layout::fragmentOffsetInRoot(sourceBox, 0) - layout::fragmentOffsetInRoot(rootBox, 0)), rootBox.size());
     options.positioningArea = rootRect;
     options.paintingArea = box::viewportInLocalSpace(ctx).unionRect(rootRect);
     box::paintBackground(ctx, *fragment, p->paintOffset, box::computeBoxGeometry(*fragment, p->paintOffset, s), s, s.color().resolve(gfx::Color::black()), options);

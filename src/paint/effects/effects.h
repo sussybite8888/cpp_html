@@ -20,6 +20,7 @@ namespace web::paint {
 
 // True when the box needs an EffectNode (and so a stacking context and a raster layer when painted).
 bool styleHasEffects(const style::ComputedStyle&);
+bool styleHasMaskImage(const style::ComputedStyle&);   // CSS Masking 1 §6.1: some mask-image layer is not `none`
 // The effect node a box or layered inline creates, or nullopt. `parent`, `transform` and `outputClip` are node ids.
 // `paintOffset` places the object's reference boxes in `transform`'s space. `isolate`: a blending descendant needs the group.
 std::optional<EffectNode> effectNodeFor(const layout::LayoutObject&, uint32_t parent, uint32_t transform, uint32_t outputClip,
@@ -45,7 +46,7 @@ gfx::Rect borderBoxFor(const layout::LayoutObject&, layout::PhysicalOffset paint
 gfx::RoundedRect roundedBorderFor(const layout::LayoutObject&, layout::PhysicalOffset paintOffset);
 
 // CSS Masking 1 §6 mask-image and the mask-* longhands, plus §7 mask-border (Blink's -webkit-mask-box-image), recorded as
-// lists in `plane`'s space. `state` is the transform state of the masked box.
+// lists in `plane`'s space. `transform` is the node the paint offset is relative to.
 std::vector<MaskLayerPaint> recordMaskLayers(const layout::LayoutObject&, layout::PhysicalOffset paintOffset, uint32_t transform,
                                              uint32_t plane, PaintContext&);
 // -webkit-box-reflect of a box, with its optional mask, in `plane`'s space (a translation of `transform`'s).

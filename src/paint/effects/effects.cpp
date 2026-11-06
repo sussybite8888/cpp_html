@@ -44,14 +44,6 @@ gfx::BlendMode blendModeFor(style::EBlendMode m) {
   return G::Normal;
 }
 
-bool hasMaskImage(const style::ComputedStyle& s) {
-  for (const style::MaskImageList::Item& item : s.maskImage().images) {
-    if (item.image) return true;
-    if (item.value && !item.value->isKeyword(css::Keyword::None)) return true;
-  }
-  return false;
-}
-
 bool chainMovesPixels(const gfx::FilterChain& chain) {
   for (const gfx::FilterOp& op : chain)
     if (op.kind == gfx::FilterOp::Kind::Blur || op.kind == gfx::FilterOp::Kind::DropShadow || op.kind == gfx::FilterOp::Kind::Reference)
@@ -61,12 +53,20 @@ bool chainMovesPixels(const gfx::FilterChain& chain) {
 
 }  // namespace
 
+bool styleHasMaskImage(const style::ComputedStyle& s) {
+  for (const style::MaskImageList::Item& item : s.maskImage().images) {
+    if (item.image) return true;
+    if (item.value && !item.value->isKeyword(css::Keyword::None)) return true;
+  }
+  return false;
+}
+
 // Everything here also makes a stacking context (ARCHITECTURE.md §10): CSS Color 4 §4.2 opacity, Filter Effects 1 §5 and 2 §3,
 // Compositing 1 §3.1, CSS Masking 1 §5-§7, Chrome's -webkit-box-reflect. `isolation: isolate` alone is not an effect: it only
 // needs a group when something inside blends (PaintLayer::needsIsolation).
 bool styleHasEffects(const style::ComputedStyle& s) {
   return s.opacity() < 1 || !s.filter().empty() || !s.backdropFilter().empty() || s.mixBlendMode() != style::EBlendMode::Normal ||
-         s.clipPath().kind != style::ShapeSource::Kind::None || hasMaskImage(s) || s.webkitMaskBoxImageSource() || !s.boxReflect().none;
+         s.clipPath().kind != style::ShapeSource::Kind::None || styleHasMaskImage(s) || s.webkitMaskBoxImageSource() || !s.boxReflect().none;
 }
 
 gfx::FilterChain filterChainFor(const style::FilterOperations& operations, const layout::LayoutObject& object) {
@@ -141,7 +141,7 @@ std::optional<EffectNode> effectNodeFor(const layout::LayoutObject& object, uint
     node.clipPath = std::move(shape->path);
     node.clipRule = shape->rule;
   }
-  node.hasMask = hasMaskImage(s) || s.webkitMaskBoxImageSource();
+  node.hasMask = styleHasMaskImage(s) || s.webkitMaskBoxImageSource();
   node.hasReflection = !s.boxReflect().none && object.isBox();
   return node;
 }

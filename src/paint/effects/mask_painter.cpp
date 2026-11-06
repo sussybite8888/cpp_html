@@ -168,10 +168,7 @@ std::vector<MaskLayerPaint> recordMaskLayers(const layout::LayoutObject& object,
   std::vector<MaskLayerPaint> out;
   const style::ComputedStyle& s = object.style();
   const MaskBoxes boxes = boxesOf(object, offset);
-  bool anyImage = false;
-  for (const style::MaskImageList::Item& item : s.maskImage().images)
-    anyImage = anyImage || item.image || (item.value && !item.value->isKeyword(css::Keyword::None));
-  if (anyImage) {
+  if (styleHasMaskImage(s)) {
     for (const style::MaskLayer& layer : style::maskLayersOf(s)) {
       MaskLayerPaint paint;
       paint.composite = compositeOp(layer.composite);
