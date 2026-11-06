@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <unordered_map>
+#include <vector>
 
 #include "gfx/geometry.h"
 #include "paint/display_list.h"
@@ -75,6 +76,9 @@ class PaintContext {
   // The canvas background fill while it waits for the root element's effect group, which wraps it (see paintDocument).
   const std::function<void()>& pendingCanvasBackground() const { return pendingCanvasBackground_; }
   void setPendingCanvasBackground(std::function<void()> f) { pendingCanvasBackground_ = std::move(f); }
+  // Per line box walked for a self-painting inline: the indexes of the children each such inline owns.
+  using InlineLayerChildren = std::unordered_map<const layout::LayoutObject*, std::vector<uint32_t>>;
+  std::unordered_map<const void*, InlineLayerChildren>& inlineLayerChildrenByLine() { return inlineLayerChildrenByLine_; }
 
  private:
   void updateLocalCull();
@@ -93,6 +97,7 @@ class PaintContext {
   const layout::LayoutObject* canvasBackgroundSource_ = nullptr;
   const layout::LayoutObject* earlyPaintedBox_ = nullptr;
   std::function<void()> pendingCanvasBackground_;
+  std::unordered_map<const void*, InlineLayerChildren> inlineLayerChildrenByLine_;
 };
 
 }  // namespace web::paint

@@ -150,40 +150,69 @@ void paintBox(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintPhase ph
   if (phase == PaintPhase::Outline && o && boxIsScrollContainer(*o)) paintSelf(f, offset, PaintPhase::Overlay, ctx);
 }
 
-// The children of a line box are flat: text, inline boxes (each before what it holds) and atomic inlines. `only` restricts the
-// walk to the content of one self-painting inline; otherwise that content is left to its layer.
-void paintLineBox(const layout::PhysicalLineBoxFragment& line, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx,
-                  const layout::LayoutObject* only = nullptr) {
-  PropertyTreeState state = ctx.state();
-  for (const layout::PhysicalFragmentLink& link : line.children()) {
-    const layout::PhysicalFragment& child = *link.fragment;
-    PhysicalOffset childOffset = offset + link.offset;
-    if (only || ctx.layers().hasInlineLayers()) {
-      const layout::LayoutObject* object = child.layoutObject();
-      if (only && object == only) {   // the layered inline's own piece: its decorations, before what it holds
-        if (phase == PaintPhase::Foreground || phase == PaintPhase::Outline) {
-          ctx.setPhase(phase);
-          InlineBoxPainter::paint(static_cast<const PhysicalBoxFragment&>(child), childOffset, phase, ctx);
-        }
-        continue;
-      }
-      const layout::LayoutObject* owner = object ? selfPaintingInlineFor(*object, ctx.layers()) : nullptr;
-      if (owner != only) continue;
+// The children of a line box are flat: text, inline boxes (each before what it holds) and atomic inlines. They paint in the
+// Foreground and Outline phases: floats are children of the block, not of the line.
+bool phaseHasLineContent(PaintPhase phase) { return phase == PaintPhase::Foreground || phase == PaintPhase::Outline; }
+
+void paintLineChild(const layout::PhysicalFragmentLink& link, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx) {
+  const layout::PhysicalFragment& child = *link.fragment;
+  PhysicalOffset childOffset = offset + link.offset;
+  if (child.isText()) {
+    if (phase == PaintPhase::Foreground) {
+      ctx.setPhase(phase);
+      TextPainter::paint(static_cast<const layout::PhysicalTextFragment&>(child), childOffset, phase, ctx);
     }
-    if (child.isText()) {
-      if (phase == PaintPhase::Foreground) {
-        ctx.setPhase(phase);
-        TextPainter::paint(static_cast<const layout::PhysicalTextFragment&>(child), childOffset, phase, ctx);
-      }
-    } else if (child.isBox()) {
-      const auto& box = static_cast<const PhysicalBoxFragment&>(child);
-      // Whatever sits in a line next to the text is an atomic inline, however layout typed its fragment.
-      if (!box.isInlineBox() && !isFloat(box) && !ownsSelfPaintingLayer(box.layoutObject(), ctx)) {
-        if (phase == PaintPhase::Foreground) paintAtomically(box, childOffset, ctx);
-      } else {
-        paintBox(box, childOffset, phase, ctx);
-      }
-      ctx.setState(state);
+  } else if (child.isBox()) {
+    PropertyTreeState state = ctx.state();
+    const auto& box = static_cast<const PhysicalBoxFragment&>(child);
+    // Whatever sits in a line next to the text is an atomic inline, however layout typed its fragment.
+    if (!box.isInlineBox() && !isFloat(box) && !ownsSelfPaintingLayer(box.layoutObject(), ctx)) {
+      if (phase == PaintPhase::Foreground) paintAtomically(box, childOffset, ctx);
+    } else {
+      paintBox(box, childOffset, phase, ctx);
+    }
+    ctx.setState(state);
+  }
+}
+
+// A line's own content: what belongs to a self-painting inline is left to its layer.
+void paintLineBox(const layout::PhysicalLineBoxFragment& line, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx) {
+  if (!phaseHasLineContent(phase)) return;
+  const bool layered = ctx.layers().hasInlineLayers();
+  for (const layout::PhysicalFragmentLink& link : line.children()) {
+    const layout::LayoutObject* object = link.fragment->layoutObject();
+    if (layered && object && selfPaintingInlineFor(*object, ctx.layers())) continue;
+    paintLineChild(link, offset, phase, ctx);
+  }
+}
+
+// The children of `line` each self-painting inline owns: its own pieces and what it holds. Built once per line, so that a line
+// of many layered inlines costs each layer its own children and not the whole line.
+const std::vector<uint32_t>& inlineLayerChildren(const layout::PhysicalLineBoxFragment& line, const layout::LayoutObject& owner, PaintContext& ctx) {
+  auto [entry, isNew] = ctx.inlineLayerChildrenByLine().try_emplace(&line);
+  if (isNew) {
+    const auto& children = line.children();
+    for (uint32_t i = 0; i < children.size(); ++i) {
+      const layout::LayoutObject* object = children[i].fragment->layoutObject();
+      if (!object) continue;
+      const layout::LayoutObject* key = object->isInline() && ownsSelfPaintingLayer(object, ctx) ? object : selfPaintingInlineFor(*object, ctx.layers());
+      if (key) entry->second[key].push_back(i);
+    }
+  }
+  static const std::vector<uint32_t> kNone;
+  auto found = entry->second.find(&owner);
+  return found == entry->second.end() ? kNone : found->second;
+}
+
+// The content of one self-painting inline in `line`. Its own piece carries its decorations, before what it holds.
+void paintInlineLayerLine(const layout::PhysicalLineBoxFragment& line, const layout::LayoutObject& object, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx) {
+  for (uint32_t index : inlineLayerChildren(line, object, ctx)) {
+    const layout::PhysicalFragmentLink& link = line.children()[index];
+    if (link.fragment->layoutObject() == &object) {
+      ctx.setPhase(phase);
+      InlineBoxPainter::paint(static_cast<const PhysicalBoxFragment&>(*link.fragment), offset + link.offset, phase, ctx);
+    } else {
+      paintLineChild(link, offset, phase, ctx);
     }
   }
 }
@@ -246,17 +275,19 @@ std::vector<layout::InlineFragmentRef> linesOfInline(const layout::LayoutInline&
 void paintInlinePhase(const layout::LayoutInline& object, const std::vector<layout::InlineFragmentRef>& lines,
                       const std::vector<const layout::LayoutBox*>& boxes, PaintPhase phase, const BoxPaintProperties& props, PaintContext& ctx) {
   ctx.setState(props.local);
-  for (const layout::InlineFragmentRef& ref : lines) {
-    const PhysicalBoxFragment* fragment = ref.containingBox->fragment(ref.fragmentIndex);
-    const BoxPaintProperties* containing = ctx.trees().propertiesFor(*ref.containingBox);
-    if (!fragment || !containing || ref.lineIndex >= fragment->children().size()) continue;
-    const layout::PhysicalFragmentLink& link = fragment->children()[ref.lineIndex];
-    if (!link.fragment->isLineBox()) continue;
-    PropertyTreeState state = props.local;
-    state.transform = containing->contents.transform;
-    state.clip = containing->contents.clip;
-    ctx.setState(state);
-    paintLineBox(static_cast<const layout::PhysicalLineBoxFragment&>(*link.fragment), containing->paintOffset + link.offset, phase, ctx, &object);
+  if (phaseHasLineContent(phase)) {
+    for (const layout::InlineFragmentRef& ref : lines) {
+      const PhysicalBoxFragment* fragment = ref.containingBox->fragment(ref.fragmentIndex);
+      const BoxPaintProperties* containing = ctx.trees().propertiesFor(*ref.containingBox);
+      if (!fragment || !containing || ref.lineIndex >= fragment->children().size()) continue;
+      const layout::PhysicalFragmentLink& link = fragment->children()[ref.lineIndex];
+      if (!link.fragment->isLineBox()) continue;
+      PropertyTreeState state = props.local;
+      state.transform = containing->contents.transform;
+      state.clip = containing->contents.clip;
+      ctx.setState(state);
+      paintInlineLayerLine(static_cast<const layout::PhysicalLineBoxFragment&>(*link.fragment), object, containing->paintOffset + link.offset, phase, ctx);
+    }
   }
   for (const layout::LayoutBox* box : boxes) {
     const PhysicalBoxFragment* fragment = box->firstFragment();
@@ -442,14 +473,58 @@ void paintLayerInGroup(const PaintLayer& layer, const BoxPaintProperties& props,
   if (placement.noCull) ctx.endNoCull();
 }
 
-// The depth of a plane's center in the enclosing plane (larger is nearer the viewer).
-double planeDepth(const PaintLayer& layer, const BoxPaintProperties& props, const PaintContext& ctx, uint32_t enclosing) {
-  gfx::Transform m = ctx.trees().transformToAncestor(props.local.transform, enclosing);
-  gfx::Rect box = borderBoxFor(layer.layoutObject(), props.paintOffset);
-  double cx = box.x + box.width / 2.0, cy = box.y + box.height / 2.0;
-  double z = m.at(2, 0) * cx + m.at(2, 1) * cy + m.at(2, 3);
-  double w = m.at(3, 0) * cx + m.at(3, 1) * cy + m.at(3, 3);
-  return w != 0 ? z / w : z;
+// A plane's border box in the enclosing plane's space after the perspective divide. That map keeps planes planes and depth
+// order along the lines of sight, which are parallel to z there; larger z is nearer the viewer.
+struct PlaneQuad {
+  double x[4] = {}, y[4] = {}, z[4] = {};
+  double centerDepth = 0;
+  double nx = 0, ny = 0, nz = 0, d = 0;   // the plane: n . p = d, the unit normal towards the viewer
+  bool hasSides = false;                  // false: a corner is behind the eye, or it is seen edge-on
+  double minX = 0, maxX = 0, minY = 0, maxY = 0;
+};
+
+PlaneQuad planeQuad(const gfx::Transform& m, const gfx::Rect& box) {
+  PlaneQuad q;
+  auto depthAt = [&](double x, double y) {
+    double z = m.at(2, 0) * x + m.at(2, 1) * y + m.at(2, 3), w = m.at(3, 0) * x + m.at(3, 1) * y + m.at(3, 3);
+    return w != 0 ? z / w : z;
+  };
+  q.centerDepth = depthAt(box.x + box.width / 2.0, box.y + box.height / 2.0);
+  const double xs[4] = {box.x, box.right(), box.right(), box.x}, ys[4] = {box.y, box.y, box.bottom(), box.bottom()};
+  for (int i = 0; i < 4; ++i) {
+    const double w = m.at(3, 0) * xs[i] + m.at(3, 1) * ys[i] + m.at(3, 3);
+    if (!(w > 1e-9)) return q;
+    q.x[i] = (m.at(0, 0) * xs[i] + m.at(0, 1) * ys[i] + m.at(0, 3)) / w;
+    q.y[i] = (m.at(1, 0) * xs[i] + m.at(1, 1) * ys[i] + m.at(1, 3)) / w;
+    q.z[i] = depthAt(xs[i], ys[i]);
+  }
+  const double ux = q.x[2] - q.x[0], uy = q.y[2] - q.y[0], uz = q.z[2] - q.z[0];
+  const double vx = q.x[3] - q.x[1], vy = q.y[3] - q.y[1], vz = q.z[3] - q.z[1];
+  double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  const double length = std::sqrt(nx * nx + ny * ny + nz * nz);
+  if (!std::isfinite(length) || length < 1e-9 || std::fabs(nz) < 1e-6 * length) return q;
+  const double sign = nz > 0 ? 1 / length : -1 / length;
+  q.nx = nx * sign;
+  q.ny = ny * sign;
+  q.nz = nz * sign;
+  q.d = q.nx * q.x[0] + q.ny * q.y[0] + q.nz * q.z[0];
+  q.minX = *std::min_element(q.x, q.x + 4);
+  q.maxX = *std::max_element(q.x, q.x + 4);
+  q.minY = *std::min_element(q.y, q.y + 4);
+  q.maxY = *std::max_element(q.y, q.y + 4);
+  q.hasSides = true;
+  return q;
+}
+
+// Newell's test: `a` can paint before `b` when it lies entirely behind b's plane or `b` entirely in front of a's.
+bool paintsBefore(const PlaneQuad& a, const PlaneQuad& b) {
+  constexpr double kOnPlane = 0.01;   // CSS px
+  bool behind = true, inFront = true;
+  for (int i = 0; i < 4; ++i) {
+    if (b.nx * a.x[i] + b.ny * a.y[i] + b.nz * a.z[i] - b.d > kOnPlane) behind = false;
+    if (a.nx * b.x[i] + a.ny * b.y[i] + a.nz * b.z[i] - a.d < -kOnPlane) inFront = false;
+  }
+  return behind || inFront;
 }
 
 void collectPlanes(const PaintLayer& layer, PaintContext& ctx, std::vector<const PaintLayer*>& out) {
@@ -459,21 +534,55 @@ void collectPlanes(const PaintLayer& layer, PaintContext& ctx, std::vector<const
       if (isContextPlane(*child, ctx)) collectPlanes(*child, ctx, out);
 }
 
-// CSS Transforms 2: a 3D rendering context composites its planes by depth. Deviation (ARCHITECTURE.md §10): planes are sorted
-// by the depth of their centers instead of being split at their intersections with a BSP tree as Chrome does.
+// CSS Transforms 2: a 3D rendering context composites its planes by depth. Deviation (ARCHITECTURE.md §10): planes are not split
+// at their intersections with a BSP tree as Chrome does. Instead they are ordered by which side of each other they lie on, which
+// is exact for planes that do not cut through each other, and by the depth of their centers where that says nothing.
 void paint3dContext(const PaintLayer& root, const BoxPaintProperties&, PaintContext& ctx) {
   std::vector<const PaintLayer*> planes;
   collectPlanes(root, ctx, planes);
   const uint32_t enclosing = ctx.builder().plane();
-  struct Entry { const PaintLayer* layer; const BoxPaintProperties* props; double depth; };
+  struct Entry { const PaintLayer* layer; const BoxPaintProperties* props; PlaneQuad quad; };
   std::vector<Entry> entries;
   entries.reserve(planes.size());
   for (const PaintLayer* plane : planes) {
     const BoxPaintProperties* p = ctx.trees().propertiesFor(plane->layoutObject());
-    if (p) entries.push_back({plane, p, planeDepth(*plane, *p, ctx, enclosing)});
+    if (p) entries.push_back({plane, p, planeQuad(ctx.trees().transformToAncestor(p->local.transform, enclosing), borderBoxFor(plane->layoutObject(), p->paintOffset))});
   }
-  std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.depth < b.depth; });
-  for (const Entry& e : entries) paintLayerInGroup(*e.layer, *e.props, ctx, true);
+  std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.quad.centerDepth < b.quad.centerDepth; });
+  // The pairs cost n^2, so a page with very many planes keeps the depth sort alone.
+  constexpr size_t kMaxPlanesCompared = 256;
+  const size_t n = entries.size();
+  if (n > kMaxPlanesCompared) {
+    for (const Entry& e : entries) paintLayerInGroup(*e.layer, *e.props, ctx, true);
+    return;
+  }
+  // The sides only matter where planes overlap on screen. An order they impose moves a plane after those it must follow; among
+  // the free ones (and in a cycle, which planes that interleave can make) the depth of the centers still decides.
+  std::vector<uint8_t> follows(n * n);   // [i * n + j]: j must paint after i
+  std::vector<uint32_t> waitingFor(n);
+  for (size_t i = 0; i < n; ++i) {
+    const PlaneQuad& a = entries[i].quad;
+    for (size_t j = i + 1; j < n; ++j) {
+      const PlaneQuad& b = entries[j].quad;
+      if (!a.hasSides || !b.hasSides || a.maxX <= b.minX || b.maxX <= a.minX || a.maxY <= b.minY || b.maxY <= a.minY) continue;
+      const bool aFirst = paintsBefore(a, b), bFirst = paintsBefore(b, a);
+      if (aFirst == bFirst) continue;
+      follows[aFirst ? i * n + j : j * n + i] = 1;
+      ++waitingFor[aFirst ? j : i];
+    }
+  }
+  std::vector<uint8_t> painted(n);
+  for (size_t step = 0; step < n; ++step) {
+    size_t next = n;
+    for (size_t i = 0; i < n && next == n; ++i)
+      if (!painted[i] && !waitingFor[i]) next = i;
+    for (size_t i = 0; i < n && next == n; ++i)
+      if (!painted[i]) next = i;
+    painted[next] = 1;
+    paintLayerInGroup(*entries[next].layer, *entries[next].props, ctx, true);
+    for (size_t j = 0; j < n; ++j)
+      if (follows[next * n + j] && !painted[j]) --waitingFor[j];
+  }
 }
 
 }  // namespace

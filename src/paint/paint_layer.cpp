@@ -69,6 +69,15 @@ bool inlineIsStackingContext(const layout::LayoutObject& o) {
   return styleHasEffects(s) || (isPositioned(o) && s.zIndex().has_value()) || s.isolation() == style::EIsolation::Isolate;
 }
 
+// Filter Effects 2 §3 Backdrop Root: will-change naming a property that makes one makes one. (The names that also make the box
+// a stacking context, ComputedStyle::establishesStackingContext: a box without a layer has no surface to stop a backdrop.)
+bool willChangeMakesBackdropRoot(const style::ComputedStyle& s) {
+  for (const AtomicString& property : s.willChange().properties)
+    for (const char* name : {"opacity", "filter", "backdrop-filter", "mix-blend-mode", "clip-path", "mask", "mask-image", "mask-border"})
+      if (property.string() == name) return true;
+  return false;
+}
+
 }  // namespace
 
 bool boxHasOverflowClip(const layout::LayoutObject& o) {
@@ -182,6 +191,17 @@ void PaintLayerTree::update(const layout::LayoutView& view) {
     PaintLayer* context = layer->parent_;
     while (context && !context->isStackingContext_) context = context->parent_;
     if (context) context->needsIsolation_ = true;
+  }
+  // Filter Effects 2 §3: a backdrop stops at its Backdrop Root, and the surface of its group is what stops it. A box that only
+  // says will-change has no group until something inside samples a backdrop.
+  for (auto& layer : layers_) {
+    if (layer->object_.style().backdropFilter().empty()) continue;
+    for (PaintLayer* root = layer->parent_; root && !root->hasEffects_; root = root->parent_) {
+      if (willChangeMakesBackdropRoot(root->object_.style())) {
+        root->needsIsolation_ = true;
+        break;
+      }
+    }
   }
   for (auto& layer : layers_)
     if (layer->isStackingContext()) rebuildZOrderLists(*layer);

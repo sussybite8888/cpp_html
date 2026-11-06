@@ -42,6 +42,7 @@ class PaintLayer {
   bool isInTopLayer() const { return isInTopLayer_; }
   bool isInline() const { return isInline_; }   // a LayoutInline: painted from its line boxes (LayoutInline::fragmentRefs)
   // CSS Compositing 1 §3.2: a stacking context with a blending descendant is the isolated group that descendant blends in.
+  // Filter Effects 2 §3: a will-change Backdrop Root with a backdrop-filter inside is the group that stops the backdrop.
   bool needsIsolation() const { return needsIsolation_; }
   PropertyTreeState localState() const { return localState_; }       // after this layer's own transform/effect
   PropertyTreeState contentsState() const { return contentsState_; } // plus its overflow clip and scroll translation

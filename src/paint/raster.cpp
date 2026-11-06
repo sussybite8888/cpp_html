@@ -9,17 +9,32 @@
 #include <type_traits>
 
 #include "canvas.h"
+#include "paint/property_trees.h"
 #include "paint/text/text_painter.h"
 
 namespace web::paint {
 
 namespace {
 
-// A deep stack of reflections replays its content 2^n times; below this they draw once.
+// A stack of reflections replays its content 2^n times; inside this many they draw once.
 constexpr int kMaxReflectionDepth = 2;
 constexpr int kMaxFrameDepth = 32;
 constexpr int64_t kMaxMaskPixels = 1 << 25;
 constexpr int kMaxPlaneSide = 16384;
+
+int64_t pixelsOf(const gfx::IntRect& r) { return r.isEmpty() ? 0 : static_cast<int64_t>(r.width) * r.height; }
+
+// The device px held by the live effect surfaces and masks of one raster, shared with the rasters of its mask layers.
+struct SurfaceBudget {
+  int64_t limit = 0, live = 0, peak = 0;
+  bool reserve(int64_t pixels) {
+    if (pixels > limit - live) return false;
+    live += pixels;
+    peak = std::max(peak, live);
+    return true;
+  }
+  void release(int64_t pixels) { live -= pixels; }
+};
 
 gfx::FilterChain scaledFilters(const gfx::FilterChain& chain, float scale, bool backdrop) {
   gfx::FilterChain out = chain;
@@ -143,7 +158,8 @@ uint8_t compositeMask(MaskCompositeOp op, uint8_t a, uint8_t b) {
 
 class Interpreter {
  public:
-  Interpreter(gfx::ExtCanvas& canvas, float dsf, bool contrast) : canvas_(canvas), dsf_(dsf), contrast_(contrast) {}
+  Interpreter(gfx::ExtCanvas& canvas, float dsf, bool contrast, SurfaceBudget& budget)
+      : canvas_(canvas), dsf_(dsf), contrast_(contrast), budget_(budget) {}
 
   void run(const DisplayList& list, int depth) {
     // The EndLayer of every BeginLayer, for skipping or replaying a group.
@@ -244,7 +260,7 @@ class Interpreter {
         gfx::ExtCanvas ext(surface);
         ext.clear(gfx::Color::transparent());
         ext.setTransform(gfx::AffineTransform::translation(-bounds.x, -bounds.y) * base);
-        Interpreter(ext, dsf_, contrast_).run(*layer->list, depth + 1);
+        Interpreter(ext, dsf_, contrast_, budget_).run(*layer->list, depth + 1);
         pixels = ext.readPixels(gfx::IntRect(0, 0, bounds.width, bounds.height));
       }
       for (int64_t i = 0; i < area; ++i) {
@@ -309,6 +325,56 @@ class Interpreter {
     o.mask = std::move(uniform);
   }
 
+  // The surface gfx allocates for a layer (ExtCanvas::beginLayer): nothing for a layer that does nothing, otherwise its bounds
+  // limited to what can reach the clip, unless a transform can bring any part of them into view.
+  int64_t surfacePixels(const gfx::LayerOptions& o, const gfx::IntRect& bounds, bool hasMask) const {
+    const bool warped = o.transform && !o.transform->isIdentity();
+    const bool normal = o.blend == gfx::BlendMode::Normal || o.blend == gfx::BlendMode::SourceOver;
+    if (!o.isolate && o.opacity >= 1 && normal && o.filters.empty() && o.backdropFilters.empty() && !o.clipPath && !hasMask && !warped) return 0;
+    if (bounds.isEmpty()) return static_cast<int64_t>(canvas_.width()) * canvas_.height();
+    if (warped) return pixelsOf(bounds);
+    const int outset = static_cast<int>(std::ceil(filterChainOutset(o.filters))) + 2;
+    return pixelsOf(bounds.intersection(deviceClip().inflated(outset, outset)));
+  }
+
+  // A clip item that needs a coverage mask holds 1 byte per px of the clip's device bounds until its save is restored
+  // (ExtCanvas::clipPath), and only the last mask of a save lives on: a save's charge is the largest of its clips. False: the
+  // budget has no room, and the clip is skipped (the same hostile pages as runWithoutSurface, which has to keep going).
+  bool clipFits(const gfx::Rect& bounds, bool isRect) {
+    gfx::IntRect clip = canvas_.clipBounds();
+    gfx::Rect device = canvas_.transform().mapRect(bounds);
+    if (isRect && canvas_.transform().preservesAxisAlignment() && device.x <= clip.x && device.y <= clip.y && device.right() >= clip.right() && device.bottom() >= clip.bottom())
+      return true;   // redundant, ExtCanvas::clipRect drops it
+    const int64_t cost = pixelsOf(gfx::enclosingIntRect(device).intersection(clip)) / 4 + 1;
+    int64_t& held = saveFrames_.back();
+    if (cost <= held) return true;
+    if (!budget_.reserve(cost - held)) return false;
+    held = cost;
+    return true;
+  }
+  void saveFrame() {
+    canvas_.save();
+    saveFrames_.push_back(0);
+  }
+  void restoreFrame() {
+    canvas_.restore();
+    budget_.release(saveFrames_.back());
+    saveFrames_.pop_back();
+  }
+
+  // A group past the surface budget draws straight onto the surface below it. Deviation, for pages that nest more full-screen
+  // groups than any design needs (a nest of them would otherwise take memory without limit): its blend, filters, masks and
+  // reflection are gone, its opacity falls on each item instead of the whole group, a plane keeps the 2D part of its matrix,
+  // and a clip path still clips when the budget has room for its coverage mask.
+  void runWithoutSurface(const DisplayList& list, const std::vector<uint32_t>& ends, size_t index, size_t end, int depth, const LayerParams& p) {
+    saveFrame();
+    if (p.transform3d) canvas_.concatTransform(p.transform3d->toAffine());
+    if (p.opacity < 1) canvas_.setGlobalAlpha(canvas_.globalAlpha() * std::clamp(p.opacity, 0.f, 1.f));
+    if (p.clipPath && clipFits(p.clipPath->bounds(), false)) canvas_.clipPath(*p.clipPath, p.clipRule);
+    runRange(list, ends, index + 1, end, depth);
+    restoreFrame();
+  }
+
   // One effect group: the canvas layer, its masks, and with a reflection the mirrored copy under the normal one. Returns
   // the index of the group's EndLayer.
   size_t runLayer(const DisplayList& list, const std::vector<uint32_t>& ends, size_t index, int depth) {
@@ -325,19 +391,13 @@ class Interpreter {
     gfx::LayerOptions o = toLayerOptions(p, base);
     limitPlaneBounds(o);
     limitGroupBounds(o, p);
-    if (!p.maskLayers.empty()) {
-      o.mask = renderMask(p.maskLayers, o.bounds, base, depth);
-      o.maskIsLuminance = false;
-    }
-    applyRasterMask(p, o, base);
-    applyBackdropOpacity(p, o);
     const bool reflect = p.reflection && reflectionDepth_ < kMaxReflectionDepth;
-    gfx::Transform mirror;
     gfx::LayerOptions copy;
+    gfx::IntRect merged = o.bounds;   // the group's surface with the mirrored copy in it
     if (reflect) {
       gfx::Transform toDevice = gfx::Transform::fromAffine(base);
       std::optional<gfx::Transform> fromDevice = toDevice.inverse();
-      mirror = toDevice * gfx::Transform::fromAffine(p.reflection->mirror()) * fromDevice.value_or(gfx::Transform());
+      gfx::Transform mirror = toDevice * gfx::Transform::fromAffine(p.reflection->mirror()) * fromDevice.value_or(gfx::Transform());
       // What the mirror brings into view of the group (it is its own inverse); nothing more is worth a surface.
       gfx::IntRect clip = deviceClip();
       gfx::Rect seen = mirror.mapRect(gfx::Rect(static_cast<float>(clip.x), static_cast<float>(clip.y), static_cast<float>(clip.width), static_cast<float>(clip.height)));
@@ -345,6 +405,25 @@ class Interpreter {
       if (copy.bounds.isEmpty()) copy.bounds = gfx::IntRect(o.bounds.x, o.bounds.y, 1, 1);
       copy.transform = mirror;
       copy.isolate = true;
+      merged = o.bounds.unionRect(gfx::enclosingIntRect(mirror.mapRect(gfx::Rect(static_cast<float>(o.bounds.x), static_cast<float>(o.bounds.y),
+                                                                                 static_cast<float>(o.bounds.width), static_cast<float>(o.bounds.height)))));
+    }
+    // All of it stays alive while the group's contents run, so nested groups add up.
+    const bool groupMask = !p.maskLayers.empty() || (p.mask && !p.mask->isEmpty()) || (!p.backdropFilters.empty() && p.opacity < 1);
+    int64_t cost = surfacePixels(o, reflect ? merged : o.bounds, groupMask);
+    if (groupMask && pixelsOf(o.bounds) <= kMaxMaskPixels) cost += pixelsOf(o.bounds);
+    if (reflect) cost += pixelsOf(copy.bounds) * (p.reflection->maskList ? 2 : 1);
+    if (!budget_.reserve(cost)) {
+      runWithoutSurface(list, ends, index, end, depth, p);
+      return end;
+    }
+    if (!p.maskLayers.empty()) {
+      o.mask = renderMask(p.maskLayers, o.bounds, base, depth);
+      o.maskIsLuminance = false;
+    }
+    applyRasterMask(p, o, base);
+    applyBackdropOpacity(p, o);
+    if (reflect) {
       if (p.reflection->maskList) {
         std::vector<MaskLayerPaint> layers(1);
         layers[0].list = p.reflection->maskList;
@@ -352,11 +431,7 @@ class Interpreter {
       }
       // The group's own mask covers the bounds it was rendered for, so a masked group keeps them: Blink too masks the merged
       // result, and what the mask does not cover is gone.
-      if (!o.mask) {
-        gfx::Rect mapped = mirror.mapRect(gfx::Rect(static_cast<float>(o.bounds.x), static_cast<float>(o.bounds.y),
-                                                    static_cast<float>(o.bounds.width), static_cast<float>(o.bounds.height)));
-        o.bounds = o.bounds.unionRect(gfx::enclosingIntRect(mapped));
-      }
+      if (!o.mask) o.bounds = merged;
     }
     beginCanvasLayer(o);
     if (reflect) {
@@ -364,16 +439,18 @@ class Interpreter {
       beginCanvasLayer(copy);
       runRange(list, ends, index + 1, end, depth);
       endCanvasLayer();
-      --reflectionDepth_;
     }
     runRange(list, ends, index + 1, end, depth);
+    if (reflect) --reflectionDepth_;
     endCanvasLayer();
+    budget_.release(cost);
     return end;
   }
 
   void runRange(const DisplayList& list, const std::vector<uint32_t>& ends, size_t begin, size_t end, int depth) {
     const auto& items = list.items();
-    int saves = 0;
+    saveFrames_.push_back(0);   // for clips outside any save of this range
+    const size_t base = saveFrames_.size();
     for (size_t index = begin; index < end && index < items.size(); ++index) {
       if (typeOf(items[index]) == DisplayItemType::BeginLayer) {
         index = runLayer(list, ends, index, depth);
@@ -382,20 +459,19 @@ class Interpreter {
       std::visit([&](const auto& i) {
         using T = std::decay_t<decltype(i)>;
         if constexpr (std::is_same_v<T, SaveItem>) {
-          canvas_.save();
-          ++saves;
+          saveFrame();
         } else if constexpr (std::is_same_v<T, RestoreItem>) {
-          if (saves > 0) { canvas_.restore(); --saves; }
+          if (saveFrames_.size() > base) restoreFrame();
         } else if constexpr (std::is_same_v<T, TransformItem>) {
           canvas_.concatTransform(i.transform);
         } else if constexpr (std::is_same_v<T, ClipRectItem>) {
-          canvas_.clipRect(i.rect);
+          if (clipFits(i.rect, true)) canvas_.clipRect(i.rect);
         } else if constexpr (std::is_same_v<T, ClipRoundedRectItem>) {
-          canvas_.clipRoundedRect(i.rect);
+          if (clipFits(i.rect.rect, !i.rect.isRounded())) canvas_.clipRoundedRect(i.rect);
         } else if constexpr (std::is_same_v<T, ClipPathItem>) {
-          canvas_.clipPath(i.path, i.rule);
+          if (clipFits(i.path.bounds(), false)) canvas_.clipPath(i.path, i.rule);
         } else if constexpr (std::is_same_v<T, ClipOutRoundedRectItem>) {
-          canvas_.clipOutRoundedRect(i.rect);
+          if (clipFits(infiniteRect(), false)) canvas_.clipOutRoundedRect(i.rect);
         } else if constexpr (std::is_same_v<T, BeginLayerItem> || std::is_same_v<T, EndLayerItem>) {
           // Handled by runLayer; a stray EndLayer is ignored.
         } else {
@@ -405,7 +481,9 @@ class Interpreter {
         }
       }, items[index]);
     }
-    while (saves-- > 0) canvas_.restore();
+    while (saveFrames_.size() > base) restoreFrame();
+    budget_.release(saveFrames_.back());
+    saveFrames_.pop_back();
   }
 
   void draw(const FillRectItem& i, int) { canvas_.fillRect(i.rect, i.paint); }
@@ -458,8 +536,10 @@ class Interpreter {
   gfx::ExtCanvas& canvas_;
   float dsf_;
   bool contrast_;
+  SurfaceBudget& budget_;
   gfx::DoublePoint surfaceShift_{0, 0};
   std::vector<gfx::DoublePoint> shiftStack_;
+  std::vector<int64_t> saveFrames_;   // the device px each open save holds in clip masks (clipFits)
   int reflectionDepth_ = 0;
 };
 
@@ -498,8 +578,15 @@ void rasterize(const DisplayList& list, gfx::ExtCanvas& canvas, const RasterOpti
   if (!options.damage.isEmpty()) canvas.clipRect(areaF);
   if (!options.baseBackground.isTransparent()) canvas.fillRect(areaF, options.baseBackground);
   canvas.concatTransform(gfx::AffineTransform::scaling(dsf, dsf));
-  Interpreter(canvas, dsf, options.textContrastBoost).run(list, 0);
+  SurfaceBudget budget;
+  budget.limit = options.surfaceBudget > 0 ? options.surfaceBudget : surfacePixelBudget(canvas.width(), canvas.height());
+  Interpreter(canvas, dsf, options.textContrastBoost, budget).run(list, 0);
+  if (options.peakSurfacePixels) *options.peakSurfacePixels = budget.peak;
   canvas.restore();
+}
+
+int64_t surfacePixelBudget(int canvasWidth, int canvasHeight) {
+  return std::max<int64_t>(16 * static_cast<int64_t>(std::max(canvasWidth, 0)) * std::max(canvasHeight, 0), int64_t{64} << 20);
 }
 
 }  // namespace web::paint

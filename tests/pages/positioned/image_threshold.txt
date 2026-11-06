@@ -1,1 +1,3 @@
 image_pages >= 0.86
+[stack-zindex-*]
+image_pages >= 0.9

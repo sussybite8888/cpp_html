@@ -802,6 +802,29 @@ TEST(PaintInline, BlendAndFilterAndClipPathApplyToInlines) {
 
 // --- effects ---------------------------------------------------------------------------------------------------------------
 
+TEST(PaintInline, ManyLayeredInlinesOnOneLinePaintOnlyTheirOwnChildren) {
+  std::string spans;
+  for (int i = 0; i < 3000; ++i) spans += "<span class=s>x</span>";
+  Page p("p{margin:0;white-space:nowrap;font:20px/20px Helvetica}.s{opacity:.5;background:#f00;color:#f00}", "<p>" + spans + "</p>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_EQ(p.layers(), 3000u);
+  EXPECT_PIXEL(px, 3, 3, kHalfRedOnWhite, 4);
+  // A layered inline inside another: each piece paints once, with its own layer, and non-layered inlines go with the outer one.
+  Page q("p{margin:0;font:20px/20px Helvetica;color:transparent}#o{position:relative;background:#f00}#m{background:#ff0}#i{opacity:.5;background:#00f}#a{display:inline-block;width:10px;height:10px;background:#0f0}",
+         "<p><span id=o>xx<span id=m>xx</span><span id=i>xx</span><span id=a></span></span></p>");
+  px = q.paint();
+  auto firstAt = [&](gfx::Color color) {
+    for (int x = 0; x < 200; ++x)
+      if (near(px->pixel(x, 10), color)) return x;
+    return -1;
+  };
+  const int red = firstAt(kRed), yellow = firstAt(kYellow), purple = firstAt(gfx::Color::fromRGBA8(128, 0, 128)), green = firstAt(kGreen);
+  EXPECT_EQ(red, 0);
+  EXPECT_GT(yellow, red);
+  EXPECT_GT(purple, yellow);   // half of the blue over the outer inline's red, once
+  EXPECT_GT(green, purple);
+}
+
 TEST(PaintEffects, FilterChainsToGfx) {
   Page p("#a{width:50px;height:50px;background:#f00;filter:blur(3px) hue-rotate(180deg) drop-shadow(4px 5px 6px #00f) grayscale(.5) url(#missing)}", "<div id=a></div>");
   p.paint();
@@ -913,6 +936,26 @@ TEST(PaintEffects, StackingContextIsolatesABlendingDescendant) {
   PaintLayerTree layers;
   layers.update(*p.view);
   EXPECT_TRUE(layers.layerOwnedBy(*p.el("i").layoutObject())->needsIsolation());
+}
+
+TEST(PaintEffects, WillChangeMakesABackdropRootOnlyWhenABackdropAsksForIt) {
+  // Filter Effects 2 §3: the backdrop stops at the will-change box, whose group has nothing else under #b.
+  for (const char* property : {"filter", "opacity", "backdrop-filter", "clip-path", "mix-blend-mode", "mask-image"}) {
+    Page p(std::string("#bg{position:absolute;left:0;top:0;width:200px;height:200px;background:#f00}#w{position:absolute;left:0;top:0;width:100px;height:100px;will-change:") + property +
+               "}#b{width:50px;height:50px;backdrop-filter:invert(1)}",
+           "<div id=bg></div><div id=w><div id=b></div></div>");
+    RefPtr<gfx::Bitmap> px = p.paint();
+    EXPECT_PIXEL(px, 25, 25, kRed) << property;
+  }
+  // Without it the backdrop is the page (cyan) ...
+  Page none("#bg{position:absolute;left:0;top:0;width:200px;height:200px;background:#f00}#w{position:absolute;left:0;top:0;width:100px;height:100px;will-change:transform}#b{width:50px;height:50px;backdrop-filter:invert(1)}",
+            "<div id=bg></div><div id=w><div id=b></div></div>");
+  RefPtr<gfx::Bitmap> px = none.paint();
+  EXPECT_PIXEL(px, 25, 25, gfx::Color(0, 1, 1));
+  // ... and a will-change box with no backdrop inside stays free of a surface.
+  Page plain("#w{width:100px;height:100px;background:#f00;will-change:filter}#x{width:10px;height:10px;background:#00f}", "<div id=w><div id=x></div></div>");
+  plain.paint();
+  EXPECT_EQ(plain.layers(), 0u);
 }
 
 TEST(PaintEffects, BlendingDoesNotSeeTheBaseBackgroundOnlyWhatThePagePainted) {
@@ -1131,6 +1174,29 @@ TEST(PaintTransforms, Preserve3dPlanesSortByDepth) {
   EXPECT_PIXEL(px, 30, 25, kRed);
 }
 
+TEST(PaintTransforms, ParallelPlanesOrderBySideNotByCenter) {
+  // A tilted stack (rotateX(20deg)): #b is the nearer plane, but #a's center lies further along the tilt, which brings it nearer
+  // than #b's center. Where they overlap on screen #b must be on top.
+  const double c = std::cos(20 * 3.14159265358979 / 180), s = std::sin(20 * 3.14159265358979 / 180);
+  const std::string tilt = "matrix3d(1,0,0,0, 0," + std::to_string(c) + "," + std::to_string(s) + ",0, 0," + std::to_string(-s) + "," + std::to_string(c) + ",0, 0,0,0,1)";
+  auto lift = [](int z) { return "matrix3d(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0," + std::to_string(z) + ",1)"; };
+  const std::string css = "#r{transform-style:preserve-3d;position:relative;width:100px;height:140px;transform-origin:0 0;transform:" + tilt + "}.p{position:absolute;left:0;width:100px}"
+                          "#a{top:40px;height:100px;background:#f00;transform-origin:0 0;transform:" + lift(10) + "}#b{top:0;height:60px;background:#00f;transform-origin:0 0;transform:" + lift(20) + "}";
+  for (const char* order : {"<div id=a class=p></div><div id=b class=p></div>", "<div id=b class=p></div><div id=a class=p></div>"}) {
+    Page p(css, std::string("<div id=r>") + order + "</div>");
+    RefPtr<gfx::Bitmap> px = p.paint();
+    EXPECT_PIXEL(px, 50, 42, kBlue);     // both planes cover it (a from y 34, b up to y 50)
+    EXPECT_PIXEL(px, 50, 20, kBlue);     // only b
+    EXPECT_PIXEL(px, 50, 80, kRed);      // only a
+  }
+  // Planes that cut through each other stay in center-depth order and are not split.
+  const std::string cross = "#r{transform-style:preserve-3d;position:relative;width:100px;height:100px}.p{position:absolute;left:0;top:0;width:100px;height:100px}"
+                            "#a{background:#f00;transform:matrix3d(1,0,.5,0, 0,1,0,0, -.5,0,1,0, 0,0,-1,1)}#b{background:#00f;transform:matrix3d(1,0,-.5,0, 0,1,0,0, .5,0,1,0, 0,0,1,1)}";
+  Page q(cross, "<div id=r><div id=a class=p></div><div id=b class=p></div></div>");
+  RefPtr<gfx::Bitmap> px = q.paint();
+  EXPECT_PIXEL(px, 50, 50, kBlue);
+}
+
 TEST(PaintTransforms, GroupingPropertiesFlattenPreserve3d) {
   Page p("#r{transform-style:preserve-3d;opacity:.5;width:100px;height:100px}#c{width:10px;height:10px;transform:translateX(0)}", "<div id=r><div id=c></div></div>");
   p.layoutOnly();
@@ -1312,6 +1378,130 @@ TEST(PaintRaster, TiledImagesCoverLargeAreasWithTinyTiles) {
   b.drawImageTiled(tiled);
   RefPtr<gfx::Bitmap> px = raster(*b.finish(), 400, 400);
   EXPECT_PIXEL(px, 399, 399, kRed);    // 160,000 tiles
+}
+
+// A nest of full-screen groups must not take memory without limit (hostile pages): past the budget, groups draw on what is there.
+RefPtr<gfx::Bitmap> rasterWithBudget(const DisplayList& list, int w, int h, float dsf, int64_t budget, int64_t* peak) {
+  ::Canvas canvas(w, h);
+  gfx::ExtCanvas ext(canvas);
+  RasterOptions options;
+  options.deviceScaleFactor = dsf;
+  options.surfaceBudget = budget;
+  options.peakSurfacePixels = peak;
+  rasterize(list, ext, options);
+  return ext.readPixels(gfx::IntRect(0, 0, w, h));
+}
+
+std::string nestedGroups(int levels, const std::string& inner) {
+  std::string open, close;
+  for (int i = 0; i < levels; ++i) {
+    open += "<div class=g>";
+    close += "</div>";
+  }
+  return open + inner + close;
+}
+
+TEST(PaintRaster, NestedFullViewportGroupsStayInsideTheSurfaceBudget) {
+  constexpr int kLevels = 100;
+  const std::string inner = "<div style='width:40px;height:40px;background:#00f'></div>";
+  // Far past the budget on a large canvas at DSF 2 ...
+  Page big(".g{opacity:.99;width:1280px;height:720px;background:rgba(255,0,0,.1)}", nestedGroups(kLevels, inner));
+  big.view->setViewportSize({gfx::LayoutUnit(1280), gfx::LayoutUnit(720)});
+  big.layoutOnly();
+  RefPtr<const DisplayList> bigList = paintDocument(*big.view, big.options);
+  EXPECT_EQ(countType(*bigList, DisplayItemType::BeginLayer), static_cast<size_t>(kLevels));
+  int64_t bigPeak = 0;
+  RefPtr<gfx::Bitmap> bigPx = rasterWithBudget(*bigList, 2560, 1440, 2, 0, &bigPeak);
+  EXPECT_LE(bigPeak, surfacePixelBudget(2560, 1440));
+  EXPECT_GE(bigPeak, int64_t{10} * 2560 * 1440);   // the budget is there to be used
+  EXPECT_PIXEL(bigPx, 300, 300, gfx::Color::fromRGBA8(255, 19, 19), 8);   // .1 red in 100 groups of .99: a limit of .92 red on white
+  EXPECT_PIXEL(bigPx, 40, 40, gfx::Color::fromRGBA8(162, 19, 105), 8);    // and .99^100 blue over it
+  // ... and well inside it on a small one, where every group gets its surface: only the group semantics of the deepest
+  // opacities are lost, which stays within what the page metric tolerates (most of the difference is 8-bit rounding, 100 times).
+  Page small(".g{opacity:.99;width:200px;height:200px;background:rgba(255,0,0,.1)}", nestedGroups(kLevels, inner));
+  small.layoutOnly();
+  RefPtr<const DisplayList> smallList = paintDocument(*small.view, small.options);
+  int64_t smallPeak = 0;
+  RefPtr<gfx::Bitmap> smallPx = rasterWithBudget(*smallList, 200, 200, 1, 0, &smallPeak);
+  EXPECT_GE(smallPeak, int64_t{kLevels} * 200 * 200);
+  EXPECT_TRUE(near(bigPx->pixel(40, 40), smallPx->pixel(20, 20), 24)) << bigPx->pixel(40, 40).serialize() << " vs " << smallPx->pixel(20, 20).serialize();
+  EXPECT_TRUE(near(bigPx->pixel(300, 300), smallPx->pixel(150, 150), 24)) << bigPx->pixel(300, 300).serialize() << " vs " << smallPx->pixel(150, 150).serialize();
+}
+
+TEST(PaintRaster, EveryKindOfNestedGroupStaysInsideTheSurfaceBudget) {
+  const std::string flat3d = "transform:matrix3d(1,0,0,.00001, 0,1,0,0, 0,0,1,0, 0,0,0,1)";
+  for (const std::string& effect : {std::string("isolation:isolate;mix-blend-mode:multiply"), std::string("clip-path:inset(1px)"), std::string("mask-image:linear-gradient(#000,#000)"),
+                                    std::string("filter:blur(1px)"), std::string("backdrop-filter:blur(1px)"), std::string("-webkit-box-reflect:below"), flat3d}) {
+    Page p(".g{" + effect + ";width:300px;height:200px;background:rgba(255,0,0,.01)}", nestedGroups(30, "<div style='width:40px;height:40px;background:#00f'></div>"));
+    p.view->setViewportSize({gfx::LayoutUnit(300), gfx::LayoutUnit(200)});
+    p.layoutOnly();
+    RefPtr<const DisplayList> list = paintDocument(*p.view, p.options);
+    const int64_t budget = int64_t{8} * 600 * 400;
+    int64_t peak = 0;
+    RefPtr<gfx::Bitmap> px = rasterWithBudget(*list, 600, 400, 2, budget, &peak);
+    EXPECT_GT(peak, 0) << effect;
+    EXPECT_LE(peak, budget) << effect;
+    EXPECT_TRUE(px != nullptr) << effect;
+  }
+}
+
+TEST(PaintRaster, OutputClipsOfNestedGroupsCountAgainstTheBudget) {
+  // A plane under a rounded overflow clip keeps that clip's mask alive around its surface, one mask per level.
+  const std::string flat3d = "transform:matrix3d(1,0,0,.00001, 0,1,0,0, 0,0,1,0, 0,0,0,1)";
+  Page p(".g{overflow:hidden;border-radius:9px;" + flat3d + ";width:300px;height:200px;background:rgba(255,0,0,.01)}", nestedGroups(100, "<div style='width:40px;height:40px;background:#00f'></div>"));
+  p.view->setViewportSize({gfx::LayoutUnit(300), gfx::LayoutUnit(200)});
+  p.layoutOnly();
+  RefPtr<const DisplayList> list = paintDocument(*p.view, p.options);
+  size_t clips = countType(*list, DisplayItemType::ClipRoundedRect) + countType(*list, DisplayItemType::ClipPath);
+  EXPECT_GE(clips, 99u);
+  const int64_t budget = int64_t{4} * 600 * 400;
+  int64_t peak = 0;
+  RefPtr<gfx::Bitmap> px = rasterWithBudget(*list, 600, 400, 2, budget, &peak);
+  EXPECT_GT(peak, budget / 2);
+  EXPECT_LE(peak, budget);
+  // In budget the corner of the outermost clip still shows.
+  int64_t small = 0;
+  px = rasterWithBudget(*list, 600, 400, 2, 0, &small);
+  EXPECT_PIXEL(px, 1, 1, kWhite);
+}
+
+TEST(PaintRaster, ANestOfReflectionsReplaysItsContentAFewTimes) {
+  Page p(".g{-webkit-box-reflect:below;width:100px;height:40px}#i{width:10px;height:10px;background:#00f}", nestedGroups(4, "<div id=i></div>"));
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 5, 5, kBlue);
+  EXPECT_PIXEL(px, 5, 75, kBlue);        // the mirror of the outermost group
+  // The content of every level past the limit is drawn once per enclosing replay, not once per pair of levels: 2^2 runs.
+  Page q(".g{-webkit-box-reflect:below;width:100px;height:40px}#i{width:10px;height:10px;background:#00f}", nestedGroups(40, "<div id=i></div>"));
+  px = q.paint();
+  EXPECT_PIXEL(px, 5, 5, kBlue);
+}
+
+TEST(PaintRaster, GroupsPastTheBudgetKeepOpacityPlaneAndClipPath) {
+  int64_t peak = -1;
+  // Opacity falls on each item.
+  Page a("#a{opacity:.5;width:50px;height:50px;background:#f00}#b{width:10px;height:10px;background:#00f}", "<div id=a><div id=b></div></div>");
+  a.layoutOnly();
+  RefPtr<gfx::Bitmap> px = rasterWithBudget(*paintDocument(*a.view, a.options), 200, 200, 1, 1, &peak);
+  EXPECT_EQ(peak, 0);
+  EXPECT_PIXEL(px, 30, 30, kHalfRedOnWhite, 4);
+  // A plane keeps the 2D part of its matrix.
+  Page b("#a{width:50px;height:50px;background:#f00;transform:matrix3d(1,0,0,.00001, 0,1,0,0, 0,0,1,0, 60,0,0,1)}", "<div id=a></div>");
+  b.layoutOnly();
+  px = rasterWithBudget(*paintDocument(*b.view, b.options), 200, 200, 1, 1, &peak);
+  EXPECT_PIXEL(px, 10, 10, kWhite);
+  EXPECT_PIXEL(px, 80, 10, kRed);
+  // A clip path clips while the budget has room for its coverage mask, a quarter of a surface.
+  Page c("#a{clip-path:inset(10px);width:50px;height:50px;background:#00f}#b{width:50px;height:50px;background:#00f}", "<div id=a><div id=b></div></div>");
+  c.layoutOnly();
+  RefPtr<const DisplayList> list = paintDocument(*c.view, c.options);
+  px = rasterWithBudget(*list, 200, 200, 1, 1000, &peak);
+  EXPECT_GT(peak, 0);
+  EXPECT_LE(peak, 1000);
+  EXPECT_PIXEL(px, 5, 5, kWhite);
+  EXPECT_PIXEL(px, 25, 25, kBlue);
+  px = rasterWithBudget(*list, 200, 200, 1, 1, &peak);
+  EXPECT_EQ(peak, 0);
+  EXPECT_PIXEL(px, 5, 5, kBlue);
 }
 
 TEST(PaintDisplayList, OutputClipWrapsTheLayerAndContentClipsStayInside) {
