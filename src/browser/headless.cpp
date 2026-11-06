@@ -269,6 +269,8 @@ JsonValue HeadlessRenderer::dumpFrame(Frame& frame) {
   options.dumpChildFrame = [this, &frame](const dom::Element& owner) -> JsonValue {
     for (const auto& child : frame.children()) {
       if (child->owner() != &owner) continue;
+      // DOMSnapshot has no contentDocument for a frame owner without a box (display: none), so neither does the dump.
+      if (!owner.layoutObject()) return JsonValue();
       JsonValue dump = dumpFrame(*child);
       gfx::Point origin = child->ownerContentOrigin();
       if (dump.isObject()) shiftFrameDump(dump, origin.x, origin.y);

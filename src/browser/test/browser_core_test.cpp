@@ -682,23 +682,16 @@ TEST(Page, VirtualTimeWaitsForTheNetworkLikeChrome) {
   std::string error;
   ASSERT_TRUE(r.load(base + "/fx/page.html", &error)) << error;
   if (!jsAvailable(r.page())) return;
-  std::string probe = tempFile("xhr_order.js",
-                               "var log = []; var start = performance.now();\n"
-                               "var timer = new Promise(function (done) { setTimeout(function () {\n"
-                               "  log.push('timer'); done(); }, 3000); });\n"
-                               "var xhr = new XMLHttpRequest();\n"
-                               "var loaded = new Promise(function (done) { xhr.onload = function () {\n"
-                               "  log.push('xhr'); log.push(xhr.status); done(); }; });\n"
-                               "xhr.open('GET', '/slow?ms=50'); xhr.send();\n"
-                               "await Promise.all([timer, loaded]);\n"
-                               "return {log: log, elapsed: performance.now() - start};\n");
-  std::optional<JsonValue> result = r.runProbe(probe, &error);
+  std::string dir = std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/browser-core/";
+  std::optional<JsonValue> result = r.runProbe(dir + "xhr_order.js", &error);
   ASSERT_TRUE(result) << error;
-  ASSERT_EQ((*result)["log"].size(), 3u);
-  EXPECT_EQ((*result)["log"][0].asString(), std::string("xhr"));
-  EXPECT_EQ((*result)["log"][1].asInt(), 200);
-  EXPECT_EQ((*result)["log"][2].asString(), std::string("timer"));
-  EXPECT_NEAR((*result)["elapsed"].asNumber(), 3000, 1);
+  std::optional<std::string> reference = readTextFile(dir + "xhr_order.chrome.json");
+  ASSERT_TRUE(reference);
+  std::optional<JsonValue> chrome = JsonValue::parse(*reference);
+  ASSERT_TRUE(chrome);
+  EXPECT_EQ(result->serialize(0), chrome->serialize(0));
+  EXPECT_EQ((*chrome)["log"][0].asString(), std::string("xhr"));
+  EXPECT_EQ((*chrome)["log"][2].asString(), std::string("timer"));
 }
 #endif  // CPP_HTML_ENABLE_CURL
 

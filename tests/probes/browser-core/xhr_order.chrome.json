@@ -1,0 +1,8 @@
+{
+  "log": [
+    "xhr",
+    200,
+    "timer"
+  ],
+  "elapsedAboutThreeSeconds": true
+}
