@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
+#include <tuple>
 #include <vector>
 
 #include "layout/fragment/physical_fragment.h"
@@ -174,7 +176,13 @@ void paintLineBox(const layout::PhysicalLineBoxFragment& line, PhysicalOffset of
         TextPainter::paint(static_cast<const layout::PhysicalTextFragment&>(child), childOffset, phase, ctx);
       }
     } else if (child.isBox()) {
-      paintBox(static_cast<const PhysicalBoxFragment&>(child), childOffset, phase, ctx);
+      const auto& box = static_cast<const PhysicalBoxFragment&>(child);
+      // Whatever sits in a line next to the text is an atomic inline, however layout typed its fragment.
+      if (!box.isInlineBox() && !isFloat(box) && !ownsSelfPaintingLayer(box.layoutObject(), ctx)) {
+        if (phase == PaintPhase::Foreground) paintAtomically(box, childOffset, ctx);
+      } else {
+        paintBox(box, childOffset, phase, ctx);
+      }
       ctx.setState(state);
     }
   }
@@ -194,8 +202,7 @@ void paintChildren(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintPha
       if (ctx.layers().hasInlineLayers() && belongsToInlineLayer(child.layoutObject(), ctx)) continue;
       paintBox(static_cast<const PhysicalBoxFragment&>(child), childOffset, phase, ctx);
     } else if (child.isLineBox()) {
-      if (phase != PaintPhase::BlockBackground)
-        paintLineBox(static_cast<const layout::PhysicalLineBoxFragment&>(child), childOffset, phase, ctx);
+      paintLineBox(static_cast<const layout::PhysicalLineBoxFragment&>(child), childOffset, phase, ctx);
     } else if (child.isText() && phase == PaintPhase::Foreground) {
       ctx.setPhase(phase);
       TextPainter::paint(static_cast<const layout::PhysicalTextFragment&>(child), childOffset, phase, ctx);
@@ -226,29 +233,30 @@ void collectInlineBoxChildren(const layout::LayoutObject& parent, const PaintCon
   }
 }
 
+// The line boxes a layered inline has pieces in, each once and in order.
+std::vector<layout::InlineFragmentRef> linesOfInline(const layout::LayoutInline& object) {
+  std::vector<layout::InlineFragmentRef> lines;
+  std::set<std::tuple<const layout::LayoutBox*, uint32_t, uint32_t>> seen;
+  for (const layout::InlineFragmentRef& ref : object.fragmentRefs())
+    if (ref.containingBox && seen.insert({ref.containingBox, ref.fragmentIndex, ref.lineIndex}).second) lines.push_back(ref);
+  return lines;
+}
+
 // One phase of a layered inline: its pieces in the line boxes of the block around it, and what it holds out of line.
-void paintInlinePhase(const layout::LayoutInline& object, const std::vector<const layout::LayoutBox*>& boxes, PaintPhase phase,
-                      const BoxPaintProperties& props, PaintContext& ctx) {
+void paintInlinePhase(const layout::LayoutInline& object, const std::vector<layout::InlineFragmentRef>& lines,
+                      const std::vector<const layout::LayoutBox*>& boxes, PaintPhase phase, const BoxPaintProperties& props, PaintContext& ctx) {
   ctx.setState(props.local);
-  if (phase != PaintPhase::BlockBackground) {
-    const layout::LayoutBox* lastBox = nullptr;
-    uint32_t lastFragment = 0, lastLine = 0;
-    for (const layout::InlineFragmentRef& ref : object.fragmentRefs()) {
-      if (!ref.containingBox || (ref.containingBox == lastBox && ref.fragmentIndex == lastFragment && ref.lineIndex == lastLine)) continue;
-      lastBox = ref.containingBox;
-      lastFragment = ref.fragmentIndex;
-      lastLine = ref.lineIndex;
-      const PhysicalBoxFragment* fragment = ref.containingBox->fragment(ref.fragmentIndex);
-      const BoxPaintProperties* containing = ctx.trees().propertiesFor(*ref.containingBox);
-      if (!fragment || !containing || ref.lineIndex >= fragment->children().size()) continue;
-      const layout::PhysicalFragmentLink& link = fragment->children()[ref.lineIndex];
-      if (!link.fragment->isLineBox()) continue;
-      PropertyTreeState state = props.local;
-      state.transform = containing->contents.transform;
-      state.clip = containing->contents.clip;
-      ctx.setState(state);
-      paintLineBox(static_cast<const layout::PhysicalLineBoxFragment&>(*link.fragment), containing->paintOffset + link.offset, phase, ctx, &object);
-    }
+  for (const layout::InlineFragmentRef& ref : lines) {
+    const PhysicalBoxFragment* fragment = ref.containingBox->fragment(ref.fragmentIndex);
+    const BoxPaintProperties* containing = ctx.trees().propertiesFor(*ref.containingBox);
+    if (!fragment || !containing || ref.lineIndex >= fragment->children().size()) continue;
+    const layout::PhysicalFragmentLink& link = fragment->children()[ref.lineIndex];
+    if (!link.fragment->isLineBox()) continue;
+    PropertyTreeState state = props.local;
+    state.transform = containing->contents.transform;
+    state.clip = containing->contents.clip;
+    ctx.setState(state);
+    paintLineBox(static_cast<const layout::PhysicalLineBoxFragment&>(*link.fragment), containing->paintOffset + link.offset, phase, ctx, &object);
   }
   for (const layout::LayoutBox* box : boxes) {
     const PhysicalBoxFragment* fragment = box->firstFragment();
@@ -261,9 +269,10 @@ void paintInlineLayerContents(const PaintLayer& layer, const BoxPaintProperties&
   const auto& object = static_cast<const layout::LayoutInline&>(layer.layoutObject());
   std::vector<const layout::LayoutBox*> boxes;
   collectInlineBoxChildren(object, ctx, boxes);
+  const std::vector<layout::InlineFragmentRef> lines = linesOfInline(object);
   if (layer.isStackingContext()) paintList(layer.negativeZOrderList(), ctx);
   for (PaintPhase phase : {PaintPhase::BlockBackground, PaintPhase::Float, PaintPhase::Foreground, PaintPhase::Outline})
-    paintInlinePhase(object, boxes, phase, props, ctx);
+    paintInlinePhase(object, lines, boxes, phase, props, ctx);
   if (layer.isStackingContext()) {
     paintList(layer.normalFlowAndZeroList(), ctx);
     paintList(layer.positiveZOrderList(), ctx);
@@ -413,6 +422,7 @@ void paintLayerInGroup(const PaintLayer& layer, const BoxPaintProperties& props,
       backdrop.bounds.inflate(1, 1);
       LayerPlacement backdropPlacement;
       backdropPlacement.plane = placement.plane;
+      backdropPlacement.applyOutputClip = true;   // an ancestor's overflow clip limits what it shows
       if (plane) backdrop.transform3d = params.transform3d;
       builder.beginLayer(std::move(backdrop), backdropPlacement);
       builder.endLayer();

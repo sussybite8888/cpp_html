@@ -1,6 +1,7 @@
-// Display list interpreter (docs/design/paint.md §5): a stack machine over ExtCanvas. Every cpp_canvas access goes
-// through ExtCanvas (ARCHITECTURE.md §10 raster backend rules). The device scale factor is the base transform; items
-// outside the current clip (the damage rect among others) are skipped, and so are whole layers outside it.
+// Display list interpreter (docs/design/paint.md §5): a stack machine over ExtCanvas. All drawing goes through ExtCanvas
+// (ARCHITECTURE.md §10 raster backend rules); masks and small tiles render into virtual canvases wrapped in an ExtCanvas of
+// their own. The device scale factor is the base transform; items outside the current clip (the damage rect among others) are
+// skipped, and so are whole layers outside it.
 #include "paint/raster.h"
 
 #include <algorithm>

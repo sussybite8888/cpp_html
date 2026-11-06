@@ -1,6 +1,7 @@
 // Masks as display lists (CSS Masking 1 §6, §7; Blink's CSSMaskPainter): each mask layer is drawn like a background layer in
 // the masked box's geometry, then rendered at raster time at the layer's device resolution.
 #include <algorithm>
+#include <cmath>
 
 #include "css/values/css_value.h"
 #include "css/values/image_value.h"
@@ -292,8 +293,10 @@ std::optional<Reflection> reflectionFor(const layout::LayoutObject& object, layo
     case style::BoxReflection::Direction::Right: out.direction = Reflection::Direction::Right; break;
   }
   const bool vertical = r.direction == style::BoxReflection::Direction::Above || r.direction == style::BoxReflection::Direction::Below;
+  gfx::Transform toPlane = ctx.trees().transformToAncestor(transform, plane);
   out.offset = r.offset.isSpecified() ? r.offset.resolveFloat(vertical ? local.height : local.width) : 0;
-  out.box = ctx.trees().transformToAncestor(transform, plane).mapRect(local);
+  out.offset *= static_cast<float>(std::fabs(vertical ? toPlane.at(1, 1) : toPlane.at(0, 0)));   // the plane may be scaled from the box
+  out.box = toPlane.mapRect(local);
   if (r.mask) {
     DisplayListBuilder builder(&ctx.trees(), {}, plane);
     builder.setState(PropertyTreeState{transform, 0, 0});
