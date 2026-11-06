@@ -321,6 +321,10 @@ void LineBreaker::breakLine(LineInfo& line) {
     // Also at the end of the items, because the last item may have caused the overflow. Text that does not wrap counts
     // as well: there can be an opportunity before it, or a <wbr>.
     if (state_ == State::Continue && position_ > availableWidthToFit()) handleOverflow(line);
+    // Min-content starts as overflowing, but breaking anywhere still applies to what is on the line.
+    else if (state_ == State::Overflow && mode_ == Mode::MinContent && breakAnywhereIfOverflow_ &&
+             !overrideBreakAnywhere_ && position_ > availableWidthToFit())
+      handleOverflow(line);
     // Overflowing already: the first opportunity after the last item ends the line.
     if (state_ == State::Overflow && canBreakAfterLast(line)) state_ = State::Trailing;
     if (itemIndex_ >= items.size()) {
@@ -466,7 +470,6 @@ void LineBreaker::handleText(const InlineItem& item, LineInfo& line) {
     const size_t index = line.results.size() - 1;
     const BreakResult result = breakText(r, item, available, available, line);
     position_ += resultWidth(r);
-    r.mayBreakInside = !overrideBreakAnywhere_ && r.mayBreakInside;
     moveToNextOf(r);
     if (result == BreakResult::Success) {
       if (line.results[index].endOffset < item.endOffset) {
@@ -477,12 +480,14 @@ void LineBreaker::handleText(const InlineItem& item, LineInfo& line) {
       // A break at the end of the item, but items that prohibit breaking before them may follow.
       return;
     }
-    if (state_ == State::Overflow) {
+    // kNoResultIfOverflow: the result only says that it does not fit, so the line is broken again (Blink's HandleText).
+    const InlineItemResult& broken = line.results[index];
+    if (state_ == State::Overflow && (broken.shape.result || broken.endOffset == broken.startOffset)) {
       // Already overflowing with no earlier opportunity: this text was cut at its first one.
-      if (line.results[index].canBreakAfter) {
+      if (broken.canBreakAfter) {
         state_ = State::Trailing;
-        if (line.results[index].endOffset < item.endOffset) {
-          return handleTrailingSpaces(item, line, line.results[index].endOffset == line.results[index].startOffset);
+        if (broken.endOffset < item.endOffset) {
+          return handleTrailingSpaces(item, line, broken.endOffset == broken.startOffset);
         }
       }
       return;
@@ -511,9 +516,13 @@ bool LineBreaker::handleTextForFastMinContent(InlineItemResult& r, const InlineI
   }
   uint32_t start = r.startOffset, lastEnd = 0;
   LayoutUnit width;
-  while (true) {
-    const uint32_t end = breaks->next(start + 1);
-    if (end >= item.endOffset) break;
+  while (start < item.endOffset) {
+    uint32_t end = breaks->next(start + 1);
+    // As measured, an opportunity or a forced break at the end of the item takes the last word along, with what closes
+    // after it. When there is only one word that is left to the normal path.
+    if (!lastEnd && end >= item.endOffset) break;
+    if (end > item.endOffset && (item.endOffset >= t.size() || t[item.endOffset] != '\n')) break;
+    end = std::min(end, item.endOffset);
     uint32_t wordEnd = end;
     if (!breakSpaces_)
       while (wordEnd > start + 1 && isBreakableSpace(t[wordEnd - 1])) --wordEnd;

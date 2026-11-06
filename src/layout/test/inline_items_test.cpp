@@ -1956,6 +1956,52 @@ TEST(IntrinsicSizes, OverflowWrap) {
   EXPECT_NEAR(intrinsic(lineBreak).minSize.toFloat(), letter, 0.05);
 }
 
+// The piece after the last break counts with its own width (Blink's kNoResultIfOverflow must not make up a width when
+// nothing lays the line out again).
+TEST(IntrinsicSizes, OverflowWrapLastPiece) {
+  Fixture sizes(block(u"", u"iW"));
+  const float i = positionIn(*sizes.data("t"), 1), w = positionIn(*sizes.data("t"), 2) - i;
+  ASSERT_OR_RETURN(w > i + 1);
+  for (const char16_t* style : {u"overflow-wrap:anywhere", u"word-break:break-word"}) {
+    const std::u16string s = style;
+    struct {
+      const char16_t* content;
+      float expected;
+    } const cases[] = {
+        {u"W", w},
+        {u"iiW", w},
+        {u"a W", w},
+        {u"<span>i</span>W", w},
+        {u"<span style=\"padding:0 5px\">iW</span>", w + 5},
+        {u"<span style=\"padding:0 5px\">iW Wi</span>", w + 5},
+    };
+    for (const auto& c : cases) {
+      Fixture f(block(s, c.content));
+      EXPECT_NEAR(intrinsic(f).minSize.toFloat(), c.expected, 0.05) << f.data("t")->textContent.toUtf8();
+    }
+  }
+}
+
+// After text that overflows and cannot break, text that breaks anywhere gives its first character to this line.
+TEST(LineBreaking, BreakWordAfterOverflowingText) {
+  Fixture f(page(u"<div id=t><span style=white-space:nowrap>overflowing text</span>"
+                 u"<b style=overflow-wrap:break-word>well-known donta lazy </b></div>"));
+  const InlineNode node = f.node("t");
+  const float wide = breakLines(node, 100000)[0].width.toFloat();
+  const std::vector<LineInfo> lines = breakLines(node, 20);
+  ASSERT_OR_RETURN(lines.size() > 1);
+  float position = 0;
+  for (const InlineItemResult& r : lines[0].results) {
+    if (r.item->type == Type::Text && r.startOffset == 16) {
+      EXPECT_EQ(r.endOffset, 17u);
+      ASSERT_OR_RETURN(r.shape.result != nullptr);
+      EXPECT_GT(position, 20);  // it comes after the overflowing text, not at where a made-up width says
+    }
+    position += r.inlineSize.toFloat();
+  }
+  EXPECT_LT(lines[0].width.toFloat(), wide);
+}
+
 // CSS 2.1 §10.3.5 and Blink's ComputeContentSize: floats add up next to a line, `clear` starts a new row.
 TEST(IntrinsicSizes, FloatsAndAtomics) {
   Fixture text(block(u"", u"abcd"));
@@ -2121,33 +2167,70 @@ TEST(ChromeProbes, TextWrap) {
   }
 }
 
-// min- and max-content against Chrome's box widths. What is left: Han widths (PingFang, fonts-database).
-TEST(ChromeProbes, IntrinsicSizes) {
-  std::string error;
-  auto expected = JsonValue::parse(readProbe("min-max.expected.json"), &error);
-  ASSERT_OR_RETURN(expected.has_value());
-  Fixture f(utf8ToUtf16(readProbe("min-max.html")));
-  if (!hasProbeFont(*f.doc->body())) return;
-  size_t total = 0, different = 0;
+// min- or max-content (the class of a top-level element says which) against Chrome's box widths.
+size_t intrinsicAgainstChrome(const std::string& html, const JsonValue& expected, size_t& total) {
+  Fixture f(utf8ToUtf16(html));
+  if (!hasProbeFont(*f.doc->body())) return 0;
+  size_t different = 0;
   const ConstraintSpace space = spaceFor(800);
-  for (const auto& [id, width] : expected->asObject()) {
+  for (const auto& [id, width] : expected.asObject()) {
     dom::Element* e = f.doc->getElementById(AtomicString(id.c_str()));
     if (!e || !e->layoutObject() || !e->layoutObject()->isBox()) continue;
     auto& box = static_cast<LayoutBox&>(*e->layoutObject());
     const std::string className = e->getAttribute(AtomicString("class")).string().toUtf8();
-    if (className != "mi" && className != "ma") continue;
-    if (!box.firstChild() || box.firstChild()->isBox()) continue;  // a block: not a formatting context of inlines
+    const bool isMin = className.rfind("mi", 0) == 0;
+    if (!isMin && className.rfind("ma", 0) != 0) continue;
+    // A block child: not a formatting context of inlines.
+    if (!box.firstChild() || !box.firstChild()->isInlineLevel()) continue;
     ++total;
     const MinMaxSizes sizes =
         InlineNode(&box).computeMinMaxSizes(WritingMode::HorizontalTb, space, MinMaxSizesType::Content).sizes;
-    const float ours = (className == "mi" ? sizes.minSize : sizes.maxSize).toFloat();
+    const float ours = (isMin ? sizes.minSize : sizes.maxSize).toFloat();
     if (std::abs(ours - width.asNumber(0)) > 0.05) {
       ++different;
       printf("  %s: chrome %f, ours %f\n", id.c_str(), width.asNumber(0), ours);
     }
   }
+  return different;
+}
+
+// min- and max-content against Chrome's box widths. What is left: Han widths (PingFang, fonts-database).
+TEST(ChromeProbes, IntrinsicSizes) {
+  std::string error;
+  auto expected = JsonValue::parse(readProbe("min-max.expected.json"), &error);
+  ASSERT_OR_RETURN(expected.has_value());
+  size_t total = 0;
+  const size_t different = intrinsicAgainstChrome(readProbe("min-max.html"), *expected, total);
+  if (!total) return;
   EXPECT_GT(total, 40u);
   EXPECT_LE(different, 2u);
+}
+
+// CSS Text 3 §5.5: min-content with `overflow-wrap: anywhere` and `word-break: break-word`, in glyphs of unequal widths,
+// so that the piece after the last break counts with its own width; and how the lines of words in an inline box end up
+// with its edges, at the start and at the end of the box. What is left: the end edges of `box-decoration-break: clone`.
+TEST(ChromeProbes, OverflowWrapMinContent) {
+  std::string error;
+  auto expected = JsonValue::parse(readProbe("overflow-wrap.expected.json"), &error);
+  ASSERT_OR_RETURN(expected.has_value());
+  size_t total = 0;
+  const size_t different = intrinsicAgainstChrome(readProbe("overflow-wrap.html"), *expected, total);
+  if (!total) return;  // another font for Helvetica here: the probe does not apply
+  EXPECT_GT(total, 200u);
+  EXPECT_LE(different, 2u);
+}
+
+// A text that wraps anywhere coming after one that overflows, in layout: it goes on that line, cut at its first
+// opportunity, and text before it keeps its place.
+TEST(ChromeProbes, OverflowWrapAfterOverflow) {
+  std::string error;
+  auto expected = JsonValue::parse(readProbe("overflow-wrap-lines.expected.json"), &error);
+  ASSERT_OR_RETURN(expected.has_value());
+  size_t total = 0;
+  const size_t different = replayAgainstChrome(readProbe("overflow-wrap-lines.html"), *expected, total);
+  if (!total) return;
+  EXPECT_GT(total, 400u);
+  EXPECT_EQ(different, 0u);
 }
 
 // --- Untrusted input -------------------------------------------------------------------------------------------------
@@ -2169,6 +2252,10 @@ void checkInvariants(InlineNode node, float width, Mode mode) {
       EXPECT_LE(r.startOffset, r.endOffset);
       EXPECT_LE(r.endOffset, length);
       EXPECT_FALSE(r.item->isGeneratedBreak);
+      // No result that only said "does not fit" stays on a line (kNoResultIfOverflow).
+      if (mode == Mode::Content && r.item->type == Type::Text && r.endOffset > r.startOffset) {
+        EXPECT_TRUE(r.shape.result != nullptr);
+      }
       if (r.shape.result) {
         EXPECT_LE(r.shape.startGlyph, r.shape.endGlyph);
         EXPECT_LE(r.shape.endGlyph, r.shape.result->glyphs.size());
