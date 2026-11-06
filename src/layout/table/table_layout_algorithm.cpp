@@ -424,24 +424,20 @@ class TableLayouter {
   ConstraintSpace cellSpace(const TableCellSlot&, LayoutUnit blockSize, bool isMeasure) const;
   LayoutUnit cellInlineSize(const TableCellSlot&) const;
   void measureRows();
-  void measureSection(const TableSectionSlot&, uint32_t sectionIndex);
-  void collapseRows();
+  void measureSection(const TableSectionSlot&);
   void distributeTableBlockSize();
   LayoutUnit cellFinalBlockSize(const TableCellSlot&) const;
   void placeTable();
-  RefPtr<const LayoutResult> buildColumnFragment(const TableColumnSlot&, LayoutUnit inlineSize, LayoutUnit blockSize, BoxFragmentBuilder* parent,
-                                                 LogicalOffset offset);
-  void addColumnFragments(LayoutUnit gridBlockStart, LayoutUnit gridBlockSize);
+  RefPtr<const LayoutResult> buildColumnFragment(size_t slotIndex, LayoutUnit parentInlineOffset, LayoutUnit gridBlockSize, BoxFragmentBuilder& parent,
+                                                 LayoutUnit blockOffset);
   void addSectionFragment(uint32_t sectionIndex, LayoutUnit blockOffset);
-  RefPtr<const LayoutResult> layoutRow(uint32_t rowIndex, LayoutUnit blockSize, std::optional<LayoutUnit>* baselineOut);
+  RefPtr<const LayoutResult> layoutRow(uint32_t rowIndex, LayoutUnit blockSize, LayoutUnit& baseline);
   LayoutUnit rowBaselineFromMeasure(uint32_t rowIndex) const;
   RefPtr<const LayoutResult> layoutFinalCell(const TableCellSlot&, CellMetrics&);
-  std::unique_ptr<TableFragmentData> fragmentData(const std::vector<LayoutUnit>& rowOffsets, PhysicalSize size) const;
-  void addCaption(LayoutBox&);
+  std::unique_ptr<TableFragmentData> fragmentData(PhysicalSize size) const;
   bool isMeasuring() const { return space_.cacheSlot() == CacheSlot::Measure; }
 
   struct CaptionPlacement {
-    LayoutBox* box = nullptr;
     RefPtr<const LayoutResult> result;
     BoxStrut margins;
     bool isBottom = false;
@@ -518,7 +514,6 @@ void TableLayouter::layoutCaptions() {
     b.setPercentageResolutionSize(available);
     const ConstraintSpace captionSpace = b.toConstraintSpace();
     CaptionPlacement placement;
-    placement.box = caption;
     placement.result = BlockNode(caption).layout(captionSpace);
     placement.margins = computeMarginsInContainer(s, tableInlineSize_, wd_);
     const LogicalSize size = toLogicalSize(placement.result->fragment().size(), wd_.mode);
@@ -546,8 +541,9 @@ ConstraintSpace TableLayouter::cellSpace(const TableCellSlot& cell, LayoutUnit b
   }
   const LayoutUnit inlineSize = cellInlineSize(cell);
   b.setAvailableSize({inlineSize, blockSize});
-  // As measured, a percentage of padding on a cell is of the grid without the border spacing at its ends.
-  b.setPercentageResolutionSize({gridContentInlineSize_, blockSize});
+  // As measured, a percentage of padding on a cell is of the grid, without the border spacing at its ends at the cell's final size
+  // only: a row can come out a little taller than its cell needs.
+  b.setPercentageResolutionSize({isMeasure ? gridInlineSize_ : gridContentInlineSize_, blockSize});
   b.setIsFixedInlineSize(true);
   if (blockSize != kIndefiniteSize) b.setIsFixedBlockSize(true);
   // As measured: what is in a cell is measured with its percentages of nothing. At the cell's final size they go by that size if
@@ -571,7 +567,7 @@ ConstraintSpace TableLayouter::cellSpace(const TableCellSlot& cell, LayoutUnit b
 
 // CSS Tables 3 §5.4 "row layout": what each row needs by its cells, then what spanning cells need of the rows they span, then
 // the row group's own height (Blink's ComputeSectionMinimumRowBlockSizes).
-void TableLayouter::measureSection(const TableSectionSlot& section, uint32_t) {
+void TableLayouter::measureSection(const TableSectionSlot& section) {
   struct RowspanCell {
     uint32_t startRow, span;
     LayoutUnit blockSize;
@@ -623,72 +619,43 @@ void TableLayouter::measureSection(const TableSectionSlot& section, uint32_t) {
     distributeBlockSizeToRows(cell.startRow, cell.span, cell.blockSize, true, spacing_.blockSize, kIndefiniteSize, rows_);
 }
 
-void TableLayouter::collapseRows() {
-  for (uint32_t r = 0; r < rows_.size(); ++r) {
-    if (!isCollapsedRow(grid_, grid_.rows[r])) continue;
-    rows_[r].blockSize = LayoutUnit();
-    rows_[r].isCollapsed = true;
-  }
-}
-
 void TableLayouter::measureRows() {
   rows_.assign(grid_.rows.size(), {});
   cellMetrics_.assign(grid_.cells.size(), {});
   sections_.reserve(grid_.sections.size());
-  uint32_t sectionIndex = 0;
   LayoutUnit minimal;
   int sectionsWithRows = 0;
   for (const TableSectionSlot& section : grid_.sections) {
-    measureSection(section, sectionIndex++);
-    const auto sum = [&] {
-      LayoutUnit total;
-      bool isFirst = true;
-      for (uint32_t r = section.firstRow; r < section.firstRow + section.rowCount; ++r) {
-        if (!isCollapsedRow(grid_, grid_.rows[r])) {
-          if (!isFirst) total += spacing_.blockSize;
-          isFirst = false;
-          total += rows_[r].blockSize;
-        }
+    measureSection(section);
+    // CSS 2.1 §17.5.5: a collapsed row takes no space, after the spanning cells have had what it would have had (as measured).
+    LayoutUnit rowsSize;
+    bool isFirst = true;
+    for (uint32_t r = section.firstRow; r < section.firstRow + section.rowCount; ++r) {
+      if (isCollapsedRow(grid_, grid_.rows[r])) {
+        rows_[r].blockSize = LayoutUnit();
+        rows_[r].isCollapsed = true;
+        continue;
       }
-      return total;
-    };
+      if (!isFirst) rowsSize += spacing_.blockSize;
+      isFirst = false;
+      rowsSize += rows_[r].blockSize;
+    }
     TableSectionSizing sizing;
     sizing.firstRow = section.firstRow;
     sizing.rowCount = section.rowCount;
     sizing.isBody = section.isBody;
-    sizing.blockSize = sum();
+    sizing.blockSize = rowsSize;
     // A row group's own height: its rows take it, the percentages of them going by it.
     const style::Length& height = logicalHeightLength(section.box->style(), LengthKind::Main);
     if (height.isPercent()) sizing.percent = height.value();
     sizing.isConstrained = height.isFixed() || height.isPercent();
-    if (height.isFixed()) {
-      const LayoutUnit fixed(height.value());
-      if (fixed > sizing.blockSize) {
-        if (section.rowCount > 0) {
-          for (uint32_t r = section.firstRow; r < section.firstRow + section.rowCount; ++r)
-            if (isCollapsedRow(grid_, grid_.rows[r])) rows_[r].isCollapsed = true;
-          distributeBlockSizeToRows(section.firstRow, section.rowCount, fixed, false, spacing_.blockSize, fixed, rows_);
-        }
-        sizing.blockSize = fixed;
-      }
+    if (height.isFixed() && LayoutUnit(height.value()) > sizing.blockSize) {
+      sizing.blockSize = LayoutUnit(height.value());
+      distributeBlockSizeToRows(section.firstRow, section.rowCount, sizing.blockSize, false, spacing_.blockSize, sizing.blockSize, rows_);
     }
     minimal += sizing.blockSize;
     if (section.rowCount > 0) ++sectionsWithRows;
     sections_.push_back(sizing);
-  }
-  collapseRows();
-  for (TableSectionSizing& sizing : sections_) {
-    LayoutUnit total;
-    bool isFirst = true;
-    for (uint32_t r = sizing.firstRow; r < sizing.firstRow + sizing.rowCount; ++r) {
-      if (!rows_[r].isCollapsed) {
-        if (!isFirst) total += spacing_.blockSize;
-        isFirst = false;
-        total += rows_[r].blockSize;
-      }
-    }
-    if (sizing.rowCount > 0) minimal += total - sizing.blockSize;
-    if (sizing.rowCount > 0) sizing.blockSize = gfx::layoutMax(total, logicalHeightLength(grid_.sections[&sizing - sections_.data()].box->style(), LengthKind::Main).isFixed() ? sizing.blockSize : total);
   }
   gridBlockSize_ = minimal + (sectionsWithRows > 0 ? spacing_.blockSize * (sectionsWithRows + 1) : LayoutUnit());
 }
@@ -738,7 +705,6 @@ RefPtr<const LayoutResult> TableLayouter::layoutFinalCell(const TableCellSlot& c
     cell.box->setAlgorithmData(std::move(created));
   }
   cellData->slotIndex = static_cast<uint32_t>(&cell - grid_.cells.data());
-  metrics.blockSize = finalMetrics.blockSize;
   metrics.baseline = finalMetrics.baseline;
   metrics.intrinsic = finalMetrics.intrinsic;
   metrics.available = finalMetrics.available;
@@ -747,7 +713,7 @@ RefPtr<const LayoutResult> TableLayouter::layoutFinalCell(const TableCellSlot& c
 }
 
 // The row's cells at their final sizes, their contents moved where vertical-align says (CSS 2.1 §17.5.3).
-RefPtr<const LayoutResult> TableLayouter::layoutRow(uint32_t rowIndex, LayoutUnit blockSize, std::optional<LayoutUnit>* baselineOut) {
+RefPtr<const LayoutResult> TableLayouter::layoutRow(uint32_t rowIndex, LayoutUnit blockSize, LayoutUnit& baseline) {
   const TableRowSlot& row = grid_.rows[rowIndex];
   const bool isCollapsed = rows_[rowIndex].isCollapsed;
   ConstraintSpaceBuilder b(space_, wd_, true);
@@ -783,7 +749,7 @@ RefPtr<const LayoutResult> TableLayouter::layoutRow(uint32_t rowIndex, LayoutUni
     builder.addResult(*results[i], LogicalOffset{locations_[cell.column].offset - rowStart, LayoutUnit()} + relative, nullptr, relative);
   }
   builder.setBaselines(rowBaseline, rowBaseline);
-  *baselineOut = rowBaseline;
+  baseline = rowBaseline;
   RefPtr<const LayoutResult> result = builder.toBoxFragment();
   row.box->setLayoutResult(result, 0);
   row.box->clearNeedsLayout();
@@ -820,14 +786,12 @@ void TableLayouter::addSectionFragment(uint32_t sectionIndex, LayoutUnit blockOf
     if (!rows_[r].isCollapsed && !isFirst) offset += spacing_.blockSize;
     if (!rows_[r].isCollapsed) isFirst = false;
     rowOffsets_[r] = blockOffset + offset;
-    std::optional<LayoutUnit> baseline;
-    const RefPtr<const LayoutResult> rowResult = layoutRow(r, rows_[r].blockSize, &baseline);
+    LayoutUnit baseline;
+    const RefPtr<const LayoutResult> rowResult = layoutRow(r, rows_[r].blockSize, baseline);
     const LogicalOffset relative = computeRelativeOffset(grid_.rows[r].box->style(), wd_, {gridContentInlineSize_, blockSize});
     builder.addResult(*rowResult, LogicalOffset{LayoutUnit(), offset} + relative, nullptr, relative);
-    if (baseline) {
-      if (!first) first = offset + *baseline;
-      last = offset + *baseline;
-    }
+    if (!first) first = offset + baseline;
+    last = offset + baseline;
     offset += rows_[r].blockSize;
   }
   builder.setBaselines(first, last);
@@ -841,9 +805,21 @@ void TableLayouter::addSectionFragment(uint32_t sectionIndex, LayoutUnit blockOf
 }
 
 // A col or colgroup gets a fragment for its geometry (CSSOM View answers from it) and its background, which paints in tree order
-// between the table's and the row groups' (CSS 2.1 §17.5.1).
-RefPtr<const LayoutResult> TableLayouter::buildColumnFragment(const TableColumnSlot& slot, LayoutUnit inlineSize, LayoutUnit blockSize,
-                                                              BoxFragmentBuilder* parent, LogicalOffset offset) {
+// between the table's and the row groups' (CSS 2.1 §17.5.1). As measured, one that takes no space has no place either: at its parent's
+// start in the block direction, and past the columns there are in the inline direction as well.
+RefPtr<const LayoutResult> TableLayouter::buildColumnFragment(size_t slotIndex, LayoutUnit parentInlineOffset, LayoutUnit gridBlockSize,
+                                                              BoxFragmentBuilder& parent, LayoutUnit blockOffset) {
+  const TableColumnSlot& slot = grid_.columnSlots[slotIndex];
+  const auto count = static_cast<uint32_t>(locations_.size());
+  LayoutUnit inlineSize, blockSize = gridBlockSize, inlineOffset;
+  if (slot.start < count && slot.span > 0) {
+    const uint32_t end = std::min(slot.start + slot.span, count);
+    inlineSize = locations_[end - 1].end() - locations_[slot.start].offset;
+    inlineOffset = locations_[slot.start].offset - parentInlineOffset;
+  } else {
+    blockSize = LayoutUnit();
+  }
+  if (inlineSize == LayoutUnit()) blockSize = LayoutUnit();
   ConstraintSpaceBuilder b(space_, wd_, true);
   b.setAvailableSize({inlineSize, blockSize});
   b.setPercentageResolutionSize({inlineSize, blockSize});
@@ -855,59 +831,27 @@ RefPtr<const LayoutResult> TableLayouter::buildColumnFragment(const TableColumnS
   builder.setFragmentBlockSize(blockSize);
   builder.setIntrinsicBlockSize(blockSize);
   if (slot.isGroup) {
-    // The columns are relative to it.
-    const auto count = static_cast<uint32_t>(locations_.size());
-    for (const TableColumnSlot& column : grid_.columnSlots) {
-      if (column.group != slot.box) continue;
-      LayoutUnit columnInline, columnBlock = blockSize;
-      LogicalOffset columnOffset;
-      if (column.start >= count) {
-        columnBlock = LayoutUnit();  // as measured, a col past the columns there are has no place: zero at its parent's start
-      } else {
-        const uint32_t end = std::min(column.start + column.span, count);
-        columnInline = locations_[end - 1].end() - locations_[column.start].offset;
-        columnOffset.inlineOffset = locations_[column.start].offset - locations_[slot.start].offset;
-        if (columnInline == LayoutUnit()) columnBlock = LayoutUnit();  // as measured: a col of no width has no height either
-      }
-      buildColumnFragment(column, columnInline, columnBlock, &builder, columnOffset);
-    }
+    // The columns of a group follow it in the slots, relative to it.
+    const LayoutUnit groupInlineOffset = slot.start < count ? locations_[slot.start].offset : LayoutUnit();
+    for (size_t i = slotIndex + 1; i < grid_.columnSlots.size() && grid_.columnSlots[i].group == slot.box; ++i)
+      buildColumnFragment(i, groupInlineOffset, blockSize, builder, LayoutUnit());
   }
   RefPtr<const LayoutResult> result = builder.toBoxFragment();
   slot.box->setLayoutResult(result, 0);
   slot.box->clearNeedsLayout();
-  if (parent) parent->addResult(*result, offset);
+  parent.addResult(*result, {inlineOffset, blockSize == LayoutUnit() ? LayoutUnit() : blockOffset});
   return result;
 }
 
-void TableLayouter::addColumnFragments(LayoutUnit gridBlockStart, LayoutUnit gridBlockSize) {
-  const auto count = static_cast<uint32_t>(locations_.size());
-  for (const TableColumnSlot& slot : grid_.columnSlots) {
-    if (slot.group) continue;
-    LayoutUnit inlineSize, blockSize = gridBlockSize;
-    LogicalOffset offset{bp_.inlineStart, gridBlockStart};
-    if (slot.start >= count || slot.span == 0) {
-      blockSize = LayoutUnit();
-      offset = {};
-    } else {
-      const uint32_t end = std::min(slot.start + slot.span, count);
-      inlineSize = locations_[end - 1].end() - locations_[slot.start].offset;
-      offset.inlineOffset = locations_[slot.start].offset;
-      if (inlineSize == LayoutUnit()) blockSize = LayoutUnit();
-      if (blockSize == LayoutUnit()) offset.blockOffset = LayoutUnit();  // as measured: nothing to place in the block direction
-    }
-    buildColumnFragment(slot, inlineSize, blockSize, &builder_, offset);
-  }
-}
-
 // The physical numbers paint and resolved values go by (paint/box/table_column_painter.h).
-std::unique_ptr<TableFragmentData> TableLayouter::fragmentData(const std::vector<LayoutUnit>& rowOffsets, PhysicalSize size) const {
+std::unique_ptr<TableFragmentData> TableLayouter::fragmentData(PhysicalSize size) const {
   auto data = std::make_unique<TableFragmentData>();
   const size_t columnCount = locations_.size(), rowCount = rowOffsets_.size();
   std::vector<LayoutUnit> inlineLines(columnCount + 1), blockLines(rowCount + 1);
   for (size_t i = 0; i < columnCount; ++i) inlineLines[i] = locations_[i].offset;
   if (columnCount) inlineLines[columnCount] = locations_[columnCount - 1].end();
-  for (size_t i = 0; i < rowCount; ++i) blockLines[i] = rowOffsets[i];
-  if (rowCount) blockLines[rowCount] = rowOffsets[rowCount - 1] + rows_[rowCount - 1].blockSize;
+  for (size_t i = 0; i < rowCount; ++i) blockLines[i] = rowOffsets_[i];
+  if (rowCount) blockLines[rowCount] = rowOffsets_[rowCount - 1] + rows_[rowCount - 1].blockSize;
   const auto physicalAxis = [](const std::vector<LayoutUnit>& lines, bool reversed, LayoutUnit outer) {
     std::vector<LayoutUnit> out;
     out.reserve(lines.size());
@@ -953,7 +897,8 @@ void TableLayouter::placeTable() {
   for (const TableSectionSizing& s : sections_) hasRows = hasRows || s.rowCount > 0;
   const LayoutUnit columnsStart = gridStart + (hasRows ? spacing_.blockSize : LayoutUnit());
   const LayoutUnit columnsBlockSize = (gridBlockSize_ - (hasRows ? spacing_.blockSize * 2 : gridBlockSize_)).clampNegativeToZero();
-  addColumnFragments(columnsStart, columnsBlockSize);
+  for (size_t i = 0; i < grid_.columnSlots.size(); ++i)
+    if (!grid_.columnSlots[i].group) buildColumnFragment(i, LayoutUnit(), columnsBlockSize, builder_, columnsStart);
   rowOffsets_.assign(rows_.size(), LayoutUnit());
   for (uint32_t i = 0; i < sections_.size(); ++i) {
     if (sections_[i].rowCount > 0) offset += spacing_.blockSize;
@@ -1009,7 +954,7 @@ RefPtr<const LayoutResult> TableLayouter::run() {
   } else {
     placeTable();
     const PhysicalSize size = toPhysicalSize({tableInlineSize_, blockSize}, wd_.mode);
-    builder_.setExtensionData(fragmentData(rowOffsets_, size));
+    builder_.setExtensionData(fragmentData(size));
   }
   if (firstBaseline_ || lastBaseline_) builder_.setBaselines(firstBaseline_, lastBaseline_);
   return builder_.toBoxFragment();
