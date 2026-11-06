@@ -1,0 +1,32 @@
+{
+ "interfaces": {
+  "XMLHttpRequestEventTarget": {
+   "idl": ["xhr.idl"],
+   "header": "webapi/xhr/xml_http_request.h",
+   "class": "web::webapi::XMLHttpRequestEventTarget"
+  },
+  "XMLHttpRequestUpload": {
+   "idl": ["xhr.idl"],
+   "header": "webapi/xhr/xml_http_request.h",
+   "class": "web::webapi::XMLHttpRequestUpload"
+  },
+  "XMLHttpRequest": {
+   "idl": ["xhr.idl"],
+   "header": "webapi/xhr/xml_http_request.h",
+   "class": "web::webapi::XMLHttpRequest",
+   "active": true,
+   "members": {
+    "responseText": {"throws": true},
+    "responseXML": {"throws": true},
+    "response": {"custom": true}
+   }
+  }
+ },
+ "enums": {
+  "XMLHttpRequestResponseType": {
+   "header": "webapi/xhr/xml_http_request.h",
+   "enum": "web::webapi::XMLHttpRequestResponseType",
+   "values": {"": "Empty", "arraybuffer": "ArrayBuffer", "blob": "Blob", "document": "Document", "json": "Json", "text": "Text"}
+  }
+ }
+}

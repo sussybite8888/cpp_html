@@ -1,0 +1,95 @@
+{
+ "interfaces": {
+  "Headers": {
+   "idl": ["fetch.idl"],
+   "header": "webapi/fetch/fetch.h",
+   "class": "web::webapi::Headers",
+   "members": {
+    "delete": {"impl": "remove"}
+   }
+  },
+  "Request": {
+   "idl": ["fetch.idl"],
+   "header": "webapi/fetch/fetch.h",
+   "class": "web::webapi::Request",
+   "members": {
+    "constructor": {"custom": true},
+    "body": {"custom": true}
+   },
+   "unimplemented": ["textStream"]
+  },
+  "Response": {
+   "idl": ["fetch.idl"],
+   "header": "webapi/fetch/fetch.h",
+   "class": "web::webapi::Response",
+   "members": {
+    "constructor": {"custom": true},
+    "json": {"custom": true},
+    "body": {"custom": true}
+   },
+   "unimplemented": ["textStream"]
+  }
+ },
+ "partials": {
+  "WindowOrWorkerGlobalScope": {
+   "idl": ["fetch.idl"],
+   "header": "webapi/fetch/fetch.h",
+   "freeFunctions": "web::webapi",
+   "members": {
+    "fetch": {"custom": true}
+   }
+  },
+  "Navigator": {
+   "idl": ["beacon.idl"],
+   "header": "webapi/fetch/fetch.h",
+   "freeFunctions": "web::webapi",
+   "members": {
+    "sendBeacon": {"custom": true}
+   }
+  }
+ },
+ "enums": {
+  "RequestDestination": {
+   "header": "webapi/fetch/fetch.h",
+   "enum": "web::webapi::RequestDestination",
+   "values": {"": "Empty", "audioworklet": "Audioworklet", "iframe": "IFrame", "paintworklet": "Paintworklet",
+              "sharedworker": "SharedWorker", "xslt": "XSLT"}
+  },
+  "RequestDuplex": {"header": "webapi/fetch/fetch.h", "enum": "web::webapi::RequestDuplex", "values": {"half": "Half"}},
+  "RequestPriority": {"header": "webapi/fetch/fetch.h", "enum": "web::webapi::RequestPriority"},
+  "ResponseType": {
+   "header": "webapi/fetch/fetch.h",
+   "enum": "web::webapi::ResponseType",
+   "values": {"opaqueredirect": "OpaqueRedirect"}
+  },
+  "RequestMode": {
+   "header": "loader/resource_loader.h",
+   "enum": "web::loader::RequestMode",
+   "values": {"navigate": "Navigate", "same-origin": "SameOrigin", "no-cors": "NoCors", "cors": "Cors"}
+  },
+  "RequestCredentials": {
+   "header": "loader/resource_loader.h",
+   "enum": "web::loader::CredentialsMode",
+   "values": {"omit": "Omit", "same-origin": "SameOrigin", "include": "Include"}
+  },
+  "RequestCache": {
+   "header": "loader/resource_loader.h",
+   "enum": "web::loader::CacheMode",
+   "values": {"default": "Default", "no-store": "NoStore", "reload": "Reload", "no-cache": "NoCache",
+              "force-cache": "ForceCache", "only-if-cached": "OnlyIfCached"}
+  },
+  "RequestRedirect": {
+   "header": "loader/resource_loader.h",
+   "enum": "web::loader::RedirectMode",
+   "values": {"follow": "Follow", "error": "Error", "manual": "Manual"}
+  },
+  "ReferrerPolicy": {
+   "header": "loader/resource_loader.h",
+   "enum": "web::loader::ReferrerPolicy",
+   "values": {"": "Default", "no-referrer": "NoReferrer", "no-referrer-when-downgrade": "NoReferrerWhenDowngrade",
+              "same-origin": "SameOrigin", "origin": "Origin", "strict-origin": "StrictOrigin",
+              "origin-when-cross-origin": "OriginWhenCrossOrigin",
+              "strict-origin-when-cross-origin": "StrictOriginWhenCrossOrigin", "unsafe-url": "UnsafeUrl"}
+  }
+ }
+}
