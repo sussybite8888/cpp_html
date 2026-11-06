@@ -1,0 +1,1222 @@
+{
+  "topSameAsSelf": true,
+  "contentDocument": "null",
+  "getSVGDocument": "null",
+  "window": {
+    "0": {
+      "get": "object",
+      "has": "yes",
+      "own": "value:object nw e c"
+    },
+    "1": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "2": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "window": {
+      "get": "object",
+      "has": "yes",
+      "own": "get:function set:undefined ne c"
+    },
+    "self": {
+      "get": "object",
+      "has": "yes",
+      "own": "get:function set:undefined ne c"
+    },
+    "document": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "name": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "location": {
+      "get": "object",
+      "has": "yes",
+      "own": "get:function set:function ne c"
+    },
+    "history": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "customElements": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "locationbar": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "menubar": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "personalbar": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "scrollbars": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "statusbar": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "toolbar": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "status": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "close": {
+      "get": "function",
+      "has": "yes",
+      "own": "value:function nw ne c"
+    },
+    "closed": {
+      "get": "boolean",
+      "has": "yes",
+      "own": "get:function set:undefined ne c"
+    },
+    "stop": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "focus": {
+      "get": "function",
+      "has": "yes",
+      "own": "value:function nw ne c"
+    },
+    "blur": {
+      "get": "function",
+      "has": "yes",
+      "own": "value:function nw ne c"
+    },
+    "frames": {
+      "get": "object",
+      "has": "yes",
+      "own": "get:function set:undefined ne c"
+    },
+    "length": {
+      "get": "number",
+      "has": "yes",
+      "own": "get:function set:undefined ne c"
+    },
+    "top": {
+      "get": "object",
+      "has": "yes",
+      "own": "get:function set:undefined ne c"
+    },
+    "opener": {
+      "get": "null",
+      "has": "yes",
+      "own": "get:function set:undefined ne c"
+    },
+    "parent": {
+      "get": "object",
+      "has": "yes",
+      "own": "get:function set:undefined ne c"
+    },
+    "frameElement": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "open": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "navigator": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "clientInformation": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "originAgentCluster": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "alert": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "confirm": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "prompt": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "print": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "postMessage": {
+      "get": "function",
+      "has": "yes",
+      "own": "value:function nw ne c"
+    },
+    "captureEvents": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "releaseEvents": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "external": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "event": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "matchMedia": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "screen": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "visualViewport": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "moveTo": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "moveBy": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "resizeTo": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "resizeBy": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "innerWidth": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "innerHeight": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "scrollX": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "pageXOffset": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "scrollY": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "pageYOffset": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "scroll": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "scrollTo": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "scrollBy": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "screenX": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "screenLeft": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "screenY": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "screenTop": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "outerWidth": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "outerHeight": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "devicePixelRatio": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "getComputedStyle": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "getSelection": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "requestAnimationFrame": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "cancelAnimationFrame": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "requestIdleCallback": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "cancelIdleCallback": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "setTimeout": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "clearTimeout": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "setInterval": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "clearInterval": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "queueMicrotask": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "structuredClone": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "atob": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "btoa": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "fetch": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "origin": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "isSecureContext": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "crossOriginIsolated": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "performance": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "crypto": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "onload": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "onerror": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "onmessage": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "onhashchange": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "onpopstate": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "addEventListener": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "removeEventListener": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "dispatchEvent": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "toString": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "valueOf": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "hasOwnProperty": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "constructor": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "Window": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "Object": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "Array": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "childVar": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "grandchild": {
+      "get": "object",
+      "has": "SecurityError",
+      "own": "value:object nw ne c"
+    },
+    "kid": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "notThere": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "then": {
+      "get": "undefined",
+      "has": "SecurityError",
+      "own": "value:undefined nw ne c"
+    }
+  },
+  "location": {
+    "href": {
+      "get": "SecurityError",
+      "has": "yes",
+      "own": "get:undefined set:function ne c"
+    },
+    "origin": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "protocol": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "host": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "hostname": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "port": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "pathname": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "search": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "hash": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "assign": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "replace": {
+      "get": "function",
+      "has": "yes",
+      "own": "value:function nw ne c"
+    },
+    "reload": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "ancestorOrigins": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "toString": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "valueOf": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "constructor": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "notThere": {
+      "get": "SecurityError",
+      "has": "SecurityError",
+      "own": "SecurityError"
+    },
+    "then": {
+      "get": "undefined",
+      "has": "SecurityError",
+      "own": "value:undefined nw ne c"
+    }
+  },
+  "windowKeys": "number",
+  "windowOwnNames": [
+    "0",
+    "window",
+    "self",
+    "location",
+    "closed",
+    "frames",
+    "length",
+    "top",
+    "opener",
+    "parent",
+    "blur",
+    "close",
+    "focus",
+    "postMessage",
+    "then"
+  ],
+  "windowSymbols": [
+    "Symbol(Symbol.toStringTag)",
+    "Symbol(Symbol.hasInstance)",
+    "Symbol(Symbol.isConcatSpreadable)"
+  ],
+  "locationOwnNames": [
+    "href",
+    "replace",
+    "then"
+  ],
+  "locationSymbols": [
+    "Symbol(Symbol.toStringTag)",
+    "Symbol(Symbol.hasInstance)",
+    "Symbol(Symbol.isConcatSpreadable)"
+  ],
+  "windowProto": "null",
+  "locationProto": "null",
+  "windowToStringTag": "undefined",
+  "windowHasInstance": "undefined",
+  "windowConcat": "undefined",
+  "windowIterator": "SecurityError",
+  "windowToStringCall": "SecurityError",
+  "objectToString": "string",
+  "locationToStringCall": "SecurityError",
+  "objectLocationToString": "string",
+  "identity": {
+    "windowSelf": true,
+    "selfSelf": true,
+    "framesSelf": true,
+    "parent": true,
+    "top": true,
+    "postMessage": true,
+    "close": true,
+    "location": true,
+    "replace": true,
+    "length": 1,
+    "closed": false,
+    "opener": null,
+    "namedChild": "object",
+    "indexedChild": "object",
+    "outOfRange": "SecurityError",
+    "closeName": "close/0",
+    "postMessageName": "postMessage/1",
+    "focusName": "focus/0",
+    "replaceName": "replace/1",
+    "locationGetName": "get location/0",
+    "locationSetName": "set location/1",
+    "hrefSetName": "set href/1",
+    "hrefGet": "undefined"
+  },
+  "callClose": "undefined",
+  "callFocus": "undefined",
+  "callBlur": "undefined",
+  "setLocationBad": "SyntaxError",
+  "replaceBad": "SyntaxError",
+  "postMessage": {
+    "data": "pong",
+    "origin": "null",
+    "sourceIsChild": true
+  },
+  "windowMutations": {
+    "0": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "1": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "2": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "window": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "self": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "document": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "name": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "history": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "customElements": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "locationbar": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "menubar": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "personalbar": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "scrollbars": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "statusbar": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "toolbar": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "status": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "close": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "closed": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "stop": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "focus": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "blur": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "frames": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "length": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "opener": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "parent": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "frameElement": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "open": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "navigator": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "clientInformation": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "originAgentCluster": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "alert": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "confirm": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "prompt": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "print": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "postMessage": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "captureEvents": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "releaseEvents": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "external": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "event": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "matchMedia": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "screen": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "visualViewport": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "moveTo": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "moveBy": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "resizeTo": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "resizeBy": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "innerWidth": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "innerHeight": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "scrollX": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "pageXOffset": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "scrollY": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "pageYOffset": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "scroll": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "scrollTo": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "scrollBy": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "screenX": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "screenLeft": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "screenY": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "screenTop": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "outerWidth": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "outerHeight": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "devicePixelRatio": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "getComputedStyle": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "getSelection": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "requestAnimationFrame": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "cancelAnimationFrame": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "requestIdleCallback": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "cancelIdleCallback": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "setTimeout": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "clearTimeout": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "setInterval": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "clearInterval": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "queueMicrotask": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "structuredClone": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "atob": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "btoa": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "fetch": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "origin": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "isSecureContext": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "crossOriginIsolated": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "performance": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "crypto": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "onload": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "onerror": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "onmessage": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "onhashchange": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "onpopstate": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "addEventListener": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "removeEventListener": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "dispatchEvent": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "toString": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "valueOf": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "hasOwnProperty": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "constructor": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "Window": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "Object": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "Array": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "childVar": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "grandchild": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "kid": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "notThere": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "then": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    }
+  },
+  "locationMutations": {
+    "href": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "origin": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "protocol": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "host": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "hostname": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "port": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "pathname": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "search": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "hash": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "assign": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "replace": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "reload": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "ancestorOrigins": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "toString": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "valueOf": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "constructor": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    },
+    "notThere": {
+      "define": "SecurityError",
+      "del": "SecurityError",
+      "set": "SecurityError"
+    },
+    "then": {
+      "define": "SecurityError",
+      "del": "SecurityError"
+    }
+  },
+  "afterMutations": {
+    "postMessage": "function",
+    "close": "function",
+    "replace": "function",
+    "href": "SecurityError"
+  },
+  "setPrototypeOf": "SecurityError",
+  "setPrototypeOfNull": "SecurityError",
+  "preventExtensions": "SecurityError",
+  "isExtensible": "boolean",
+  "locationOwn": {
+    "ancestorOrigins": [],
+    "origin": "file://",
+    "selfOrigin": "file://"
+  },
+  "srcdoc": {
+    "origin": "null",
+    "selfOrigin": "file://",
+    "href": "about:srcdoc",
+    "ancestors": [
+      "file://"
+    ],
+    "parentSame": "object"
+  }
+}

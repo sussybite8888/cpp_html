@@ -1,0 +1,4 @@
+<!DOCTYPE html><title>a file: child</title>
+<script>
+window.addEventListener('message', (e) => e.source.postMessage({origin: location.origin, selfOrigin: self.origin, ancestors: Array.from(location.ancestorOrigins), href: location.pathname.split('/').pop()}, '*'));
+</script>

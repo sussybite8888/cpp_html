@@ -1,0 +1,7 @@
+<!DOCTYPE html><title>cross-origin probe</title>
+<script>
+// A data: child is opaque for both engines; the reference Chrome runs with --allow-file-access-from-files, so a file: child
+// would be same-origin there. tests/bindings/navigation/cross_origin.js checks that a file: child takes the same path here.
+const childSource = '<!DOCTYPE html><title>child</title><script>var childVar = 1; window.addEventListener("message", (e) => { if (e.data === "ping") e.source.postMessage("pong", "*"); });<\/script><iframe name=grandchild srcdoc="<p>x"></iframe>';
+document.write('<iframe id=f name=kid src="data:text/html,' + encodeURIComponent(childSource) + '"></iframe>');
+</script>

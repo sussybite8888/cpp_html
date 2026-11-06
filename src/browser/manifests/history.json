@@ -1,0 +1,14 @@
+{
+  "strict": true,
+  "interfaces": {
+    "History": {
+      "idl": ["html.idl"],
+      "header": "browser/navigation/history.h",
+      "class": "web::browser::History"
+    }
+  },
+  "enums": {
+    "ScrollRestoration": {"header": "browser/navigation/session_history.h", "enum": "web::browser::ScrollRestoration",
+                          "values": {"auto": "Auto", "manual": "Manual"}}
+  }
+}

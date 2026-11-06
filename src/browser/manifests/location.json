@@ -1,0 +1,24 @@
+{
+  "strict": true,
+  "interfaces": {
+    "Location": {
+      "idl": ["html.idl"],
+      "header": "browser/navigation/location.h",
+      "class": "web::browser::Location"
+    },
+    "DOMStringList": {
+      "idl": ["html.idl"],
+      "header": "browser/navigation/location.h",
+      "class": "web::browser::DOMStringList"
+    }
+  },
+  "partials": {
+    "Document": {
+      "strict": true,
+      "idl": ["html.idl"],
+      "header": "browser/navigation/location.h",
+      "freeFunctions": "web::browser",
+      "members": {"location": {}}
+    }
+  }
+}

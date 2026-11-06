@@ -1,0 +1,628 @@
+{
+  "lengths": [
+    1,
+    2,
+    7,
+    8,
+    17,
+    17,
+    18,
+    26,
+    26,
+    28,
+    36,
+    36,
+    40,
+    40
+  ],
+  "loadOrder": [
+    "log.html?a:script rs=loading",
+    "log.html?a:readystatechange interactive",
+    "log.html?a:DOMContentLoaded",
+    "log.html?a:readystatechange complete",
+    "log.html?a:load",
+    "log.html?a:pageshow persisted=false"
+  ],
+  "unloadOrder": [
+    "log.html?a:beforeunload BeforeUnloadEvent cancelable=true",
+    "log.html?a:pagehide persisted=false",
+    "log.html?a:visibilitychange hidden",
+    "log.html?a:unload",
+    "log.html?b:script rs=loading",
+    "log.html?b:readystatechange interactive",
+    "log.html?b:DOMContentLoaded",
+    "log.html?b:readystatechange complete",
+    "log.html?b:load",
+    "log.html?b:pageshow persisted=false"
+  ],
+  "removeOrder": [
+    "log.html?b:pagehide persisted=false",
+    "log.html?b:visibilitychange hidden",
+    "log.html?b:unload"
+  ],
+  "nestedLoad": [
+    "parent.html:script rs=loading",
+    "parent.html:readystatechange interactive",
+    "parent.html:DOMContentLoaded",
+    "log.html?kid:script rs=loading",
+    "log.html?kid:readystatechange interactive",
+    "log.html?kid:DOMContentLoaded",
+    "log.html?kid:readystatechange complete",
+    "log.html?kid:load",
+    "log.html?kid:pageshow persisted=false",
+    "parent.html:readystatechange complete",
+    "parent.html:load",
+    "parent.html:pageshow persisted=false"
+  ],
+  "nestedUnload": [
+    "parent.html:beforeunload BeforeUnloadEvent cancelable=true",
+    "log.html?kid:beforeunload BeforeUnloadEvent cancelable=true",
+    "parent.html:pagehide persisted=false",
+    "parent.html:visibilitychange hidden",
+    "parent.html:unload",
+    "log.html?kid:pagehide persisted=false",
+    "log.html?kid:visibilitychange hidden",
+    "log.html?kid:unload",
+    "log.html?after:script rs=loading",
+    "log.html?after:readystatechange interactive",
+    "log.html?after:DOMContentLoaded",
+    "log.html?after:readystatechange complete",
+    "log.html?after:load",
+    "log.html?after:pageshow persisted=false"
+  ],
+  "history": {
+    "frameInsertAddsNothing": true,
+    "statePre": "null",
+    "afterPush": [
+      1,
+      "ORIGIN/nav/log.html?pushed",
+      "{\"a\":1}"
+    ],
+    "stateIdentity": true,
+    "stateIsClone": true,
+    "afterReplace": [
+      1,
+      "ORIGIN/nav/log.html?pushed#replaced",
+      "{\"deep\":{\"v\":1}}"
+    ],
+    "pushLog": [],
+    "syncAfterBack": "ORIGIN/nav/log.html?third",
+    "afterBack": [
+      "ORIGIN/nav/log.html?pushed#replaced",
+      "{\"deep\":{\"v\":1}}",
+      [
+        "log.html:popstate {\"deep\":{\"v\":1}} same=true"
+      ]
+    ],
+    "afterBack2": [
+      "ORIGIN/nav/log.html",
+      "null",
+      [
+        "log.html:popstate null same=true"
+      ]
+    ],
+    "afterGo2": [
+      "ORIGIN/nav/log.html?third",
+      "1",
+      [
+        "log.html:popstate 1 same=true"
+      ]
+    ],
+    "forwardAtEnd": [
+      "ORIGIN/nav/log.html?third",
+      []
+    ],
+    "farBack": [
+      "ORIGIN/nav/log.html?third",
+      []
+    ],
+    "hashSync": "ORIGIN/nav/log.html?third#one",
+    "hashLogSync": [
+      "log.html:popstate null same=true"
+    ],
+    "hashLog": [
+      [
+        "log.html:hashchange log.html?third -> log.html?third#one"
+      ],
+      3
+    ],
+    "sameHash": [
+      [],
+      3
+    ],
+    "emptyHash": [
+      "ORIGIN/nav/log.html?third#",
+      [
+        "log.html:popstate null same=true",
+        "log.html:hashchange log.html?third#one -> log.html?third#"
+      ],
+      4
+    ],
+    "sameURLWithFragment": [
+      "ORIGIN/nav/log.html?third#",
+      [
+        "log.html:popstate null same=true"
+      ],
+      4
+    ],
+    "newDocument": [
+      "ORIGIN/nav/log.html",
+      5
+    ],
+    "sameURLNoFragment": [
+      "ORIGIN/nav/log.html",
+      5
+    ],
+    "crossDocumentBack": [
+      "ORIGIN/nav/log.html?third#",
+      "null",
+      [
+        "log.html:beforeunload BeforeUnloadEvent cancelable=true",
+        "log.html:pagehide persisted=false",
+        "log.html:visibilitychange hidden",
+        "log.html:unload",
+        "log.html?third:script rs=loading",
+        "log.html?third:readystatechange interactive",
+        "log.html?third:DOMContentLoaded",
+        "log.html?third:readystatechange complete",
+        "log.html?third:load",
+        "log.html?third:pageshow persisted=false"
+      ],
+      5
+    ],
+    "reload": [
+      "ORIGIN/nav/log.html?third#",
+      "null",
+      5
+    ],
+    "goZero": [
+      "ORIGIN/nav/log.html?third#",
+      5
+    ]
+  },
+  "lengthAfterRemoval": 5,
+  "pushStateRules": {
+    "crossOrigin": "threw SecurityError: Failed to execute 'pushState' on 'History': A history state object with URL 'http://other.invalid/' cannot be created in a document with origin 'ORIGIN' and URL 'ORIGIN/nav/blank.html'.",
+    "otherPort": "threw SecurityError: Failed to execute 'pushState' on 'History': A history state object with URL 'http://127.0.0.1:1/' cannot be created in a document with origin 'ORIGIN' and URL 'ORIGIN/nav/blank.html'.",
+    "badURL": "threw SecurityError: Failed to execute 'pushState' on 'History': A history state object with URL 'http://[bad' cannot be created in a document with origin 'ORIGIN' and URL 'ORIGIN/nav/blank.html'.",
+    "fn": "threw DataCloneError",
+    "symbol": "threw DataCloneError",
+    "noArgs": "threw TypeError: Failed to execute 'pushState' on 'History': 2 arguments required, but only 0 present.",
+    "oneArg": "threw TypeError: Failed to execute 'pushState' on 'History': 2 arguments required, but only 1 present.",
+    "unusedNull": "undefined",
+    "lengthUnchangedByErrors": 0,
+    "nullURL": "undefined",
+    "undefinedURL": "undefined",
+    "afterNull": "ORIGIN/nav/blank.html",
+    "emptyURL": "undefined",
+    "afterEmpty": "ORIGIN/nav/blank.html",
+    "scrollRestorationDefault": "auto",
+    "scrollRestorationSet": "manual",
+    "scrollRestorationBogus": "manual",
+    "scrollRestorationInherited": "manual",
+    "goNaN": "undefined",
+    "goNaNReloaded": true,
+    "detached": {
+      "length": "threw SecurityError: Failed to read the 'length' property from 'History': May not use a History object associated with a Document that is not fully active",
+      "state": "threw SecurityError: Failed to read the 'state' property from 'History': May not use a History object associated with a Document that is not fully active",
+      "push": "threw SecurityError: Failed to execute 'pushState' on 'History': May not use a History object associated with a Document that is not fully active",
+      "go": "threw SecurityError: Failed to execute 'go' on 'History': May not use a History object associated with a Document that is not fully active",
+      "back": "threw SecurityError: Failed to execute 'back' on 'History': May not use a History object associated with a Document that is not fully active",
+      "sr": "threw SecurityError: Failed to read the 'scrollRestoration' property from 'History': May not use a History object associated with a Document that is not fully active",
+      "href": "ORIGIN/nav/blank.html?sr",
+      "origin": "ORIGIN",
+      "pathname": "/nav/blank.html",
+      "hash": "",
+      "ancestors": "0",
+      "setHref": "ok",
+      "assign": "undefined",
+      "reload": "undefined"
+    }
+  },
+  "locationSetters": {
+    "members": {
+      "href": "ORIGIN/nav/blank.html?q#h",
+      "origin": "ORIGIN",
+      "protocol": "http:",
+      "host": "HOST:PORT",
+      "pathname": "/nav/blank.html",
+      "search": "?q",
+      "hash": "#h",
+      "str": "ORIGIN/nav/blank.html?q#h",
+      "json": true
+    },
+    "ancestors": [
+      1,
+      "ORIGIN",
+      true,
+      "ORIGIN",
+      null,
+      true,
+      "[object DOMStringList]"
+    ],
+    "protocolBad": "threw SyntaxError: Failed to set the 'protocol' property on 'Location': '1bad' is an invalid protocol.",
+    "protocolEmpty": "threw SyntaxError: Failed to set the 'protocol' property on 'Location': '' is an invalid protocol.",
+    "protocolNonHttp": "ORIGIN/nav/blank.html?q#h",
+    "afterNonHttp": "ORIGIN/nav/blank.html?q#h",
+    "hostEmpty": "threw SyntaxError: Failed to set the 'host' property on 'Location': 'http://:PORT/nav/blank.html?q#h' is not a valid URL.",
+    "portBad": "ok",
+    "afterBad": "ORIGIN/nav/blank.html?q#h",
+    "hrefBad": "threw SyntaxError: Failed to set the 'href' property on 'Location': 'http://[bad' is not a valid URL.",
+    "assignBad": "threw SyntaxError: Failed to execute 'assign' on 'Location': 'http://[bad' is not a valid URL.",
+    "replaceBad": "threw SyntaxError: Failed to execute 'replace' on 'Location': 'http://[bad' is not a valid URL.",
+    "locationBad": "threw SyntaxError: Failed to set the 'href' property on 'Location': 'http://[bad' is not a valid URL.",
+    "hashEncoded": [
+      "ORIGIN/nav/blank.html?q#x%20y",
+      "#x%20y"
+    ],
+    "hashOnlyMark": [
+      "ORIGIN/nav/blank.html?q#",
+      ""
+    ],
+    "searchChange": "ORIGIN/nav/blank.html?new#",
+    "searchEmpty": "ORIGIN/nav/blank.html?#",
+    "pathname": "ORIGIN/nav/other.html?#",
+    "assign": "ORIGIN/nav/blank.html?assigned",
+    "replace": [
+      "ORIGIN/nav/blank.html?replaced",
+      0
+    ],
+    "windowLocationString": "ORIGIN/nav/blank.html?viaWindow",
+    "entryBase": "ORIGIN/nav/top.html?entry"
+  },
+  "responses": {
+    "text": {
+      "type": "text/plain",
+      "title": "",
+      "cs": "UTF-8",
+      "html": "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">\nline &lt;one&gt; &amp; more\nline two\n</pre></body></html>",
+      "url": "ORIGIN/nav/text.txt",
+      "readyState": "complete"
+    },
+    "json": {
+      "type": "application/json",
+      "title": "",
+      "cs": "UTF-8",
+      "html": "<html><head><meta name=\"color-scheme\" content=\"light dark\"><meta charset=\"utf-8\"></head><body><pre>{\"a\": 1}</pre><div class=\"json-formatter-container\"></div></body></html>",
+      "url": "ORIGIN/nav/data.json",
+      "readyState": "complete"
+    },
+    "css": {
+      "type": "text/css",
+      "title": "",
+      "cs": "UTF-8",
+      "html": "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">p { color: red }</pre></body></html>",
+      "url": "ORIGIN/nav/style.css",
+      "readyState": "complete"
+    },
+    "js": {
+      "type": "text/javascript",
+      "title": "",
+      "cs": "UTF-8",
+      "html": "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">var a = 1 &lt; 2;</pre></body></html>",
+      "url": "ORIGIN/nav/app.js",
+      "readyState": "complete"
+    },
+    "image": {
+      "type": "image/png",
+      "title": "pixel.png (1×1)",
+      "cs": "UTF-8",
+      "html": "<html style=\"height: 100%;\"><head><meta name=\"viewport\" content=\"width=device-width, minimum-scale=0.1\"><title>pixel.png (1×1)</title></head><body style=\"margin: 0px; height: 100%;\"><img style=\"display: block;-webkit-user-select: none;\" src=\"ORIGIN/nav/pixel.png\"></body></html>",
+      "url": "ORIGIN/nav/pixel.png",
+      "readyState": "complete"
+    },
+    "xml": {
+      "type": "application/xml",
+      "title": "",
+      "cs": "UTF-8",
+      "html": "<root><kid>x</kid></root>",
+      "url": "ORIGIN/nav/doc.xml",
+      "readyState": "complete"
+    },
+    "xhtml": {
+      "type": "application/xhtml+xml",
+      "title": "x",
+      "cs": "UTF-8",
+      "html": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>x</title></head><body><p id=\"x\">xhtml</p></body></html>",
+      "url": "ORIGIN/nav/doc.xhtml",
+      "readyState": "complete"
+    },
+    "svg": {
+      "type": "image/svg+xml",
+      "title": "",
+      "cs": "UTF-8",
+      "html": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>",
+      "url": "ORIGIN/nav/doc.svg",
+      "readyState": "complete"
+    },
+    "notfound": {
+      "type": "text/html",
+      "title": "",
+      "cs": "UTF-8",
+      "html": "<html><head></head><body><p id=\"nf\">custom not found</p></body></html>",
+      "url": "ORIGIN/nav/notfound",
+      "readyState": "complete"
+    },
+    "binaryAfterLoad": {
+      "url": "ORIGIN/nav/blank.html",
+      "sameWindow": true,
+      "loads": 0
+    },
+    "binaryInitial": {
+      "url": "about:blank",
+      "loads": 0
+    },
+    "attachmentAfterLoad": {
+      "url": "ORIGIN/nav/blank.html",
+      "sameWindow": true,
+      "loads": 0
+    },
+    "attachmentInitial": {
+      "url": "about:blank",
+      "loads": 0
+    },
+    "nocontentAfterLoad": {
+      "url": "ORIGIN/nav/blank.html",
+      "sameWindow": true,
+      "loads": 0
+    },
+    "nocontentInitial": {
+      "url": "about:blank",
+      "loads": 0
+    },
+    "resetAfterLoad": {
+      "url": "ORIGIN/nav/blank.html",
+      "sameWindow": true,
+      "loads": 0
+    },
+    "resetInitial": {
+      "url": "about:blank",
+      "loads": 0
+    },
+    "emptyerrorAfterLoad": {
+      "url": "ORIGIN/nav/emptyerror",
+      "sameWindow": true,
+      "loads": 1
+    },
+    "emptyerrorInitial": {
+      "url": "ORIGIN/nav/emptyerror",
+      "loads": 1
+    }
+  },
+  "misc": {
+    "redirect": "ORIGIN/nav/log.html?redirected",
+    "redirectKeepsFragment": "ORIGIN/nav/log.html?redirected#keep",
+    "redirectOwnFragment": "ORIGIN/nav/log.html?redirected#own",
+    "streamed": "first/loading"
+  },
+  "fragments": {
+    "onLoad": {
+      "scrollY": 4008,
+      "matches": "target"
+    },
+    "mid": {
+      "scrollY": 2008,
+      "matches": "mid"
+    },
+    "top": {
+      "scrollY": 0,
+      "matches": null
+    },
+    "named": {
+      "scrollY": true,
+      "matches": "a"
+    },
+    "nothing": {
+      "scrollY": true,
+      "matches": null
+    },
+    "percent": {
+      "scrollY": true,
+      "matches": "sp ace",
+      "hash": "#sp%20ace"
+    },
+    "empty": {
+      "scrollY": 0,
+      "matches": null
+    },
+    "pushNoScroll": {
+      "same": true,
+      "matches": "target"
+    },
+    "backRestores": {
+      "same": true,
+      "matches": "target",
+      "hash": "#target"
+    },
+    "forwardRestores": {
+      "scrollY": 123,
+      "matches": "mid"
+    },
+    "manualKeeps": {
+      "scrollY": 4008,
+      "restoration": "auto"
+    },
+    "crossDocumentBack": {
+      "scrollY": true
+    }
+  },
+  "javascriptURLs": {
+    "stringResult": {
+      "html": "<html><head></head><body><p id=\"fromjs\">hello</p></body></html>",
+      "url": "about:blank"
+    },
+    "syncRan": 0,
+    "voidResult": {
+      "ran": [
+        "void"
+      ],
+      "loads": 1,
+      "url": "about:blank",
+      "html": "<html><head></head><body></body></html>"
+    },
+    "hrefSync": 1,
+    "hrefNoString": {
+      "ran": [
+        "void",
+        "here:?js"
+      ],
+      "same": true,
+      "log": [
+        "log.html?js:pageshow persisted=false"
+      ],
+      "url": "ORIGIN/nav/log.html?js"
+    },
+    "hrefString": {
+      "html": "<html><head></head><body><p>replaced</p></body></html>",
+      "url": "ORIGIN/nav/log.html?js",
+      "lenDelta": 0,
+      "log": [
+        "log.html?js:pagehide persisted=false",
+        "log.html?js:visibilitychange hidden",
+        "log.html?js:unload"
+      ]
+    },
+    "syntaxError": "ORIGIN/nav/blank.html",
+    "percentDecoded": "<html><head></head><body><p>encoded</p></body></html>"
+  },
+  "frames": {
+    "srcdoc": {
+      "base": "ORIGIN/nav/top.html",
+      "url": "about:srcdoc",
+      "origin": "ORIGIN",
+      "sameDoc": true
+    },
+    "srcdocAgain": {
+      "html": "<html><head></head><body><p>second</p></body></html>",
+      "url": "about:srcdoc"
+    },
+    "initial": {
+      "url": "about:blank",
+      "html": "<html><head></head><body></body></html>",
+      "ready": "complete",
+      "title": "",
+      "base": "ORIGIN/nav/top.html",
+      "origin": "ORIGIN"
+    },
+    "aboutBlankSync": 0,
+    "aboutBlankLoads": 1,
+    "emptySrc": "about:blank",
+    "removedSrc": "about:blank",
+    "lateLoads": 1,
+    "openReady": "loading",
+    "openSameDocument": true,
+    "openReadyClosed": "complete",
+    "openDone": {
+      "loads": 0,
+      "ready": "complete",
+      "url": "ORIGIN/nav/top.html",
+      "html": "<html><head></head><body><p id=\"written\">w</p></body></html>",
+      "sameWindow": true,
+      "len": 0
+    },
+    "stop": {
+      "log": [
+        "complete",
+        "after stop complete"
+      ],
+      "loads": 0,
+      "html": "<html><head><script>parent.stopLog = [];document.addEventListener(\"DOMContentLoaded\",()=>parent.stopLog.push(\"dcl\"));addEventListener(\"load\",()=>parent.stopLog.push(\"load\"));document.addEventListener(\"readystatechange\",()=>parent.stopLog.push(document.readyState));stop();parent.stopLog.push(\"after stop \" + document.readyState);</script></head></html>",
+      "ready": "complete"
+    },
+    "race": [
+      "ORIGIN/nav/blank.html?r2",
+      1
+    ],
+    "unloadNavigation": "ORIGIN/nav/blank.html?u1"
+  },
+  "forms": {
+    "get": "method=GET\nquery=a=x+y&b=%C3%A9%26\nctype=\nbody=\nreferrer=top.html\n",
+    "getURL": "ORIGIN/nav/echo?a=x+y&b=%C3%A9%26",
+    "post": "method=POST\nquery=initial=1\nctype=application/x-www-form-urlencoded\nbody=a=x+y&b=%C3%A9%26\nreferrer=top.html\n",
+    "postURL": "ORIGIN/nav/echo?initial=1",
+    "postPlain": "method=POST\nquery=initial=1\nctype=text/plain\nbody=a=x y\nb=é&\n\nreferrer=top.html\n",
+    "postMultipart": "method=POST\nquery=initial=1\nctype=multipart/form-data; boundary=B\nbody=BOUNDARY\nContent-Disposition: form-data; name=\"a\"\n\nx y\nBOUNDARY\nContent-Disposition: form-data; name=\"b\"\n\né&\nBOUNDARY--\n\nreferrer=top.html\n",
+    "lastSubmissionWins": "ORIGIN/nav/echo?second",
+    "submitThenLocation": "ORIGIN/nav/blank.html?locationAfterSubmit",
+    "submitThenLocationFinal": "ORIGIN/nav/blank.html?locationAfterSubmit",
+    "backToPost": "method=POST\nquery=posted\nctype=application/x-www-form-urlencoded\nbody=a=x+y&b=%C3%A9%26\nreferrer=top.html\n",
+    "fromSrcdoc": "ORIGIN/nav/echo?q=1"
+  },
+  "refresh": {
+    "zero": [
+      "ORIGIN/nav/log.html?refreshed",
+      0
+    ],
+    "header": "ORIGIN/nav/log.html?header"
+  },
+  "joint": {
+    "length": 2,
+    "childSeesLength": 2,
+    "back1": {
+      "a": "ORIGIN/nav/blank.html?a1",
+      "b": "ORIGIN/nav/blank.html?b1",
+      "top": "/nav/top.html",
+      "state": null,
+      "popped": [
+        [
+          "top",
+          null
+        ]
+      ]
+    },
+    "back2": {
+      "a": "ORIGIN/nav/blank.html?a1",
+      "b": "ORIGIN/nav/blank.html?b0",
+      "top": "/nav/top.html"
+    },
+    "back3": {
+      "a": "ORIGIN/nav/blank.html?a0",
+      "b": "ORIGIN/nav/blank.html?b0"
+    },
+    "forward2": {
+      "a": "ORIGIN/nav/blank.html?a1",
+      "b": "ORIGIN/nav/blank.html?b1"
+    },
+    "forward2Later": {
+      "a": "ORIGIN/nav/blank.html?a1",
+      "b": "ORIGIN/nav/blank.html?b1"
+    },
+    "forward3": {
+      "top": "/nav/top.html?topPushed",
+      "state": "top",
+      "popped": [
+        [
+          "top",
+          null
+        ],
+        [
+          "top",
+          "top"
+        ]
+      ]
+    },
+    "restoredChild": {
+      "parent": "ORIGIN/nav/parent.html",
+      "child": "ORIGIN/nav/log.html?kid2",
+      "delta": 2
+    },
+    "childAfterReload": "ORIGIN/nav/log.html?kid"
+  },
+  "permissions": {
+    "topLocationSet": "SecurityError",
+    "topLocationAssignProperty": "SecurityError",
+    "topReplace": "SecurityError",
+    "topStayed": true,
+    "siblingByIndex": "SecurityError",
+    "sibling": "ORIGIN/nav/blank.html",
+    "parentNavigatesChild": "ORIGIN/nav/blank.html?fromParent",
+    "dataFromParentDoc": true,
+    "sandboxOrigin": true,
+    "sandboxNoScripts": [
+      false,
+      "x"
+    ],
+    "sandboxNoForms": "about:srcdoc",
+    "sandboxTopStayed": true
+  }
+}
