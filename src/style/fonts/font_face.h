@@ -39,7 +39,7 @@ namespace web::style {
 
 class FontFace;
 
-// FontFaceSetLoadEvent-less observer of a face: the sets that contain it.
+// Observer of a face: the FontFaceSets that contain it.
 class FontFaceClient {
  public:
   virtual ~FontFaceClient() = default;
