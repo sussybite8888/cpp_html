@@ -1,18 +1,28 @@
 // CSS 2.1 Appendix E (Elaborate description of Stacking Contexts) over the PaintLayer tree, as Blink's
 // PaintLayerPainter + BoxFragmentPainter: stacking order comes from the layer tree, geometry from fragments, and
 // every box paints under the property-tree state recorded for it by PaintPropertyTreeBuilder.
+//
+// Deliberate deviation from Appendix E step 10, with Chrome as the reference: outlines do not come after the stacked
+// children. Blink paints descendant outlines (kDescendantOutlinesOnly), then the layer's own outline (kSelfOutlineOnly),
+// and only then the z-index 0 / auto and positive z-order layers, so a positioned child covers an ancestor's outline.
 #include "paint/stacking/layer_painter.h"
 
 #include <algorithm>
+#include <cmath>
+#include <vector>
 
 #include "layout/fragment/physical_fragment.h"
+#include "layout/geometry/geometry_mapper.h"
 #include "layout/layout_object.h"
 #include "layout/layout_view.h"
+#include "paint/box/background_painter.h"
+#include "paint/box/box_geometry.h"
 #include "paint/effects/effects.h"
 #include "paint/foreign_paint.h"
 #include "paint/paint_layer.h"
 #include "paint/painters.h"
 #include "paint/property_trees.h"
+#include "style/computed_style.h"
 
 namespace web::paint {
 
@@ -31,13 +41,50 @@ bool isFloat(const PhysicalBoxFragment& f) {
   return f.boxType() == PhysicalBoxFragment::BoxType::Floating || (f.layoutObject() && f.layoutObject()->isFloating());
 }
 
-bool isAtomicInline(const PhysicalBoxFragment& f) { return f.boxType() == PhysicalBoxFragment::BoxType::AtomicInline; }
+// CSS 2.1 Appendix E step 7 (inline-block, inline-table, replaced inlines), CSS Flexbox 1 §4.3 and CSS Grid 2 ("paint exactly as
+// inline blocks"): one pseudo stacking context, all phases at once. Blink: IsPaintedAtomically.
+bool isPaintedAtomically(const PhysicalBoxFragment& f) {
+  if (f.boxType() == PhysicalBoxFragment::BoxType::AtomicInline) return true;
+  const layout::LayoutObject* o = f.layoutObject();
+  if (!o || !o->isBox() || o->isOutOfFlowPositioned()) return false;
+  const layout::LayoutBox* parent = o->parentBox();
+  if (!parent || parent != o->parent()) return false;
+  const layout::FormattingContextKind kind = parent->formattingContextKind();
+  return kind == layout::FormattingContextKind::Flex || kind == layout::FormattingContextKind::Grid;
+}
 
 const BoxPaintProperties* propertiesOf(const PhysicalBoxFragment& f, const PaintContext& ctx) {
   return f.layoutObject() && !f.isInlineBox() ? ctx.trees().propertiesFor(*f.layoutObject()) : nullptr;
 }
 
+// An object's fragments belong to the self-painting inline around it, if any, and paint with that layer.
+bool belongsToInlineLayer(const layout::LayoutObject* o, const PaintContext& ctx) {
+  return o && selfPaintingInlineFor(*o, ctx.layers());
+}
+
 void paintChildren(const PhysicalBoxFragment&, PhysicalOffset, PaintPhase, PaintContext&);
+
+bool isChildFrameOwner(const layout::LayoutObject& o) {
+  if (!o.isReplaced()) return false;
+  auto kind = static_cast<const layout::LayoutReplaced&>(o).replacedKind();
+  return kind == layout::LayoutReplaced::ReplacedKind::IFrame || kind == layout::LayoutReplaced::ReplacedKind::Frame;
+}
+
+// paint.md §3.3 step 5: the child frame's own display list at the owner's content box.
+bool paintChildFrame(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintContext& ctx) {
+  const layout::LayoutObject& o = *f.layoutObject();
+  if (!ctx.options().childFrameList || !isChildFrameOwner(o)) return false;
+  RefPtr<const DisplayList> list = ctx.options().childFrameList(o);
+  if (!list) return false;
+  layout::PhysicalRect content = f.contentBoxRect();
+  DrawChildFrameItem item;
+  item.list = std::move(list);
+  item.clip = gfx::Rect(offset.left.toFloat() + content.x().toFloat(), offset.top.toFloat() + content.y().toFloat(),
+                        content.width().toFloat(), content.height().toFloat());
+  item.offset = gfx::Point(item.clip.x, item.clip.y);
+  ctx.builder().drawChildFrame(std::move(item));
+  return true;
+}
 
 // The box's own painting for one phase (no descendants).
 void paintSelf(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx) {
@@ -46,12 +93,15 @@ void paintSelf(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintPhase p
   ctx.setPhase(phase);
   switch (phase) {
     case PaintPhase::BlockBackground:
+      if (o == ctx.earlyPaintedBox()) break;
+      // A native control replaces the CSS decorations (appearance: none falls back to them).
+      if (o && o->style().appearance() != style::EAppearance::None && FormControlPainter::paint(f, offset, phase, ctx)) break;
       BoxPainter::paint(f, offset, phase, ctx);
       break;
     case PaintPhase::Foreground:
       if (!o) break;
       if (ForeignPainter* foreign = foreignPainterFor(*o)) foreign->paint(*o, offset, phase, ctx);
-      else if (o->isReplaced() && !FormControlPainter::paint(f, offset, phase, ctx)) ReplacedPainter::paint(f, offset, phase, ctx);
+      else if (o->isReplaced() && !paintChildFrame(f, offset, ctx)) ReplacedPainter::paint(f, offset, phase, ctx);
       break;
     case PaintPhase::Outline:
     case PaintPhase::SelfOutline:
@@ -72,32 +122,52 @@ void paintAtomically(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintC
     if (phase != PaintPhase::Float) paintSelf(f, offset, phase == PaintPhase::Outline ? PaintPhase::SelfOutline : phase, ctx);
     paintChildren(f, offset, phase, ctx);
   }
+  if (boxIsScrollContainer(*f.layoutObject())) paintSelf(f, offset, PaintPhase::Overlay, ctx);
 }
 
 void paintBox(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx) {
-  if (ownsSelfPaintingLayer(f.layoutObject(), ctx)) return;   // painted through the z-order lists
-  if (isFloat(f) || isAtomicInline(f)) {
-    if ((phase == PaintPhase::Float && isFloat(f)) || (phase == PaintPhase::Foreground && isAtomicInline(f)))
-      paintAtomically(f, offset, ctx);
+  const layout::LayoutObject* o = f.layoutObject();
+  if (ownsSelfPaintingLayer(o, ctx)) return;   // painted through the z-order lists
+  if (isFloat(f)) {
+    if (phase == PaintPhase::Float) paintAtomically(f, offset, ctx);
+    return;
+  }
+  if (isPaintedAtomically(f)) {
+    if (phase == PaintPhase::Foreground) paintAtomically(f, offset, ctx);
     return;
   }
   if (f.isInlineBox()) {   // span-like box per line: decorations with the inline content (Appendix E step 7)
-    if (phase == PaintPhase::Foreground) {
+    if (phase == PaintPhase::Foreground || phase == PaintPhase::Outline) {
       ctx.setPhase(phase);
       InlineBoxPainter::paint(f, offset, phase, ctx);
     }
-    paintChildren(f, offset, phase, ctx);
     return;
   }
   if (phase != PaintPhase::Float) paintSelf(f, offset, phase, ctx);
   paintChildren(f, offset, phase, ctx);
+  if (phase == PaintPhase::Outline && o && boxIsScrollContainer(*o)) paintSelf(f, offset, PaintPhase::Overlay, ctx);
 }
 
-void paintLineBox(const layout::PhysicalLineBoxFragment& line, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx) {
+// The children of a line box are flat: text, inline boxes (each before what it holds) and atomic inlines. `only` restricts the
+// walk to the content of one self-painting inline; otherwise that content is left to its layer.
+void paintLineBox(const layout::PhysicalLineBoxFragment& line, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx,
+                  const layout::LayoutObject* only = nullptr) {
   PropertyTreeState state = ctx.state();
   for (const layout::PhysicalFragmentLink& link : line.children()) {
     const layout::PhysicalFragment& child = *link.fragment;
     PhysicalOffset childOffset = offset + link.offset;
+    if (only || ctx.layers().hasInlineLayers()) {
+      const layout::LayoutObject* object = child.layoutObject();
+      if (only && object == only) {   // the layered inline's own piece: its decorations, before what it holds
+        if (phase == PaintPhase::Foreground || phase == PaintPhase::Outline) {
+          ctx.setPhase(phase);
+          InlineBoxPainter::paint(static_cast<const PhysicalBoxFragment&>(child), childOffset, phase, ctx);
+        }
+        continue;
+      }
+      const layout::LayoutObject* owner = object ? selfPaintingInlineFor(*object, ctx.layers()) : nullptr;
+      if (owner != only) continue;
+    }
     if (child.isText()) {
       if (phase == PaintPhase::Foreground) {
         ctx.setPhase(phase);
@@ -112,16 +182,19 @@ void paintLineBox(const layout::PhysicalLineBoxFragment& line, PhysicalOffset of
 
 void paintChildren(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx) {
   if (f.children().empty()) return;
+  const layout::LayoutObject* object = f.layoutObject();
+  // CSS Contain 2 §4.1: content-visibility: hidden skips the contents.
+  if (object && object->isBox() && !object->isView() && object->style().contentVisibility() == style::EContentVisibility::Hidden) return;
   if (const BoxPaintProperties* p = propertiesOf(f, ctx)) ctx.setState(p->contents);
   PropertyTreeState state = ctx.state();
   for (const layout::PhysicalFragmentLink& link : f.children()) {
     const layout::PhysicalFragment& child = *link.fragment;
     PhysicalOffset childOffset = offset + link.offset;
     if (child.isBox()) {
+      if (ctx.layers().hasInlineLayers() && belongsToInlineLayer(child.layoutObject(), ctx)) continue;
       paintBox(static_cast<const PhysicalBoxFragment&>(child), childOffset, phase, ctx);
     } else if (child.isLineBox()) {
-      // Line boxes carry inline content only: block backgrounds of inline-level boxes paint with it.
-      if (phase == PaintPhase::Foreground || phase == PaintPhase::Outline)
+      if (phase != PaintPhase::BlockBackground)
         paintLineBox(static_cast<const layout::PhysicalLineBoxFragment&>(child), childOffset, phase, ctx);
     } else if (child.isText() && phase == PaintPhase::Foreground) {
       ctx.setPhase(phase);
@@ -131,14 +204,266 @@ void paintChildren(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintPha
   }
 }
 
-bool isTopLayer(const PaintLayer& l, const PaintContext& ctx) {
-  const auto& top = ctx.view().topLayerBoxes();
-  return std::find(top.begin(), top.end(), &l.layoutObject()) != top.end();
+// CSS Transforms 2 "3D rendering contexts": a plane of a context, which a parent's walk leaves to the context's depth sort.
+bool isContextPlane(const PaintLayer& l, const PaintContext& ctx) {
+  const BoxPaintProperties* p = ctx.trees().propertiesFor(l.layoutObject());
+  return p && p->renderingContext != 0 && p->plane;
 }
 
-void paintList(const std::vector<PaintLayer*>& list, PaintContext& ctx, bool skipTopLayer) {
+void paintList(const std::vector<PaintLayer*>& list, PaintContext& ctx) {
   for (const PaintLayer* l : list)
-    if (!skipTopLayer || !isTopLayer(*l, ctx)) paintLayer(*l, ctx);
+    if (!isContextPlane(*l, ctx)) paintLayer(*l, ctx);
+}
+
+// The boxes of a layered inline that are not in its line boxes: floats and blocks inside it (Blink's block-in-inline).
+void collectInlineBoxChildren(const layout::LayoutObject& parent, const PaintContext& ctx, std::vector<const layout::LayoutBox*>& out) {
+  for (const layout::LayoutObject* c = parent.firstChild(); c; c = c->nextSibling()) {
+    if (c->isInline()) {
+      if (!ownsSelfPaintingLayer(c, ctx)) collectInlineBoxChildren(*c, ctx, out);
+    } else if (c->isBox() && !ownsSelfPaintingLayer(c, ctx) && !c->isInlineLevel()) {
+      out.push_back(static_cast<const layout::LayoutBox*>(c));
+    }
+  }
+}
+
+// One phase of a layered inline: its pieces in the line boxes of the block around it, and what it holds out of line.
+void paintInlinePhase(const layout::LayoutInline& object, const std::vector<const layout::LayoutBox*>& boxes, PaintPhase phase,
+                      const BoxPaintProperties& props, PaintContext& ctx) {
+  ctx.setState(props.local);
+  if (phase != PaintPhase::BlockBackground) {
+    const layout::LayoutBox* lastBox = nullptr;
+    uint32_t lastFragment = 0, lastLine = 0;
+    for (const layout::InlineFragmentRef& ref : object.fragmentRefs()) {
+      if (!ref.containingBox || (ref.containingBox == lastBox && ref.fragmentIndex == lastFragment && ref.lineIndex == lastLine)) continue;
+      lastBox = ref.containingBox;
+      lastFragment = ref.fragmentIndex;
+      lastLine = ref.lineIndex;
+      const PhysicalBoxFragment* fragment = ref.containingBox->fragment(ref.fragmentIndex);
+      const BoxPaintProperties* containing = ctx.trees().propertiesFor(*ref.containingBox);
+      if (!fragment || !containing || ref.lineIndex >= fragment->children().size()) continue;
+      const layout::PhysicalFragmentLink& link = fragment->children()[ref.lineIndex];
+      if (!link.fragment->isLineBox()) continue;
+      PropertyTreeState state = props.local;
+      state.transform = containing->contents.transform;
+      state.clip = containing->contents.clip;
+      ctx.setState(state);
+      paintLineBox(static_cast<const layout::PhysicalLineBoxFragment&>(*link.fragment), containing->paintOffset + link.offset, phase, ctx, &object);
+    }
+  }
+  for (const layout::LayoutBox* box : boxes) {
+    const PhysicalBoxFragment* fragment = box->firstFragment();
+    const BoxPaintProperties* p = ctx.trees().propertiesFor(*box);
+    if (fragment && p) paintBox(*fragment, p->paintOffset, phase, ctx);
+  }
+}
+
+void paintInlineLayerContents(const PaintLayer& layer, const BoxPaintProperties& props, PaintContext& ctx) {
+  const auto& object = static_cast<const layout::LayoutInline&>(layer.layoutObject());
+  std::vector<const layout::LayoutBox*> boxes;
+  collectInlineBoxChildren(object, ctx, boxes);
+  if (layer.isStackingContext()) paintList(layer.negativeZOrderList(), ctx);
+  for (PaintPhase phase : {PaintPhase::BlockBackground, PaintPhase::Float, PaintPhase::Foreground, PaintPhase::Outline})
+    paintInlinePhase(object, boxes, phase, props, ctx);
+  if (layer.isStackingContext()) {
+    paintList(layer.normalFlowAndZeroList(), ctx);
+    paintList(layer.positiveZOrderList(), ctx);
+  }
+}
+
+// CSS Backgrounds 3 §2.11.2: the root element's background, or else <body>'s, belongs to the canvas, which is under the
+// negative z-order lists; so the box carrying the images paints its decorations ahead of them. Deviation: <body>'s own border
+// and box-shadow come with it, also ahead of negative z-order boxes that overlap them (BoxPainter paints them as one).
+void paintCanvasBackgroundImages(PaintContext& ctx) {
+  const layout::LayoutObject* source = ctx.canvasBackgroundSource();
+  if (!source || !source->isBox()) return;
+  const BoxPaintProperties* p = ctx.trees().propertiesFor(*source);
+  if (!p || p->ownEffect) return;   // with an effect it is a stacking context: its own order is the right one
+  const auto& box = static_cast<const layout::LayoutBox&>(*source);
+  const PhysicalBoxFragment* fragment = box.firstFragment();
+  if (!fragment) return;
+  // An empty <body> paints no decorations of its own, but what it propagated still covers the canvas.
+  const layout::LayoutObject* root = box.parent();
+  if (fragment->size().width <= layout::LayoutUnit() || fragment->size().height <= layout::LayoutUnit()) {
+    if (!root || !root->isDocumentElement() || !root->isBox()) return;   // the root element itself: nothing to place against
+    const auto& rootBox = static_cast<const layout::LayoutBox&>(*root);
+    ctx.setState(p->local);
+    ctx.setPhase(PaintPhase::BlockBackground);
+    const style::ComputedStyle& s = source->style();
+    box::BackgroundOptions options;
+    options.paintColor = false;
+    gfx::Rect rootRect = box::snappedRect(p->paintOffset - (layout::fragmentOffsetInRoot(box, 0) - layout::fragmentOffsetInRoot(rootBox, 0)), rootBox.size());
+    options.positioningArea = rootRect;
+    options.paintingArea = box::viewportInLocalSpace(ctx).unionRect(rootRect);
+    box::paintBackground(ctx, *fragment, p->paintOffset, box::computeBoxGeometry(*fragment, p->paintOffset, s), s, s.color().resolve(gfx::Color::black()), options);
+  } else {
+    paintSelf(*fragment, p->paintOffset, PaintPhase::BlockBackground, ctx);
+  }
+  ctx.setEarlyPaintedBox(source);
+}
+
+void paintBoxLayerContents(const PaintLayer& layer, const BoxPaintProperties& props, PaintContext& ctx) {
+  const auto& box = static_cast<const layout::LayoutBox&>(layer.layoutObject());
+  const bool isRoot = box.isView();
+  const bool sc = layer.isStackingContext();
+  const size_t fragments = std::max<size_t>(1, box.layoutResults().size());
+  auto offsetOf = [&](size_t i) {
+    if (i == 0) return props.paintOffset;   // a box split across fragmentainers paints each piece at its own place
+    return props.paintOffset + (layout::fragmentOffsetInRoot(box, i) - layout::fragmentOffsetInRoot(box, 0));
+  };
+  // (a) the layer box's own background and borders (the LayoutView's is the canvas background, painted earlier).
+  if (isRoot) paintCanvasBackgroundImages(ctx);
+  else
+    for (size_t i = 0; i < fragments; ++i)
+      if (const PhysicalBoxFragment* f = box.fragment(i)) paintSelf(*f, offsetOf(i), PaintPhase::BlockBackground, ctx);
+  // (b) negative z-order stacking contexts.
+  if (sc) paintList(layer.negativeZOrderList(), ctx);
+  // (c) in-flow block-level descendants, (d) floats, (e) inline content, (h) outlines of the descendants, then of the box.
+  for (size_t i = 0; i < fragments; ++i) {
+    const PhysicalBoxFragment* f = box.fragment(i);
+    if (!f) continue;
+    PhysicalOffset offset = offsetOf(i);
+    paintChildren(*f, offset, PaintPhase::BlockBackground, ctx);
+    paintChildren(*f, offset, PaintPhase::Float, ctx);
+    if (!isRoot) paintSelf(*f, offset, PaintPhase::Foreground, ctx);
+    paintChildren(*f, offset, PaintPhase::Foreground, ctx);
+    paintChildren(*f, offset, PaintPhase::Outline, ctx);
+    if (!isRoot) paintSelf(*f, offset, PaintPhase::SelfOutline, ctx);
+  }
+  // (f) z-index auto/0 stacked layers in tree order, (g) positive z-order.
+  if (sc) {
+    paintList(layer.normalFlowAndZeroList(), ctx);
+    paintList(layer.positiveZOrderList(), ctx);
+  }
+  // (i) overlay: scrollbars above the content they scroll. Masks are part of the effect layer.
+  if (layer.isScrollContainer())
+    if (const PhysicalBoxFragment* f = box.firstFragment()) paintSelf(*f, offsetOf(0), PaintPhase::Overlay, ctx);
+  if (isRoot) {
+    // (j) the top layer, in top-layer order, above everything else (CSS Position 4): each ::backdrop, then its element.
+    for (const PaintLayer* top : ctx.layers().topLayerList()) paintLayer(*top, ctx);
+    if (const PhysicalBoxFragment* f = box.firstFragment()) paintSelf(*f, PhysicalOffset{}, PaintPhase::Overlay, ctx);
+  }
+}
+
+void paintLayerContents(const PaintLayer& layer, const BoxPaintProperties& props, PaintContext& ctx) {
+  if (layer.isInline()) paintInlineLayerContents(layer, props, ctx);
+  else paintBoxLayerContents(layer, props, ctx);
+}
+
+// CSS Transforms 2 backface-visibility, Blink's gfx::Transform::IsBackFaceVisible: the forward normal transformed by the inverse
+// transpose points away from the viewer.
+bool facesAway(const gfx::Transform& m) {
+  std::optional<gfx::Transform> inverse = m.inverse();
+  return inverse && inverse->at(2, 2) < -1e-6;
+}
+
+// The layer's effect group and plane around its contents (paint.md §3.3 step 3). One raster layer does it all: gfx composites
+// filter -> clip-path -> mask -> backdrop -> transform -> blend and opacity, the order the specs apply them in.
+void paintLayerInGroup(const PaintLayer& layer, const BoxPaintProperties& props, PaintContext& ctx, bool plane) {
+  DisplayListBuilder& builder = ctx.builder();
+  const PropertyTrees& trees = ctx.trees();
+  const uint32_t enclosing = builder.plane();
+  gfx::Transform toEnclosing = trees.transformToAncestor(props.local.transform, enclosing);
+  if (props.backfaceHidden && facesAway(toEnclosing)) return;
+  const EffectNode* node = props.ownEffect ? &trees.effect(props.ownEffect) : nullptr;
+  const bool scaleOnly = toEnclosing.isAffine() && toEnclosing.at(0, 1) == 0 && toEnclosing.at(1, 0) == 0;
+  // A filter that moves pixels and a reflection work in the box's own space: under a rotation or skew they get a plane.
+  if (node && (node->movesPixels || node->hasReflection) && !scaleOnly) plane = true;
+  ctx.setState(props.local);
+  if (props.ownEffect == 0 && !plane) {
+    paintLayerContents(layer, props, ctx);
+    return;
+  }
+  LayerParams params = node ? layerParamsFor(*node) : LayerParams{};
+  LayerPlacement placement;
+  const uint32_t target = plane ? props.local.transform : enclosing;
+  if (plane) {
+    placement.plane = target;
+    placement.applyOutputClip = true;
+    placement.noCull = true;
+    params.transform3d = toEnclosing;
+  }
+  gfx::AffineTransform toTarget = trees.transformToAncestor(props.local.transform, target).toAffine();
+  if (node) {
+    if (node->clipPath) {
+      params.clipPath = node->clipPath->transformed(toTarget);
+      params.clipRule = node->clipRule;
+    }
+    if (node->movesPixels) {
+      placement.applyOutputClip = true;
+      placement.noCull = true;
+      if (!plane) scaleFilterChain(params.filters, static_cast<float>(toEnclosing.at(0, 0)), static_cast<float>(toEnclosing.at(1, 1)));
+    }
+    if (node->hasMask) params.maskLayers = recordMaskLayers(layer.layoutObject(), props.paintOffset, props.local.transform, target, ctx);
+    if (node->hasReflection) {
+      params.reflection = reflectionFor(layer.layoutObject(), props.paintOffset, props.local.transform, target, ctx);
+      placement.noCull = true;
+    }
+    // Filter Effects 2 §3: the backdrop is filtered inside the border edge, under the element's content and with its opacity.
+    // Its bounds are the box, not the content's ink, so it gets a layer of its own.
+    if (!params.backdropFilters.empty()) {
+      LayerParams backdrop;
+      backdrop.backdropFilters = std::move(params.backdropFilters);
+      params.backdropFilters.clear();
+      backdrop.opacity = params.opacity;
+      backdrop.keepWhenEmpty = true;
+      gfx::Path shape;
+      shape.addRoundedRect(roundedBorderFor(layer.layoutObject(), props.paintOffset));
+      backdrop.clipPath = shape.transformed(toTarget);
+      backdrop.bounds = backdrop.clipPath->bounds();
+      backdrop.bounds.inflate(1, 1);
+      LayerPlacement backdropPlacement;
+      backdropPlacement.plane = placement.plane;
+      if (plane) backdrop.transform3d = params.transform3d;
+      builder.beginLayer(std::move(backdrop), backdropPlacement);
+      builder.endLayer();
+    }
+  }
+  if (placement.noCull) ctx.beginNoCull();
+  builder.beginLayer(std::move(params), placement);
+  // As Blink's ViewPainter: the root element's opacity, filter and blend also apply to the canvas background (measured:
+  // html{opacity:.5;background:red} is pink on the white base).
+  if (ctx.pendingCanvasBackground() && layer.layoutObject().isDocumentElement()) {
+    ctx.pendingCanvasBackground()();
+    ctx.setPendingCanvasBackground(nullptr);
+    ctx.setState(props.local);
+  }
+  paintLayerContents(layer, props, ctx);
+  builder.endLayer();
+  if (placement.noCull) ctx.endNoCull();
+}
+
+// The depth of a plane's center in the enclosing plane (larger is nearer the viewer).
+double planeDepth(const PaintLayer& layer, const BoxPaintProperties& props, const PaintContext& ctx, uint32_t enclosing) {
+  gfx::Transform m = ctx.trees().transformToAncestor(props.local.transform, enclosing);
+  gfx::Rect box = borderBoxFor(layer.layoutObject(), props.paintOffset);
+  double cx = box.x + box.width / 2.0, cy = box.y + box.height / 2.0;
+  double z = m.at(2, 0) * cx + m.at(2, 1) * cy + m.at(2, 3);
+  double w = m.at(3, 0) * cx + m.at(3, 1) * cy + m.at(3, 3);
+  return w != 0 ? z / w : z;
+}
+
+void collectPlanes(const PaintLayer& layer, PaintContext& ctx, std::vector<const PaintLayer*>& out) {
+  out.push_back(&layer);
+  for (const std::vector<PaintLayer*>* list : {&layer.negativeZOrderList(), &layer.normalFlowAndZeroList(), &layer.positiveZOrderList()})
+    for (const PaintLayer* child : *list)
+      if (isContextPlane(*child, ctx)) collectPlanes(*child, ctx, out);
+}
+
+// CSS Transforms 2: a 3D rendering context composites its planes by depth. Deviation (ARCHITECTURE.md §10): planes are sorted
+// by the depth of their centers instead of being split at their intersections with a BSP tree as Chrome does.
+void paint3dContext(const PaintLayer& root, const BoxPaintProperties&, PaintContext& ctx) {
+  std::vector<const PaintLayer*> planes;
+  collectPlanes(root, ctx, planes);
+  const uint32_t enclosing = ctx.builder().plane();
+  struct Entry { const PaintLayer* layer; const BoxPaintProperties* props; double depth; };
+  std::vector<Entry> entries;
+  entries.reserve(planes.size());
+  for (const PaintLayer* plane : planes) {
+    const BoxPaintProperties* p = ctx.trees().propertiesFor(plane->layoutObject());
+    if (p) entries.push_back({plane, p, planeDepth(*plane, *p, ctx, enclosing)});
+  }
+  std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.depth < b.depth; });
+  for (const Entry& e : entries) paintLayerInGroup(*e.layer, *e.props, ctx, true);
 }
 
 }  // namespace
@@ -148,44 +473,11 @@ void paintFragmentPhase(const PhysicalBoxFragment& f, PhysicalOffset offset, Pai
 }
 
 void paintLayer(const PaintLayer& layer, PaintContext& ctx) {
-  const layout::LayoutObject& object = layer.layoutObject();
-  const PhysicalBoxFragment* fragment =
-      object.isBox() ? static_cast<const layout::LayoutBox&>(object).firstFragment() : nullptr;
-  const BoxPaintProperties* props = ctx.trees().propertiesFor(object);
-  PhysicalOffset offset = props ? props->paintOffset : PhysicalOffset{};
-  bool isRoot = object.isView();
-  if (props && props->ownEffect) ctx.builder().beginLayer(layerParamsFor(ctx.trees().effect(props->ownEffect)));
-  bool sc = layer.isStackingContext();
-  // (a) the layer box's own background and borders (the LayoutView's is the canvas background, painted earlier).
-  if (fragment && !isRoot) paintSelf(*fragment, offset, PaintPhase::BlockBackground, ctx);
-  // (b) negative z-order stacking contexts.
-  if (sc) paintList(layer.negativeZOrderList(), ctx, isRoot);
-  if (fragment) {
-    // (c) in-flow block-level descendants, (d) floats, (e) inline content.
-    paintChildren(*fragment, offset, PaintPhase::BlockBackground, ctx);
-    paintChildren(*fragment, offset, PaintPhase::Float, ctx);
-    if (!isRoot) paintSelf(*fragment, offset, PaintPhase::Foreground, ctx);
-    paintChildren(*fragment, offset, PaintPhase::Foreground, ctx);
-  }
-  // (f) z-index auto/0 stacked layers in tree order, (g) positive z-order.
-  if (sc) {
-    paintList(layer.normalFlowAndZeroList(), ctx, isRoot);
-    paintList(layer.positiveZOrderList(), ctx, isRoot);
-  }
-  if (fragment) {
-    // (h) outlines: descendants' in this stacking context after content, then the box's own; (i) mask, overlay.
-    paintChildren(*fragment, offset, PaintPhase::Outline, ctx);
-    if (!isRoot) {
-      paintSelf(*fragment, offset, PaintPhase::SelfOutline, ctx);
-      paintSelf(*fragment, offset, PaintPhase::Mask, ctx);
-      if (layer.isScrollContainer()) paintSelf(*fragment, offset, PaintPhase::Overlay, ctx);
-    }
-  }
-  // (j) the top layer, in top-layer order, above everything else (CSS Position 4 §3).
-  if (isRoot)
-    for (const layout::LayoutBox* box : ctx.view().topLayerBoxes())
-      if (const PaintLayer* top = ctx.layers().layerOwnedBy(*box)) paintLayer(*top, ctx);
-  if (props && props->ownEffect) ctx.builder().endLayer();
+  const BoxPaintProperties* props = ctx.trees().propertiesFor(layer.layoutObject());
+  if (!props) return;
+  if (props->contextRoot) paint3dContext(layer, *props, ctx);
+  else paintLayerInGroup(layer, *props, ctx, props->plane);
+  ctx.setState(props->local);
 }
 
 }  // namespace web::paint

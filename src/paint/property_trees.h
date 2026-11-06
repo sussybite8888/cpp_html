@@ -1,7 +1,8 @@
 // Paint property trees (docs/design/paint.md §3.2), Blink's model: transform, clip, effect and scroll nodes built
 // every frame by PaintPropertyTreeBuilder from the box tree and the PaintLayer tree. Effects follow DOM/layer
 // ancestry; clips and scroll translations follow the containing-block chain. Transforms come only from
-// layout::transformForBox and scroll offsets only from layout::ScrollableArea (layout.md §16).
+// layout::transformForBox, scroll offsets only from layout::ScrollableArea, sticky offsets only from layout's
+// StickyConstraints and anchor scroll adjustments only from AnchorScrollData (layout.md §16).
 // Created by w0-paint; owned afterwards by paint-core.
 #pragma once
 
@@ -49,15 +50,21 @@ struct ClipNode {
   gfx::RoundedRect clipRect;
   std::optional<gfx::Path> clipPath;
 };
+// A group effect (CSS Compositing 1, Filter Effects 1/2, CSS Masking 1). clip-path and masks are effects, not clips: they
+// apply to every descendant in layout-tree order, whatever its containing block (paint.md §3.2).
 struct EffectNode {
   uint32_t parent = 0;
-  uint32_t transform = 0;
+  uint32_t transform = 0;                   // the space the effect's geometry is expressed in
   uint32_t outputClip = 0;
   float opacity = 1;
   gfx::BlendMode blend = gfx::BlendMode::Normal;
   gfx::FilterChain filters, backdropFilters;
   RefPtr<const gfx::Bitmap> mask;
   bool isolates = false;
+  std::optional<gfx::Path> clipPath;        // clip-path in `transform`'s space
+  gfx::FillRule clipRule = gfx::FillRule::NonZero;
+  bool movesPixels = false;                 // blur, drop-shadow, url(): the content must not be clipped before the filter
+  bool hasMask = false, hasReflection = false;
 };
 struct ScrollNode {
   uint32_t parent = 0;
@@ -72,6 +79,14 @@ struct BoxPaintProperties {
   PropertyTreeState contents;   // its in-flow descendants: plus its overflow clip and scroll translation
   layout::PhysicalOffset paintOffset;   // border-box origin in local.transform's space
   uint32_t ownTransform = 0, ownEffect = 0, ownClip = 0, ownScroll = 0;   // 0 = none created by this box
+  uint32_t ownSticky = 0;       // sticky or anchor-scroll translation (CSS Position 3 §3.4, Anchor Positioning 1)
+  uint32_t ownCssClip = 0;      // legacy clip: rect() (CSS 2.1 §11.1.2)
+  // CSS Transforms 2 3D rendering contexts: the context the box's plane takes part in (0 = flat) and the one its
+  // children extend (0 = they flatten into it).
+  uint32_t renderingContext = 0, contentsContext = 0;
+  bool plane = false;           // drawn through a layer in its own transform's space (non-affine, or in a 3D context)
+  bool contextRoot = false;     // preserve-3d starting a new context: paints its planes in depth order
+  bool backfaceHidden = false;  // backface-visibility: hidden
 };
 
 class PropertyTrees {
@@ -84,6 +99,7 @@ class PropertyTrees {
   // Maps `node`'s space into `ancestor`'s space (identity when equal; `ancestor` must be on node's chain, else the
   // mapping to the root is returned).
   gfx::Transform transformToAncestor(uint32_t node, uint32_t ancestor) const;
+  bool isAffineToRoot(uint32_t node) const { return rootAffine_[node < rootAffine_.size() ? node : 0] != 0; }
   // Conservative bounding box of the clip chain ending at `clip`, expressed in `transform`'s space; a huge rect
   // when nothing clips (for culling and hit testing).
   gfx::Rect clipRectInTransformSpace(uint32_t clip, uint32_t transform) const;
@@ -108,6 +124,8 @@ class PropertyTrees {
 
  private:
   std::vector<TransformNode> transforms_;
+  std::vector<gfx::Transform> toRoot_;      // each node's accumulated matrix, for O(1) mapping to the root
+  std::vector<uint8_t> rootAffine_;
   std::vector<ClipNode> clips_;
   std::vector<EffectNode> effects_;
   std::vector<ScrollNode> scrolls_;

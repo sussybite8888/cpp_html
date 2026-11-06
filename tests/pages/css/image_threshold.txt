@@ -1,1 +1,14 @@
-image_pages >= 0.94
+# Image metric (channel tolerance 24, threshold 0.02), achieved floors. [bg-*] and [border-*] come from
+# paint-box-decorations; the other sections are paint-core's acceptance (WORKPLAN.md). The brief's zindex-* pages live in
+# tests/pages/positioned as stack-zindex-*.
+image_pages >= 1.0
+[bg-*]
+image_pages >= 1.0
+[border-*]
+image_pages >= 1.0
+[stack-*]
+image_pages >= 1.0
+[opacity-*]
+image_pages >= 1.0
+[transform-*]
+image_pages >= 1.0

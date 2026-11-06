@@ -5,6 +5,7 @@
 #include "paint/display_list.h"
 
 #include <algorithm>
+#include <cmath>
 #include <type_traits>
 
 #include "paint/property_trees.h"
@@ -12,6 +13,9 @@
 namespace web::paint {
 
 namespace {
+
+// A url() filter is opaque to paint; this much room keeps a typical filter region's shadow or blur inside the layer.
+constexpr float kReferenceFilterOutset = 64;
 
 gfx::Rect glyphBounds(const DrawGlyphsItem& g) {
   gfx::Rect r;
@@ -47,7 +51,10 @@ std::optional<gfx::Rect> drawItemBounds(const DisplayItem& item) {
     else if constexpr (std::is_same_v<T, DrawGlyphsItem>) return glyphBounds(i);
     else if constexpr (std::is_same_v<T, DrawBoxShadowItem>) return i.inset ? i.box.rect : shadowBounds(i.box.rect, i.shadow);
     else if constexpr (std::is_same_v<T, DrawPathShadowItem>) return shadowBounds(i.path.bounds(), i.shadow);
-    else if constexpr (std::is_same_v<T, DrawChildFrameItem>) return i.clip.isEmpty() ? std::nullopt : std::optional<gfx::Rect>(i.clip);
+    else if constexpr (std::is_same_v<T, DrawChildFrameItem>) {
+      if (!i.clip.isEmpty()) return i.clip;
+      return i.list ? i.list->bounds().moved(i.offset) : gfx::Rect();
+    }
     else if constexpr (std::is_same_v<T, DrawCanvasBitmapItem>) return i.dest;
     else if constexpr (std::is_same_v<T, DrawCaretItem>) return i.rect;
     else if constexpr (std::is_same_v<T, DrawFocusRingItem>) {
@@ -70,97 +77,163 @@ size_t DisplayList::byteSize() const {
   return size;
 }
 
-DisplayListBuilder::DisplayListBuilder(const PropertyTrees* trees, gfx::Rect cullRect)
-    : list_(makeRef<DisplayList>()), trees_(trees), cullRect_(cullRect) {
-  if (!cullRect_.isEmpty()) appliedClip_ = cullRect_;
+float filterChainOutset(const gfx::FilterChain& chain) {
+  float total = 0;
+  for (const gfx::FilterOp& op : chain) {
+    if (op.kind == gfx::FilterOp::Kind::Blur) total += 3 * std::max(0.0f, op.amount) + 2;
+    else if (op.kind == gfx::FilterOp::Kind::DropShadow)
+      total += 3 * std::max(0.0f, op.amount) + 2 + std::max(std::fabs(op.offset.x), std::fabs(op.offset.y));
+    else if (op.kind == gfx::FilterOp::Kind::Reference) total += kReferenceFilterOutset;
+  }
+  return std::isfinite(total) ? total : 0;
+}
+
+// Blink's BoxReflection::ReflectionMatrix.
+gfx::AffineTransform Reflection::mirror() const {
+  switch (direction) {
+    case Direction::Above: return {1, 0, 0, -1, 0, 2.0 * box.y - offset};
+    case Direction::Below: return {1, 0, 0, -1, 0, 2.0 * box.bottom() + offset};
+    case Direction::Left: return {-1, 0, 0, 1, 2.0 * box.x - offset, 0};
+    case Direction::Right: return {-1, 0, 0, 1, 2.0 * box.right() + offset, 0};
+  }
+  return {};
+}
+
+DisplayListBuilder::DisplayListBuilder(const PropertyTrees* trees, gfx::Rect cullRect, uint32_t rootPlane)
+    : list_(makeRef<DisplayList>()), trees_(trees) {
+  Scope root;
+  root.plane = rootPlane;
+  if (!cullRect.isEmpty()) root.visible = cullRect;
+  scopes_.push_back(std::move(root));
+  clearApplied();
+  requested_.transform = rootPlane;
 }
 
 DisplayListBuilder::~DisplayListBuilder() = default;
 
-void DisplayListBuilder::setState(PropertyTreeState s) { requested_ = s; }
+void DisplayListBuilder::setState(PropertyTreeState s) {
+  if (!(s == requested_)) resolved_.reset();
+  requested_ = s;
+}
 
 void DisplayListBuilder::push(DisplayItem item) {
   list_->items_.push_back(std::move(item));
   list_->states_.push_back(requested_);
 }
 
+void DisplayListBuilder::clearApplied() {
+  applied_ = PropertyTreeState{scopes_.back().plane, scopes_.back().baseClip, 0};
+  resolved_.reset();
+}
+
 void DisplayListBuilder::closeStateSave() {
   if (!stateSaveOpen_) return;
   push(RestoreItem{});
   stateSaveOpen_ = false;
-  applied_ = PropertyTreeState{0, 0, applied_.effect};
-  appliedTransform_ = gfx::AffineTransform();
-  appliedClip_ = cullRect_.isEmpty() ? std::nullopt : std::optional<gfx::Rect>(cullRect_);
+  clearApplied();
 }
 
-// Materializes requested_ (transform and clip; effects are structural BeginLayer/EndLayer items) relative to the
-// scope base, which is always the root state: clips are applied in root space root-most first, then the
-// item transform. Painter-local saves must be balanced before a state change.
+// The clips from `clip` up to (not including) `base`, innermost first. A clip that is not below `base` (an abspos box that
+// escapes a clip around its effect group) lists its whole chain.
+std::vector<uint32_t> DisplayListBuilder::clipChain(uint32_t clip, uint32_t base) const {
+  std::vector<uint32_t> chain;
+  for (uint32_t c = clip; c != 0 && c != base; c = trees_->clip(c).parent) chain.push_back(c);
+  return chain;
+}
+
+// Applies clips root-most first, each mapped into `plane` (the transform item comes after them).
+void DisplayListBuilder::pushClipChain(const std::vector<uint32_t>& chain, uint32_t plane) {
+  for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+    const ClipNode& node = trees_->clip(*it);
+    gfx::AffineTransform toPlane = trees_->transformToAncestor(node.transform, plane).toAffine();
+    if (node.clipPath) {
+      push(ClipPathItem{node.clipPath->transformed(toPlane), gfx::FillRule::NonZero});
+    } else if (!node.clipRect.isRounded() && toPlane.preservesAxisAlignment()) {
+      push(ClipRectItem{toPlane.mapRect(node.clipRect.rect)});
+    } else if (toPlane.isIdentityOrTranslation()) {
+      gfx::RoundedRect moved = node.clipRect;
+      moved.rect = toPlane.mapRect(moved.rect);
+      push(ClipRoundedRectItem{moved});
+    } else {
+      push(ClipPathItem{node.clipRect.toPath().transformed(toPlane), gfx::FillRule::NonZero});
+    }
+  }
+}
+
+// requested_ in the current scope, computed once per state: culling must not need items pushed for it.
+const DisplayListBuilder::Resolved& DisplayListBuilder::resolved() {
+  if (resolved_) return *resolved_;
+  Resolved r;
+  const Scope& scope = scopes_.back();
+  r.clip = scope.visible;
+  if (trees_) {
+    uint32_t transform = localSaveDepth_ > 0 ? applied_.transform : requested_.transform;
+    uint32_t clip = localSaveDepth_ > 0 ? applied_.clip : requested_.clip;
+    r.transform = trees_->transformToAncestor(transform, scope.plane).toAffine();
+    for (uint32_t c : clipChain(clip, scope.baseClip)) {
+      const ClipNode& node = trees_->clip(c);
+      gfx::Rect bounds = trees_->transformToAncestor(node.transform, scope.plane).mapRect(node.clipPath ? node.clipPath->bounds() : node.clipRect.rect);
+      r.clip = r.clip ? r.clip->intersection(bounds) : bounds;
+    }
+  }
+  resolved_ = std::move(r);
+  return *resolved_;
+}
+
+// Materializes requested_ (transform and clip; effects are structural BeginLayer/EndLayer items) relative to the scope's
+// base state: clips first in the plane's space, then the item transform. Painter-local saves are balanced before a change.
 void DisplayListBuilder::ensureState() {
   if (!trees_ || localSaveDepth_ > 0) return;
   if (requested_.transform == applied_.transform && requested_.clip == applied_.clip) return;
   closeStateSave();
+  const Scope& scope = scopes_.back();
+  if (requested_.transform == scope.plane && requested_.clip == scope.baseClip) return;
+  const gfx::AffineTransform& transform = resolved().transform;
+  std::vector<uint32_t> chain = clipChain(requested_.clip, scope.baseClip);
   applied_ = requested_;
-  if (requested_.transform == 0 && requested_.clip == 0) return;
+  if (chain.empty() && transform.isIdentity()) return;
   push(SaveItem{});
   stateSaveOpen_ = true;
-  std::vector<uint32_t> chain;
-  for (uint32_t c = requested_.clip; c != 0; c = trees_->clip(c).parent) chain.push_back(c);
-  for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-    const ClipNode& node = trees_->clip(*it);
-    gfx::AffineTransform toDoc = trees_->transformToAncestor(node.transform, 0).toAffine();
-    if (node.clipPath) {
-      push(ClipPathItem{node.clipPath->transformed(toDoc), gfx::FillRule::NonZero});
-    } else if (!node.clipRect.isRounded() && toDoc.preservesAxisAlignment()) {
-      push(ClipRectItem{toDoc.mapRect(node.clipRect.rect)});
-    } else {
-      gfx::Path p;
-      p.addRoundedRect(node.clipRect);
-      push(ClipPathItem{p.transformed(toDoc), gfx::FillRule::NonZero});
-    }
-    gfx::Rect docClip = toDoc.mapRect(node.clipRect.rect);
-    appliedClip_ = appliedClip_ ? appliedClip_->intersection(docClip) : docClip;
-  }
-  appliedTransform_ = trees_->transformToAncestor(requested_.transform, 0).toAffine();
-  if (!appliedTransform_.isIdentity()) push(TransformItem{appliedTransform_});
+  pushClipChain(chain, scope.plane);
+  if (!transform.isIdentity()) push(TransformItem{transform});
 }
 
 void DisplayListBuilder::pushDraw(DisplayItem item) {
-  ensureState();
   std::optional<gfx::Rect> local = drawItemBounds(item);
-  std::optional<gfx::Rect> doc;
-  if (local && !localTransformed_) {
-    doc = appliedTransform_.mapRect(*local);
-    if (appliedClip_) {
-      doc = doc->intersection(*appliedClip_);
-      if (doc->isEmpty()) return;   // culled: entirely outside the conservative clip
+  gfx::Rect inPlane;
+  if (local) {
+    const Resolved& r = resolved();
+    inPlane = (localSaveDepth_ > 0 ? r.transform * localTransform_ : r.transform).mapRect(*local);
+    if (r.clip) {
+      inPlane = inPlane.intersection(*r.clip);
+      if (inPlane.isEmpty()) return;   // culled: entirely outside the conservative clip
     }
   }
+  ensureState();
   push(std::move(item));
-  for (Scope& s : scopes_) {
-    ++s.drawCount;
-    if (doc) s.inkBounds = s.inkBounds.unionRect(*doc);
-    else s.unbounded = true;
-  }
-  if (doc) list_->bounds_ = list_->bounds_.unionRect(*doc);
+  Scope& scope = scopes_.back();
+  ++scope.drawCount;
+  scope.ink = scope.ink.unionRect(inPlane);
 }
 
 void DisplayListBuilder::save() {
   ensureState();
   ++localSaveDepth_;
+  localStack_.push_back(localTransform_);
   push(SaveItem{});
 }
 
 void DisplayListBuilder::restore() {
   if (localSaveDepth_ == 0) return;
   --localSaveDepth_;
-  if (localSaveDepth_ == 0) localTransformed_ = false;
+  localTransform_ = localStack_.back();
+  localStack_.pop_back();
   push(RestoreItem{});
 }
 
 void DisplayListBuilder::transform(const gfx::AffineTransform& t) {
   ensureState();
-  if (localSaveDepth_ > 0) localTransformed_ = true;
+  if (localSaveDepth_ > 0) localTransform_ = localTransform_ * t;
   push(TransformItem{t});
 }
 
@@ -169,10 +242,43 @@ void DisplayListBuilder::clipRoundedRect(const gfx::RoundedRect& r) { ensureStat
 void DisplayListBuilder::clipPath(gfx::Path p, gfx::FillRule rule) { ensureState(); push(ClipPathItem{std::move(p), rule}); }
 void DisplayListBuilder::clipOutRoundedRect(const gfx::RoundedRect& r) { ensureState(); push(ClipOutRoundedRectItem{r}); }
 
-void DisplayListBuilder::beginLayer(LayerParams params) {
+void DisplayListBuilder::beginLayer(LayerParams params, LayerPlacement placement) {
+  while (localSaveDepth_ > 0) restore();
   closeStateSave();
-  scopes_.push_back(Scope{list_->items_.size(), {}, false, 0});
+  const Scope& parent = scopes_.back();
+  Scope scope;
+  scope.firstIndex = list_->items_.size();
+  scope.plane = placement.plane.value_or(parent.plane);
+  scope.baseClip = parent.baseClip;
+  scope.visible = parent.visible;
+  if (placement.applyOutputClip && trees_) {
+    std::vector<uint32_t> chain = clipChain(requested_.clip, parent.baseClip);
+    if (!chain.empty()) {
+      push(SaveItem{});
+      pushClipChain(chain, parent.plane);
+      scope.outputSave = true;
+      scope.baseClip = requested_.clip;
+      scope.outputClip = infiniteRect();
+      for (uint32_t c : chain) {
+        const ClipNode& node = trees_->clip(c);
+        gfx::Rect bounds = node.clipPath ? node.clipPath->bounds() : node.clipRect.rect;
+        scope.outputClip = scope.outputClip.intersection(trees_->transformToAncestor(node.transform, parent.plane).mapRect(bounds));
+      }
+      if (scope.visible) scope.visible = scope.visible->intersection(scope.outputClip);
+    }
+  }
+  // Inside a plane the visible area is only known through an affine inverse.
+  if (placement.plane && scope.visible) {
+    gfx::Transform toParent = trees_ ? trees_->transformToAncestor(*placement.plane, parent.plane) : gfx::Transform();
+    std::optional<gfx::Transform> inverse = toParent.isAffine() ? toParent.inverse() : std::nullopt;
+    if (inverse) scope.visible = inverse->mapRect(*scope.visible);
+    else scope.visible.reset();
+  }
+  if (placement.noCull) scope.visible.reset();
+  scope.beginIndex = list_->items_.size();
   push(BeginLayerItem{std::move(params)});
+  scopes_.push_back(std::move(scope));
+  clearApplied();
 }
 
 namespace {
@@ -199,36 +305,63 @@ bool foldOpacity(DisplayItem& item, float opacity) {
 }  // namespace
 
 void DisplayListBuilder::endLayer() {
-  if (scopes_.empty()) return;
+  if (scopes_.size() < 2) return;
   while (localSaveDepth_ > 0) restore();   // painters balance their saves; never let one leak out of a layer
   closeStateSave();
-  Scope scope = scopes_.back();
+  Scope scope = std::move(scopes_.back());
   scopes_.pop_back();
   auto& items = list_->items_;
   auto& states = list_->states_;
-  auto& begin = std::get<BeginLayerItem>(items[scope.beginIndex]);
-  if (scope.drawCount == 0) {   // nothing visible inside: drop the whole group
-    items.resize(scope.beginIndex);
-    states.resize(scope.beginIndex);
+  LayerParams& params = std::get<BeginLayerItem>(items[scope.beginIndex]).params;
+  // Nothing visible inside, opacity 0, or an empty clip path (CSS Masking 1 §5: everything is clipped): drop the group.
+  const bool emptyClip = params.clipPath && params.clipPath->isEmpty();
+  const bool invisible = emptyClip || (params.opacity <= 0 && params.backdropFilters.empty());
+  if ((scope.drawCount == 0 && !params.keepWhenEmpty) || invisible) {
+    items.resize(scope.firstIndex);
+    states.resize(scope.firstIndex);
+    clearApplied();
     return;
   }
-  if (begin.params.bounds.isEmpty() && !scope.unbounded) {
-    begin.params.bounds = scope.inkBounds;
-    begin.params.bounds.inflate(1, 1);   // anti-aliased edges
+  const float outset = filterChainOutset(params.filters);
+  if (params.bounds.isEmpty()) {
+    params.bounds = scope.ink;
+    params.bounds.inflate(1 + outset, 1 + outset);   // anti-aliased edges, what the filters spread
+    if (params.clipPath) {
+      gfx::Rect shape = params.clipPath->bounds();
+      shape.inflate(1 + outset, 1 + outset);
+      params.bounds = params.bounds.intersection(shape);
+    }
+    if (params.bounds.isEmpty() && !params.keepWhenEmpty) {
+      items.resize(scope.firstIndex);
+      states.resize(scope.firstIndex);
+      clearApplied();
+      return;
+    }
   }
-  if (scope.drawCount == 1 && begin.params.isOpacityOnly()) {
+  gfx::Rect inParent = params.bounds;
+  if (params.reflection) inParent = inParent.unionRect(params.reflection->mirror().mapRect(params.bounds));
+  if (params.transform3d) inParent = params.transform3d->mapRect(inParent);
+  if (scope.outputSave) inParent = inParent.intersection(scope.outputClip);
+  Scope& parent = scopes_.back();
+  parent.ink = parent.ink.unionRect(inParent);
+  parent.drawCount += scope.drawCount ? scope.drawCount : 1;
+  if (scope.drawCount == 1 && params.isOpacityOnly()) {
     for (size_t i = scope.beginIndex + 1; i < items.size(); ++i) {
       DisplayItemType t = typeOf(items[i]);
       if (t <= DisplayItemType::ClipOutRoundedRect) continue;   // Save, Restore, Transform, Clip*
-      if (t != DisplayItemType::BeginLayer && foldOpacity(items[i], begin.params.opacity)) {
+      if (t != DisplayItemType::BeginLayer && foldOpacity(items[i], params.opacity)) {
         items.erase(items.begin() + static_cast<std::ptrdiff_t>(scope.beginIndex));
         states.erase(states.begin() + static_cast<std::ptrdiff_t>(scope.beginIndex));
+        if (scope.outputSave) push(RestoreItem{});
+        clearApplied();
         return;
       }
       break;
     }
   }
   push(EndLayerItem{});
+  if (scope.outputSave) push(RestoreItem{});
+  clearApplied();
 }
 
 void DisplayListBuilder::fillRect(const gfx::Rect& r, const gfx::Paint& p) { pushDraw(FillRectItem{r, p}); }
@@ -252,11 +385,15 @@ void DisplayListBuilder::drawFocusRing(DrawFocusRingItem i) { if (!i.rings.empty
 
 RefPtr<const DisplayList> DisplayListBuilder::finish() {
   while (localSaveDepth_ > 0) restore();
-  while (!scopes_.empty()) endLayer();
+  while (scopes_.size() > 1) endLayer();
   closeStateSave();
+  list_->bounds_ = scopes_.front().ink;
   RefPtr<const DisplayList> out = list_;
   list_ = makeRef<DisplayList>();
-  requested_ = applied_ = PropertyTreeState{};
+  scopes_.front().ink = gfx::Rect();
+  scopes_.front().drawCount = 0;
+  clearApplied();
+  requested_ = applied_;
   return out;
 }
 

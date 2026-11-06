@@ -1,20 +1,29 @@
 // Display list interpreter (docs/design/paint.md §5): a stack machine over ExtCanvas. Every cpp_canvas access goes
-// through ExtCanvas (ARCHITECTURE.md §10 raster backend rules).
+// through ExtCanvas (ARCHITECTURE.md §10 raster backend rules). The device scale factor is the base transform; items
+// outside the current clip (the damage rect among others) are skipped, and so are whole layers outside it.
 #include "paint/raster.h"
 
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
 
+#include "canvas.h"
+#include "paint/text/text_painter.h"
+
 namespace web::paint {
 
 namespace {
+
+// A deep stack of reflections replays its content 2^n times; below this they draw once.
+constexpr int kMaxReflectionDepth = 2;
+constexpr int kMaxFrameDepth = 32;
+constexpr int64_t kMaxMaskPixels = 1 << 25;
 
 gfx::FilterChain scaledFilters(const gfx::FilterChain& chain, float scale, bool backdrop) {
   gfx::FilterChain out = chain;
   for (gfx::FilterOp& op : out) {
     if (op.kind == gfx::FilterOp::Kind::Blur) {
-      op.amount *= scale;   // Filter Effects 1 §9: blur(L) has standard deviation L (CSS px)
+      op.amount *= scale;   // Filter Effects 1 §6: blur(L) has standard deviation L (CSS px)
       if (backdrop) op.edge = gfx::EdgeMode::Mirror;   // Chrome mirrors the backdrop edge
     } else if (op.kind == gfx::FilterOp::Kind::DropShadow) {
       op.amount *= scale;
@@ -31,9 +40,8 @@ gfx::Path ringPath(const DrawBorderItem& b) {
   return p;
 }
 
-// CSS Backgrounds 3 §4: each side is painted in the trapezoid between the outer and inner corners (diagonal joins
-// where adjacent colors differ). Wave 0 paints every present style as solid; paint-box-decorations implements the
-// dash/dot geometry, double, groove/ridge/inset/outset and radius-aware joins.
+// CSS Backgrounds 3 §4: each side is painted in the trapezoid between the outer and inner corners. BoxPainter draws
+// its own border geometry; this is the display list's utility item for pre-resolved rings.
 void drawBorder(gfx::ExtCanvas& canvas, const DrawBorderItem& b) {
   const auto& e = b.edges;
   bool uniform = true;
@@ -70,30 +78,290 @@ gfx::Rect imageSourceRect(const gfx::Image& image, const gfx::Rect& fallback) {
   return {0, 0, fallback.width, fallback.height};
 }
 
-// CSS Backgrounds 3 §3.9: tiles start at `tile` and repeat with `spacing` in both directions across `area`.
+// The part of `area` (user space) that can reach the canvas: a huge tiled area over a small clip costs the clip.
+gfx::Rect visiblePart(gfx::ExtCanvas& canvas, const gfx::Rect& area) {
+  std::optional<gfx::AffineTransform> inverse = canvas.transform().inverse();
+  if (!inverse) return {};
+  gfx::IntRect clip = canvas.clipBounds();
+  return area.intersection(inverse->mapRect(gfx::Rect(static_cast<float>(clip.x), static_cast<float>(clip.y),
+                                                      static_cast<float>(clip.width), static_cast<float>(clip.height))));
+}
+
+// CSS Backgrounds 3 §3.9: tiles start at `tile` and repeat with `spacing` in both directions across `area`. A bitmap goes
+// through ExtCanvas::drawBitmapTiled (pattern or replicated tile, any count); vector images draw per tile, and a tile too
+// small to draw that way (a thin gradient stripe) is rendered once and replicated as a bitmap.
 void drawTiled(gfx::ExtCanvas& canvas, const DrawImageTiledItem& t) {
-  if (t.tile.width <= 0 || t.tile.height <= 0 || t.area.isEmpty()) return;
+  if (!(t.tile.width > 0) || !(t.tile.height > 0) || t.area.isEmpty()) return;
   float stepX = t.tile.width + t.spacing.width, stepY = t.tile.height + t.spacing.height;
-  float startX = t.tile.x - std::ceil((t.tile.x - t.area.x) / stepX) * stepX;
-  float startY = t.tile.y - std::ceil((t.tile.y - t.area.y) / stepY) * stepY;
-  constexpr int kMaxTiles = 1 << 16;   // untrusted sizes never stall raster
-  if ((t.area.width / stepX + 2) * (t.area.height / stepY + 2) > kMaxTiles) return;
+  if (!std::isfinite(stepX) || !std::isfinite(stepY)) return;
+  if (t.image->isBitmap()) {
+    if (RefPtr<gfx::Bitmap> frame = t.image->frameAt(0)) {
+      canvas.drawBitmapTiled(*frame, t.tile, t.area, t.spacing, t.sampling);
+      return;
+    }
+  }
+  gfx::Rect visible = visiblePart(canvas, t.area);
+  if (visible.isEmpty()) return;
+  constexpr double kMaxDirectTiles = 256;
+  double count = (std::floor(visible.width / stepX) + 2) * (std::floor(visible.height / stepY) + 2);
+  if (count > kMaxDirectTiles) {
+    double sx = canvas.transform().xScale(), sy = canvas.transform().yScale();
+    int w = static_cast<int>(std::ceil(t.tile.width * sx)), h = static_cast<int>(std::ceil(t.tile.height * sy));
+    if (w < 1 || h < 1 || w > 4096 || h > 4096) return;
+    ::Canvas surface = ::Canvas::createVirtual(w, h);
+    gfx::ExtCanvas one(surface);
+    one.clear(gfx::Color::transparent());
+    t.image->drawSampled(one, gfx::Rect(0, 0, static_cast<float>(w), static_cast<float>(h)), imageSourceRect(*t.image, t.tile), t.sampling, 0);
+    RefPtr<gfx::Bitmap> tile = one.readPixels(gfx::IntRect(0, 0, w, h));
+    if (tile) canvas.drawBitmapTiled(*tile, t.tile, t.area, t.spacing, gfx::ImageSampling::Bilinear);
+    return;
+  }
+  float startX = t.tile.x + std::floor((visible.x - t.tile.x) / stepX) * stepX;
+  float startY = t.tile.y + std::floor((visible.y - t.tile.y) / stepY) * stepY;
   gfx::Rect src = imageSourceRect(*t.image, t.tile);
   canvas.save();
   canvas.clipRect(t.area);
-  for (float y = startY; y < t.area.bottom(); y += stepY)
-    for (float x = startX; x < t.area.right(); x += stepX)
+  for (float y = startY; y < visible.bottom(); y += stepY)
+    for (float x = startX; x < visible.right(); x += stepX)
       t.image->drawSampled(canvas, gfx::Rect(x, y, t.tile.width, t.tile.height), src, t.sampling, 0);
   canvas.restore();
 }
 
+// CSS Masking 1 §6.8, on the mask values (alpha) of the layer `a` and of what is below it, `b`.
+uint8_t compositeMask(MaskCompositeOp op, uint8_t a, uint8_t b) {
+  int x = a, y = b;
+  switch (op) {
+    case MaskCompositeOp::Add: return static_cast<uint8_t>(x + y - (x * y + 127) / 255);
+    case MaskCompositeOp::Subtract: return static_cast<uint8_t>((x * (255 - y) + 127) / 255);
+    case MaskCompositeOp::Intersect: return static_cast<uint8_t>((x * y + 127) / 255);
+    case MaskCompositeOp::Exclude: return static_cast<uint8_t>((x * (255 - y) + y * (255 - x) + 127) / 255);
+  }
+  return a;
+}
+
 class Interpreter {
  public:
-  explicit Interpreter(gfx::ExtCanvas& canvas) : canvas_(canvas) {}
+  Interpreter(gfx::ExtCanvas& canvas, float dsf, bool contrast) : canvas_(canvas), dsf_(dsf), contrast_(contrast) {}
 
   void run(const DisplayList& list, int depth) {
-    int saves = 0, layers = 0;
-    for (const DisplayItem& item : list.items()) {
+    // The EndLayer of every BeginLayer, for skipping or replaying a group.
+    const auto& items = list.items();
+    std::vector<uint32_t> ends(items.size(), static_cast<uint32_t>(items.size()));
+    std::vector<uint32_t> open;
+    for (uint32_t i = 0; i < items.size(); ++i) {
+      DisplayItemType t = typeOf(items[i]);
+      if (t == DisplayItemType::BeginLayer) open.push_back(i);
+      else if (t == DisplayItemType::EndLayer && !open.empty()) {
+        ends[open.back()] = i;
+        open.pop_back();
+      }
+    }
+    runRange(list, ends, 0, items.size(), depth);
+  }
+
+ private:
+  // The canvas transform as the layer options want it: device space, without the origins of the enclosing surfaces (the
+  // canvas subtracts those itself, ExtCanvas::beginLayer).
+  gfx::AffineTransform deviceTransform() const {
+    return gfx::AffineTransform::translation(-surfaceShift_.x, -surfaceShift_.y) * canvas_.transform();
+  }
+
+  void beginCanvasLayer(const gfx::LayerOptions& options) {
+    gfx::AffineTransform before = canvas_.transform();
+    canvas_.beginLayer(options);
+    gfx::AffineTransform after = canvas_.transform();
+    gfx::DoublePoint delta{after.e - before.e, after.f - before.f};
+    shiftStack_.push_back(surfaceShift_);
+    surfaceShift_.x += delta.x;
+    surfaceShift_.y += delta.y;
+  }
+  void endCanvasLayer() {
+    canvas_.endLayer();
+    surfaceShift_ = shiftStack_.back();
+    shiftStack_.pop_back();
+  }
+
+  bool outsideClip(const gfx::Rect& bounds) const {
+    gfx::IntRect clip = canvas_.clipBounds();
+    gfx::Rect device = canvas_.transform().mapRect(bounds);
+    return !device.intersects(gfx::Rect(static_cast<float>(clip.x), static_cast<float>(clip.y), static_cast<float>(clip.width),
+                                        static_cast<float>(clip.height)));
+  }
+
+  // A plane whose bounds dwarf the canvas keeps only what its warp can show.
+  void limitPlaneBounds(gfx::LayerOptions& o) const {
+    if (!o.transform) return;
+    gfx::IntRect limit(0, 0, canvas_.width(), canvas_.height());
+    int64_t area = static_cast<int64_t>(o.bounds.width) * o.bounds.height;
+    int64_t canvasArea = static_cast<int64_t>(limit.width) * limit.height;
+    if (area <= std::max<int64_t>(canvasArea * 4, 1 << 20)) return;
+    std::optional<gfx::Transform> inverse = o.transform->inverse();
+    if (!inverse || o.transform->hasPerspective()) return;   // ExtCanvas still caps the surface size
+    gfx::Rect mapped = inverse->mapRect(gfx::Rect(static_cast<float>(limit.x), static_cast<float>(limit.y),
+                                                  static_cast<float>(limit.width), static_cast<float>(limit.height)));
+    if (!std::isfinite(mapped.x + mapped.y + mapped.width + mapped.height)) return;
+    gfx::IntRect visible = gfx::enclosingIntRect(mapped).inflated(2, 2).intersection(o.bounds);
+    if (!visible.isEmpty()) o.bounds = visible;
+  }
+
+  // A group only needs what can reach the current clip, grown by what its filters spread. A huge masked box then renders its
+  // masks for the visible part alone. (A plane or a reflection can bring any part of the group into view.)
+  void limitGroupBounds(gfx::LayerOptions& o, const LayerParams& p) const {
+    if (p.transform3d || p.reflection || o.bounds.isEmpty()) return;
+    gfx::IntRect clip = canvas_.clipBounds();
+    clip.x -= static_cast<int>(std::lround(surfaceShift_.x));
+    clip.y -= static_cast<int>(std::lround(surfaceShift_.y));
+    int outset = static_cast<int>(std::ceil(filterChainOutset(o.filters))) + 2;
+    gfx::IntRect visible = o.bounds.intersection(clip.inflated(outset, outset));
+    if (!visible.isEmpty()) o.bounds = visible;
+  }
+
+  // Renders the mask layers (bottom one first) into one alpha mask covering `bounds` in device px (LayerOptions::mask).
+  RefPtr<gfx::Bitmap> renderMask(const std::vector<MaskLayerPaint>& layers, const gfx::IntRect& bounds, const gfx::AffineTransform& base,
+                                 int depth) {
+    int64_t area = static_cast<int64_t>(bounds.width) * bounds.height;
+    if (bounds.isEmpty() || area > kMaxMaskPixels) return nullptr;
+    auto mask = makeRef<gfx::Bitmap>(bounds.width, bounds.height);
+    uint8_t* out = mask->data();
+    for (int64_t i = 0; i < area; ++i) out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = 255;
+    bool first = true;
+    for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
+      RefPtr<gfx::Bitmap> pixels;
+      if (layer->list) {
+        ::Canvas surface = ::Canvas::createVirtual(bounds.width, bounds.height);
+        gfx::ExtCanvas ext(surface);
+        ext.clear(gfx::Color::transparent());
+        ext.setTransform(gfx::AffineTransform::translation(-bounds.x, -bounds.y) * base);
+        Interpreter(ext, dsf_, contrast_).run(*layer->list, depth + 1);
+        pixels = ext.readPixels(gfx::IntRect(0, 0, bounds.width, bounds.height));
+      }
+      for (int64_t i = 0; i < area; ++i) {
+        uint8_t value = 0;
+        if (pixels) {
+          const uint8_t* p = pixels->data() + i * 4;
+          value = layer->luminance
+                      ? static_cast<uint8_t>((0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]) * (p[3] / 255.f) + 0.5f)
+                      : p[3];
+        }
+        out[i * 4 + 3] = first ? value : compositeMask(layer->composite, value, out[i * 4 + 3]);
+      }
+      first = false;
+    }
+    return mask;
+  }
+
+  // Multiplies a raster mask into `o` (LayerParams::mask placed at maskRect; nothing shows outside it).
+  void applyRasterMask(const LayerParams& p, gfx::LayerOptions& o, const gfx::AffineTransform& base) {
+    if (!p.mask || p.mask->isEmpty() || o.bounds.isEmpty()) return;
+    int64_t area = static_cast<int64_t>(o.bounds.width) * o.bounds.height;
+    if (area > kMaxMaskPixels) return;
+    gfx::Rect rect = base.mapRect(p.maskRect);
+    if (!(rect.width > 0) || !(rect.height > 0)) return;
+    auto scaled = makeRef<gfx::Bitmap>(o.bounds.width, o.bounds.height);
+    for (int y = 0; y < o.bounds.height; ++y) {
+      uint8_t* row = scaled->row(y);
+      for (int x = 0; x < o.bounds.width; ++x) {
+        float u = (o.bounds.x + x + 0.5f - rect.x) / rect.width * static_cast<float>(p.mask->width());
+        float v = (o.bounds.y + y + 0.5f - rect.y) / rect.height * static_cast<float>(p.mask->height());
+        if (u < 0 || v < 0 || u >= p.mask->width() || v >= p.mask->height()) continue;
+        const uint8_t* s = p.mask->row(static_cast<int>(v)) + static_cast<int>(u) * 4;
+        std::copy(s, s + 4, row + x * 4);
+      }
+    }
+    if (o.mask) {   // both apply
+      uint8_t* a = o.mask->data();
+      const uint8_t* b = scaled->data();
+      for (int64_t i = 0; i < area; ++i) {
+        const uint8_t* q = b + i * 4;
+        int value = p.luminanceMask ? static_cast<int>((0.2126f * q[0] + 0.7152f * q[1] + 0.0722f * q[2]) * (q[3] / 255.f) + 0.5f) : q[3];
+        a[i * 4 + 3] = static_cast<uint8_t>((a[i * 4 + 3] * value + 127) / 255);
+      }
+    } else {
+      o.mask = std::move(scaled);
+      o.maskIsLuminance = p.luminanceMask;
+    }
+  }
+
+  // Filter Effects 2 §3: the backdrop image shows through the element's opacity. A backdrop layer has no content for
+  // LayerOptions::opacity to act on; a uniform mask weighs the filtered backdrop instead.
+  void applyBackdropOpacity(const LayerParams& p, gfx::LayerOptions& o) {
+    if (p.backdropFilters.empty() || p.opacity >= 1 || o.mask || o.bounds.isEmpty()) return;
+    if (static_cast<int64_t>(o.bounds.width) * o.bounds.height > kMaxMaskPixels) return;
+    auto uniform = makeRef<gfx::Bitmap>(o.bounds.width, o.bounds.height);
+    uint8_t alpha = static_cast<uint8_t>(std::clamp(p.opacity, 0.f, 1.f) * 255.f + 0.5f);
+    uint8_t* d = uniform->data();
+    for (size_t i = 0, n = static_cast<size_t>(o.bounds.width) * o.bounds.height; i < n; ++i) {
+      d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255;
+      d[i * 4 + 3] = alpha;
+    }
+    o.mask = std::move(uniform);
+  }
+
+  // One effect group: the canvas layer, its masks, and with a reflection the mirrored copy under the normal one. Returns
+  // the index of the group's EndLayer.
+  size_t runLayer(const DisplayList& list, const std::vector<uint32_t>& ends, size_t index, int depth) {
+    const LayerParams& p = std::get<BeginLayerItem>(list.items()[index]).params;
+    const size_t end = ends[index];
+    if (!p.bounds.isEmpty() && p.backdropFilters.empty()) {
+      gfx::Rect reach = p.bounds;
+      if (p.reflection) reach = reach.unionRect(p.reflection->mirror().mapRect(reach));
+      if (p.transform3d) reach = p.transform3d->mapRect(reach);
+      if (outsideClip(reach)) return end;
+    }
+    const gfx::AffineTransform base = deviceTransform();
+    gfx::LayerOptions o = toLayerOptions(p, base);
+    limitPlaneBounds(o);
+    limitGroupBounds(o, p);
+    if (!p.maskLayers.empty()) {
+      o.mask = renderMask(p.maskLayers, o.bounds, base, depth);
+      o.maskIsLuminance = false;
+    }
+    applyRasterMask(p, o, base);
+    applyBackdropOpacity(p, o);
+    const bool reflect = p.reflection && reflectionDepth_ < kMaxReflectionDepth;
+    gfx::Transform mirror;
+    gfx::LayerOptions copy;
+    if (reflect) {
+      gfx::Transform toDevice = gfx::Transform::fromAffine(base);
+      std::optional<gfx::Transform> fromDevice = toDevice.inverse();
+      mirror = toDevice * gfx::Transform::fromAffine(p.reflection->mirror()) * fromDevice.value_or(gfx::Transform());
+      copy.bounds = o.bounds;
+      copy.transform = mirror;
+      copy.isolate = true;
+      if (p.reflection->maskList) {
+        std::vector<MaskLayerPaint> layers(1);
+        layers[0].list = p.reflection->maskList;
+        copy.mask = renderMask(layers, copy.bounds, base, depth);
+      }
+      // The group's own mask covers the bounds it was rendered for, so a masked group keeps them: Blink too masks the merged
+      // result, and what the mask does not cover is gone.
+      if (!o.mask) {
+        gfx::Rect mapped = mirror.mapRect(gfx::Rect(static_cast<float>(o.bounds.x), static_cast<float>(o.bounds.y),
+                                                    static_cast<float>(o.bounds.width), static_cast<float>(o.bounds.height)));
+        o.bounds = o.bounds.unionRect(gfx::enclosingIntRect(mapped));
+      }
+    }
+    beginCanvasLayer(o);
+    if (reflect) {
+      ++reflectionDepth_;
+      beginCanvasLayer(copy);
+      runRange(list, ends, index + 1, end, depth);
+      endCanvasLayer();
+      --reflectionDepth_;
+    }
+    runRange(list, ends, index + 1, end, depth);
+    endCanvasLayer();
+    return end;
+  }
+
+  void runRange(const DisplayList& list, const std::vector<uint32_t>& ends, size_t begin, size_t end, int depth) {
+    const auto& items = list.items();
+    int saves = 0;
+    for (size_t index = begin; index < end && index < items.size(); ++index) {
+      if (typeOf(items[index]) == DisplayItemType::BeginLayer) {
+        index = runLayer(list, ends, index, depth);
+        continue;
+      }
       std::visit([&](const auto& i) {
         using T = std::decay_t<decltype(i)>;
         if constexpr (std::is_same_v<T, SaveItem>) {
@@ -111,63 +379,53 @@ class Interpreter {
           canvas_.clipPath(i.path, i.rule);
         } else if constexpr (std::is_same_v<T, ClipOutRoundedRectItem>) {
           canvas_.clipOutRoundedRect(i.rect);
-        } else if constexpr (std::is_same_v<T, BeginLayerItem>) {
-          canvas_.beginLayer(toLayerOptions(i.params, canvas_.transform()));
-          ++layers;
-        } else if constexpr (std::is_same_v<T, EndLayerItem>) {
-          if (layers > 0) { canvas_.endLayer(); --layers; }
-        } else if constexpr (std::is_same_v<T, FillRectItem>) {
-          canvas_.fillRect(i.rect, i.paint);
-        } else if constexpr (std::is_same_v<T, FillRoundedRectItem>) {
-          canvas_.fillRoundedRect(i.rect, i.paint);
-        } else if constexpr (std::is_same_v<T, FillPathItem>) {
-          canvas_.fillPath(i.path, i.paint, i.rule);
-        } else if constexpr (std::is_same_v<T, StrokePathItem>) {
-          canvas_.strokePath(i.path, i.paint, i.stroke);
-        } else if constexpr (std::is_same_v<T, DrawBorderItem>) {
-          drawBorder(canvas_, i);
-        } else if constexpr (std::is_same_v<T, DrawImageItem>) {
-          drawImage(i);
-        } else if constexpr (std::is_same_v<T, DrawImageTiledItem>) {
-          drawTiled(canvas_, i);
-        } else if constexpr (std::is_same_v<T, DrawGlyphsItem>) {
-          if (i.invisible) return;
-          if (i.stroke) canvas_.strokeGlyphs(i.glyphs, i.paint, *i.stroke);
-          else canvas_.drawGlyphs(i.glyphs, i.paint);
-        } else if constexpr (std::is_same_v<T, DrawBoxShadowItem>) {
-          canvas_.save();
-          if (!i.clipOut.rect.isEmpty()) canvas_.clipOutRoundedRect(i.clipOut);
-          gfx::Shadow s = i.shadow;
-          s.inset = i.inset;
-          canvas_.drawBoxShadow(i.box, s);
-          canvas_.restore();
-        } else if constexpr (std::is_same_v<T, DrawPathShadowItem>) {
-          canvas_.drawPathShadow(i.path, i.shadow);
-        } else if constexpr (std::is_same_v<T, DrawChildFrameItem>) {
-          if (depth > 32 || !i.list) return;   // a frame tree deeper than this is not painted
-          canvas_.save();
-          if (!i.clip.isEmpty()) canvas_.clipRect(i.clip);
-          canvas_.concatTransform(gfx::AffineTransform::translation(i.offset.x, i.offset.y));
-          run(*i.list, depth + 1);
-          canvas_.restore();
-        } else if constexpr (std::is_same_v<T, DrawCanvasBitmapItem>) {
-          gfx::Rect src(0, 0, static_cast<float>(i.bitmap->width()), static_cast<float>(i.bitmap->height()));
-          canvas_.drawBitmap(*i.bitmap, i.dest, src, i.sampling);
-        } else if constexpr (std::is_same_v<T, DrawCaretItem>) {
-          canvas_.fillRect(i.rect, i.color);
-        } else if constexpr (std::is_same_v<T, DrawFocusRingItem>) {
-          gfx::StrokeStyle stroke;
-          stroke.width = i.width;
-          for (const gfx::RoundedRect& ring : i.rings) canvas_.strokePath(ring.toPath(), gfx::Paint::solid(i.color), stroke);
+        } else if constexpr (std::is_same_v<T, BeginLayerItem> || std::is_same_v<T, EndLayerItem>) {
+          // Handled by runLayer; a stray EndLayer is ignored.
+        } else {
+          std::optional<gfx::Rect> bounds = drawItemBounds(items[index]);
+          if (bounds && outsideClip(*bounds)) return;
+          draw(i, depth);
         }
-      }, item);
+      }, items[index]);
     }
-    while (layers-- > 0) canvas_.endLayer();
     while (saves-- > 0) canvas_.restore();
   }
 
- private:
-  void drawImage(const DrawImageItem& i) {
+  void draw(const FillRectItem& i, int) { canvas_.fillRect(i.rect, i.paint); }
+  void draw(const FillRoundedRectItem& i, int) { canvas_.fillRoundedRect(i.rect, i.paint); }
+  void draw(const FillPathItem& i, int) { canvas_.fillPath(i.path, i.paint, i.rule); }
+  void draw(const StrokePathItem& i, int) { canvas_.strokePath(i.path, i.paint, i.stroke); }
+  void draw(const DrawBorderItem& i, int) { drawBorder(canvas_, i); }
+  void draw(const DrawImageTiledItem& i, int) { drawTiled(canvas_, i); }
+  void draw(const DrawGlyphsItem& i, int) { rasterizeGlyphs(canvas_, i, dsf_, contrast_); }
+  void draw(const DrawPathShadowItem& i, int) { canvas_.drawPathShadow(i.path, i.shadow); }
+  void draw(const DrawCaretItem& i, int) { canvas_.fillRect(i.rect, i.color); }
+  void draw(const DrawCanvasBitmapItem& i, int) {
+    gfx::Rect src(0, 0, static_cast<float>(i.bitmap->width()), static_cast<float>(i.bitmap->height()));
+    canvas_.drawBitmap(*i.bitmap, i.dest, src, i.sampling);
+  }
+  void draw(const DrawBoxShadowItem& i, int) {
+    canvas_.save();
+    if (!i.clipOut.rect.isEmpty()) canvas_.clipOutRoundedRect(i.clipOut);
+    gfx::Shadow s = i.shadow;
+    s.inset = i.inset;
+    canvas_.drawBoxShadow(i.box, s);
+    canvas_.restore();
+  }
+  void draw(const DrawChildFrameItem& i, int depth) {
+    if (depth > kMaxFrameDepth || !i.list) return;   // a frame tree deeper than this is not painted
+    canvas_.save();
+    if (!i.clip.isEmpty()) canvas_.clipRect(i.clip);
+    canvas_.concatTransform(gfx::AffineTransform::translation(i.offset.x, i.offset.y));
+    run(*i.list, depth + 1);
+    canvas_.restore();
+  }
+  void draw(const DrawFocusRingItem& i, int) {
+    gfx::StrokeStyle stroke;
+    stroke.width = i.width;
+    for (const gfx::RoundedRect& ring : i.rings) canvas_.strokePath(ring.toPath(), gfx::Paint::solid(i.color), stroke);
+  }
+  void draw(const DrawImageItem& i, int) {
     if (i.opacity <= 0) return;
     gfx::Rect src = i.src.isEmpty() ? imageSourceRect(*i.image, i.dest) : i.src;
     if (i.opacity >= 1) {
@@ -181,6 +439,11 @@ class Interpreter {
   }
 
   gfx::ExtCanvas& canvas_;
+  float dsf_;
+  bool contrast_;
+  gfx::DoublePoint surfaceShift_{0, 0};
+  std::vector<gfx::DoublePoint> shiftStack_;
+  int reflectionDepth_ = 0;
 };
 
 }  // namespace
@@ -193,10 +456,9 @@ gfx::LayerOptions toLayerOptions(const LayerParams& p, const gfx::AffineTransfor
   o.isolate = p.isolate;
   o.filters = scaledFilters(p.filters, scale, false);
   o.backdropFilters = scaledFilters(p.backdropFilters, scale, true);
-  if (p.clipPath) o.clipPath = p.clipPath->transformed(cssToDevice);
-  if (p.mask) {
-    o.mask = p.mask->clone();
-    o.maskIsLuminance = p.luminanceMask;
+  if (p.clipPath) {
+    o.clipPath = p.clipPath->transformed(cssToDevice);
+    o.clipRule = p.clipRule;
   }
   if (p.transform3d) {
     // The layer content is rendered in device space; conjugate the CSS-space matrix into device space.
@@ -211,6 +473,7 @@ gfx::LayerOptions toLayerOptions(const LayerParams& p, const gfx::AffineTransfor
 
 void rasterize(const DisplayList& list, gfx::ExtCanvas& canvas, const RasterOptions& options) {
   float dsf = options.deviceScaleFactor > 0 && std::isfinite(options.deviceScaleFactor) ? options.deviceScaleFactor : 1;
+  canvas.setExactCoverage(options.exactCoverage);
   canvas.save();
   gfx::IntRect area = options.damage.isEmpty() ? gfx::IntRect(0, 0, canvas.width(), canvas.height()) : options.damage;
   gfx::Rect areaF(static_cast<float>(area.x), static_cast<float>(area.y), static_cast<float>(area.width),
@@ -218,7 +481,7 @@ void rasterize(const DisplayList& list, gfx::ExtCanvas& canvas, const RasterOpti
   if (!options.damage.isEmpty()) canvas.clipRect(areaF);
   if (!options.baseBackground.isTransparent()) canvas.fillRect(areaF, options.baseBackground);
   canvas.concatTransform(gfx::AffineTransform::scaling(dsf, dsf));
-  Interpreter(canvas).run(list, 0);
+  Interpreter(canvas, dsf, options.textContrastBoost).run(list, 0);
   canvas.restore();
 }
 

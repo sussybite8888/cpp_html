@@ -14,6 +14,7 @@ namespace {
 void collect(const PaintLayer& layer, std::vector<PaintLayer*>& neg, std::vector<PaintLayer*>& zero,
              std::vector<PaintLayer*>& pos) {
   for (PaintLayer* child : layer.children()) {
+    if (child->isInTopLayer()) continue;   // CSS Position 4: outside every stacking context's lists
     if (child->isStacked()) {
       if (child->zIndex() < 0) neg.push_back(child);
       else if (child->zIndex() > 0) pos.push_back(child);

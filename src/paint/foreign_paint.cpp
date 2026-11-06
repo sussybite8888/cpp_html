@@ -29,6 +29,11 @@ ForeignPainter* foreignPainterFor(const AtomicString& namespaceURI) {
   return it == map.end() ? nullptr : it->second;
 }
 
+const AtomicString& svgNamespace() {
+  static const AtomicString ns("http://www.w3.org/2000/svg");
+  return ns;
+}
+
 ForeignPainter* foreignPainterFor(const layout::LayoutObject& object) {
   if (registry().empty()) return nullptr;
   dom::Node* node = object.node();

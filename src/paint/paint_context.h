@@ -3,6 +3,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <unordered_map>
 
 #include "gfx/geometry.h"
 #include "paint/display_list.h"
@@ -32,6 +34,13 @@ struct PaintOptions {
   const dom::Range* selection = nullptr;
   double animationTime = 0;
   bool headless = true;
+  // Device pixels per CSS px (the raster's RasterOptions::deviceScaleFactor): mask-border rasters and baseline snapping.
+  float deviceScaleFactor = 1;
+  // Overlay scrollbars while they are shown, interactive mode only (macOS fades them after scrolling).
+  float scrollbarOpacity = 1;
+  // The display list of the frame hosted by a replaced box (<iframe>, <frame>): paint.md §3.3 step 5. It is drawn at the
+  // box's content box. The child Frame paints it before its parent (ARCHITECTURE.md §8.1). Null: child frames stay empty.
+  std::function<RefPtr<const DisplayList>(const layout::LayoutObject& owner)> childFrameList;
 };
 
 class PaintContext {
@@ -47,15 +56,29 @@ class PaintContext {
   void setPhase(PaintPhase p) { phase_ = p; }
   PropertyTreeState state() const { return state_; }
   void setState(PropertyTreeState);
-  // The current conservative clip mapped into the current transform space (for culling fragments).
+  // The current conservative clip mapped into the current transform space (for culling fragments). Infinite where pixels
+  // can move into view (filters, reflections) and under non-affine transforms.
   const gfx::Rect& cullRectInLocalSpace() const { return localCull_; }
+  // Painting inside a group whose pixels can move: nothing is culled until the matching endNoCull().
+  void beginNoCull();
+  void endNoCull();
   const layout::LayoutView& view() const { return view_; }
   // CSS Backgrounds 3 §2.11.2: the box whose background was painted as the canvas background (the root element,
   // or <body> in HTML when the root's background is transparent); BoxPainter skips its background.
   const layout::LayoutObject* canvasBackgroundSource() const { return canvasBackgroundSource_; }
   void setCanvasBackgroundSource(const layout::LayoutObject* o) { canvasBackgroundSource_ = o; }
 
+  // Driver state of the Appendix E walk (stacking/layer_painter.cpp).
+  // The box whose decorations were painted ahead of the negative z-order lists (it carries the canvas background images).
+  const layout::LayoutObject* earlyPaintedBox() const { return earlyPaintedBox_; }
+  void setEarlyPaintedBox(const layout::LayoutObject* o) { earlyPaintedBox_ = o; }
+  // The canvas background fill while it waits for the root element's effect group, which wraps it (see paintDocument).
+  const std::function<void()>& pendingCanvasBackground() const { return pendingCanvasBackground_; }
+  void setPendingCanvasBackground(std::function<void()> f) { pendingCanvasBackground_ = std::move(f); }
+
  private:
+  void updateLocalCull();
+
   DisplayListBuilder& builder_;
   const PaintOptions& options_;
   const PropertyTrees& trees_;
@@ -64,7 +87,12 @@ class PaintContext {
   PaintPhase phase_ = PaintPhase::BlockBackground;
   PropertyTreeState state_;
   gfx::Rect localCull_;
+  bool localCullValid_ = false;
+  int noCullDepth_ = 0;
+  std::unordered_map<uint64_t, gfx::Rect> cullCache_;   // by (transform, clip): a walk alternates between few states
   const layout::LayoutObject* canvasBackgroundSource_ = nullptr;
+  const layout::LayoutObject* earlyPaintedBox_ = nullptr;
+  std::function<void()> pendingCanvasBackground_;
 };
 
 }  // namespace web::paint
