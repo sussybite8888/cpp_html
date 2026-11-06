@@ -390,7 +390,9 @@ TEST(SelectorState, UAShadowPseudoElementsMatchThroughThePseudoAttribute) {
   };
   // The author sheet's ::placeholder rule reaches the real element (the more specific of the two).
   dom::Element* placeholder = findPseudo(*p.el("i"), "-webkit-input-placeholder");
-  if (placeholder) EXPECT_EQ(p.computed(*placeholder, "order"), "7");
+  if (placeholder) {
+    EXPECT_EQ(p.computed(*placeholder, "order"), "7");
+  }
   dom::Element* bar = findPseudo(*p.el("m"), "-webkit-meter-bar");
   ASSERT_TRUE(bar);
   EXPECT_EQ(p.computed(*bar, "order"), "9");

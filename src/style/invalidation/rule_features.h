@@ -1,8 +1,9 @@
 // RuleFeatureSet (docs/design/style.md §7, §7.1): invalidation sets per id, class, attribute and pseudo-class, the sets
 // for structural changes, plus the :has() features. Declared by w0-style; owned by style-selectors-invalidation.
 //
-// Keys are stored as written and ASCII-lowercased, so a quirks document can look up the lowercase form of a class or
-// id (Selectors 4 §6.6) and every other document the form it has; a rule's other case only over-invalidates.
+// Classes and ids are keyed by their ASCII-lowercase form in every document: a quirks document compares them ignoring
+// ASCII case (Selectors 4 §6.6), and in any other document spellings that differ in case share a set, which can only
+// over-invalidate. The lookups lowercase their argument.
 #pragma once
 
 #include <unordered_map>
@@ -68,11 +69,14 @@ class RuleFeatureSet {
   const HasInvalidationFeatures& hasFeatures() const { return has_; }
   // Features in compounds of a :has() argument that can match above the anchor (:has(:is(.x .y)): .x).
   const HasInvalidationFeatures& hasOutsideFeatures() const { return hasOutside_; }
+  // Such a compound can stand left of the anchor or of an ancestor of it (:has(:is(.x + * .y)), :has(+ .y:is(.x ~ *))).
+  bool hasOutsideSiblingRelations() const { return hasOutsideSiblings_; }
   // A :has() argument matches any element (:has(*), :has(> :not(.x)), :has(:first-child)): every insertion counts.
   bool hasMatchesAnyElement() const { return hasAnyElement_; }
   // A :has() argument depends on sibling positions or child lists, whatever the changed element is.
   bool hasDependsOnStructure() const { return hasStructure_; }
-  // Some selector nests beyond what is read: any change restyles the document.
+  // Some selector nests beyond what is read, or the sheet cost more to read than it is worth (rule_features.cpp): any
+  // change restyles the document.
   bool invalidatesEverything() const { return everything_; }
   bool usesDir() const { return usesDir_; }
   bool usesFirstLineRules() const { return firstLine_; }
@@ -88,7 +92,8 @@ class RuleFeatureSet {
   RefPtr<InvalidationSet> hasSet_, universalSiblings_, allSiblings_, structural_;
   HasInvalidationFeatures has_, hasOutside_;
   unsigned maxDirectAdjacent_ = 0;
-  bool hasAnyElement_ = false, hasStructure_ = false, usesDir_ = false, firstLine_ = false, everything_ = false;
+  bool hasAnyElement_ = false, hasStructure_ = false, hasOutsideSiblings_ = false, usesDir_ = false, firstLine_ = false, everything_ = false;
+  int64_t readCredit_;  // what reading further selectors may still cost
 };
 
 }  // namespace web::style

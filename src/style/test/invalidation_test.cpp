@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "css/parser/parser.h"
 #include "css/parser/tokenizer.h"
 #include "css/selectors/selector_parser.h"
 #include "dom/character_data.h"
@@ -523,6 +524,278 @@ TEST(InvalidationCounts, QuirksModeNamesAndSheets) {
   EXPECT_EQ(p.order("i"), "3");
 }
 
+TEST(InvalidationCounts, SpellingsThatDifferOnlyInCaseKeepTheirDependencies) {
+  auto set = [](Page& p, const char* id, const char* attr, const char* value) { p.el(id)->setAttribute(dom::QualifiedName::attribute(attr), AtomicString(value)); };
+  const char16_t* body = u"<div id=a><i id=x class=x></i><i id=y class=y></i><i id=z class=z></i></div><b id=s></b><i id=sx class=x></i><i id=sy class=y></i>";
+  auto markup = [&](const char16_t* doctype) {
+    return String(doctype) + String(u"<style>.foo .x { order: 1 } .FOO .y { order: 2 } .Foo .z { order: 3 } #Bar .x { order: 4 } #bar .y { order: 5 }"
+                                    u".foo + .x { order: 6 } .FOO + * + .y { order: 7 }</style>") + String(body);
+  };
+  {  // Selectors 4 §6.6: case-sensitive here, and each rule still answers for its own spelling.
+    Page p(markup(u"<!DOCTYPE html>"));
+    set(p, "a", "class", "foo");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x"), "1");
+    EXPECT_EQ(p.order("y"), "0");
+    EXPECT_EQ(p.order("z"), "0");
+    set(p, "a", "class", "FOO");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x"), "0");
+    EXPECT_EQ(p.order("y"), "2");
+    set(p, "a", "class", "Foo");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("y"), "0");
+    EXPECT_EQ(p.order("z"), "3");
+    set(p, "a", "class", "");
+    set(p, "a", "id", "bar");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x"), "0");
+    EXPECT_EQ(p.order("y"), "5");
+    p.el("bar")->setAttribute(dom::QualifiedName::attribute("id"), AtomicString("Bar"));
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x"), "4");
+    EXPECT_EQ(p.order("y"), "0");
+    set(p, "s", "class", "foo");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("sx"), "6");
+    EXPECT_EQ(p.order("sy"), "0");
+    set(p, "s", "class", "FOO");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("sx"), "0");
+    EXPECT_EQ(p.order("sy"), "7");
+  }
+  {  // Quirks: any spelling on the element reaches every rule.
+    Page p(markup(u""));
+    set(p, "a", "class", "fOO");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x"), "1");
+    EXPECT_EQ(p.order("y"), "2");
+    EXPECT_EQ(p.order("z"), "3");
+    set(p, "a", "class", "");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x"), "0");
+    EXPECT_EQ(p.order("z"), "0");
+    set(p, "a", "id", "BAR");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x"), "4");
+    EXPECT_EQ(p.order("y"), "5");
+    set(p, "s", "class", "foo");
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("sx"), "6");
+    EXPECT_EQ(p.order("sy"), "7");
+  }
+  // The lookup answers for any spelling, and a merged copy keeps what each sheet said.
+  auto add = [](RuleFeatureSet& to, const char* text) {
+    auto tokens = css::TokenizedText::tokenize(String(text).view());
+    RefPtr<const css::SelectorList> list = css::parseSelectorList(tokens->range(), css::SelectorParserContext{css::ParserMode::Standards, nullptr, false, false, false, true});
+    for (size_t i = 0; i < list->size(); ++i) to.addSelector(list->at(i));
+  };
+  RuleFeatureSet a, b, merged;
+  add(a, ".foo .x");
+  add(b, ".FOO .y");
+  merged.merge(a);
+  merged.merge(b);
+  dom::Document::Init init;
+  init.url = url::URL::parse(std::string_view("about:blank"));
+  RefPtr<dom::Document> doc = dom::Document::create(init);
+  RefPtr<dom::Element> y = doc->createElement(AtomicString("i"), es_for_test());
+  y->setAttribute(classAttr(), AtomicString("y"));
+  ASSERT_TRUE(merged.classInvalidation(AtomicString("foo")));
+  EXPECT_TRUE(merged.classInvalidation(AtomicString("foo")) == merged.classInvalidation(AtomicString("FOO")));
+  EXPECT_TRUE(merged.classInvalidation(AtomicString("Foo"))->invalidatesElement(*y));
+}
+
+// HTML §4.16.3: a form and a fieldset are :valid or :invalid by the controls they hold, and only the control tells.
+TEST(InvalidationCounts, FormAndFieldsetValidityFollowTheirControls) {
+  Page p(u"<!DOCTYPE html><style>form:invalid .x { order: 1 } form:valid .y { order: 2 } fieldset:invalid .z { order: 3 } fieldset:valid .w { order: 4 } .h:has(form:invalid) { order: 5 }</style>"
+         u"<div id=h class=h><form id=f><fieldset id=fs><fieldset id=inner><input id=in required></fieldset><i id=z class=z></i><i id=w class=w></i></fieldset><i id=x class=x></i><i id=y class=y></i></form></div>"
+         u"<form id=f2><i id=x2 class=x></i><i id=y2 class=y></i></form><form id=f3><i id=x3 class=x></i><i id=y3 class=y></i></form><input id=a2 required form=f2><b id=other></b>");
+  auto input = [&](const char* id) { return static_cast<html::HTMLInputElement*>(static_cast<html::HTMLElement*>(p.el(id))); };
+  auto attr = [](const char* name) { return dom::QualifiedName::attribute(name); };
+  auto expectForm = [&](const char* x, const char* y, const char* want) {
+    EXPECT_EQ(p.order(x), std::string(want) == "invalid" ? "1" : "0");
+    EXPECT_EQ(p.order(y), std::string(want) == "valid" ? "2" : "0");
+  };
+  expectForm("x", "y", "invalid");
+  EXPECT_EQ(p.order("z"), "3");
+  EXPECT_EQ(p.order("h"), "5");
+  // Typing makes the control valid: the form, both fieldsets and the :has() anchor follow, and nothing else restyles.
+  input("in")->setValue(String("v"), es_for_test());
+  EXPECT_EQ(p.recalculatedNames(), "h w x y z");
+  expectForm("x", "y", "valid");
+  EXPECT_EQ(p.order("z"), "0");
+  EXPECT_EQ(p.order("w"), "4");
+  EXPECT_EQ(p.order("h"), "0");
+  input("in")->setValue(String(""), es_for_test());
+  EXPECT_EQ(p.recalculatedNames(), "h w x y z");
+  expectForm("x", "y", "invalid");
+  EXPECT_EQ(p.order("z"), "3");
+  EXPECT_EQ(p.order("w"), "0");
+  EXPECT_EQ(p.order("h"), "5");
+  // Disabled controls are barred from validation (§4.10.20.1).
+  p.el("in")->setAttribute(attr("disabled"), AtomicString(""));
+  p.engine->recalcStyle();
+  expectForm("x", "y", "valid");
+  EXPECT_EQ(p.order("w"), "4");
+  p.el("in")->removeAttribute(attr("disabled"));
+  p.engine->recalcStyle();
+  expectForm("x", "y", "invalid");
+  // A control owned through the form attribute, outside the form (§4.10.18.3).
+  expectForm("x2", "y2", "invalid");
+  input("a2")->setValue(String("v"), es_for_test());
+  p.engine->recalcStyle();
+  expectForm("x2", "y2", "valid");
+  input("a2")->setValue(String(""), es_for_test());
+  p.engine->recalcStyle();
+  expectForm("x2", "y2", "invalid");
+  expectForm("x3", "y3", "valid");
+  // It moves to another form: both change, though nothing tells the old one.
+  p.el("a2")->setAttribute(attr("form"), AtomicString("f3"));
+  p.engine->recalcStyle();
+  expectForm("x2", "y2", "valid");
+  expectForm("x3", "y3", "invalid");
+  // The form that the attribute names gets another id.
+  p.el("f3")->setAttribute(attr("id"), AtomicString("f4"));
+  p.engine->recalcStyle();
+  expectForm("x3", "y3", "valid");
+  p.el("f4")->setAttribute(attr("id"), AtomicString("f3"));
+  p.engine->recalcStyle();
+  expectForm("x3", "y3", "invalid");
+  p.el("a2")->removeAttribute(attr("form"));
+  p.engine->recalcStyle();
+  expectForm("x3", "y3", "valid");
+  // Controls arriving and leaving, on their own and inside a subtree.
+  input("in")->setValue(String("v"), es_for_test());
+  p.engine->recalcStyle();
+  expectForm("x", "y", "valid");
+  RefPtr<dom::Element> added = p.doc->createElement(AtomicString("input"), es_for_test());
+  added->setAttribute(attr("required"), AtomicString(""));
+  p.el("inner")->appendChild(added, es_for_test());
+  p.engine->recalcStyle();
+  expectForm("x", "y", "invalid");
+  EXPECT_EQ(p.order("z"), "3");
+  EXPECT_EQ(p.order("h"), "5");
+  added->remove();
+  p.engine->recalcStyle();
+  expectForm("x", "y", "valid");
+  EXPECT_EQ(p.order("z"), "0");
+  EXPECT_EQ(p.order("h"), "0");
+  RefPtr<dom::Element> wrapper = p.doc->createElement(AtomicString("div"), es_for_test());
+  RefPtr<dom::Element> inside = p.doc->createElement(AtomicString("input"), es_for_test());
+  inside->setAttribute(attr("required"), AtomicString(""));
+  wrapper->appendChild(inside, es_for_test());
+  p.el("f")->appendChild(wrapper, es_for_test());
+  p.engine->recalcStyle();
+  expectForm("x", "y", "invalid");
+  EXPECT_EQ(p.order("z"), "0");  // outside the fieldset
+  wrapper->remove();
+  p.engine->recalcStyle();
+  expectForm("x", "y", "valid");
+  // A removed control whose owner is named by attribute.
+  RefPtr<dom::Element> remote = p.doc->createElement(AtomicString("input"), es_for_test());
+  remote->setAttribute(attr("required"), AtomicString(""));
+  remote->setAttribute(attr("form"), AtomicString("f"));
+  p.doc->body()->appendChild(remote, es_for_test());
+  p.engine->recalcStyle();
+  expectForm("x", "y", "invalid");
+  EXPECT_EQ(p.order("z"), "0");
+  remote->remove();
+  p.engine->recalcStyle();
+  expectForm("x", "y", "valid");
+  // A rule on any element's validity reaches the owner by its state alone; its filter is the rule's compound (one element).
+  Page q(u"<!DOCTYPE html><style>input:invalid { order: 1 }</style><form id=f><i id=i></i><input id=in required></form>");
+  static_cast<html::HTMLInputElement*>(static_cast<html::HTMLElement*>(q.el("in")))->setValue(String("v"), es_for_test());
+  EXPECT_EQ(q.recalculatedNames(), "f in");
+  // Without a rule on validity none of this is looked at.
+  Page r(u"<!DOCTYPE html><style>.x { order: 1 }</style><form id=f><i id=i></i><input id=in required></form>");
+  static_cast<html::HTMLInputElement*>(static_cast<html::HTMLElement*>(r.el("in")))->setValue(String("v"), es_for_test());
+  EXPECT_EQ(r.recalculatedNames(), "");
+}
+
+// :has() arguments whose features are not where the changed element is looked for.
+TEST(InvalidationCounts, HasFeaturesAwayFromTheWalkUp) {
+  auto attr = [](const char* name) { return dom::QualifiedName::attribute(name); };
+  {  // Attributes behind a pseudo-class, and states that inherit: the anchor can be at the change or below it.
+    Page p(u"<!DOCTYPE html><style>.a:has(> :read-write) { order: 1 } .l:has(> :any-link) { order: 2 } .d:has(:dir(rtl)) { order: 3 } .g:has(:lang(de)) { order: 4 }</style>"
+           u"<div id=a1 class=a><i id=c1></i></div><div id=a2 class=a><i id=c2></i></div><div id=top><div id=a3 class=a><i id=c3></i></div></div>"
+           u"<div id=l class=l><a id=link></a></div><div id=dt><div id=d class=d><i></i></div></div><div id=gt><div id=g class=g><i></i></div></div><b id=other></b>");
+    // Deliberately ahead of Chrome, which restyles only the subtree of the element and leaves a1 stale until something
+    // else restyles it (tests/probes/style-selectors-invalidation/invalidation.js).
+    p.el("c1")->setAttribute(attr("contenteditable"), AtomicString("true"));
+    EXPECT_EQ(p.recalculatedNames(), "a1 c1");
+    EXPECT_EQ(p.order("a1"), "1");
+    p.el("c1")->removeAttribute(attr("contenteditable"));
+    EXPECT_EQ(p.recalculatedNames(), "a1 c1");
+    EXPECT_EQ(p.order("a1"), "0");
+    // (The UA sheet's :read-write rules restyle the editable subtree itself.)
+    p.el("a2")->setAttribute(attr("contenteditable"), AtomicString("true"));
+    EXPECT_EQ(p.recalculatedNames(), "a2 c2");
+    EXPECT_EQ(p.order("a2"), "1");
+    p.el("top")->setAttribute(attr("contenteditable"), AtomicString("true"));
+    EXPECT_EQ(p.recalculatedNames(), "a3 c3 top");
+    EXPECT_EQ(p.order("a3"), "1");
+    p.el("top")->removeAttribute(attr("contenteditable"));
+    EXPECT_EQ(p.recalculatedNames(), "a3 c3 top");
+    EXPECT_EQ(p.order("a3"), "0");
+    p.el("link")->setAttribute(attr("href"), AtomicString("#x"));
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("l"), "2");
+    p.el("dt")->setAttribute(attr("dir"), AtomicString("rtl"));
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("d"), "3");
+    p.el("gt")->setAttribute(attr("lang"), AtomicString("de"));
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("g"), "4");
+  }
+  {  // A compound of a logical combination left of a sibling combinator: on a sibling left of the anchor or of its ancestor.
+    Page p(u"<!DOCTYPE html><style>.x:has(:is(.q + .x .y)) { order: 1 } .xs:has(:is(.q ~ * > .y)) { order: 2 } .xn:has(+ .y:is(.q ~ *)) { order: 3 } .xa:has(:is(.q + * .y)) { order: 4 } .xp:has(:is(:hover + .xp .y)) { order: 5 }</style>"
+           u"<div><i id=q1></i><div id=x1 class=x><i class=y></i></div></div>"
+           u"<div><i id=q2></i><i></i><div id=x2 class=xs><i class=y></i></div></div>"
+           u"<div><i id=q3></i><i id=x3 class=xn></i><i class=y></i></div>"
+           u"<div><i id=q4></i><div id=up><div id=x4 class=xa><i class=y></i></div></div></div>"
+           u"<div><i id=q5></i><div id=x5 class=xp><i class=y></i></div></div>"
+           u"<div id=ins><div id=x6 class=x><i class=y></i></div></div><b id=other></b>");
+    p.toggle(*p.el("q1"), "q");
+    EXPECT_EQ(p.recalculatedNames(), "q1 x1");
+    EXPECT_EQ(p.order("x1"), "1");
+    p.toggle(*p.el("q2"), "q");
+    EXPECT_EQ(p.recalculatedNames(), "q2 x2");
+    EXPECT_EQ(p.order("x2"), "2");
+    p.toggle(*p.el("q3"), "q");
+    EXPECT_EQ(p.recalculatedNames(), "q3 x3");
+    EXPECT_EQ(p.order("x3"), "3");
+    p.toggle(*p.el("q4"), "q");
+    EXPECT_EQ(p.recalculatedNames(), "q4 x4");
+    EXPECT_EQ(p.order("x4"), "4");
+    p.doc->setHoverElement(p.el("q5"));
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x5"), "5");
+    p.doc->setHoverElement(nullptr);
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("x5"), "0");
+    p.snapshot();
+    // Arrival and departure of that left compound.
+    RefPtr<dom::Element> left = p.doc->createElement(AtomicString("i"), es_for_test());
+    left->setAttribute(classAttr(), AtomicString("q"));
+    p.el("ins")->insertBefore(left, p.el("x6"), es_for_test());
+    EXPECT_EQ(p.recalculatedNames(), "ins x6");
+    EXPECT_EQ(p.order("x6"), "1");
+    left->remove();
+    EXPECT_EQ(p.recalculatedNames(), "ins x6");
+    EXPECT_EQ(p.order("x6"), "0");
+  }
+  {  // On the anchor itself, in a rule that restyles something else.
+    Page p(u"<!DOCTYPE html><style>.a:has(:is(.u .v)) .c { order: 1 } .b:has(:is(:focus .v)) .c { order: 2 }</style>"
+           u"<div id=a class=a><i class=v></i><i id=c class=c></i></div><div id=b class=b tabindex=0><i class=v></i><i id=d class=c></i></div>");
+    p.toggle(*p.el("a"), "u");
+    EXPECT_EQ(p.recalculatedNames(), "a c");
+    EXPECT_EQ(p.order("c"), "1");
+    p.doc->setFocusedElement(p.el("b"));
+    p.engine->recalcStyle();
+    EXPECT_EQ(p.order("d"), "2");
+  }
+}
+
 TEST(InvalidationSets, FeaturesAreExtractedAsDesigned) {
   auto parse = [](const char* text) {
     auto tokens = css::TokenizedText::tokenize(String(text).view());
@@ -585,6 +858,94 @@ TEST(InvalidationSets, FeaturesAreExtractedAsDesigned) {
   const double deepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   EXPECT_LT(deepMs, 2000.0);
   EXPECT_TRUE(deep.classInvalidation(AtomicString("x1")));
+}
+
+// Nested rules that combine sibling combinators on every level, at the parser's depth (css/parser/parser.h): every rule
+// rereads its parents at every position they can take. No script, a few KB of CSS: this must not freeze a page.
+TEST(InvalidationStress, DeepNestedRulesCannotFreezeTheFirstRecalc) {
+  auto nested = [](int depth, bool distinct) {
+    std::string css, close;
+    for (int i = 0; i < depth; ++i) {
+      const std::string n = distinct ? std::to_string(i) : "";
+      css += ".a" + n + ", & .b" + n + ", & + .c" + n + " {";
+      close += "}";
+    }
+    return css + "order: 1" + close;
+  };
+  for (int depth : {8, 20, 40, 60, 100, 128, 160, css::kMaxBlockNesting - 1}) {
+    for (bool distinct : {false, true}) {
+      // A nested `.a` means `& .a`: the innermost rule asks for a chain as deep as the nesting.
+      std::string chain, close;
+      for (int i = 0; i + 1 < depth; ++i) {
+        chain += i ? "<i></i><div class='a b c'>" : "<div id=top class='a b c'>";
+        close += "</div>";
+      }
+      const auto start = std::chrono::steady_clock::now();
+      Page p(String::fromUtf8("<!DOCTYPE html><style>" + nested(depth, distinct) + " .p1 .t1 { order: 2 } .p2 + .t2 { order: 3 } .p3:has(.t3) { order: 4 }</style>"
+                              "<div id=p1><i id=t1 class=t1></i></div><i id=p2></i><i id=t2 class=t2></i><div id=p3 class=p3><i id=t3></i></div>" + chain + "<i id=deep class='a b c'></i>" + close));
+      const double firstMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      std::printf("[deep nesting] depth %d%s: first recalc %.0f ms; %s\n", depth, distinct ? " (distinct names)" : "", firstMs,
+                  p.engine->authorRules(*p.doc)->features().invalidatesEverything() ? "read in part, any change restyles" : "read");
+      EXPECT_LT(firstMs, 10000.0);  // about 100 ms on an idle machine
+      if (web::testing::currentTestFailed()) return;
+      // Whether or not the sheet was given up on, what depends on it stays right.
+      if (!distinct) {
+        EXPECT_EQ(p.order("deep"), "1");
+        p.el("top")->setAttribute(classAttr(), AtomicString(""));
+        p.engine->recalcStyle();
+        EXPECT_EQ(p.order("deep"), "0");
+        p.el("top")->setAttribute(classAttr(), AtomicString("a b c"));
+        p.engine->recalcStyle();
+        EXPECT_EQ(p.order("deep"), "1");
+      }
+      p.toggle(*p.el("p1"), "p1");
+      p.toggle(*p.el("p2"), "p2");
+      p.toggle(*p.el("t3"), "t3");
+      p.engine->recalcStyle();
+      EXPECT_EQ(p.order("t1"), "2");
+      EXPECT_EQ(p.order("t2"), "3");
+      EXPECT_EQ(p.order("p3"), "4");
+      if (web::testing::currentTestFailed()) return;
+    }
+  }
+  // Other ways of multiplying what is read, over a chain matching can walk.
+  std::string chain, chainEnd;
+  for (int i = 0; i < 40; ++i) {
+    chain += "<i class='c d'></i><div class='a b c d e f g'>";
+    chainEnd += "</div>";
+  }
+  for (const char* shape : {".a, & ~ .b, & + .c, &:is(.d, .e) ~ .f, :not(&) + .g", "&, & + .a, :has(& + .b), :is(& ~ .c) .d", ".a:has(& .b), & ~ .c:has(+ &)",
+                            ":not(&) .a, :not(& .b) ~ .c, :nth-child(2n of &) + .d", "&.a, &.b, &.c, &.d, &.e, &.f",
+                            ".a, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .a8, .a9, & .b, & + .b1, & ~ .b2, & > .b3, & .b4 + .b5, :is(&) ~ .b6"}) {
+    for (int depth : {10, 30, css::kMaxBlockNesting - 1}) {
+      std::string css, close;
+      for (int i = 0; i < depth; ++i) {
+        css += std::string(shape) + " {";
+        close += "}";
+      }
+      const auto start = std::chrono::steady_clock::now();
+      Page p(String::fromUtf8("<!DOCTYPE html><style>" + css + "order: 1" + close + "</style>" + chain + "<i id=deep class='a b c'></i>" + chainEnd));
+      const double firstMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      EXPECT_LT(firstMs, 10000.0);
+      if (web::testing::currentTestFailed()) return;
+    }
+  }
+}
+
+// What the budget costs real sheets: nothing, however large they are.
+TEST(InvalidationStress, ReadingBudgetLeavesOrdinarySheetsAlone) {
+  std::string flat, nestedRules;
+  for (int i = 0; i < 20000; ++i) flat += ".r" + std::to_string(i) + " > .q:is(.a, .b) + .s, #i" + std::to_string(i) + " .t { order: 1 }\n";
+  for (int i = 0; i < 300; ++i) {
+    const std::string n = std::to_string(i);
+    nestedRules += ".p" + n + ", .q" + n + " { & .a, & > .b { & .c, & + .d { & .e, &:hover { order: 1 } } } }\n";
+  }
+  for (const std::string* css : {&flat, &nestedRules}) {
+    Page p(String::fromUtf8("<!DOCTYPE html><style>" + *css + "</style><div id=p><i id=t class=s></i></div>"));
+    const RuleSet* rules = p.engine->authorRules(*p.doc);
+    ASSERT_TRUE(rules);
+    EXPECT_FALSE(rules->features().invalidatesEverything());
+  }
 }
 
 TEST(InvalidationStress, ManyTogglesStayLinear) {
@@ -844,7 +1205,7 @@ TEST(InvalidationDifferential, RandomMutationsAgreeWithFreshMatching) {
       ":hover", ":hover .a", ":hover + .a", ".a:hover", ":focus", ":focus-within", ":focus-within .a", ":focus + .a", ":not(:hover)", ":not(:hover) > .a",
       ":has(.a)", ":has(> .a)", ":has(+ .a)", ":has(~ .a)", ".b:has(.a)", ".b:has(> .a)", ".b:has(+ .a)", ".b:has(~ .a)", ":has(.a .b)", ":has(> .a > .b)", ":has(.a + .b)", ":has(.a ~ .b)", ":has(+ .a + .b)", ":has(+ .a ~ .b)", ":has(~ .a .b)", ":has(+ .a > .b)", ":has(~ .a ~ .b .c)",
       ":has(.a) .b", ":has(.a) + .b", ":has(.a) ~ .b .c", ":has(> .a) > .b", ":not(:has(.a))", ":not(:has(.a)) .b", ":is(:has(.a), .c)", ":is(:has(.a) .b)", ":has(*)", ":has(> *)", ":has(+ *)", ":has(:not(.a))", ":has(i)", ":has(> u)", "div:has(> i + i)",
-      ":has(:hover)", ":has(> :hover)", ":has(+ :hover)", ":has(:focus)", ".a:has(.b:hover)", ":has(:hover) .a", ":has(:first-child)", ":has(> :last-child.a)", ":has(:nth-child(2))", ":has(:empty)", ":has(:is(.a .b))", ":has(:is(.a + .b))", ":has(:not(.a .b))", ".a:has(:is(section .b))", ":has([data-x])", ":has(#k1)", "[data-x]:has(> .a)", "#k1:has(.a)", ":nth-child(2 of :has(.a))", ":nth-child(1 of :hover)",
+      ":has(:hover)", ":has(> :hover)", ":has(+ :hover)", ":has(:focus)", ".a:has(.b:hover)", ":has(:hover) .a", ":has(:first-child)", ":has(> :last-child.a)", ":has(:nth-child(2))", ":has(:empty)", ":has(:is(.a .b))", ":has(:is(.a + .b))", ":has(:not(.a .b))", ".a:has(:is(section .b))", ".b:has(:is(.a + .c .b))", ".b:has(:is(.a ~ * > .b))", ".c:has(+ .b:is(.a ~ *))", ".a:has(:is(.c + * .b))", ":has(:is(.a ~ .b))", ".a .c, .A .b", "#k1 + .a, #K1 + .b", ":has([data-x])", ":has(#k1)", "[data-x]:has(> .a)", "#k1:has(.a)", ":nth-child(2 of :has(.a))", ":nth-child(1 of :hover)",
   };
   for (const char* s : selectors) {
     for (uint32_t seed : {1u, 2u, 3u}) {

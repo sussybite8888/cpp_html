@@ -8,7 +8,9 @@
 //   Siblings     only sibling combinators lie next to it (.a in `.a + .b .c`): the set walks following siblings
 //                filtered by the next compound (.b), and applies what is below (.c) to those.
 // :is()/:where()/:not() arguments are read with the position of the compound they sit in. A list shared by nested
-// rules (the expansion of `&`) is read once per position, which keeps deep nesting linear.
+// rules (the expansion of `&`) is read once per position, which keeps deep nesting of one position linear. Sibling
+// combinators on every level still multiply the positions, and every nested rule rereads its parents, so reading has a
+// budget per sheet: past it the sheet counts as unreadable and any change restyles the document.
 #include "style/invalidation/rule_features.h"
 
 #include <algorithm>
@@ -31,6 +33,13 @@ namespace {
 uint64_t gEpoch = 1;
 
 constexpr int kMaxExtractionDepth = 200;  // past it the selector is not read, and any change restyles everything
+
+// The budget, in simple selectors read and list items looked at. Every selector brings its share, and a sheet starts with
+// plenty for its costly ones; only nested rules that combine sibling combinators and long lists over many levels reach
+// the limit. A unit takes about 0.25 µs, so a few KB of hostile CSS cost about 100 ms here, not minutes.
+constexpr int64_t kInitialReadCredit = 1 << 19;
+constexpr int64_t kReadCreditPerSelector = 64;
+constexpr int kFilterBudget = 64;  // list items one compound's filter looks at; universal beyond that
 
 // Enough of a compound's features to find its elements: the most selective kind it has. Empty and `universal` when
 // none (or a :not(), which an element matches by not having the feature).
@@ -143,6 +152,22 @@ struct Position {
   bool crossesShadow = false, crossesSlots = false, nthSiblings = false;
 };
 
+// Adds to a Siblings set what a change of a feature at a `Siblings` position must do.
+void applyToSiblings(InvalidationSet& siblings, const Position& pos) {
+  siblings.widenSiblingDistance(pos.distance);
+  if (pos.siblingTarget->universal) siblings.setMatchesAll();
+  else pos.siblingTarget->addTo(siblings);
+  if (pos.targetIsSubject) {
+    siblings.setInvalidatesSelf();
+  } else {
+    InvalidationSet& below = siblings.ensureDescendants();
+    if (pos.subject->universal) below.setWholeSubtreeInvalid();
+    else pos.subject->addTo(below);
+    if (pos.crossesShadow) below.setCrossesShadowBoundary();
+    if (pos.crossesSlots) below.setCrossesSlots();
+  }
+}
+
 // Adds to `set` what a change of a feature at `pos` must do.
 void apply(InvalidationSet& set, const Position& pos) {
   if (pos.nthSiblings) set.setInvalidatesNthSiblings();
@@ -156,22 +181,9 @@ void apply(InvalidationSet& set, const Position& pos) {
       if (pos.crossesShadow) set.setCrossesShadowBoundary();
       if (pos.crossesSlots) set.setCrossesSlots();
       break;
-    case Position::Kind::Siblings: {
-      InvalidationSet& siblings = set.ensureSiblings();
-      siblings.widenSiblingDistance(pos.distance);
-      if (pos.siblingTarget->universal) siblings.setMatchesAll();
-      else pos.siblingTarget->addTo(siblings);
-      if (pos.targetIsSubject) {
-        siblings.setInvalidatesSelf();
-      } else {
-        InvalidationSet& below = siblings.ensureDescendants();
-        if (pos.subject->universal) below.setWholeSubtreeInvalid();
-        else pos.subject->addTo(below);
-        if (pos.crossesShadow) below.setCrossesShadowBoundary();
-        if (pos.crossesSlots) below.setCrossesSlots();
-      }
+    case Position::Kind::Siblings:
+      applyToSiblings(set.ensureSiblings(), pos);
       break;
-    }
   }
 }
 
@@ -279,9 +291,7 @@ class FeatureExtractor {
   explicit FeatureExtractor(RuleFeatureSet& set) : set_(set) {}
 
   void top(const css::ComplexSelectorView& v) {
-    Filter subject;
-    int budget = 64;
-    subject = compoundFilter(v.rightmost, compoundEnd(v.rightmost, 0, v.length) + 1, budget);
+    const Filter subject = filterOf(v.rightmost, compoundEnd(v.rightmost, 0, v.length) + 1);
     Position pos;
     pos.subject = &subject;
     complex(v.rightmost, v.length, pos, 0);
@@ -297,16 +307,38 @@ class FeatureExtractor {
   }
 
  private:
+  // Takes `cost` from the sheet's budget; false once the budget is gone and there is no point in reading further.
+  bool spend(int64_t cost) {
+    if (set_.everything_) return false;
+    set_.readCredit_ -= cost;
+    if (set_.readCredit_ >= 0) return true;
+    giveUp();
+    return false;
+  }
+
+  void giveUp() {
+    set_.everything_ = true;
+    set_.usesDir_ = true;
+    set_.firstLine_ = true;
+  }
+
+  Filter filterOf(const SimpleSelector* c, uint32_t n) {
+    int budget = kFilterBudget;
+    Filter f = compoundFilter(c, n, budget);
+    spend(kFilterBudget - budget);
+    return f;
+  }
+
   void complex(const SimpleSelector* s, uint32_t n, Position pos, int depth) {
+    if (!spend(n)) return;
     std::vector<std::unique_ptr<Filter>> filters;
     uint32_t i = 0;
     for (;;) {
       const uint32_t end = compoundEnd(s, i, n);
-      int budget = 64;
-      filters.push_back(std::make_unique<Filter>(compoundFilter(s + i, end - i + 1, budget)));
+      filters.push_back(std::make_unique<Filter>(filterOf(s + i, end - i + 1)));
       const Filter& filter = *filters.back();
       compound(s + i, end - i + 1, filter, pos, depth);
-      if (end + 1 >= n || s[end].isLastInComplex) break;
+      if (set_.everything_ || end + 1 >= n || s[end].isLastInComplex) break;
       const Combinator relation = s[end].relation;
       if (relation == Combinator::ShadowPseudo) {
         // A ::part() or UA pseudo-element is in a tree below the left compound; ::slotted() is assigned to a slot.
@@ -325,7 +357,7 @@ class FeatureExtractor {
 
   void list(const css::SelectorList& l, const Position& pos, int depth) {
     if (!firstVisit(l, pos)) return;
-    for (size_t i = 0; i < l.size(); ++i) {
+    for (size_t i = 0; i < l.size() && !set_.everything_; ++i) {
       const css::ComplexSelectorView v = l.at(i);
       if (v.length) complex(v.rightmost, v.length, pos, depth + 1);
     }
@@ -335,14 +367,6 @@ class FeatureExtractor {
     RefPtr<InvalidationSet>& slot = map[key];
     if (!slot) slot = InvalidationSet::create(InvalidationSet::Type::Descendants);
     return *slot;
-  }
-
-  // Both spellings lead to one set (rule_features.h).
-  InvalidationSet& keyedBothCases(std::unordered_map<AtomicString, RefPtr<InvalidationSet>>& map, const AtomicString& key) {
-    InvalidationSet& set = keyed(map, key);
-    const AtomicString lower = key.toLowerASCII();
-    if (!(lower == key)) map[lower] = RefPtr<InvalidationSet>(&set);
-    return set;
   }
 
   InvalidationSet& pseudoSet(int key) {
@@ -358,14 +382,13 @@ class FeatureExtractor {
 
   void applyKeyed(InvalidationSet& set, const Position& pos) {
     apply(set, pos);
-    if (pos.kind == Position::Kind::Siblings) noteSiblings(set);
+    if (pos.kind == Position::Kind::Siblings) noteSiblings(pos);
   }
 
-  void noteSiblings(const InvalidationSet& set) {
-    if (const InvalidationSet* s = set.siblings()) {
-      ensure(set_.allSiblings_, InvalidationSet::Type::Siblings).merge(*s);
-      if (s->siblingDistance()) set_.maxDirectAdjacent_ = std::max(set_.maxDirectAdjacent_, s->siblingDistance());
-    }
+  // Adds what `pos` wrote to the union (not the whole set it went into: rereads would cost that set's size each time).
+  void noteSiblings(const Position& pos) {
+    applyToSiblings(ensure(set_.allSiblings_, InvalidationSet::Type::Siblings), pos);
+    set_.maxDirectAdjacent_ = std::max(set_.maxDirectAdjacent_, pos.distance);
   }
 
   // A structural pseudo-class at `pos`: the children a structural change reaches are filtered by this compound.
@@ -387,14 +410,14 @@ class FeatureExtractor {
       }
       case Position::Kind::Siblings:
         apply(set, pos);
-        noteSiblings(set);
+        noteSiblings(pos);
         break;
     }
   }
 
   void compound(const SimpleSelector* c, uint32_t n, const Filter& filter, const Position& outer, int depth) {
     if (depth > kMaxExtractionDepth) {
-      set_.everything_ = true;
+      giveUp();
       return;
     }
     // :host(.a) .b, :host:has(.a) .b: what stands right of a compound on the host is in the shadow tree below it.
@@ -413,17 +436,16 @@ class FeatureExtractor {
   }
 
   void applyUniversalSibling(const Position& pos) {
-    InvalidationSet& set = ensure(set_.universalSiblings_, InvalidationSet::Type::Descendants);
-    apply(set, pos);
-    noteSiblings(set);
+    apply(ensure(set_.universalSiblings_, InvalidationSet::Type::Descendants), pos);
+    noteSiblings(pos);
   }
 
   void attribute(const AtomicString& lowerName, const Position& pos) { applyKeyed(keyed(set_.attributes_, lowerName), pos); }
 
   void simple(const SimpleSelector& s, const Filter& filter, const Position& pos, int depth) {
     switch (s.match) {
-      case SelectorMatch::Id: applyKeyed(keyedBothCases(set_.ids_, s.value), pos); return;
-      case SelectorMatch::Class: applyKeyed(keyedBothCases(set_.classes_, s.value), pos); return;
+      case SelectorMatch::Id: applyKeyed(keyed(set_.ids_, s.value.toLowerASCII()), pos); return;
+      case SelectorMatch::Class: applyKeyed(keyed(set_.classes_, s.value.toLowerASCII()), pos); return;
       case SelectorMatch::PseudoClass: pseudoClass(s, filter, pos, depth); return;
       case SelectorMatch::PseudoElement: pseudoElement(s, pos, depth); return;
       default:
@@ -519,9 +541,7 @@ class FeatureExtractor {
   }
 
   void applyKeyedHas(const Position& pos) {
-    InvalidationSet& set = ensure(set_.hasSet_, InvalidationSet::Type::Descendants);
-    apply(set, pos);
-    if (pos.kind == Position::Kind::Siblings) noteSiblings(set);
+    applyKeyed(ensure(set_.hasSet_, InvalidationSet::Type::Descendants), pos);
   }
 
   // Style.md §7.1: everything inside a :has() argument. `outside`: inside a logical combination, in a compound left of
@@ -529,11 +549,12 @@ class FeatureExtractor {
   void collectHas(const css::SelectorList& l, int depth, bool nestedInLogical) {
     if (!hasVisited_.insert(&l).second) return;
     if (depth > kMaxExtractionDepth) {
-      set_.everything_ = true;
+      giveUp();
       return;
     }
     for (size_t i = 0; i < l.size(); ++i) {
       const css::ComplexSelectorView v = l.at(i);
+      if (!spend(v.length)) return;
       bool anyFeature = false;
       uint32_t compounds = 1;
       for (uint32_t k = 0; k < v.length; ++k) {
@@ -543,7 +564,10 @@ class FeatureExtractor {
         collectHasSimple(s, depth, outside, anyFeature);
         if (!last && s.relation != Combinator::SubSelector) {
           // Sibling relations depend on positions no feature of the changed element tells about.
-          if (s.relation == Combinator::NextSibling || s.relation == Combinator::SubsequentSibling) set_.hasStructure_ = true;
+          if (s.relation == Combinator::NextSibling || s.relation == Combinator::SubsequentSibling) {
+            set_.hasStructure_ = true;
+            set_.hasOutsideSiblings_ |= nestedInLogical;
+          }
           ++compounds;
         }
         if (last && (s.relation == Combinator::RelativeNextSibling || s.relation == Combinator::RelativeSubsequentSibling)) {
@@ -584,6 +608,21 @@ class FeatureExtractor {
         note([&](HasInvalidationFeatures& f) {
           if (std::find(f.pseudoStates.begin(), f.pseudoStates.end(), state) == f.pseudoStates.end()) f.pseudoStates.push_back(state);
         });
+      }
+      // Attributes behind a pseudo-class, as pseudoClass() records them for rules outside :has().
+      auto attribute = [&](const char* name) {
+        note([&](HasInvalidationFeatures& f) { f.attributes.add(AtomicString(name)); });
+      };
+      switch (s.pseudoClass) {
+        case PseudoClass::ReadWrite: case PseudoClass::ReadOnly: attribute("contenteditable"); break;
+        case PseudoClass::Link: case PseudoClass::AnyLink: case PseudoClass::WebkitAnyLink: case PseudoClass::LocalLink: attribute("href"); break;
+        case PseudoClass::InternalListBox:
+          attribute("multiple");
+          attribute("size");
+          break;
+        case PseudoClass::InternalTextField: attribute("type"); break;
+        case PseudoClass::InternalHasDatalist: attribute("list"); break;
+        default: break;
       }
       if (s.pseudoClass == PseudoClass::Is || s.pseudoClass == PseudoClass::Where || s.pseudoClass == PseudoClass::WebkitAny) {
         if (s.argument) {
@@ -631,17 +670,20 @@ bool HasInvalidationFeatures::touches(const dom::Element& e) const {
   return false;
 }
 
-RuleFeatureSet::RuleFeatureSet() = default;
+RuleFeatureSet::RuleFeatureSet() : readCredit_(kInitialReadCredit) {}
 
 void RuleFeatureSet::addScopeSelectors(const css::SelectorList& list) {
   ++gEpoch;
+  if (everything_) return;
+  readCredit_ += kReadCreditPerSelector;
   FeatureExtractor extractor(*this);
   for (size_t i = 0; i < list.size(); ++i) extractor.wholeSubtree(list.at(i));
 }
 
 void RuleFeatureSet::addSelector(const css::ComplexSelectorView& view) {
   ++gEpoch;
-  if (!view.length) return;
+  if (!view.length || everything_) return;  // past the limit nothing is left to rule out
+  readCredit_ += kReadCreditPerSelector;
   FeatureExtractor(*this).top(view);
 }
 
@@ -651,8 +693,8 @@ static const InvalidationSet* lookup(const std::unordered_map<AtomicString, RefP
   auto it = map.find(key);
   return it == map.end() ? nullptr : it->second.get();
 }
-const InvalidationSet* RuleFeatureSet::idInvalidation(const AtomicString& v) const { return lookup(ids_, v); }
-const InvalidationSet* RuleFeatureSet::classInvalidation(const AtomicString& v) const { return lookup(classes_, v); }
+const InvalidationSet* RuleFeatureSet::idInvalidation(const AtomicString& v) const { return lookup(ids_, v.toLowerASCII()); }
+const InvalidationSet* RuleFeatureSet::classInvalidation(const AtomicString& v) const { return lookup(classes_, v.toLowerASCII()); }
 const InvalidationSet* RuleFeatureSet::attributeInvalidation(const AtomicString& v) const { return lookup(attributes_, v); }
 const InvalidationSet* RuleFeatureSet::pseudoInvalidation(dom::PseudoState s) const { return pseudoInvalidationForKey(static_cast<int>(s)); }
 const InvalidationSet* RuleFeatureSet::pseudoInvalidationForKey(int key) const {
@@ -692,6 +734,7 @@ void RuleFeatureSet::merge(const RuleFeatureSet& other) {
   maxDirectAdjacent_ = std::max(maxDirectAdjacent_, other.maxDirectAdjacent_);
   hasAnyElement_ |= other.hasAnyElement_;
   hasStructure_ |= other.hasStructure_;
+  hasOutsideSiblings_ |= other.hasOutsideSiblings_;
   usesDir_ |= other.usesDir_;
   firstLine_ |= other.firstLine_;
   everything_ |= other.everything_;

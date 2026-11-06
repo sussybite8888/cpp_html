@@ -10,6 +10,8 @@
 #include "dom/document.h"
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
+#include "html/elements/forms/html_form_element.h"
+#include "html/forms/listed_element.h"
 #include "style/invalidation/rule_features.h"
 #include "style/invalidation/style_invalidator.h"
 #include "style/rule_set.h"
@@ -97,7 +99,7 @@ class Change {
   void classChanged(dom::Element& e, const AtomicString& name) {
     const AtomicString& key = quirks_ ? lowered(name) : name;
     for (const RuleFeatureSet* f : sets_) {
-      if (const InvalidationSet* set = f->classInvalidation(key)) schedule(e, *set, *f);
+      if (const InvalidationSet* set = f->classInvalidation(name)) schedule(e, *set, *f);
     }
     hasFeatureChanged(e, [&](const HasInvalidationFeatures& h) { return h.hasClass(key); });
   }
@@ -105,9 +107,11 @@ class Change {
   void idChanged(dom::Element& e, const AtomicString& id) {
     const AtomicString& key = quirks_ ? lowered(id) : id;
     for (const RuleFeatureSet* f : sets_) {
-      if (const InvalidationSet* set = f->idInvalidation(key)) schedule(e, *set, *f);
+      if (const InvalidationSet* set = f->idInvalidation(id)) schedule(e, *set, *f);
     }
     hasFeatureChanged(e, [&](const HasInvalidationFeatures& h) { return h.hasId(key); });
+    // HTML §4.10.18.3: a control's `form` attribute names the form by id, so this form's controls can change.
+    if (isNamed(e, "form") && usesValidity()) validityOfOwnerChanged(e);
   }
 
   void attributeChanged(dom::Element& e, const dom::QualifiedName& name) {
@@ -116,6 +120,17 @@ class Change {
       if (const InvalidationSet* set = f->attributeInvalidation(lower)) schedule(e, *set, *f);
     }
     hasFeatureChanged(e, [&](const HasInvalidationFeatures& h) { return h.hasAttribute(lower); });
+    static const AtomicString contenteditable("contenteditable"), form("form");
+    if (lower == contenteditable) {
+      inheritedStateChangedForHas(e, dom::PseudoState::ReadWrite);
+      inheritedStateChangedForHas(e, dom::PseudoState::ReadOnly);
+    } else if (lower == form && html::listedElementOf(e) && usesValidity()) {
+      // HTML §4.10.18.3: the old form owner is not known any more; any form of the tree can have lost this control.
+      dom::Node& root = e.treeScope().rootNode();
+      for (dom::Element* d = dom::ElementTraversal::firstWithin(root); d; d = dom::ElementTraversal::next(*d, &root)) {
+        if (isNamed(*d, "form")) validityOfOwnerChanged(*d);
+      }
+    }
   }
 
   void pseudoStateChanged(dom::Element& e, dom::PseudoState state) {
@@ -143,6 +158,12 @@ class Change {
           if (f->pseudoInvalidation(state)) e.setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
         }
         pseudoKeyChanged(e, static_cast<int>(state), state);
+        inheritedStateChangedForHas(e, state);
+        return;
+      case S::Valid:
+      case S::Invalid:
+        pseudoKeyChanged(e, static_cast<int>(state), state);
+        if (usesValidity()) ownersOfControlChanged(e, state);
         return;
       default:
         pseudoKeyChanged(e, static_cast<int>(state), state);
@@ -176,6 +197,7 @@ class Change {
     if (changed && change.type == dom::ChildChange::Type::Inserted && element) {
       invalidator_.nodeInserted(static_cast<dom::Element&>(*changed));
       ancestorStatesChanged(*changed);
+      controlsMoved(*changed);
     }
     if (usesDir() && changed && (element || changed->isTextNode())) directionalityMayHaveChanged(parent);
   }
@@ -211,9 +233,34 @@ class Change {
     }
   }
 
+  // HTML §4.16.3: a subtree that arrives or leaves takes its controls to or from their fieldsets and form owners. The
+  // tree is intact on both occasions (a removal is announced before it happens).
+  void controlsMoved(dom::Node& root) {
+    if (!root.isElementNode() || !usesValidity()) return;
+    auto& top = static_cast<dom::Element&>(root);
+    bool anyControl = false;
+    html::HTMLFormElement* lastOwner = nullptr;
+    for (dom::Element* d = &top; d; d = dom::ElementTraversal::next(*d, &top)) {
+      html::ListedElement* listed = html::listedElementOf(*d);
+      if (!listed) continue;
+      anyControl = true;
+      html::HTMLFormElement* owner = listed->formOwner();
+      if (owner && owner != lastOwner) validityOfOwnerChanged(*owner);
+      lastOwner = owner;
+    }
+    if (!anyControl) return;
+    for (dom::Element* a = top.parentElement(); a; a = a->parentElement()) {
+      if (isNamed(*a, "fieldset")) validityOfOwnerChanged(*a);
+    }
+  }
+
   // Selectors 4 §4.5, style.md §7.1: an element or text arrives (after the fact) or leaves (still in place).
   void hasPositionChanged(dom::ContainerNode& parent, dom::Node& changed, dom::Node* previous) {
     if (!changed.isElementNode() && !changed.isTextNode()) return;
+    // :has(:is(.x + * .y)): an element's arrival or departure moves what stands after it, whatever the flags above say.
+    if (changed.isElementNode() && changed.parentNode() == &parent && (sets_[0]->hasOutsideSiblingRelations() || sets_[1]->hasOutsideSiblingRelations())) {
+      invalidateAnchorsOfFollowingSiblings(static_cast<dom::Element&>(changed));
+    }
     dom::Element* parentElement = flagsHolder(parent);
     dom::Element* before = previousElement(previous);
     const uint32_t relevant = kAffectedBySubjectHas | kAffectedByNonSubjectHas | kAncestorsOrAncestorSiblingsAffectedByHas | kSiblingsAffectedByHas;
@@ -249,6 +296,32 @@ class Change {
 
   bool usesDir() const {
     return sets_[0]->usesDir() || sets_[1]->usesDir();
+  }
+
+  static bool isNamed(const dom::Element& e, const char* name) { return e.isHTMLElement() && e.localName() == name; }
+
+  bool usesValidity() const {
+    using S = dom::PseudoState;
+    for (const RuleFeatureSet* f : sets_) {
+      if (f->pseudoInvalidation(S::Valid) || f->pseudoInvalidation(S::Invalid) || f->hasFeatures().hasPseudoState(S::Valid) || f->hasFeatures().hasPseudoState(S::Invalid)) return true;
+    }
+    return false;
+  }
+
+  // HTML §4.16.3: :valid and :invalid on a form or fieldset follow the controls it holds, and dom reports the control.
+  void ownersOfControlChanged(dom::Element& control, dom::PseudoState state) {
+    html::ListedElement* listed = html::listedElementOf(control);
+    if (!listed) return;
+    for (dom::Element* a = control.parentElement(); a; a = a->parentElement()) {
+      if (isNamed(*a, "fieldset")) pseudoKeyChanged(*a, static_cast<int>(state), state);
+    }
+    if (html::HTMLFormElement* form = listed->formOwner()) pseudoKeyChanged(*form, static_cast<int>(state), state);
+  }
+
+  void validityOfOwnerChanged(dom::Element& owner) {
+    using S = dom::PseudoState;
+    pseudoKeyChanged(owner, static_cast<int>(S::Valid), S::Valid);
+    pseudoKeyChanged(owner, static_cast<int>(S::Invalid), S::Invalid);
   }
 
   void schedule(dom::Element& e, const InvalidationSet& set, const RuleFeatureSet& features, bool includeSelf = true) {
@@ -287,7 +360,16 @@ class Change {
     }
     // §7.1: pseudo-state changes start a walk only where a :has() that reads state has been.
     if (inHas && (e.styleAffectedFlags() & kAffectedByPseudoInHas)) walkFrom(e, true);
-    if (outside) invalidateAnchorsBelow(e);
+    if (outside) invalidateAnchorsAround(e);
+  }
+
+  // A state that inherits (:dir(), :lang(), :read-write through contenteditable) can change for a subject of a :has()
+  // whose anchor is `e` itself or anywhere below it, where no walk up from `e` finds it.
+  void inheritedStateChangedForHas(dom::Element& e, dom::PseudoState state) {
+    if (!sets_[0]->hasFeatures().hasPseudoState(state) && !sets_[1]->hasFeatures().hasPseudoState(state)) return;
+    for (dom::Element* d = &e; d; d = dom::ElementTraversal::next(*d, &e)) {
+      if (d->styleAffectedFlags() & kAffectedByPseudoInHas) invalidateAnchor(*d, true);
+    }
   }
 
   // §7.1: a feature inside some :has() argument changed on `e`.
@@ -299,7 +381,7 @@ class Change {
       outside |= inFeatures(f->hasOutsideFeatures());
     }
     if (hit) walkFrom(e, false);
-    if (outside) invalidateAnchorsBelow(e);
+    if (outside) invalidateAnchorsAround(e);
   }
 
   // From the changed element up the ancestors, and across the previous siblings of each, while the flags the argument
@@ -332,9 +414,19 @@ class Change {
     }
   }
 
-  // :has(:is(.x .y)): .x can be above the anchor, so the anchors are found below the change.
-  void invalidateAnchorsBelow(dom::Element& root) {
-    for (dom::Element* d = dom::ElementTraversal::firstWithin(root); d; d = dom::ElementTraversal::next(*d, &root)) {
+  // :has(:is(.x .y)): .x can be on the anchor or above it, so the anchors are found at the change and below it.
+  void invalidateAnchorsAround(dom::Element& changed) {
+    invalidateLogicalAnchorsIn(changed);
+    if (sets_[0]->hasOutsideSiblingRelations() || sets_[1]->hasOutsideSiblingRelations()) invalidateAnchorsOfFollowingSiblings(changed);
+  }
+
+  // :has(:is(.x + * .y)), :has(+ .y:is(.x ~ *)): .x can be left of the anchor or of an ancestor of it.
+  void invalidateAnchorsOfFollowingSiblings(dom::Element& changed) {
+    for (dom::Element* s = changed.nextElementSibling(); s; s = s->nextElementSibling()) invalidateLogicalAnchorsIn(*s);
+  }
+
+  void invalidateLogicalAnchorsIn(dom::Element& root) {
+    for (dom::Element* d = &root; d; d = dom::ElementTraversal::next(*d, &root)) {
       if (d->styleAffectedFlags() & kAffectedByLogicalCombinationsInHas) invalidateAnchor(*d, false);
     }
   }
@@ -374,9 +466,9 @@ class Change {
         if (!reach || reach >= static_cast<unsigned>(distance)) schedule(*set->siblings());
       };
       for (const RuleFeatureSet* f : sets_) {
-        if (e.hasID()) consider(f->idInvalidation(quirks_ ? lowered(e.idAttribute()) : e.idAttribute()));
+        if (e.hasID()) consider(f->idInvalidation(e.idAttribute()));
         if (e.hasClass()) {
-          for (const AtomicString& c : e.classNames()) consider(f->classInvalidation(quirks_ ? lowered(c) : c));
+          for (const AtomicString& c : e.classNames()) consider(f->classInvalidation(c));
         }
         for (const dom::Attribute& a : e.attributes()) consider(f->attributeInvalidation(a.name.localName().toLowerASCII()));
         consider(f->universalSiblingInvalidation());
@@ -478,6 +570,7 @@ class Handler final : public SelectorInvalidationHandler {
     Change change(engine);
     change.hasPositionChanged(*parent, child, child.previousSibling());
     change.ancestorStatesChanged(child);
+    change.controlsMoved(child);
   }
 
   void beforeRecalc(StyleEngine& engine) override {
