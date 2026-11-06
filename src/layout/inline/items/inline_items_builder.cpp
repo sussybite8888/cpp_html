@@ -274,6 +274,12 @@ void InlineItemsBuilder::appendCollapseWhitespace(Source& s, uint32_t start, uin
         } else if (spaceRunHasNewline && item->type != Type::Control) {
           item->isEndCollapsibleNewline = true;
         }
+        // CSS Text 3 §5.1: the space that stays is in text that does not wrap, this one is in text that does: an
+        // opportunity is lost unless one is put in (Blink's generated break opportunity).
+        if (item->style && item->style->textWrapMode() != style::ETextWrapMode::Wrap &&
+            t.style().textWrapMode() == style::ETextWrapMode::Wrap) {
+          appendGeneratedBreakOpportunity(t);
+        }
       }
     }  // else: at the start of the block, leading spaces go (phase II as Blink folds it into phase I)
     if (insertSpace && spaceRunHasNewline && shouldRemoveNewline(static_cast<uint32_t>(text_.size()), text, i))
@@ -397,7 +403,15 @@ void InlineItemsBuilder::appendForcedBreakCollapseWhitespace(LayoutObject& o) {
 
 // <wbr>: an opportunity whatever the white-space (HTML §15.3.3).
 void InlineItemsBuilder::appendBreakOpportunity(LayoutObject& o) {
-  appendOpaque(Type::Control, kZeroWidthSpace, &o).isGeneratedBreak = true;
+  InlineItem& item = appendOpaque(Type::Control, kZeroWidthSpace, &o);
+  item.isGeneratedBreak = true;
+  item.isEmptyItem = true;
+}
+
+void InlineItemsBuilder::appendGeneratedBreakOpportunity(LayoutObject& o) {
+  InlineItem& item = appendOpaque(Type::Control, kZeroWidthSpace, &o);
+  item.isGeneratedBreak = true;
+  item.isEmptyItem = true;
 }
 
 // CSS Text 3 §2.1 and the (non-standard) -webkit-text-security, which masks one grapheme cluster with one character.

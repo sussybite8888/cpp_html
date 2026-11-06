@@ -60,6 +60,7 @@ class InlineItemsBuilder {
   void appendForcedBreak(LayoutObject&);
   void appendForcedBreakCollapseWhitespace(LayoutObject&);
   void appendBreakOpportunity(LayoutObject&);
+  void appendGeneratedBreakOpportunity(LayoutObject&);
   void appendSourceRange(Source&, uint32_t from, uint32_t to);
   void mapSourceRange(Source&, uint32_t from, uint32_t to, bool keep);
   InlineItem* lastItemToCollapseWith();

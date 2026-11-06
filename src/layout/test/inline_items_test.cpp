@@ -17,6 +17,7 @@
 #include "layout/inline/items/text_shaping.h"
 #include "layout/inline/line_breaker.h"
 #include "layout/layout_object.h"
+#include "unicode/properties.h"
 #include "layout/layout_result.h"
 #include "layout/layout_tree_builder.h"
 #include "layout/layout_view.h"
@@ -92,4 +93,13 @@ TEST(BreakOpportunities, PairsAsChrome) {
     for (const auto& [k, v] : first) printf("%s\n", k.c_str());
     printf("MODE %s lang=%s: %zu/%zu different\n", mode.name, mode.lang ? mode.lang : "-", different, total);
   }
+}
+
+TEST(BreakOpportunities, DebugShy) {
+  std::u16string text = u"ccc \u00ADddd\u00AD\u00ADeee";
+  BreakOpportunities breaks(text, LineBreakType::Normal, style::ELineBreak::Auto, false, nullptr);
+  for (uint32_t i = 0; i <= text.size(); ++i) printf("%u:%d ", i, breaks.isBreakable(i));
+  printf("\n");
+  printf("class %d BA=%d HH=%d HY=%d\n", (int)unicode::lineBreakClass(0xAD), (int)unicode::LineBreakClass::BA, (int)unicode::LineBreakClass::HH, (int)unicode::LineBreakClass::HY);
+  printf("class2010 %d\n", (int)unicode::lineBreakClass(0x2010));
 }

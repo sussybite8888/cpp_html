@@ -97,7 +97,8 @@ BreakOpportunities::BreakOpportunities(StringView text, LineBreakType type, styl
     std::u16string tailored(text);
     const bool cjkQuotes = options.language && strictness != style::ELineBreak::Strict;
     for (char16_t& c : tailored) {
-      if (cjkQuotes && c == 0x201C) c = 0x3008;
+      if (c == 0xAD) c = 0x2012;  // class BA in Chrome's ICU, where LB20a keeps no word-initial soft hyphen with its word
+      else if (cjkQuotes && c == 0x201C) c = 0x3008;
       else if (cjkQuotes && c == 0x201D) c = 0x3009;
       else if (c >= 0x3000 && strictness != style::ELineBreak::Strict && unicode::lineBreakClass(c) == LB::CJ) c = 0x3042;
     }

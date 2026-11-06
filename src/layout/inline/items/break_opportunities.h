@@ -35,5 +35,7 @@ std::shared_ptr<const BreakOpportunities> breakOpportunitiesFor(const InlineItem
 
 // Spaces that hang and break after their run (Blink's IsBreakableSpace).
 inline bool isBreakableSpace(char16_t c) { return c == ' ' || c == '\t' || c == '\n'; }
+// As measured in Chrome 156, U+3000 hangs at the end of a line too, whatever white-space says, unlike other spaces.
+inline bool isHangingSpace(char16_t c) { return isBreakableSpace(c) || c == 0x3000; }
 
 }  // namespace web::layout

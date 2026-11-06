@@ -111,6 +111,7 @@ class LineBreaker {
   void handleCloseTag(const InlineItem&, LineInfo&);
   bool computeOpenTagResult(const InlineItem&, InlineItemResult&) const;
   void computeCanBreakAfter(InlineItemResult&) const;
+  void computeCanBreakAfterNoWrap(InlineItemResult&) const;
   void handleOverflow(LineInfo&);
   void rewind(size_t newEnd, LineInfo&);
   void rewindOverflow(size_t newEnd, LineInfo&);
