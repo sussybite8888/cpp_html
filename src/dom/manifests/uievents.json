@@ -33,11 +33,13 @@
   "PageRevealEvent": {"idl": ["html.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::PageRevealEvent", "members": {"constructor": {"custom": true}, "viewTransition": {"custom": true}}},
   "Touch": {"idl": ["touch-events.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::Touch", "members": {"constructor": {"impl": "web::bindings::domglue::createTouch"}, "altitudeAngle": {"impl": "web::bindings::domglue::touchAltitudeAngle"}, "azimuthAngle": {"impl": "web::bindings::domglue::touchAzimuthAngle"}, "touchType": {"impl": "web::bindings::domglue::touchType"}}},
   "TouchList": {"idl": ["touch-events.idl"], "header": "dom/events/more_events.h", "class": "web::dom::TouchList"},
+  "TouchEvent": {"idl": ["touch-events.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::TouchEvent", "members": {"constructor": {"impl": "web::bindings::domglue::construct<web::dom::TouchEvent>"}}},
   "InputDeviceCapabilities": {"idl": ["input-device-capabilities.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::bindings::domglue::InputDeviceCapabilities"}
  },
  "dictionaries": {
   "UIEventInit": {"header": "bindings/custom/dom/dom_glue.h", "struct": "web::dom::UIEvent::Init", "fields": {"sourceCapabilities": "detail"}},
   "EventModifierInit": {"header": "dom/events/ui_events.h", "struct": "web::dom::EventModifierInit"},
+  "TouchEventInit": {"header": "dom/events/more_events.h", "struct": "web::dom::TouchEvent::Init"},
   "FocusEventInit": {"header": "dom/events/ui_events.h", "struct": "web::dom::FocusEvent::Init"},
   "KeyboardEventInit": {"header": "dom/events/ui_events.h", "struct": "web::dom::KeyboardEvent::Init"},
   "CompositionEventInit": {"header": "dom/events/ui_events.h", "struct": "web::dom::CompositionEvent::Init"},

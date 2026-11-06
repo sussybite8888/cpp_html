@@ -104,6 +104,7 @@ struct ModuleSource {
   std::optional<url::URL> url;
   String inlineText;
   url::URL baseURL;
+  int startLine = 1;  // inline modules: the document line of the first character (as classic scripts' startLine)
 };
 struct ModuleFetchOptions {
   loader::CredentialsMode credentials = loader::CredentialsMode::SameOrigin;

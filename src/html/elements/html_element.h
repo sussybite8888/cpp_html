@@ -119,7 +119,7 @@ class HTMLElement : public dom::Element {
   void hidePopover(ExceptionState& es);
   bool togglePopover(const std::variant<TogglePopoverOptions, bool>& options, ExceptionState& es);
   bool togglePopover(std::optional<bool> force, ExceptionState& es);
-  bool popoverOpen() const { return popoverOpen_; }
+  bool popoverOpen() const;  // the popover visibility state is showing (interactive/popover.h)
   // HTML "the directionality" with dir=auto text-content rules for HTML elements.
   gfx::TextDirection directionality() const override;
   // HTML §3.2.6.1 "auto directionality" input of a form-associated text control (textarea, text-like input): its
@@ -162,6 +162,7 @@ class HTMLElement : public dom::Element {
   // Registers an autofocus candidate when inserted into a connected tree (HTML "autofocus processing model"); element
   // classes that override insertedInto must call this first.
   void insertedInto(dom::ContainerNode& insertionPoint) override;
+  void removedFrom(dom::ContainerNode& insertionPoint) override;
 
  protected:
   // Default "bubble click to activation" helpers for subclasses.
@@ -171,7 +172,6 @@ class HTMLElement : public dom::Element {
   EventHandlerMap handlers_;
   RefPtr<dom::DOMStringMap> dataset_;
   String nonce_;
-  bool popoverOpen_ = false;
 };
 
 class HTMLUnknownElement final : public HTMLElement {

@@ -196,6 +196,15 @@ dom::HTMLCollection* HTMLTableElement::rows() {
                                            const dom::ContainerNode* p = e.parentNode();
                                            return p == table || (isSection(p) && p->parentNode() == table);
                                          });
+    rows_->setReorder([table](std::vector<Element*>& list) {
+      // HTML §4.9.1 table.rows: the rows of thead children first, then the tbody and direct tr rows in tree order, then tfoot.
+      auto rank = [table](const Element* row) {
+        const dom::ContainerNode* p = row->parentNode();
+        if (p == table) return 1;
+        return isTag(p, "thead") ? 0 : isTag(p, "tfoot") ? 2 : 1;
+      };
+      std::stable_sort(list.begin(), list.end(), [&](const Element* a, const Element* b) { return rank(a) < rank(b); });
+    });
     rows_->releaseRootKeepAlive();
   }
   return rows_.get();

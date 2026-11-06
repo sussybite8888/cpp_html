@@ -20,7 +20,9 @@ A manifest is one JSON object per src/<module>/manifests/*.json file:
       htmlDDA        the wrappers get the [[IsHTMLDDA]] slot (JS_SetIsHTMLDDA; typeof is "undefined")
       serializable   {"serialize": fn, "deserialize": fn, "transfer": fn} for [Serializable]/[Transferable]
   "partials": {Name: {...}}     members of an interface partial or of a mixin implemented by this module:
-      idl, header, members (as above); class (members are methods of that class, the bound object being
+      idl, header, members (as above); interface (a mixin claim restricted to the members the named includer gets:
+      Document's GlobalEventHandlers); overrides (per-member overrides that do not restrict the claim to those
+      members, unlike "members"); class (members are methods of that class, the bound object being
       cast to it; default: the interface's own class) or freeFunctions (a namespace: members are free functions taking the object first, or
       dom::ExecutionContext& first for mixins of [Global] interfaces). When "members" is given the claim is
       exactly those members, so several modules can share one (interface, file) fragment; without it the
@@ -53,7 +55,8 @@ LENIENT_SEEDS = {
 
 _TOP_KEYS = {"interfaces", "partials", "dictionaries", "enums", "callbacks", "globals", "strict"}
 _CLAIM_KEYS = {"idl", "header", "class", "members", "unimplemented", "custom", "constructorContext", "bufferMode",
-               "active", "serializable", "freeFunctions", "strict", "legacyCaller", "htmlDDA"}
+               "active", "serializable", "freeFunctions", "strict", "legacyCaller", "htmlDDA", "interface",
+               "overrides"}
 _MEMBER_KEYS = {"get", "set", "impl", "throws", "custom", "unimplemented", "bufferMode", "reflect", "static"}
 BUFFER_MODES = {"copy", "inPlace", "transfer"}
 
@@ -77,6 +80,8 @@ class Claim:
         self.free_ns = info.get("freeFunctions")
         self.members = dict(info.get("members", {}))
         self.subset = set(self.members) if (kind == "partial" and self.members) else None
+        self.members.update(info.get("overrides", {}))
+        self.includer = info.get("interface")  # a mixin claim only for this includer (None: every includer)
         self.unimplemented = set(info.get("unimplemented", []))
         self.custom = bool(info.get("custom", False))
         self.constructor_context = info.get("constructorContext", "context")
@@ -232,6 +237,11 @@ def _check_claim(rel, section, name, info):
     members = info.get("members", {})
     if not isinstance(members, dict):
         _fail(rel, "%s.%s.members must be an object" % (section, name))
+    if not isinstance(info.get("overrides", {}), dict):
+        _fail(rel, "%s.%s.overrides must be an object" % (section, name))
+    if "interface" in info and not (section == "partials" and isinstance(info["interface"], str)):
+        _fail(rel, "%s.%s.interface must be an interface name on a partials entry" % (section, name))
+    members = dict(members, **info.get("overrides", {}))
     for m, o in members.items():
         if not isinstance(o, dict) or set(o) - _MEMBER_KEYS:
             _fail(rel, "%s.%s.members.%s: an object with keys from %s" % (section, name, m, sorted(_MEMBER_KEYS)))
@@ -323,6 +333,9 @@ def validate(model, manifests):
         target_is_mixin = c.target in model.mixins
         if not target_is_mixin and c.target not in model.interfaces:
             _fail(c.file, "partials.%s names no IDL interface, namespace or mixin" % c.target)
+        if c.includer is not None and not (target_is_mixin and (c.includer, c.target) in
+                                           {(i, mx) for i, mx, _ in model.includes}):
+            _fail(c.file, "partials.%s.interface: %s does not include the mixin %s" % (c.target, c.includer, c.target))
         for f in c.idl:
             if f not in files:
                 _fail(c.file, "partials.%s: no IDL file %s" % (c.target, f))
@@ -331,6 +344,8 @@ def validate(model, manifests):
                 _fail(c.file, "partials.%s: %s does not declare %s" % (c.target, f, c.target))
             prev = by_fragment.setdefault((c.target, f), [])
             for p in prev:
+                if p.includer != c.includer and p.includer is not None and c.includer is not None:
+                    continue  # different includers never see each other's claims
                 if p.subset is None or c.subset is None or (p.subset & c.subset):
                     _fail(c.file, "fragment (%s, %s) is already claimed by %s" % (c.target, f, p.file))
             prev.append(c)
@@ -355,7 +370,7 @@ def validate(model, manifests):
             if not declares and not mixin_here:
                 _fail(c.file, "interfaces.%s: %s declares neither %s nor a mixin it includes" % (name, f, name))
             for p in by_fragment.get((name, f), []):
-                if p.subset is None:
+                if p.subset is None and p.includer in (None, name):
                     _fail(p.file, "fragment (%s, %s) is already claimed by %s" % (name, f, c.file))
     for table, kind, defs in ((manifests.dictionaries, "dictionary", model.dictionaries),
                               (manifests.enums, "enum", model.enums), (manifests.callbacks, "callback", None),
@@ -389,7 +404,8 @@ def validate(model, manifests):
     for name, c in manifests.interfaces.items():
         it = model.interfaces[name]
         result.exposed[name] = c
-        mixins_claimed = {p.target for p in manifests.partials if p.target in model.mixins}
+        mixins_claimed = {p.target for p in manifests.partials
+                          if p.target in model.mixins and p.includer in (None, name)}
         found = set()
         for m in it.all_members if it.kind != "namespace" else it.members:
             o = m.origin
@@ -397,6 +413,8 @@ def validate(model, manifests):
             target = o.mixin if o.mixin else name
             claim = None
             for p in by_fragment.get((target, o.file), []):
+                if p.includer not in (None, name):
+                    continue
                 if p.subset is None or key in p.subset:
                     claim = p
                     break

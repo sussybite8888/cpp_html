@@ -10,6 +10,7 @@
 #include "dom/events/ui_events.h"
 #include "generated/dom/attribute_names.h"
 #include "generated/dom/element_names.h"
+#include "html/elements/interactive/popover.h"
 #include "html/elements/sections/aria_reflection.h"
 #include "html/elements/sections/core_support.h"
 #include "html/mathml/mathml_element.h"
@@ -402,60 +403,27 @@ ShowPopoverOptions::~ShowPopoverOptions() = default;
 ShowPopoverOptions::ShowPopoverOptions(const ShowPopoverOptions&) = default;
 ShowPopoverOptions& ShowPopoverOptions::operator=(const ShowPopoverOptions&) = default;
 
-// The `source` option (the invoker that anchors the popover) belongs to html-interactive-scripting's popover work.
-void HTMLElement::showPopover(const ShowPopoverOptions&, ExceptionState& es) { showPopover(es); }
+// The popover methods (HTML §6.12.2) forward to html::showPopover & co. (interactive/popover.cpp), which keep the popover
+// visibility state, the auto and hint stacks and the top layer, so :popover-open and the JS API agree.
+void HTMLElement::showPopover(const ShowPopoverOptions& options, ExceptionState& es) {
+  html::showPopover(*this, options.source.get(), es);
+}
 
 bool HTMLElement::togglePopover(const std::variant<TogglePopoverOptions, bool>& options, ExceptionState& es) {
   if (const bool* force = std::get_if<bool>(&options)) return togglePopover(std::optional<bool>(*force), es);
-  return togglePopover(std::get<TogglePopoverOptions>(options).force, es);
+  const TogglePopoverOptions& o = std::get<TogglePopoverOptions>(options);
+  return html::togglePopover(*this, o.force, o.source.get(), es);
 }
 
-void HTMLElement::showPopover(ExceptionState& es) {
-  if (popover().isNull()) {
-    es.throwDOMException(DOMExceptionCode::NotSupportedError, "Not supported on elements that do not have a valid value for the 'popover' attribute.");
-    return;
-  }
-  if (popoverOpen_ || !isConnected()) {
-    es.throwDOMException(DOMExceptionCode::InvalidStateError, "Invalid on popover elements which are already open or disconnected.");
-    return;
-  }
-  RefPtr<dom::ToggleEvent> before = makeRef<dom::ToggleEvent>(AtomicString("beforetoggle"), "closed", "open", dom::EventInit{false, true, false});
-  if (!dispatchEvent(*before)) return;
-  popoverOpen_ = true;
-  document().addToTopLayer(*this);
-  if (document().renderingHost()) document().renderingHost()->pseudoStateChanged(*this, dom::PseudoState::PopoverOpen);
-  RefPtr<dom::ToggleEvent> after = makeRef<dom::ToggleEvent>(AtomicString("toggle"), "closed", "open");
-  document().eventLoop().postTask(TaskSource::DOMManipulation, [self = RefPtr<HTMLElement>(this), after] { self->dispatchEvent(*after); });
-}
+void HTMLElement::showPopover(ExceptionState& es) { html::showPopover(*this, nullptr, es); }
+void HTMLElement::hidePopover(ExceptionState& es) { html::hidePopover(*this, es); }
+bool HTMLElement::togglePopover(std::optional<bool> force, ExceptionState& es) { return html::togglePopover(*this, force, nullptr, es); }
+bool HTMLElement::popoverOpen() const { return html::isPopoverShowing(*this); }
 
-void HTMLElement::hidePopover(ExceptionState& es) {
-  if (popover().isNull()) {
-    es.throwDOMException(DOMExceptionCode::NotSupportedError, "Not supported on elements that do not have a valid value for the 'popover' attribute.");
-    return;
-  }
-  if (!popoverOpen_) {
-    es.throwDOMException(DOMExceptionCode::InvalidStateError, "Invalid on popover elements that aren't already showing.");
-    return;
-  }
-  RefPtr<dom::ToggleEvent> before = makeRef<dom::ToggleEvent>(AtomicString("beforetoggle"), "open", "closed", dom::EventInit{false, false, false});
-  dispatchEvent(*before);
-  popoverOpen_ = false;
-  document().removeFromTopLayer(*this);
-  if (document().renderingHost()) document().renderingHost()->pseudoStateChanged(*this, dom::PseudoState::PopoverOpen);
-  RefPtr<dom::ToggleEvent> after = makeRef<dom::ToggleEvent>(AtomicString("toggle"), "open", "closed");
-  document().eventLoop().postTask(TaskSource::DOMManipulation, [self = RefPtr<HTMLElement>(this), after] { self->dispatchEvent(*after); });
-}
-
-bool HTMLElement::togglePopover(std::optional<bool> force, ExceptionState& es) {
-  if (popoverOpen_ && (!force || !*force)) {
-    hidePopover(es);
-    return false;
-  }
-  if (!popoverOpen_ && (!force || *force)) {
-    showPopover(es);
-    return !es.hadException();
-  }
-  return popoverOpen_;
+// HTML §6.12.1 "HTML element removing steps": a showing popover that left the document is hidden without events.
+void HTMLElement::removedFrom(dom::ContainerNode& insertionPoint) {
+  Element::removedFrom(insertionPoint);
+  if (!isConnected()) html::popoverRemovingSteps(*this);
 }
 
 // --- directionality (HTML §3.2.6.1) -------------------------------------------------------------------------------------
@@ -614,6 +582,7 @@ void HTMLElement::attributeChanged(const dom::AttributeModification& mod) {
   });
   const AtomicString& local = mod.name.localName();
   if (mod.name.namespaceURI().isNull()) clearAriaReferences(*this, mod.name);
+  if (mod.name.namespaceURI().isNull() && local == attr_names::kPopover) popoverAttributeChanged(*this, mod.oldValue, mod.newValue);
   if (mod.name.namespaceURI().isNull() && local == attr_names::kNonce && !mod.newValue.isNull()) nonce_ = mod.newValue.string();
   if (mod.name.namespaceURI().isNull() &&
       (local == attr_names::kHidden || local == attr_names::kDir || local == attr_names::kLang || local == attr_names::kContenteditable ||

@@ -76,6 +76,7 @@ void HTMLCollection::invalidateCacheIfNeeded() const {
     for (Element* e = ElementTraversal::firstChild(*root_); e; e = ElementTraversal::nextSibling(*e))
       if (!filter_ || filter_(*e)) cache_.push_back(e);
   }
+  if (reorder_) reorder_(cache_);
   cachedVersion_ = version;
 }
 

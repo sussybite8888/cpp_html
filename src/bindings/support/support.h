@@ -123,6 +123,7 @@ class Ptr {
  public:
   Ptr() = default;
   explicit Ptr(T* p) : p_(p) {}
+  Ptr(const RefPtr<T>& p) : p_(p.get()) {}  // NOLINT: the optional-argument converter form (kept alive by its wrapper)
   operator T*() const { return p_; }
   operator RefPtr<T>() const { return RefPtr<T>(p_); }
   T* get() const { return p_; }
@@ -136,6 +137,7 @@ class OptString {
  public:
   OptString() = default;
   OptString(String s) : s_(std::move(s)) {}  // NOLINT: implicit, from the converted value
+  OptString(const std::optional<String>& s) : s_(s ? *s : String()) {}  // NOLINT: the optional-argument converter form
   operator const String&() const { return s_; }
   operator AtomicString() const { return s_.isNull() ? AtomicString() : AtomicString(s_); }
   operator std::optional<String>() const { return s_.isNull() ? std::nullopt : std::optional<String>(s_); }
@@ -589,6 +591,9 @@ const js::SerializableOps* serializableOpsOf() {
 // For partials and namespaces whose members are free functions only.
 struct NoClass {};
 
+// WebIDL section 3.7.9: @@iterator = %Array.prototype.values% on the prototype of an indexed-getter interface without iterable<>.
+void installArrayIterator(js::Realm& realm, JSValueConst proto);
+
 // --- [Reflect] (HTML §2.6.1 "reflecting content attributes in IDL attributes") -------------------------------
 
 // The integer parsing rules of HTML §2.3.4.1 (signed) / §2.3.4.2 (non-negative); nullopt on an error.
@@ -642,6 +647,56 @@ void reflectSet(T& self, const char* attr, const char* kind, const V& value, Exc
     self.setAttribute(name, AtomicString(String(value)), es);
   }
 }
+
+// [ReflectDefault], [ReflectRange], [ReflectPositive] and [ReflectPositiveWithFallback] (HTML §2.6.1 "reflecting content
+// attributes in IDL attributes", numeric types). `def` is the value an absent or unparsable attribute reads as; `lo`/`hi` bound
+// the value (Chrome clamps what the spec returns the default for: td.colSpan = 2000 reads 1000); modes PositiveWithFallback and Positive: zero (for
+// floating-point values anything not above zero) reads as `def`, and setting zero stores `def`.
+struct ReflectSpec {
+  enum Mode : uint8_t { Plain, PositiveWithFallback, Positive };
+  double def = 0;
+  double lo = -2147483648.0;
+  double hi = 2147483647.0;
+  Mode mode = Plain;
+};
+
+template <class R, class T>
+R reflectGetNumber(T& self, const char* attr, const ReflectSpec& spec, bool isFloat) {
+  AtomicString name(attr);
+  const AtomicString& value = self.getAttribute(name);
+  double v = spec.def;
+  if (!value.isNull()) {
+    if (isFloat) {
+      if (auto f = parseHTMLFloat(value.string()); f && (spec.mode == ReflectSpec::Plain || *f > 0)) v = *f;
+    } else if (auto i = parseHTMLInteger(value.string())) {
+      v = static_cast<double>(*i);
+      if (spec.mode != ReflectSpec::Plain && v <= 0) v = spec.def;
+      else if (v < spec.lo) v = spec.lo;
+      else if (v > spec.hi) v = spec.hi;
+    }
+  }
+  return static_cast<R>(v);
+}
+template <class T>
+void reflectSetNumber(T& self, const char* attr, double value, const ReflectSpec& spec, bool isFloat, ExceptionState& es) {
+  AtomicString name(attr);
+  if (isFloat) {
+    if (spec.mode != ReflectSpec::Plain && !(value > 0)) return;  // §2.6.1: non-positive values are ignored
+  } else if (spec.mode == ReflectSpec::PositiveWithFallback && value == 0) {
+    value = spec.def;  // §2.6.1 positive-with-fallback: zero stores the default (Chrome does not throw here)
+  } else if (value > spec.hi && spec.hi >= 2147483647.0) {
+    value = spec.def;  // out of the unsigned long range for the content attribute: the default
+  } else if (value > spec.hi) {
+    value = spec.hi;
+  } else if (value < spec.lo) {
+    value = spec.lo;
+  }
+  self.setAttribute(name, AtomicString(String::number(value)), es);
+}
+// Element? reflection (HTML §2.6.2 "reflecting content attributes in IDL attributes of element reference type"): the
+// explicitly set element, else the element the attribute's ID names (html/elements/sections/aria_reflection.h).
+dom::Element* reflectedElement(dom::Element& host, const char* attribute);
+void setReflectedElement(dom::Element& host, const char* attribute, dom::Element* value);
 
 // --- [Default] toJSON (WebIDL §3.7.8) ---------------------------------------------------------------------
 

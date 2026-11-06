@@ -46,6 +46,9 @@ class HTMLInputElement final : public HTMLFormControlElement {
   void setWidth(uint32_t v);
   uint32_t height() const;
   void setHeight(uint32_t v);
+  // HTML §4.10.5.1.? size: "limited to only positive numbers with fallback", default 20; setting 0 throws IndexSizeError (Chrome).
+  unsigned size() const;
+  void setSize(unsigned v, ExceptionState& es);
   long maxLength() const;  // [ReflectNonNegative]: -1 when absent
   void setMaxLength(long v, ExceptionState& es);
   long minLength() const;

@@ -17,7 +17,7 @@
   "NodeList": {"idl": ["dom.idl"], "header": "dom/collections.h", "class": "web::dom::NodeList"},
   "HTMLCollection": {"idl": ["dom.idl"], "header": "dom/collections.h", "class": "web::dom::HTMLCollection"},
   "DOMTokenList": {"idl": ["dom.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::DOMTokenList", "members": {"replace": {"impl": "web::bindings::domglue::tokenListReplace"}}},
-  "DOMStringMap": {"idl": ["html.idl"], "custom": true}
+  "DOMStringMap": {"idl": ["html.idl"], "custom": true, "header": "dom/collections.h", "class": "web::dom::DOMStringMap"}
  },
  "dictionaries": {
   "GetRootNodeOptions": {"header": "dom/node.h", "struct": "web::dom::GetRootNodeOptions"},

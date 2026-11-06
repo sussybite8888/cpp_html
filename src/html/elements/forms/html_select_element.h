@@ -2,6 +2,9 @@
 // HTMLOptionsCollection (HTML §4.10.7-§4.10.11, customizable select). Owner: html-forms-dom.
 #pragma once
 
+#include <optional>
+#include <variant>
+
 #include "dom/collections.h"
 #include "html/elements/forms/html_form_element.h"
 
@@ -103,6 +106,11 @@ class HTMLSelectElement final : public HTMLFormControlElement {
   HTMLOptionElement* namedItem(const AtomicString& name);
   void setItem(unsigned index, HTMLOptionElement* option, ExceptionState& es);
   void add(dom::Element& element, dom::Node* before, ExceptionState& es);
+  // The IDL form add((HTMLOptionElement or HTMLOptGroupElement) element, optional (HTMLElement or long)? before = null): a
+  // `before` index selects the option at that index of the options list (HTML §4.10.7), out of range means the end.
+  using AddElement = std::variant<RefPtr<HTMLOptionElement>, RefPtr<HTMLOptGroupElement>>;
+  using AddBefore = std::optional<std::variant<RefPtr<HTMLElement>, int32_t>>;
+  void add(const AddElement& element, const AddBefore& before, ExceptionState& es);
   void remove(int index);
   RefPtr<dom::HTMLCollection> selectedOptions();
   int selectedIndex();
@@ -165,6 +173,9 @@ class HTMLOptionsCollection final : public dom::HTMLCollection {
   }
   void remove(int index) {
     if (select_) select_->remove(index);
+  }
+  void add(const HTMLSelectElement::AddElement& element, const HTMLSelectElement::AddBefore& before, ExceptionState& es) {
+    if (select_) select_->add(element, before, es);
   }
   int selectedIndex() { return select_ ? select_->selectedIndex() : -1; }
   void setSelectedIndex(int v) {

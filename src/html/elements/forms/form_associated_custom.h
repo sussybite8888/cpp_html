@@ -53,6 +53,11 @@ bool internalsCheckValidity(dom::ElementInternals& internals, ExceptionState& es
 bool internalsReportValidity(dom::ElementInternals& internals, ExceptionState& es);
 RefPtr<dom::NodeList> internalsLabels(dom::ElementInternals& internals, ExceptionState& es);
 void internalsSetFormValue(dom::ElementInternals& internals, const std::optional<String>& value, ExceptionState& es);
+// setFormValue(value, state): the optional restore state is accepted and not kept (no form restoration, HTML §4.13.7.1).
+inline void internalsSetFormValue(dom::ElementInternals& internals, const std::optional<String>& value, const std::optional<String>&,
+                                  ExceptionState& es) {
+  internalsSetFormValue(internals, value, es);
+}
 void internalsSetValidity(dom::ElementInternals& internals, const ValidityStateFlags& flags, const std::optional<String>& message,
                           dom::Element* anchor, ExceptionState& es);
 

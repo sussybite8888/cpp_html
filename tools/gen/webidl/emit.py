@@ -39,6 +39,10 @@ def special_key(m):
     return ("indexed" if indexed else "named") + cap(m.special)
 
 
+REFLECT_FLAGS = ("Reflect", "ReflectPositive", "ReflectPositiveWithFallback")
+REFLECT_NUMERIC = ("ReflectDefault", "ReflectRange", "ReflectPositive", "ReflectPositiveWithFallback")
+
+
 class GenError(Exception):
     pass
 
@@ -63,6 +67,8 @@ class Generator:
         self.a = assignment
         self.subdir = subdir
         self.inc = "%s/%s" % (header_prefix, subdir)
+        model.hidden = lambda n: (n in model.interfaces and model.interfaces[n].kind == "interface" and
+                                  n not in manifests.interfaces and n not in manifests.globals and n != "WindowProxy")
         self.mapper = Mapper(model, manifests, self)
         self.dictionaries_to_js = set()
         self.unclaimed = []   # report lines
@@ -328,6 +334,12 @@ class InterfaceEmitter:
                 self.gen.block(self.it.name, b.key or "?", str(e), b.claim)
         if kind == "namespace":
             return self.finish_namespace()
+        # WebIDL section 3.7.9: an interface with an indexed property getter and an integer `length` attribute, and
+        # no iterable<> / maplike / setlike, gets %Array.prototype.values% as its @@iterator.
+        if kind == "interface" and self.has_length_attr and not self.is_global and \
+                any(b.m.kind == "operation" and b.m.special == "getter" and special_key(b.m) == "indexedGetter" for b in bounds) and \
+                not any(b.m.kind in ("iterable", "async_iterable", "maplike", "setlike") for b in bounds):
+            self.post_proto.append("  support::installArrayIterator(realm, proto);\n")
         return self.finish_interface(groups)
 
     def inherit_specials(self):
@@ -822,8 +834,13 @@ class InterfaceEmitter:
         declared = m.type
         eh_kind = EVENT_HANDLER_TYPES.get(declared.name) if declared.union is None and not declared.generic else None
         reflect = ov.get("reflect") or (m.ext_attrs.get("Reflect").value if m.ext_attrs.has("Reflect") else None)
-        if reflect is None and m.ext_attrs.has("Reflect"):
+        if reflect is None and any(m.ext_attrs.has(n) for n in REFLECT_FLAGS):
             reflect = True
+        # A manifest get / set / impl takes the member over from the generated reflection (HTML section 2.6.1 leaves the
+        # algorithm to the IDL attribute's owner); a type that cannot be reflected as a string, number or element
+        # (DOMTokenList, FrozenArray<Element>) is a plain accessor served by the module's C++ member.
+        if reflect and (any(ov.get(k) for k in ("get", "set", "impl")) or self.reflect_kind(m.type) is None):
+            reflect = None
         if ov.get("custom"):
             getter = self.custom_decl("%s_get_%s" % (self.it.name, name), "get")
             setter = None if m.readonly else self.custom_decl("%s_set_%s" % (self.it.name, name), "set")
@@ -878,9 +895,7 @@ class InterfaceEmitter:
         prefix = self.prefix("get", name)
         if reflect:
             attr = name.lower() if reflect is True else reflect
-            kind = self.reflect_kind(m.type)
-            ctype = {"boolean": "bool", "long": "int32_t", "unsigned": "uint32_t", "double": "double"}.get(kind, "String")
-            forms = ["static_cast<%s>(support::reflectGet(self, %s, %s))" % (ctype, cpp_string(attr), cpp_string(kind))]
+            forms = self.reflect_get_forms(b, m, attr, self.reflect_kind(m.type))
         else:
             forms = self.call_forms(b, "static_get" if static else "get", name, [])
         has = None if b.claim.strict else self.has_check(forms, [], name)
@@ -925,6 +940,7 @@ class InterfaceEmitter:
         return "%s<%s>" % (fn, self.target_class(b.claim)), has
 
     def reflect_kind(self, t):
+        """The HTML section 2.6.1 / 2.6.2 reflection of an IDL type, or None when it has no generated reflection."""
         t = self.model.resolve(t)
         cat = self.mp.category(t)
         if cat == "boolean":
@@ -933,9 +949,48 @@ class InterfaceEmitter:
             return "unsigned" if t.name.startswith("unsigned") else "long"
         if cat == "float":
             return "double"
-        if t.nullable:
-            return "nullableString"
-        return "string"
+        if cat == "interface" and t.name == "Element":
+            return "element"
+        if cat != "string":
+            return None
+        return "nullableString" if t.nullable else "string"
+
+    def reflect_spec(self, m, kind):
+        """ReflectSpec initializer for [ReflectDefault] / [ReflectRange] / [ReflectPositive*], or None."""
+        ea = m.ext_attrs
+        if kind not in ("long", "unsigned", "double") or not any(ea.has(n) for n in REFLECT_NUMERIC):
+            return None
+        d = ea.get("ReflectDefault")
+        r = ea.get("ReflectRange")
+        lo, hi = (r.values() if r and len(r.values()) == 2 else (None, None))
+        default = d.value if d and d.value is not None else (lo if lo is not None else "0")
+        mode = "Positive" if ea.has("ReflectPositive") else "PositiveWithFallback" if ea.has("ReflectPositiveWithFallback") \
+            else "Plain"
+        low = lo if lo is not None else ("0" if kind == "unsigned" else "-2147483648")
+        return "support::ReflectSpec{%s, %s, %s, support::ReflectSpec::%s}" % (default, low, hi if hi is not None else "2147483647", mode)
+
+    def reflect_get_forms(self, b, m, attr, kind):
+        if kind == "element":
+            return ["support::reflectedElement(self, %s)" % cpp_string(attr)]
+        spec = self.reflect_spec(m, kind)
+        if spec:
+            ctype = {"long": "int32_t", "unsigned": "uint32_t", "double": "double"}[kind]
+            # The module's own C++ member first (shims that predate this), the generated numeric reflection last.
+            return self.call_forms(b, "get", m.name, []) + \
+                ["support::reflectGetNumber<%s>(self, %s, %s, %s)" % (ctype, cpp_string(attr), spec,
+                                                                       "true" if kind == "double" else "false")]
+        ctype = {"boolean": "bool", "long": "int32_t", "unsigned": "uint32_t", "double": "double"}.get(kind, "String")
+        return ["static_cast<%s>(support::reflectGet(self, %s, %s))" % (ctype, cpp_string(attr), cpp_string(kind))]
+
+    def reflect_set_forms(self, b, m, attr, kind, arg):
+        if kind == "element":
+            return ["support::setReflectedElement(self, %s, %s)" % (cpp_string(attr), arg)]
+        spec = self.reflect_spec(m, kind)
+        if spec:
+            return self.call_forms(b, "set", m.name, [arg]) + \
+                ["support::reflectSetNumber(self, %s, %s, %s, %s, es)" % (cpp_string(attr), arg, spec,
+                                                                           "true" if kind == "double" else "false")]
+        return ["support::reflectSet(self, %s, %s, %s, es)" % (cpp_string(attr), cpp_string(kind), arg)]
 
     def emit_setter(self, b, fn, eh_kind, reflect):
         m = b.m
@@ -978,8 +1033,7 @@ class InterfaceEmitter:
             arg = "std::as_const(a0)"
         if reflect:
             attr = name.lower() if reflect is True else reflect
-            forms = ["support::reflectSet(self, %s, %s, %s, es)" % (cpp_string(attr), cpp_string(self.reflect_kind(m.type)),
-                                                                   arg)]
+            forms = self.reflect_set_forms(b, m, attr, self.reflect_kind(m.type), arg)
         else:
             forms = self.call_forms(b, "static_set" if static else "set", name, [arg])
         has = None if b.claim.strict else self.has_check(forms, decls, "set_" + name)

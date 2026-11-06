@@ -1,4 +1,7 @@
 #include "html/elements/forms/html_controls.h"
+#include "html/elements/interactive/invokers.h"
+#include "html/elements/interactive/popover.h"
+#include "html/elements/sections/aria_reflection.h"
 
 #include <cmath>
 
@@ -49,11 +52,7 @@ String HTMLButtonElement::popoverTargetAction() const {
 }
 void HTMLButtonElement::setPopoverTargetAction(const String& v) { setAttr(*this, attr_names::kPopovertargetaction, v); }
 
-dom::Element* HTMLButtonElement::commandForElement() const {
-  const AtomicString& id = attrOf(*this, attr_names::kCommandfor);
-  if (id.isNull() || !isConnected()) return nullptr;
-  return treeScope().getElementById(id);
-}
+dom::Element* HTMLButtonElement::commandForElement() const { return ariaReferencedElement(*this, "commandfor"); }
 
 String HTMLButtonElement::formAction() const { return actionURLReflection(*this, attr_names::kFormaction); }
 void HTMLButtonElement::setFormAction(const String& v) { setAttr(*this, attr_names::kFormaction, v); }
@@ -90,7 +89,7 @@ bool HTMLButtonElement::matchesDefaultPseudo() const {
   return isSubmitButton() && f && f->defaultButton() == this;
 }
 
-void HTMLButtonElement::activationBehavior(dom::Event&) {
+void HTMLButtonElement::activationBehavior(dom::Event& event) {
   RefPtr<HTMLButtonElement> keep(this);
   if (isActuallyDisabled()) return;
   String t = type();
@@ -99,18 +98,11 @@ void HTMLButtonElement::activationBehavior(dom::Event&) {
     if (t == "submit") return f->submitForm(this, false);
     if (t == "reset") return f->reset();
   }
-  // §4.10.6: a button without a form action behavior invokes the element named by commandfor.
+  // §4.10.6 button activation behavior steps 4-5: the commandfor-associated element is invoked (the command event, then the
+  // command steps); a button without one runs the popover target attribute activation behavior (HTML §6.12.3).
   if (t == "button" || !f) {
-    dom::Element* target = commandForElement();
-    if (!target) return;
-    String command = this->command();
-    if (command.isEmpty()) return;
-    dom::CommandEvent::Init init;
-    init.cancelable = true;
-    init.source = this;
-    init.command = command;
-    RefPtr<dom::CommandEvent> event = dom::CommandEvent::create(AtomicString("command"), init);
-    if (target->dispatchEvent(*event) && g_commandHandler) g_commandHandler(*target, command, *this);
+    if (runButtonInvokerActivation(*this, event)) return;
+    runPopoverTargetActivation(*this, event.target());
   }
 }
 

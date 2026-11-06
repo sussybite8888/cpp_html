@@ -13,7 +13,7 @@ test(function() {
   assert_equals(Object.prototype.toString.call(DOMStringMap.prototype), '[object DOMStringMap]');
 }, 'DOMStringMap interface object');
 
-test_skip_until('html-elements-core', function() {
+test(function() {
   var d = document.createElementNS(XHTML, 'div');
   var map = d.dataset;
   assert_true(map instanceof DOMStringMap);

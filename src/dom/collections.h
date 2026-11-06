@@ -98,6 +98,9 @@ class HTMLCollection : public RefCounted<HTMLCollection>, public ScriptWrappable
   using Filter = std::function<bool(const Element&)>;
   HTMLCollection(ContainerNode& root, CollectionType type, Filter filter, bool subtree = true);
   ~HTMLCollection() override;
+  // An order other than tree order (HTML §4.9.1 table.rows: thead rows, then tbody and tr children, then tfoot rows): called
+  // on the freshly filled item vector, which it reorders in place.
+  void setReorder(std::function<void(std::vector<Element*>&)> reorder) { reorder_ = std::move(reorder); }
   // Drops the strong reference to the root (the root caches this strongly).
   void releaseRootKeepAlive() { rootKeepAlive_ = nullptr; }
   // Registers this collection in the root's weak cache under (type, a, b).
@@ -118,6 +121,7 @@ class HTMLCollection : public RefCounted<HTMLCollection>, public ScriptWrappable
   RefPtr<ContainerNode> rootKeepAlive_;
   CollectionType type_;
   Filter filter_;
+  std::function<void(std::vector<Element*>&)> reorder_;
   bool subtree_;
   bool cached_ = false;
   mutable uint64_t cachedVersion_ = ~0ull;

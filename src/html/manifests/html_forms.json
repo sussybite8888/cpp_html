@@ -1,19 +1,19 @@
 {
   "interfaces": {
-    "HTMLFormElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_form_element.h", "class": "web::html::HTMLFormElement", "unimplemented": ["requestSubmit", "relList"]},
+    "HTMLFormElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_form_element.h", "class": "web::html::HTMLFormElement"},
     "HTMLFormControlsCollection": {"idl": ["html.idl"], "header": "html/elements/forms/html_form_element.h", "class": "web::html::HTMLFormControlsCollection"},
     "RadioNodeList": {"idl": ["html.idl"], "header": "html/elements/forms/html_form_element.h", "class": "web::html::RadioNodeList"},
-    "HTMLLabelElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLLabelElement", "unimplemented": ["control"]},
-    "HTMLInputElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_input_element.h", "class": "web::html::HTMLInputElement", "unimplemented": ["files", "valueAsDate", "popoverTargetElement"]},
-    "HTMLButtonElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLButtonElement", "unimplemented": ["commandForElement", "popoverTargetElement"]},
-    "HTMLSelectElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLSelectElement", "unimplemented": ["add"]},
-    "HTMLOptionsCollection": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLOptionsCollection", "unimplemented": ["add"]},
+    "HTMLLabelElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLLabelElement"},
+    "HTMLInputElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_input_element.h", "class": "web::html::HTMLInputElement", "members": {"valueAsDate": {"custom": true}}, "unimplemented": ["files"]},
+    "HTMLButtonElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLButtonElement"},
+    "HTMLSelectElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLSelectElement"},
+    "HTMLOptionsCollection": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLOptionsCollection"},
     "HTMLDataListElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLDataListElement"},
     "HTMLOptGroupElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLOptGroupElement"},
     "HTMLOptionElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLOptionElement"},
     "HTMLSelectedContentElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLSelectedContentElement"},
     "HTMLTextAreaElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_textarea_element.h", "class": "web::html::HTMLTextAreaElement"},
-    "HTMLOutputElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLOutputElement", "unimplemented": ["htmlFor"]},
+    "HTMLOutputElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLOutputElement"},
     "HTMLProgressElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLProgressElement"},
     "HTMLMeterElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLMeterElement"},
     "HTMLFieldSetElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLFieldSetElement"},
@@ -23,7 +23,8 @@
       "form": {"impl": "web::html::internalsForm"}, "willValidate": {"impl": "web::html::internalsWillValidate"},
       "validity": {"impl": "web::html::internalsValidity"}, "validationMessage": {"impl": "web::html::internalsValidationMessage"},
       "checkValidity": {"impl": "web::html::internalsCheckValidity"}, "reportValidity": {"impl": "web::html::internalsReportValidity"},
-      "labels": {"impl": "web::html::internalsLabels"}}, "unimplemented": ["setFormValue", "setValidity"]}
+      "labels": {"impl": "web::html::internalsLabels"}, "setFormValue": {"impl": "web::html::internalsSetFormValue"},
+      "setValidity": {"impl": "web::html::internalsSetValidity"}}}
   },
   "dictionaries": {
     "ValidityStateFlags": {"header": "html/forms/listed_element.h", "struct": "web::html::ValidityStateFlags"}

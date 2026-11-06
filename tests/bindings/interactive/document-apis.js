@@ -33,7 +33,7 @@ test(function () {
 
 // document.write takes (TrustedHTML or DOMString)..., which the bindings cannot convert until the generator
 // collapses Trusted Types unions (they are not exposed, ARCHITECTURE.md §19).
-test_skip_until('bindings-html-custom', function () {
+test(function () {
   var html = document.implementation.createHTMLDocument('t');
   html.open();
   html.write('<p id=w>written</p>');

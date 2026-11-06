@@ -100,7 +100,7 @@ class ScriptRunner final : public RefCounted<ScriptRunner> {
  private:
   explicit ScriptRunner(dom::Document& document);
   void startClassicFetch(HTMLScriptElement& el, const url::URL& url, const String& charset);
-  void startModuleFetch(HTMLScriptElement& el, const url::URL* url, const String& inlineText);
+  void startModuleFetch(HTMLScriptElement& el, const url::URL* url, const String& inlineText, int startLine);
   void runInOrderAsapScripts();
   void runDeferredScripts();
   void notifyAsapDone();

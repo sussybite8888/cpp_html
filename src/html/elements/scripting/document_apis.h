@@ -23,6 +23,9 @@ void setWindowOpenHook(WindowOpenHook hook);
 // document.close(): HTML §8.4.2.
 void closeDocument(dom::Document& document, ExceptionState& es);
 // document.write(...text) / writeln(...text) (the TrustedHTML union collapses to DOMString).
+// document.currentScript (HTML §4.12.1.1 "the currently executing script"): the classic script element being run (an SVG
+// script element is not exposed), or null.
+dom::Element* currentScript(dom::Document& document);
 void writeDocument(dom::Document& document, const std::vector<String>& text, ExceptionState& es);
 void writelnDocument(dom::Document& document, const std::vector<String>& text, ExceptionState& es);
 

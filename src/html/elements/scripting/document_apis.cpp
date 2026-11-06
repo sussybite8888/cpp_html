@@ -53,6 +53,8 @@ void setWindowOpenHook(WindowOpenHook hook) { g_windowOpen = hook; }
 
 void closeDocument(dom::Document& document, ExceptionState& es) { documentClose(document, es); }
 
+dom::Element* currentScript(dom::Document& document) { return document.currentScript(); }
+
 void writeDocument(dom::Document& document, const std::vector<String>& text, ExceptionState& es) {
   documentWrite(document, text, false, nullptr, es);
 }

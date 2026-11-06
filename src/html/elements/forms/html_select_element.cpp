@@ -285,6 +285,21 @@ void HTMLSelectElement::add(dom::Element& element, dom::Node* before, ExceptionS
   parent->insertBefore(RefPtr<dom::Node>(&element), before, es);
 }
 
+void HTMLSelectElement::add(const AddElement& element, const AddBefore& before, ExceptionState& es) {
+  dom::Element* e = std::visit([](const auto& p) -> dom::Element* { return p.get(); }, element);
+  dom::Node* reference = nullptr;
+  if (before) {
+    if (const auto* node = std::get_if<RefPtr<HTMLElement>>(&*before)) {
+      reference = node->get();
+    } else {
+      auto list = optionList();
+      int32_t index = std::get<int32_t>(*before);
+      if (index >= 0 && static_cast<size_t>(index) < list.size()) reference = list[index];
+    }
+  }
+  add(*e, reference, es);
+}
+
 void HTMLSelectElement::remove(int index) {
   if (index < 0) return;
   auto list = optionList();

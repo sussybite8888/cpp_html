@@ -79,6 +79,7 @@ class ModelError(Exception):
     pass
 
 
+TRUSTED_TYPES = frozenset(("TrustedHTML", "TrustedScript", "TrustedScriptURL"))  # not exposed (ARCHITECTURE.md section 19)
 GLOBAL_BITS = {"Window": 1, "DedicatedWorker": 2}  # js::ExposureBits (docs/design/js.md section 4)
 
 
@@ -93,6 +94,7 @@ class Model:
         self.includes = []      # (interface, mixin, file)
         self.files = {}         # basename -> [Definition]
         self.errors = []        # semantic problems found while merging (reported by --check)
+        self.hidden = None      # callable(name) -> True for an interface no manifest implements (union alternatives drop)
         self.global_names = {}  # global name -> interface name ([Global], section 3.3.13)
 
     # --- loading -----------------------------------------------------------------------------------------
@@ -226,6 +228,19 @@ class Model:
         if t.union is not None:
             out = t.copy()
             out.union = [self.resolve(u, depth + 1) for u in t.union]
+            # ARCHITECTURE.md section 19: Trusted Types are not exposed, so the Trusted* members of a union
+            # drop out ((TrustedHTML or DOMString) is a DOMString) and a single remaining member is the type.
+            # An interface no manifest implements (SVGScriptElement in HTMLOrSVGScriptElement) has no instances either,
+            # so its alternative drops out the same way (`hidden` is set by the generator once manifests are loaded).
+            kept = [u for u in out.union if u.union is not None or u.generic or
+                    (u.name not in TRUSTED_TYPES and not (self.hidden and self.hidden(u.name)))]
+            if len(kept) != len(out.union) and kept:
+                if len(kept) == 1:
+                    only = kept[0].copy()
+                    only.nullable = only.nullable or out.nullable
+                    only.ext_attrs = ExtAttrs(list(out.ext_attrs) + list(only.ext_attrs))
+                    return only
+                out.union = kept
             return out
         if t.generic:
             out = t.copy()

@@ -80,6 +80,10 @@ class TouchEvent final : public UIEvent {
   bool shiftKey() const { return mods_.shiftKey; }
   bool altKey() const { return mods_.altKey; }
   bool metaKey() const { return mods_.metaKey; }
+  // touch-events.idl declares `getter boolean getModifierState(DOMString keyArg)` (an IDL quirk: a named getter with
+  // no supported names). UI Events key-values §3.7.2 decides the answer.
+  bool getModifierState(const String& key) const { return mods_.test(key.view()); }
+  std::vector<String> supportedPropertyNames() const { return {}; }
   void traceJS(JSTracer& tracer) const override;
 
  private:

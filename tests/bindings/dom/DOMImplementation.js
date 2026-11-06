@@ -60,7 +60,7 @@ test(function() {
 }, 'createDocument errors');
 
 // The HTML element classes (head, body, title) are bound by html-elements-core: until then their wrappers are null.
-test_skip_until('html-elements-core', function() {
+test(function() {
   var impl = document.implementation;
   var doc = impl.createHTMLDocument('title text');
   assert_true(doc instanceof Document);

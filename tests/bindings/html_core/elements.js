@@ -172,7 +172,7 @@ test(function() {
   assert_equals(window.__fired, 11);
 }, 'event handler content attributes');
 
-test_skip_until('bindings-generator', function() {
+test(function() {
   var d = document.createElement('div');
   d.setAttribute('onclick', 'return 1');
   assert_equals(typeof d.onclick, 'function', 'the getter compiles the content attribute handler');
@@ -239,7 +239,7 @@ test(function() {
   assert_equals(document.domain, '');
 }, 'document.cookie and domain for an opaque origin');
 
-test_skip_until('bindings-dom', function() {
+test(function() {
   var d = document.createElement('div');
   d.setAttribute('data-foo-bar', 'v'); assert_equals(d.dataset.fooBar, 'v');
 }, 'dataset (DOMStringMap needs a C++ class mapping in dom/manifests/nodes.json)');
@@ -304,7 +304,7 @@ async_test(function(t) {
 
 // [SameObject, PutForwards=value, Reflect="rel"] DOMTokenList attributes: the generator reflects them as strings
 // (bindings-generator must let a manifest get/impl override [Reflect] for interface types).
-test_skip_until('bindings-generator', function() {
+test(function() {
   var l = document.createElement('link'); l.rel = 'preload stylesheet';
   assert_true(l.relList.contains('preload')); assert_true(l.relList.supports('modulepreload'));
   assert_equals(l.relList, l.relList);

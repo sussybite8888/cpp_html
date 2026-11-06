@@ -5,6 +5,8 @@
 #include <unordered_map>
 
 #include "base/assert.h"
+#include "html/elements/sections/aria_reflection.h"
+#include "js/script/script_internal.h"
 #include "js/state.h"
 
 namespace web::bindings::support {
@@ -399,9 +401,9 @@ JSValue prototypeFromNewTarget(JSContext* ctx, JSValueConst newTarget, const js:
 // --- event handlers ---------------------------------------------------------------------------------------
 
 JSValue eventHandlerToJS(JSContext* ctx, dom::EventListener* listener) {
-  // HTML §8.1.8.1 "getting the current value of the event handler": the callback object, or null.
-  if (auto* callback = dynamic_cast<js::CallbackBase*>(listener)) return js::dupSlot(ctx, callback->callable());
-  return JS_NULL;
+  // HTML §8.1.8.1 "getting the current value of the event handler": a lazy content-attribute handler is compiled
+  // first (so el.onclick reads back after setAttribute('onclick', ...)); the function, or null.
+  return js::eventHandlerValue(ctx, listener);
 }
 
 RefPtr<dom::EventListener> toEventHandler(JSContext* ctx, JSValueConst value, js::JSEventHandler::Kind kind) {
@@ -440,6 +442,21 @@ std::optional<double> parseHTMLFloat(const String& s) {
   double v = std::strtod(begin, &end);
   if (end == begin || !std::isfinite(v)) return std::nullopt;
   return v;
+}
+
+void installArrayIterator(js::Realm& realm, JSValueConst proto) {
+  JSContext* ctx = js::context(realm);
+  JSAtom key = js::wellKnownSymbol(ctx, "iterator");
+  JS_DefinePropertyValue(ctx, proto, key, JS_DupValue(ctx, realm.state().intrinsic(js::Intrinsic::ArrayValues)),
+                         JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+  JS_FreeAtom(ctx, key);
+}
+
+dom::Element* reflectedElement(dom::Element& host, const char* attribute) {
+  return html::ariaReferencedElement(host, attribute);
+}
+void setReflectedElement(dom::Element& host, const char* attribute, dom::Element* value) {
+  html::setAriaReferencedElement(host, attribute, value);
 }
 
 void addJSONProperty(JSContext* ctx, JSValueConst object, const char* name, JSValue value) {

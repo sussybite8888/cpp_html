@@ -1,5 +1,6 @@
 #include "dom/character_data.h"
 #include "html/elements/forms/html_input_element.h"
+#include "html/elements/interactive/invokers.h"
 
 #include <cmath>
 #include <limits>
@@ -206,6 +207,14 @@ void HTMLInputElement::setWidth(uint32_t v) { setAttr(*this, attr_names::kWidth,
 uint32_t HTMLInputElement::height() const { return static_cast<uint32_t>(limitedNonNegative(*this, attr_names::kHeight, 0)); }
 void HTMLInputElement::setHeight(uint32_t v) { setAttr(*this, attr_names::kHeight, String::number(v > 2147483647u ? 0u : v)); }
 
+unsigned HTMLInputElement::size() const {
+  long v = limitedNonNegative(*this, attr_names::kSize, 20);
+  return v > 0 ? static_cast<unsigned>(v) : 20;
+}
+void HTMLInputElement::setSize(unsigned v, ExceptionState& es) {
+  if (v == 0) return es.throwDOMException(DOMExceptionCode::IndexSizeError, "The value provided is 0, which is an invalid size.");
+  setAttr(*this, attr_names::kSize, String::number(v > 2147483647u ? 20u : v));
+}
 long HTMLInputElement::maxLength() const { return limitedNonNegative(*this, attr_names::kMaxlength, -1); }
 void HTMLInputElement::setMaxLength(long v, ExceptionState& es) {
   if (v < 0) return es.throwDOMException(DOMExceptionCode::IndexSizeError, "The value provided (" + String::number(static_cast<int64_t>(v)) + ") is negative.");
@@ -609,6 +618,9 @@ void HTMLInputElement::activationBehavior(dom::Event& event) {
       break;
     default: break;
   }
+  // HTML §4.10.5.1.? button states: the popover target attribute activation behavior (HTML §6.12.3) follows the form action.
+  if (type_ == InputType::Button || type_ == InputType::Submit || type_ == InputType::Reset || type_ == InputType::Image)
+    runPopoverTargetActivation(*this, event.target());
 }
 
 // --- attributes, tree and shadow ------------------------------------------------------------------------------------

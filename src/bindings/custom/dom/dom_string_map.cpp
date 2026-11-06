@@ -85,10 +85,8 @@ void registerDOMStringMap() {
   js::registerWrapperTypeInfo(kDOMStringMapWrapperTypeInfo);
 }
 
-void installIndexedIterators(js::Realm& realm);  // indexed_iterators.cpp
 
 void installDOMStringMap(js::Realm& realm) {
-  installIndexedIterators(realm);
   if (!support::exposedIn(realm, 1, false)) return;
   kDOMStringMapWrapperTypeInfo.installInterface(realm, js::global(realm));
 }

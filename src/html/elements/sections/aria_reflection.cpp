@@ -112,7 +112,10 @@ void setAriaReferencedElements(dom::Element& host, const char* attribute, const 
 
 void clearAriaReferences(dom::Element& host, const dom::QualifiedName& changed) {
   AriaState* s = state(host.document(), false);
-  if (!s || !changed.localName().string().startsWith(StringView(u"aria-"))) return;
+  if (!s) return;
+  // The ARIA attributes, and popovertarget / commandfor (their popoverTargetElement / commandForElement reflect the same way).
+  const String& local = changed.localName().string();
+  if (!local.startsWith(StringView(u"aria-")) && local != "popovertarget" && local != "commandfor") return;
   std::string attribute = changed.localName().toUtf8();
   for (size_t i = 0; i < s->entries.size(); ++i)
     if (s->entries[i].owner.get() == &host && s->entries[i].attribute == attribute) {

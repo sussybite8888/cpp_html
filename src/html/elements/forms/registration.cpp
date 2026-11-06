@@ -8,6 +8,8 @@
 #include "html/elements/forms/html_select_element.h"
 #include "html/elements/forms/html_textarea_element.h"
 #include "html/elements/html_element.h"
+#include "html/elements/interactive/html_dialog_element.h"
+#include "html/elements/interactive/invokers.h"
 #include "html/forms/form_support.h"
 #include "html/parser/parser_hooks.h"
 #include "js/script/script_host.h"
@@ -73,6 +75,10 @@ void registerFormElements(ElementClassRegistry& registry) {
   registerParserElementHook(ns_names::kHTML, AtomicString("option"), &optionHook);
   registerParserElementHook(ns_names::kHTML, AtomicString("select"), &selectHook);
   installFormAssociatedHooks();
+  setDialogCloser([](dom::Element& dialog, const String& result) {  // <form method=dialog> (HTML §4.10.21.3 dialog method)
+    if (HTMLDialogElement* d = asDialog(&dialog)) d->close(result);
+  });
+  setCommandHandler(&runInvokerCommandSteps);  // HTML §4.10.6: the command steps, with the dialog "is valid command" check
   js::setFormOwnerResolver(&resolveFormOwner);
 }
 

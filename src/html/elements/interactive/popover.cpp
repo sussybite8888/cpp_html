@@ -1,5 +1,6 @@
 // HTML §6.12 the popover attribute, with the HTML §6.6 focus helpers dialog shares.
 #include "html/elements/interactive/popover.h"
+#include "html/elements/sections/aria_reflection.h"
 
 #include <algorithm>
 #include <map>
@@ -161,10 +162,9 @@ HTMLElement* nearestInclusiveOpenPopover(dom::Node* node) {
   return nullptr;
 }
 
+// HTML §2.6.2 "get the attr-associated element": the explicitly set element (popoverTargetElement = el) else the ID lookup.
 dom::Element* associatedElementById(dom::Element& element, const dom::QualifiedName& attribute) {
-  const AtomicString& id = element.getAttribute(attribute);
-  if (id.isNull() || id.isEmpty()) return nullptr;
-  return element.treeScope().getElementById(id);
+  return ariaReferencedElement(element, attribute.localName().toUtf8().c_str());
 }
 
 // "Nearest inclusive target popover for given node" (light dismiss).

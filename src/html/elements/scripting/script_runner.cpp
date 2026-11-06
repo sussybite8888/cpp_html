@@ -263,7 +263,7 @@ ScriptRunner::PrepareResult ScriptRunner::prepareScriptElement(dom::Element& ele
     if (type == ScriptType::Classic)
       startClassicFetch(el, url, charset);
     else
-      startModuleFetch(el, &url, String());
+      startModuleFetch(el, &url, String(), 1);
   } else {
     // Step 29.
     switch (type) {
@@ -277,7 +277,7 @@ ScriptRunner::PrepareResult ScriptRunner::prepareScriptElement(dom::Element& ele
       case ScriptType::Module:
         setDelayingLoadEvent(el, true);
         if (el.isPotentiallyRenderBlocking()) blockRendering(el);
-        startModuleFetch(el, nullptr, sourceText);
+        startModuleFetch(el, nullptr, sourceText, static_cast<int>(position.line));
         break;
       case ScriptType::ImportMap:
         el.result_.kind = ScriptResult::Kind::ImportMap;
@@ -350,13 +350,14 @@ void ScriptRunner::startClassicFetch(HTMLScriptElement& el, const url::URL& url,
   el.fetch_->start(request);
 }
 
-void ScriptRunner::startModuleFetch(HTMLScriptElement& el, const url::URL* url, const String& inlineText) {
+void ScriptRunner::startModuleFetch(HTMLScriptElement& el, const url::URL* url, const String& inlineText, int startLine) {
   // HTML §8.1.5.3 "fetch an external module script graph" / "fetch an inline module script graph" through the
   // script host; the result arrives in a task (the inline case's "queue an element task on the networking task
   // source" is the host's task).
   dom::ModuleSource source;
   if (url) source.url = *url;
   source.inlineText = inlineText;
+  source.startLine = startLine;
   source.baseURL = document_->baseURL();
   dom::ModuleFetchOptions options;
   std::optional<loader::CredentialsMode> cors = corsSetting(el);

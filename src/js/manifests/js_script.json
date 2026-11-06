@@ -1,13 +1,26 @@
 {
   "partials": {
     "WindowOrWorkerGlobalScope": {
-      "idl": ["html.idl"],
+      "idl": [
+        "html.idl"
+      ],
       "header": "js/script/script_host.h",
       "freeFunctions": "web::js",
       "members": {
-        "queueMicrotask": {"impl": "web::js::queueMicrotask"},
-        "reportError": {"impl": "web::js::reportError"}
+        "queueMicrotask": {
+          "impl": "web::js::queueMicrotask"
+        },
+        "reportError": {
+          "impl": "web::js::reportError"
+        }
       }
+    }
+  },
+  "callbacks": {
+    "VoidFunction": {
+      "header": "js/script/script_host.h",
+      "class": "web::js::VoidFunction",
+      "method": "call"
     }
   }
 }

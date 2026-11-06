@@ -421,6 +421,14 @@ void Realm::create(const WrapperTypeInfo& globalType) {
   if (st.document) documentRealms()[st.document] = this;
   contextRealms()[st.context] = this;
 
+  // QuickJS's built-in queueMicrotask would make the generated WindowOrWorkerGlobalScope.queueMicrotask abort in
+  // JS_DefineAutoInitProperty ("property already exists"): drop it first, the registry installs the WebIDL one.
+  {
+    JSAtom qm = JS_NewAtom(ctx, "queueMicrotask");
+    JS_DeleteProperty(ctx, st.global, qm, 0);
+    JS_FreeAtom(ctx, qm);
+  }
+
   // Step 3: every exposed interface, eagerly.
   if (g_installer) g_installer(*this);
 

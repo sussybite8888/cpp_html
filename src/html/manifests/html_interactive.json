@@ -1,7 +1,6 @@
 {
   "interfaces": {
-    "HTMLScriptElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_script_element.h", "class": "web::html::HTMLScriptElement",
-      "members": {"src": {"unimplemented": true}, "text": {"unimplemented": true}, "innerText": {"unimplemented": true}, "textContent": {"unimplemented": true}, "blocking": {"unimplemented": true}}},
+    "HTMLScriptElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_script_element.h", "class": "web::html::HTMLScriptElement"},
     "HTMLTemplateElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_template_slot.h", "class": "web::html::HTMLTemplateElement"},
     "HTMLSlotElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_template_slot.h", "class": "web::html::HTMLSlotElement"},
     "HTMLMenuElement": {"idl": ["html.idl"], "header": "html/elements/scripting/html_template_slot.h", "class": "web::html::HTMLMenuElement"},
@@ -12,7 +11,8 @@
   "partials": {
     "Document": {"idl": ["html.idl"], "header": "html/elements/scripting/document_apis.h", "freeFunctions": "web::html",
       "members": {"open": {"impl": "web::html::openDocument"}, "close": {"impl": "web::html::closeDocument"},
-                  "write": {"unimplemented": true}, "writeln": {"unimplemented": true},
+                  "write": {"impl": "web::html::writeDocument"}, "writeln": {"impl": "web::html::writelnDocument"},
+                  "currentScript": {"impl": "web::html::currentScript"},
                   "designMode": {}, "execCommand": {}, "queryCommandEnabled": {}, "queryCommandIndeterm": {},
                   "queryCommandState": {}, "queryCommandSupported": {}, "queryCommandValue": {}}}
   },

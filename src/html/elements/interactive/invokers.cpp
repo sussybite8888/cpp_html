@@ -1,5 +1,6 @@
 // Invoker commands and the popovertarget activation behavior (HTML §4.10.6, §6.12.3, §6.12.4).
 #include "html/elements/interactive/invokers.h"
+#include "html/elements/sections/aria_reflection.h"
 
 #include "dom/document.h"
 #include "dom/events/more_events.h"
@@ -24,15 +25,11 @@ CommandState commandState(const dom::Element& button) {
   return CommandState::Unknown;
 }
 
-dom::Element* commandForElement(dom::Element& button) {
-  const AtomicString& id = button.getAttribute(names::commandfor());
-  if (id.isNull() || id.isEmpty()) return nullptr;
-  return button.treeScope().getElementById(id);
-}
+dom::Element* commandForElement(dom::Element& button) { return ariaReferencedElement(button, "commandfor"); }
 
 // HTML §4.10.6 button activation behavior, the commandfor steps.
 bool runButtonInvokerActivation(HTMLElement& button, dom::Event&) {
-  if (button.isDisabledFormControl() || button.hasAttribute(names::disabled()) || !button.document().host()) return false;
+  if (button.isDisabledFormControl() || button.hasAttribute(names::disabled())) return false;
   RefPtr<dom::Element> target(commandForElement(button));
   if (!target) return false;
   RefPtr<HTMLElement> keep(&button);

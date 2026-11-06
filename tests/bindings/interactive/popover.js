@@ -1,11 +1,10 @@
 // html-interactive-scripting: the popover API (HTML §6.12). The HTMLElement members showPopover/hidePopover/
-// togglePopover are bound by html-elements-core's HTMLElement manifest, which forwards them to the popover algorithms
-// of this package (contract request); until both are on main these tests report SKIP. Dialog elements are the
-// popovers because plain HTML elements get wrappers only with HTMLElement's manifest. Page: popover.html.
+// togglePopover are bound by html-elements-core's HTMLElement manifest and forward to the popover algorithms of this
+// package (w3-followups). Page: popover.html.
 function nextTask() { return new Promise(function (resolve) { setTimeout(resolve, 0); }); }
 var $ = function (id) { return document.getElementById(id); };
 
-test_skip_until('html-elements-core', function () {
+test(function () {
   var a = $('a'), b = $('b'), c = $('c'), m = $('m'), h = $('h');
   a.showPopover();
   b.showPopover();
@@ -23,7 +22,7 @@ test_skip_until('html-elements-core', function () {
   assert_throws_dom('InvalidStateError', function () { detached.showPopover(); });
 }, 'auto, manual and hint popovers and the popover stack');
 
-test_skip_until('html-elements-core', function () {
+test(function () {
   var a = $('a'), c = $('c');
   var events = [];
   c.addEventListener('beforetoggle', function (e) { events.push(e.newState + ':' + (e.source && e.source.id)); });

@@ -136,7 +136,7 @@ test(function() {
 }, 'headingOffset');
 
 // The generated setter stores 0, not the default, for an unsigned long above 2147483647 (HTML §2.6.1 stores the default).
-test_skip_until('bindings-generator', function() {
+test(function() {
   var td = document.createElement('td');
   td.colSpan = 4294967295; assert_equals(td.getAttribute('colspan'), '1');
 }, 'colSpan out of range of long stores the default');
