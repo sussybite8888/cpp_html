@@ -2,6 +2,8 @@
 // detach client and the scroll timeline source (style.md §10). Created by w0-layout; owned afterwards by layout-tree.
 #include "layout/layout_view.h"
 
+#include <algorithm>
+
 #include "layout/constraint_space.h"
 #include "layout/cssom_view.h"
 #include "layout/layout_input_node.h"
@@ -56,6 +58,10 @@ void LayoutView::installHooks() {
   engine_->setScrollTimelineSource(timelineSource_.get());
 }
 
+void LayoutView::removeTopLayerBox(LayoutBox* box) {
+  topLayer_.erase(std::remove(topLayer_.begin(), topLayer_.end(), box), topLayer_.end());
+}
+
 void LayoutView::setViewportSize(gfx::LayoutSize size) {
   if (size == viewport_) return;
   viewport_ = size;
@@ -64,6 +70,7 @@ void LayoutView::setViewportSize(gfx::LayoutSize size) {
 
 // CSS 2.1 §10.1: the initial containing block has the dimensions of the viewport.
 void LayoutView::layout() {
+  treeBuilder_->syncIfDomChanged();
   if (!needsLayout() && !childNeedsLayout() && rootFragment()) return;
   ConstraintSpaceBuilder b(WritingMode::HorizontalTb, WritingDirectionMode(), true);
   b.setAvailableSize({viewport_.width, viewport_.height});

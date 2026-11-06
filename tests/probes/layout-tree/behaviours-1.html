@@ -1,0 +1,42 @@
+<!doctype html><meta charset=utf-8><style>
+.cl::before{content:counter(list-item) ":" counters(list-item,".")}
+</style>
+<ol id=o1><li id=a1 style="counter-increment:list-item 5" class=cl>t</li><li id=a2 class=cl>t</li></ol>
+<ol id=o2 style="counter-reset:list-item 10"><li id=b1 class=cl>t</li><li id=b2 class=cl>t</li></ol>
+<ol id=o3><li id=c1 class=cl>t</li><li id=c2 style="counter-set:list-item 7" class=cl>t</li><li id=c3 class=cl>t</li></ol>
+<ol id=o4 start=5><li id=d1 class=cl>t</li><li id=d2 value=20 class=cl>t</li><li id=d3 class=cl>t</li></ol>
+<ol id=o5 reversed><li id=e1 class=cl>t</li><li id=e2 class=cl>t</li><li id=e3 class=cl>t</li></ol>
+<ol id=o6 reversed start=10><li id=f1 class=cl>t</li><li id=f2 class=cl>t</li></ol>
+<ol id=o7 style="counter-reset:foo"><li id=g1 class=cl>t</li><li id=g2 class=cl>t</li></ol>
+<ul id=u1 style="list-style-type:decimal"><li id=h1 class=cl>t</li><li id=h2 class=cl>t<ul style="list-style-type:decimal"><li id=h3 class=cl>t</li></ul></li><li id=h4 class=cl>t</li></ul>
+<div id=dv style="list-style-type:decimal"><div id=i1 style="display:list-item" class=cl>t</div><p id=i2 style="display:list-item" class=cl>t</p><div><div id=i3 style="display:list-item" class=cl>t</div></div></div>
+<div style="list-style-type:decimal"><li id=j1 class=cl>t</li></div><ol><div><li id=j2 class=cl>t</li></div><li id=j3 class=cl>t</li></ol>
+<ol style="counter-reset:list-item 3 reversed(list-item)"><li id=k1 class=cl>t</li><li id=k2 class=cl>t</li></ol>
+<style>.r1{counter-reset:reversed(n)} .r1 i{counter-increment:n -1} .r1 i::before{content:counter(n)}</style>
+<div class=r1 id=l0><i id=l1>x</i><i id=l2>x</i></div>
+<style>#n1{counter-reset:q} #n1 b::before{content:counters(q,".")} .inc{counter-increment:q} .res{counter-reset:q 5}</style>
+<div id=n1><b id=n2 class=inc>x</b><b id=n3 class=res>x</b><b id=n4 class=inc>x<b id=n5 class=res>x</b><b id=n6 class=inc>x</b></b><b id=n7>x</b></div>
+<style>.u::before{content:counter(un)} .u2::before{content:counters(un2,".")}</style>
+<div id=o0><span id=p1 class=u></span><span style="counter-increment:un" id=p2 class=u></span></div>
+<div><div id=q0 style="counter-increment:un2"><span id=q1 class=u2></span></div><span id=q2 class=u2></span></div>
+<style>.cs{contain:style;counter-increment:w 5}.cs::before{content:counter(w)}.w::before{content:"["counter(w)"]"}</style>
+<div style="counter-reset:w 1"><div id=r1 class=cs><span id=r2 class=w style="counter-increment:w"></span></div><span id=r3 class=w></span></div>
+<style>.nn::before{content:none}.nm::marker{content:"X" counter(list-item) "Y"}.nm2::marker{content:none}.nm3::marker{content:normal}</style>
+<ol><li id=s1 class=nm>t</li><li id=s2 class=nm2>t</li><li id=s3 class=nm3>t</li></ol>
+<ul><li id=t1 style='list-style-type:"abc"'>t</li><li id=t2 style='list-style-type:symbols(cyclic "*" "+")'>t</li><li id=t3 style='list-style-type:symbols(numeric "a" "b")'>t</li><li id=t4 style='list-style-type:none'>t</li><li id=t5 style='list-style-type:nonexistent'>t</li></ul>
+<style>@counter-style cs1{system:fixed 3;symbols:a b;suffix:"> ";prefix:"<";fallback:lower-roman}@counter-style cs2{system:additive;additive-symbols:10 X,5 V,1 I;negative:"(" ")"}@counter-style cs3{system:extends decimal;pad:3 "0";range:1 2}@counter-style cs4{system:alphabetic;symbols:a b}@counter-style cs5{system:symbolic;symbols:a b;}@counter-style cs6{system:numeric;symbols:"0" "1";negative:"~"}@counter-style cs7{system:cyclic;symbols:a b;fallback:cs7}@counter-style cs8{system:extends cs8}@counter-style cs9{system:extends cs10}@counter-style cs10{system:extends cs9}@counter-style cs11{system:additive;additive-symbols:0 z,1 o;}
+</style>
+<ol style="list-style-type:cs1" start=1><li id=u1a>t</li><li id=u1b>t</li><li id=u1c>t</li></ol>
+<ol style="list-style-type:cs2" start=-3><li id=u2a>t</li></ol><ol style="list-style-type:cs2" start=17><li id=u2b>t</li></ol><ol style="list-style-type:cs2" start=0><li id=u2c>t</li></ol>
+<ol style="list-style-type:cs3"><li id=u3a>t</li><li id=u3b>t</li><li id=u3c>t</li></ol>
+<ol style="list-style-type:cs4" start=0><li id=u4a>t</li><li id=u4b>t</li><li id=u4c>t</li><li id=u4d>t</li></ol>
+<ol style="list-style-type:cs5" start=0><li id=u5a>t</li><li id=u5b>t</li><li id=u5c>t</li><li id=u5d>t</li></ol>
+<ol style="list-style-type:cs6" start=-2><li id=u6a>t</li><li id=u6b>t</li><li id=u6c>t</li><li id=u6d>t</li></ol>
+<ol style="list-style-type:cs7" start=-1><li id=u7a>t</li></ol>
+<ol style="list-style-type:cs8" start=3><li id=u8a>t</li></ol><ol style="list-style-type:cs9" start=3><li id=u9a>t</li></ol>
+<ol style="list-style-type:cs11" start=0><li id=u11a>t</li><li id=u11b>t</li></ol>
+<style>q{quotes:"a" "b" "c" "d"}.qn{quotes:none}.qq::before{content:open-quote}.qq::after{content:close-quote}.nq::before{content:no-open-quote}.nq2::before{content:no-close-quote}</style>
+<div id=v0><q id=v1>x<q id=v2>y<q id=v3>z</q></q></q><span id=v4 class=qq>m</span></div>
+<div lang=fr id=w0><q id=w1>x<q id=w2>y</q></q></div><div lang=de id=w3><q id=w4>x<q id=w5>y</q></q></div><div id=x0><q id=x1>x<q id=x2>y</q></q></div><div lang=ja><q id=w6>x<q id=w7>y</q></q></div>
+<span id=y0 class=nq></span><span id=y1 class=qq></span><span id=y2 class=nq2></span><span id=y3 class=qq></span>
+<style>.ca::before{content:attr(data-a) "-" attr(nope) "-" url(data:image/gif;base64,R0lGODlhAQABAAAAACw=) "z" / "alt"}</style><div id=z1 class=ca data-a=hello>t</div>

@@ -8,7 +8,9 @@
 #include "layout/layout_view.h"
 #include "layout/length_utils.h"
 #include "layout/positioned/out_of_flow_layout_part.h"
+#include "layout/counters/counter_style.h"
 #include "layout/scroll/scrollable_area.h"
+#include "style/types/box.h"
 
 namespace web::layout {
 
@@ -31,9 +33,15 @@ LayoutObject::LayoutObject(LayoutObjectKind kind, dom::Node* node, std::shared_p
 }
 
 LayoutObject::~LayoutObject() {
-  // Children are deleted iteratively along the sibling list (recursion is per depth only).
+  // No recursion: a child's children are spliced into this list before the child is deleted, so a script-built tree
+  // of any depth is destroyed on a flat stack.
   while (LayoutObject* child = firstChild_) {
     firstChild_ = child->next_;
+    if (child->firstChild_) {
+      child->lastChild_->next_ = firstChild_;
+      firstChild_ = child->firstChild_;
+      child->firstChild_ = child->lastChild_ = nullptr;
+    }
     child->parent_ = nullptr;
     delete child;
   }
@@ -90,6 +98,7 @@ std::unique_ptr<LayoutObject> LayoutObject::removeChild(LayoutObject& child) {
   if (child.next_) child.next_->prev_ = child.prev_;
   else lastChild_ = child.prev_;
   child.parent_ = child.prev_ = child.next_ = nullptr;
+  if (child.isBox()) static_cast<LayoutBox&>(child).fragmentContainer_ = nullptr;
   // Destruction invariant (layout.md §2): no cached fragment of an ancestor may keep pointing at `child`.
   markContainerChainForLayoutAndClearCaches();
   return std::unique_ptr<LayoutObject>(&child);
@@ -161,28 +170,35 @@ LayoutBox* LayoutObject::containingBlockForFixedPosition() const {
   return &view();
 }
 
-static bool hasNonNoneGeneric(const style::ComputedStyle& s, css::PropertyId id) {
-  const css::CSSValue* v = s.genericValue(id);
-  return v && !v->isKeyword(css::Keyword::None) && !v->isKeyword(css::Keyword::Normal) &&
-         !v->isKeyword(css::Keyword::Auto);
-}
-
 bool LayoutObject::canContainFixedPositionObjects() const {
   if (isView()) return true;
   if (isText()) return false;
-  // CSS Transforms 1 §2, Filter Effects 1 §3, CSS Containment 2 §3.2/§3.3 (layout, paint), will-change.
+  // CSS Transforms 1 §2 (transform, individual transforms, perspective, preserve-3d), Filter Effects 1 §3, CSS
+  // Containment 2 §3.2/§3.3 (layout, paint), will-change. An inline box is a containing block only for what its
+  // transform applies to, and transforms do not apply to non-replaced inlines (Blink: the same check).
   const style::ComputedStyle& s = style();
-  if (s.transform().get() && !s.transform().isKeyword(css::Keyword::None)) return true;
-  return hasNonNoneGeneric(s, css::PropertyId::Filter) || hasNonNoneGeneric(s, css::PropertyId::BackdropFilter) ||
-         hasNonNoneGeneric(s, css::PropertyId::Contain) || hasNonNoneGeneric(s, css::PropertyId::Perspective);
+  const bool transformable = !isInline();
+  if (transformable && (!s.transform().operations().empty() || s.translate() || s.rotate() || s.scale() ||
+                        s.perspective() || s.transformStyle() == style::ETransformStyle::Preserve3d))
+    return true;
+  if (!s.filter().empty() || !s.backdropFilter().empty() || s.willChange().createsContainingBlock) return true;
+  const style::ContainFlags contain = style::containFlags(s);
+  return !isInline() && (contain.layout || contain.paint);
 }
 
 bool LayoutObject::canContainAbsolutePositionObjects() const {
   return !isText() && (isView() || style().position() != style::EPosition::Static || canContainFixedPositionObjects());
 }
-bool LayoutObject::isOutOfFlowPositioned() const { return isBox() && !isView() && style().hasOutOfFlowPosition(); }
+bool LayoutObject::isOutOfFlowPositioned() const {
+  return isListMarker() || (isBox() && !isView() && style().hasOutOfFlowPosition());
+}
+bool LayoutObject::isBlockInInline() const { return isAnonymousBox() && parent_ && parent_->isInline(); }
+bool LayoutObject::isLineBreak() const {
+  static const AtomicString kBr("br");
+  return isText() && node_ && node_->isElementNode() && static_cast<const dom::Element&>(*node_).localName() == kBr;
+}
 bool LayoutObject::isFixedPositioned() const {
-  return isOutOfFlowPositioned() && style().position() == style::EPosition::Fixed;
+  return isBox() && !isView() && style().position() == style::EPosition::Fixed;
 }
 
 bool LayoutObject::isFloating() const {
@@ -194,7 +210,7 @@ bool LayoutObject::isFloating() const {
 }
 
 bool LayoutObject::isInlineLevel() const {
-  if (isText()) return true;
+  if (isText() || isInline()) return true;  // a LayoutInline whatever its display (ruby-text, a marker in an inline)
   if (isView() || isFloating() || isOutOfFlowPositioned()) return false;
   return style().isInlineLevel();
 }
@@ -230,16 +246,17 @@ LayoutInline::LayoutInline(dom::Node* node, std::shared_ptr<const style::Compute
                            const dom::PseudoKey& pseudo)
     : LayoutBoxModelObject(LayoutObjectKind::Inline, node, std::move(style), pseudo) {}
 
-LayoutText::LayoutText(dom::Node* node, std::shared_ptr<const style::ComputedStyle> style, String text)
-    : LayoutObject(LayoutObjectKind::Text, node, std::move(style)), text_(std::move(text)) {}
+LayoutText::LayoutText(dom::Node* node, std::shared_ptr<const style::ComputedStyle> style, String text,
+                       const dom::PseudoKey& pseudo)
+    : LayoutObject(LayoutObjectKind::Text, node, std::move(style), pseudo), text_(std::move(text)) {}
 
 dom::Text* LayoutText::textNode() const {
   return node() && node()->isTextNode() ? static_cast<dom::Text*>(node()) : nullptr;
 }
 
-void LayoutText::setText(String transformed, bool forceRelayout) {
-  if (!forceRelayout && transformed == text_) return;
-  text_ = std::move(transformed);
+void LayoutText::setText(String text, bool forceRelayout) {
+  if (!forceRelayout && text == text_) return;
+  text_ = std::move(text);
   setNeedsLayout();
   setIntrinsicSizesDirty();
 }
@@ -309,8 +326,9 @@ bool LayoutBox::establishesNewFormattingContext() const {
     FormattingContextKind pk = p->formattingContextKind();
     if (pk == FormattingContextKind::Flex || pk == FormattingContextKind::Grid) return true;  // flex/grid items
   }
-  if (hasNonNoneGeneric(s, css::PropertyId::Contain)) return true;  // contain: layout|paint|content|strict
-  return hasNonNoneGeneric(s, css::PropertyId::ColumnCount) || hasNonNoneGeneric(s, css::PropertyId::ColumnWidth);
+  const style::ContainFlags contain = style::containFlags(s);
+  if (contain.layout || contain.paint) return true;  // CSS Containment 2 §3.2, §3.3
+  return s.columnCount().has_value() || !s.columnWidth().isAuto();  // CSS Multicol 1 §2
 }
 
 bool LayoutBox::isBlockContainer() const {
@@ -393,6 +411,20 @@ LayoutReplaced::LayoutReplaced(dom::Element* element, std::shared_ptr<const styl
                                ReplacedKind kind)
     : LayoutBox(LayoutObjectKind::Replaced, element, std::move(style)), replacedKind_(kind) {}
 
+LayoutReplaced::LayoutReplaced(std::shared_ptr<const style::ComputedStyle> style, RefPtr<style::StyleImage> image)
+    : LayoutBox(LayoutObjectKind::Replaced, nullptr, std::move(style)), image_(std::move(image)),
+      replacedKind_(ReplacedKind::Image) {}
+
+LayoutGeneratedImage::LayoutGeneratedImage(dom::Element& element, std::shared_ptr<const style::ComputedStyle> style,
+                                           RefPtr<style::StyleImage> image)
+    : LayoutReplaced(&element, std::move(style), ReplacedKind::Image) {
+  image_ = std::move(image);
+}
+
+gfx::IntrinsicSize LayoutGeneratedImage::intrinsicSize() const {
+  return image_ ? image_->intrinsicSize(style().effectiveZoom()) : gfx::IntrinsicSize();
+}
+
 // CSS 2.1 §10.3.2 / HTML §15.4.1: the default object size is 300x150 for canvas, iframe, video, embed and object;
 // images get their natural size from layout-replaced-forms.
 gfx::IntrinsicSize LayoutReplaced::intrinsicSize() const {
@@ -402,9 +434,14 @@ gfx::IntrinsicSize LayoutReplaced::intrinsicSize() const {
   return {300.f, 150.f, 2.f};
 }
 
-LayoutListMarker::LayoutListMarker(dom::Element& listItem, std::shared_ptr<const style::ComputedStyle> style)
-    : LayoutBox(LayoutObjectKind::ListMarker, &listItem, std::move(style), dom::PseudoKey(dom::PseudoId::Marker)) {}
+LayoutListMarker::LayoutListMarker(dom::Element& listItem, std::shared_ptr<const style::ComputedStyle> style,
+                                   const dom::PseudoKey& key)
+    : LayoutBox(LayoutObjectKind::ListMarker, &listItem, std::move(style), key) {}
 
 String LayoutListMarker::markerText() const { return markerText_; }
+RefPtr<style::StyleImage> LayoutListMarker::markerImage() const { return style().listStyleImage(); }
+bool LayoutListMarker::isSymbolMarker() const {
+  return style().contentData().isNormal() && !style().listStyleImage() && isSymbolListStyle(style().listStyleType());
+}
 
 }  // namespace web::layout

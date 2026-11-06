@@ -34,7 +34,12 @@ class LayoutView final : public LayoutBox {
   gfx::LayoutRect documentRect() const;             // scrollable overflow of the root (scrollWidth/Height)
   PhysicalRect documentRectPhysical() const;
   ScrollableArea& viewportScroller() { return *scrollableArea(); }
-  const std::vector<LayoutBox*>& topLayerBoxes() const { return topLayer_; }
+  const std::vector<LayoutBox*>& topLayerBoxes() const { return topLayer_; }  // CSS Position 4 §2, top-layer order
+  void setTopLayerBoxes(std::vector<LayoutBox*> boxes) { topLayer_ = std::move(boxes); }
+  void removeTopLayerBox(LayoutBox*);
+  // Whether anything in the tree shows a counter, a quote or a marker (CounterTree::update is a no-op otherwise).
+  bool hasCounterUsers() const { return hasCounterUsers_; }
+  void setHasCounterUsers(bool v) { hasCounterUsers_ = v; }
   LayoutTreeBuilder& treeBuilder() { return *treeBuilder_; }
 
  private:
@@ -42,6 +47,7 @@ class LayoutView final : public LayoutBox {
   dom::Document& document_;
   style::StyleEngine* engine_ = nullptr;
   gfx::LayoutSize viewport_;
+  bool hasCounterUsers_ = false;
   std::vector<LayoutBox*> topLayer_;
   std::unique_ptr<LayoutTreeBuilder> treeBuilder_;
   std::unique_ptr<LayoutTreeDetacher> detacher_;

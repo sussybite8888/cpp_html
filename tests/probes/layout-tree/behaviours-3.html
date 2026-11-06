@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><style>ol,ul,menu,dir,div{list-style-type:decimal}.cl::before{content:counter(list-item)}</style>
+<menu><li id=a1>a<div><li id=a2>b</li></div></li><li id=a3>c</li></menu>
+<dir><li id=b1>a<div><li id=b2>b</li></div></li><li id=b3>c</li></dir>
+<ul><li id=c1>a<div><li id=c2>b</li></div></li><li id=c3 value=7>c</li><li id=c4>d</li></ul>
+<div id=x><span class=cl id=d0></span><menu><li class=cl id=d1>a</li></menu><span class=cl id=d2></span><dir><li class=cl id=d3>a</li></dir><span class=cl id=d4></span><ul><li class=cl id=d5>a</li></ul><span class=cl id=d6></span><ol start=4><li class=cl id=d7>a</li></ol><span class=cl id=d8></span></div>
+<style>.cs{contain:style;counter-increment:w 5}.cs::before{content:counter(w)}.w::before{content:"["counter(w)"]"}.ww::before{content:"["counters(w,".")"]"}.rr{counter-reset:w 9}.se{counter-set:w 3}</style>
+<div style="counter-reset:w 1"><div id=r1 class=cs><span id=r2 class=w style="counter-increment:w"></span><span id=r2b class=ww style="counter-increment:w"></span><span id=r2c class=ww style="counter-set:w 40"></span><span id=r2d class=ww></span><span id=r2e class="ww rr"></span><span id=r2f class=ww style="counter-increment:w"></span></div><span id=r3 class=w></span></div>
+<style>.q::before{content:open-quote}.q::after{content:close-quote}.cq{contain:style}</style>
+<div><span class=q id=s1><span class=cq id=s2><span class=q id=s3></span><span id=s4 class=q></span></span><span class=q id=s5></span></span></div>
+<style>.xc::after{content:close-quote} .xo::before{content:open-quote}</style><span class=xc id=t1></span><span class=xc id=t2></span><span class=xo id=t3></span>
+<div style="counter-reset:z 1"><span style="display:none;counter-increment:z 100"></span><span style="display:contents;counter-increment:z 10"><span id=u1 style="counter-increment:z"></span></span><span id=u2 class=zz></span><img style="counter-increment:z 1000" id=u3><span id=u4 class=zz></span></div><style>.zz::before{content:counter(z)} #u1::before{content:counter(z)}</style>
+<style>.mk::marker{counter-increment:mm 3}.mk::before{content:counter(mm)}</style><ul><li id=v1 class=mk>t</li></ul>
+<style>li.after-m::after{content:counter(list-item,upper-roman)}</style><ol start=3><li class=after-m id=v2>t</li></ol>
+<div style="counter-reset:n 2 n 3 m;counter-increment:n n m 2 m;counter-set:m 9 m 10" id=y0><span id=y1 class=yy></span></div><style>.yy::before{content:counter(n)" "counter(m)}</style>
+<div style="display:flex" id=f0>abc<span>d</span> <span>e</span>fg <!-- -->h</div>

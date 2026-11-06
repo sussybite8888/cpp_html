@@ -19,6 +19,7 @@
 #include "layout/geometry/logical.h"
 #include "layout/layout_types.h"
 #include "style/computed_style.h"
+#include "style/types/box.h"
 
 namespace web::dom {
 class Text;
@@ -36,6 +37,12 @@ class PhysicalBoxFragment;
 class ScrollableArea;
 struct AnchorScrollData;
 
+// CSS Display 3 §2.4: `list-item`, with the outer and inner types Chrome accepts next to it.
+inline bool styleIsListItem(const style::ComputedStyle& s) {
+  return s.display() == style::EDisplay::ListItem || s.displayForm() == style::EDisplayForm::InlineListItem ||
+         s.displayForm() == style::EDisplayForm::InlineFlowRootListItem;
+}
+
 enum class LayoutObjectKind : uint8_t { Text, Inline, Box, Replaced, ListMarker, View, Foreign };
 enum class FormattingContextKind : uint8_t { Block, Flex, Grid, Table, TableRowGroup, TableRow, TableCell,
   TableColumn, Replaced, Fieldset, Frameset, MathML, Ruby, Foreign };
@@ -51,6 +58,12 @@ class LayoutObject {
   bool isAnonymous() const { return !node_; }
   const dom::PseudoKey& pseudoKey() const { return pseudoKey_; }  // ::before/::after/::marker... (id + argument)
   bool isPseudoElement() const { return !pseudoKey_.isNone(); }
+  // A box the tree builder created without a node: block wrapper of inline content (CSS 2.1 §9.2.1.1), anonymous
+  // flex or grid item, wrapper of a block inside an inline, or a table fixup box.
+  bool isAnonymousBox() const { return !node_ && isBox(); }
+  // The anonymous block that holds block-level children of a LayoutInline (LayoutNG block-in-inline, layout.md §3):
+  // the inline stays one object and this box is a block-level item of the inline formatting context.
+  bool isBlockInInline() const;
   const style::ComputedStyle& style() const { return *style_; }
   const std::shared_ptr<const style::ComputedStyle>& styleRef() const { return style_; }
   // ARCHITECTURE.md §8.2: maps the difference onto dirty bits (layout/reattach -> needsLayout + intrinsic sizes;
@@ -99,10 +112,16 @@ class LayoutObject {
   bool isListMarker() const { return kind_ == LayoutObjectKind::ListMarker; }
   bool isForeign() const { return kind_ == LayoutObjectKind::Foreign; }
   bool isFloating() const;              // float != none, not out of flow, not the root
-  bool isOutOfFlowPositioned() const;   // position: absolute | fixed (boxes only)
+  // position: absolute | fixed (boxes only), and LayoutListMarker: an outside marker never takes part in the flow of
+  // its list item, so every sibling walk, margin-collapsing path and inline run skips it (CSS Lists 3 §3.5). The block
+  // algorithm that positions markers checks isListMarker() first; its containing block is the list item.
+  bool isOutOfFlowPositioned() const;
   bool isFixedPositioned() const;
   bool isInlineLevel() const;           // CSS Display 3 §2.1 outer display inline (text is inline-level)
   bool isDocumentElement() const;
+  // Text, <br> and replaced objects have no children in the box tree (their content is not boxes).
+  bool canHaveChildren() const { return !isText() && !isReplaced(); }
+  bool isLineBreak() const;  // the LayoutText of a <br>
   // Establishes the containing block for absolutely positioned descendants (CSS Position 3 §2.1).
   bool canContainAbsolutePositionObjects() const;
   bool canContainFixedPositionObjects() const;
@@ -116,6 +135,7 @@ class LayoutObject {
   void markContainerChainForLayoutAndClearCaches();
 
  private:
+  friend class LayoutTreeBuilder;
   void unregisterFromNode();
   LayoutObjectKind kind_;
   RefPtr<dom::Node> node_;
@@ -128,6 +148,8 @@ class LayoutObject {
   LayoutObject* prev_ = nullptr;
   LayoutObject* next_ = nullptr;
   bool needsLayout_ = true, childNeedsLayout_ = false, intrinsicSizesDirty_ = true, needsPaint_ = true;
+  // Tree builder bookkeeping: this object's child list changed (normalize it) / some descendant's did.
+  bool childListDirty_ = false, descendantChildListDirty_ = false;
 };
 
 // Margins, borders and padding helpers from style (CSS 2.1 §8).
@@ -167,10 +189,23 @@ class LayoutInline final : public LayoutBoxModelObject {
 
 class LayoutText : public LayoutObject {
  public:
-  LayoutText(dom::Node*, std::shared_ptr<const style::ComputedStyle>, String text);
+  // `node`: the Text node (registered as its layout object), the <br>/<wbr> element, or null for generated text.
+  // A non-empty `pseudo` is the ::first-letter part of a split text: it names the Text node but does not register.
+  LayoutText(dom::Node*, std::shared_ptr<const style::ComputedStyle>, String text, const dom::PseudoKey& pseudo = {});
   dom::Text* textNode() const;               // null for generated text (content: "x", markers)
-  const String& text() const { return text_; }  // after text-transform and -webkit-text-security
-  void setText(String transformed, bool forceRelayout);
+  // The text this object lays out. layout-inline-breaking applies text-transform and -webkit-text-security while
+  // collecting items, where it can keep the offset mapping; the tree holds the untransformed characters.
+  const String& text() const { return text_; }
+  void setText(String text, bool forceRelayout);
+  // CSS Pseudo 4 §2.4 ::first-letter splits a Text node's characters between a first-letter part and this remainder
+  // (Blink's LayoutTextFragment pair): text() starts at DOM offset textStartOffset() of textNode(). Zero otherwise.
+  uint32_t textStartOffset() const { return textStartOffset_; }
+  void setTextStartOffset(uint32_t offset) { textStartOffset_ = offset; }
+  LayoutObject* firstLetterPart() const { return firstLetterPart_; }  // the first-letter box split off this text
+  void setFirstLetterPart(LayoutObject* part) { firstLetterPart_ = part; }
+  // The `content` item this generated text shows (counter(), counters(), quotes: CounterTree fills text()).
+  const style::ContentItem* contentItem() const { return contentItem_.get(); }
+  void setContentItem(const style::ContentItem& item) { contentItem_ = std::make_unique<style::ContentItem>(item); }
   bool isWhitespaceOnly() const;
   // Inline item range in the containing block's InlineItemsData (set by InlineNode).
   uint32_t firstItemIndex() const { return firstItemIndex_; }
@@ -183,6 +218,9 @@ class LayoutText : public LayoutObject {
 
  private:
   String text_;
+  uint32_t textStartOffset_ = 0;
+  LayoutObject* firstLetterPart_ = nullptr;
+  std::unique_ptr<style::ContentItem> contentItem_;
   uint32_t firstItemIndex_ = 0, itemCount_ = 0;
   std::vector<InlineFragmentRef> fragmentRefs_;
 };
@@ -202,7 +240,7 @@ class LayoutBox : public LayoutBoxModelObject {
   // captions, contain: layout|paint, multicol, the root (CSS 2.1 §9.4.1, CSS Display 3 §2.3).
   bool establishesNewFormattingContext() const;
   bool isBlockContainer() const;
-  bool hasInlineChildren() const;  // every child is inline-level (an inline formatting context)
+  bool hasInlineChildren() const;  // every in-flow child is inline-level (an inline formatting context)
   bool isScrollContainer() const;  // overflow-x or overflow-y is hidden|scroll|auto (CSS Overflow 3 §3)
   // A foreign box (SVG root, MathML) supplies its own algorithm; null for CSS boxes.
   virtual ForeignLayoutAlgorithm* foreignLayoutAlgorithm() const { return nullptr; }
@@ -268,21 +306,42 @@ class LayoutReplaced : public LayoutBox {
  public:
   enum class ReplacedKind : uint8_t { Image, Canvas, Video, IFrame, Embed, Object, Frame, FormControl, Other };
   LayoutReplaced(dom::Element*, std::shared_ptr<const style::ComputedStyle>, ReplacedKind);
+  LayoutReplaced(std::shared_ptr<const style::ComputedStyle>, RefPtr<style::StyleImage>);  // anonymous: see below
   ReplacedKind replacedKind() const { return replacedKind_; }
   FormattingContextKind formattingContextKind() const override { return FormattingContextKind::Replaced; }
   // Natural size and ratio (CSS Images 3 §4); wave 0: 300x150 for canvas/iframe/video/embed/object, none otherwise.
   virtual gfx::IntrinsicSize intrinsicSize() const;
   virtual bool hasIntrinsicContent() const { return false; }
 
+ protected:
+  RefPtr<style::StyleImage> image_;
+
  private:
   ReplacedKind replacedKind_;
 };
 
-class LayoutListMarker final : public LayoutBox {  // outside markers; inside markers are inline LayoutText
+// An image from `content` or list-style-image (CSS Content 3 §2, CSS Lists 3 §3.1), or an element whose `content` is
+// a single image (Blink's LayoutImage over StyleGeneratedImage). `image` is null until a StyleImage factory exists.
+class LayoutGeneratedImage final : public LayoutReplaced {
  public:
-  LayoutListMarker(dom::Element& listItem, std::shared_ptr<const style::ComputedStyle>);
+  LayoutGeneratedImage(std::shared_ptr<const style::ComputedStyle> style, RefPtr<style::StyleImage> image)
+      : LayoutReplaced(std::move(style), std::move(image)) {}
+  LayoutGeneratedImage(dom::Element& element, std::shared_ptr<const style::ComputedStyle> style,
+                       RefPtr<style::StyleImage> image);
+  const RefPtr<style::StyleImage>& image() const { return image_; }
+  gfx::IntrinsicSize intrinsicSize() const override;
+  bool hasIntrinsicContent() const override { return image_ != nullptr; }
+};
+
+// The box of an outside ::marker (CSS Lists 3 §3.5), always the first child of its list item, generated children
+// inside: its text (what markerText() returns) or a LayoutGeneratedImage. Inside markers are LayoutInlines with the
+// same children. Which ordinal and text it shows is computed by CounterTree in tree order.
+class LayoutListMarker final : public LayoutBox {
+ public:
+  LayoutListMarker(dom::Element& listItem, std::shared_ptr<const style::ComputedStyle>, const dom::PseudoKey&);
   String markerText() const;
-  RefPtr<style::StyleImage> markerImage() const { return nullptr; }
+  RefPtr<style::StyleImage> markerImage() const;
+  bool isSymbolMarker() const;  // disc, circle, square, disclosure-*: painted as a shape, not a glyph
   void setMarkerText(String t) { markerText_ = std::move(t); }
 
  private:
