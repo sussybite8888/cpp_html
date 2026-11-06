@@ -178,7 +178,8 @@ std::optional<LogicalSize> formControlIntrinsicSize(const LayoutBox& box) {
       const auto* input = static_cast<const html::HTMLInputElement*>(&e);
       float width = textFieldContentWidth(s, input->size());
       if (input->inputType() == html::forms::InputType::Number) width += formmetrics::kSpinButtonWidth;
-      return LogicalSize{LayoutUnit::fromFloatCeil(width), kIndefiniteSize};
+      // The inner editor always has one line, also when the field is empty (Blink gives it the control's line height).
+      return LogicalSize{LayoutUnit::fromFloatCeil(width), computedLineHeight(s)};
     }
     case FormControlKind::TextArea: {
       const auto* area = static_cast<const html::HTMLTextAreaElement*>(&e);

@@ -24,3 +24,14 @@ select:not(:-internal-list-box) option,
 select:not(:-internal-list-box) optgroup {
     display: none !important;
 }
+
+/* A list-box row has 1px of padding below the line; html.css writes it through -internal-auto-base too. */
+select:-internal-list-box option {
+    padding-block-end: 1px;
+}
+
+/* HTMLTextAreaElement::CollectStyleForPresentationAttribute: wrap=off keeps lines and scrolls sideways. */
+textarea[wrap="off" i] {
+    white-space: pre;
+    overflow-wrap: normal;
+}

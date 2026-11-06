@@ -56,9 +56,14 @@ struct AltTextSizes {
   LayoutUnit minContent, maxContent;
 };
 
+// Chrome shows the 16x16 broken-image icon before the alt text of an inline <img> (measured: "alt text" 41.25px wide
+// gives a 57.25px box).
+constexpr float kBrokenImageIconWidth = 16;
+
 AltTextSizes altTextContentWidths(const LayoutReplaced& box) {
   const std::u16string text = collapsedAlt(imageAltText(box));
-  return {LayoutUnit::fromFloatCeil(longestWord(box.style(), text)), LayoutUnit::fromFloatCeil(textWidth(box.style(), text))};
+  return {LayoutUnit::fromFloatCeil(longestWord(box.style(), text) + kBrokenImageIconWidth),
+          LayoutUnit::fromFloatCeil(textWidth(box.style(), text) + kBrokenImageIconWidth)};
 }
 
 // The used border-box size of an alt-text image: its text, wrapped at the available width, unless CSS gives a size.

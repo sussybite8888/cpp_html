@@ -4,6 +4,7 @@
 // it, in an anonymous block that is a block-level item of the inline formatting context), Flexbox 1 §4 / Grid 2 §6
 // (text runs become anonymous items), and the call sites of the table and ruby fixups. Runs follow Blink's
 // GetInlineRun: a wrapped run starts at the first inline-level or neutral child and takes the neutral ones along.
+#include "layout/forms/fieldset_layout.h"
 #include "layout/layout_tree_builder.h"
 #include "layout/layout_view.h"
 #include "layout/ruby/ruby_fixup.h"
@@ -221,7 +222,10 @@ void LayoutTreeBuilder::normalizeChildList(LayoutObject& object) {
   if (box.foreignLayoutAlgorithm()) return;
   const FormattingContextKind kind = box.formattingContextKind();
   // A wrapper's shape is its parent's business (markChildListChanged marks the parent too).
-  if (!isWrapper(box)) {
+  if (!isWrapper(box) && kind == FormattingContextKind::Fieldset && isFieldsetBox(box)) {
+    // layout-replaced-forms: rendered legend + one anonymous flow-root content box (forms/fieldset_layout.h).
+    if (LayoutBox* content = arrangeFieldsetChildren(*this, box)) normalizeChildList(*content);
+  } else if (!isWrapper(box)) {
     switch (kind) {
       case FormattingContextKind::Flex: case FormattingContextKind::Grid: normalizeFlexOrGridItems(box); break;
       case FormattingContextKind::Block: case FormattingContextKind::TableCell: case FormattingContextKind::Fieldset:
