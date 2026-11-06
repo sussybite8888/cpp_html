@@ -690,7 +690,7 @@ TEST(PaintStacking, AppendixEOrder) {
   EXPECT_PIXEL(px, 90, 5, kRed);        // negative z over the context background
   EXPECT_PIXEL(px, 90, 15, kGreen);     // block background over negative z
   EXPECT_PIXEL(px, 40, 25, kBlue);      // float over the block background
-  EXPECT_PIXEL(px, 60, 45, gfx::Color(0, 1, 0));   // the block outside the float
+  EXPECT_PIXEL(px, 90, 45, gfx::Color(0, 1, 0));   // the block, right of the float and the inline-block
   EXPECT_PIXEL(px, 18, 45, gfx::Color(0, 1, 1));   // the abspos z-auto over floats and inlines
   EXPECT_PIXEL(px, 5, 45, gfx::Color(1, 0, 1));    // the z-index 1 over everything
 }
