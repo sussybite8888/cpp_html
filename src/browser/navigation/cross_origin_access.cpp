@@ -14,13 +14,14 @@ namespace web::browser {
 
 namespace {
 
-// `value` (owned) is what the original getter returned: a Window's global, seen by the running script's realm as itself or as a
-// cross-origin proxy. Script of another origin holding this element is impossible, so entry and accessor agree on real pages.
+// `value` (owned) is what the original getter returned: a Window's global, seen from the getter's realm as itself or as a cross-origin
+// proxy. That realm stands for the script: only script same-origin with an element or an event can hold it at all. (The entry realm
+// would not do: a promise job of a retired frame is the entry realm of whatever it calls.)
 JSValue filterWindow(JSContext* ctx, JSValue value) {
   if (!JS_IsObject(value)) return value;
   js::Runtime* runtime = js::runtimeFor(ctx);
   js::Realm* target = runtime ? runtime->realmForGlobal(JS_VALUE_GET_PTR(value)) : nullptr;
-  js::Realm* accessing = js::Realm::entry() ? js::Realm::entry() : js::realmFor(ctx);
+  js::Realm* accessing = js::realmFor(ctx);
   if (!target || !accessing || target == accessing) return value;
   Frame* from = frameOfDocument(accessing->document());
   Frame* to = frameOfDocument(target->document());

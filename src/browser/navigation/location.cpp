@@ -50,7 +50,7 @@ url::URL Location::currentURL() const {
 bool Location::accessible(ExceptionState& es) const {
   dom::Document* mine = window_ ? window_->document() : nullptr;
   dom::Document* entry = entryDocument();
-  if (!mine || !entry || sameOriginDomain(*mine, *entry)) return true;
+  if (!mine || !entry || !entry->host() || sameOriginDomain(*mine, *entry)) return true;
   es.throwSecurityError(String("Blocked a frame with origin \"") + ascii(entry->origin()) + "\" from accessing a cross-origin frame.");
   return false;
 }
