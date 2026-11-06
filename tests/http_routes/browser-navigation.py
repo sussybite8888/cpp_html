@@ -93,4 +93,22 @@ ROUTES = {
     "/nav/refresh0": lambda h: html(h, b"<!DOCTYPE html><meta http-equiv=refresh content='0; url=/nav/log.html?refreshed'>"),
     "/nav/refresh5": lambda h: html(h, b"<!DOCTYPE html><meta http-equiv=refresh content='5; url=/nav/log.html?refreshed5'><p>waiting"),
     "/nav/refreshheader": lambda h: html(h, b"<!DOCTYPE html><p>header", extra=[("Refresh", "0; url=/nav/log.html?header")]),
+    # HTML §4.2.5.3 "shared declarative refresh steps": a javascript: URL never runs, from the element or from the header.
+    "/nav/refreshjs": lambda h: html(h, b"<!DOCTYPE html><meta http-equiv=refresh content='0; url=javascript:parent.refreshRan=1'><p id=stayed>meta"),
+    "/nav/refreshjsheader": lambda h: html(h, b"<!DOCTYPE html><p id=stayed>header", extra=[("Refresh", "0; url=javascript:parent.refreshRan=1")]),
+    # document.open on a blank frame while the parent is still parsing: the owner hears `load` before the parent's own.
+    "/nav/openparsing": lambda h: html(h, b"""<!DOCTYPE html><iframe id=f></iframe><script>
+      window.seen = [];
+      addEventListener('load', function() { seen.push('parent load'); });
+      var f = document.getElementById('f');
+      f.addEventListener('load', function() { seen.push('owner load rs=' + document.readyState); });
+      var d = f.contentDocument;
+      d.open();
+      d.write('<p>w</p><script>parent.seen.push("wrote " + (parent.document === document ? "self" : "parent reached"))<' + '/script>');
+      d.close();
+      seen.push('closed ' + d.readyState);
+      </script>"""),
+    "/nav/mailtoload": lambda h: html(h, b"<!DOCTYPE html><script>location.href = 'mailto:a@b.c';</script><p id=kept>kept"),
+    "/nav/badpng.png": lambda h: h.respond(200, [("Content-Type", "image/png")], b"not an image"),
+    "/nav/clip.mp4": lambda h: h.respond(200, [("Content-Type", "video/mp4")], b"not a video"),
 }

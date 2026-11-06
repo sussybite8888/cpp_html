@@ -320,14 +320,16 @@ TEST(ChromeProbes, AFileChildIsCrossOrigin) {
   EXPECT_EQ(o["child"]["ancestors"].serialize(0), std::string("[\"file://\"]"));
   EXPECT_EQ(o["stale"]["closed"].asBool(), true);  // the documented deviation: contentWindow changes when the child navigates
   EXPECT_EQ(o["stale"]["sameObject"].asBool(), false);
+  EXPECT_EQ(o["blankOpen"]["contentDocument"].asBool(), true);
+  EXPECT_EQ(o["blankOpen"]["contentWindowDocument"].asBool(), true);
+  EXPECT_EQ(o["blankOpen"]["saw"].asString(), std::string("a file: page"));
 }
 
 #if CPP_HTML_ENABLE_CURL
 // tests/probes/browser-navigation/navigation.js. What differs, by owner:
-//  html-interactive-scripting (src/html/elements/scripting/document_apis.cpp): document.open() gets no entry document, so the document
-//    keeps its URL instead of taking the opener's.
-//  html-parser: document.close() runs "the end" in a task where Chrome is complete at once; "abort a parser" fires readystatechange for
-//    "interactive" too, which Chrome skips.
+//  html-parser: document.close() runs "the end" in a task (Impl::theEnd posts finishedParsing) where Chrome is complete inside close(),
+//    so the load event and the owner's come right after close() instead of inside it (.frames.openReadyClosed and most of .documentOpen
+//    below); "abort a parser" fires readystatechange for "interactive" too, which Chrome skips.
 //  browser-core (src/browser/frame.cpp): a removed frame's document hears no pagehide, visibilitychange or unload: frameOwnerRemoved
 //    detaches inside the DOM removal, where script may not run.
 //  The documented deviation: contentWindow changes when the child navigates.
@@ -346,14 +348,19 @@ TEST(ChromeProbes, NavigationBehaviour) {
   std::optional<JsonValue> ours = r.runProbe(probeDir() + "navigation.js", &error);
   ASSERT_TRUE(ours) << error;
   expectSameAsChrome(*chrome, *ours,
-                     {".frames.openDone.url", ".frames.openReadyClosed", ".frames.stop.log", ".removeOrder", ".responses.emptyerrorAfterLoad.sameWindow",
-                      ".responses.svg.html"});
+                     {".frames.openReadyClosed", ".frames.stop.log", ".removeOrder", ".responses.emptyerrorAfterLoad.sameWindow", ".responses.svg.html",
+                      ".documentOpen.closed.ready", ".documentOpen.closed.loads", ".documentOpen.again.ready", ".documentOpen.again.loads", ".documentOpen.onload",
+                      ".documentOpen.afterClose.ready", ".documentOpen.afterClose.loads", ".documentOpen.order", ".documentOpen.withImage.ready",
+                      ".documentOpen.httpClosed.ready", ".documentOpen.httpLater.closed.ready", ".documentOpen.httpLater.closed.loads",
+                      ".documentOpen.httpLater.settled.order", ".documentOpen.srcdocLater.closed.ready", ".documentOpen.srcdocLater.closed.loads",
+                      ".documentOpen.srcdocLater.settled.order", ".documentOpen.fromLoad.order", ".documentOpen.srcBlank.loads", ".documentOpen.pending.ready",
+                      ".documentOpen.pending.loads", ".documentOpen.sandboxedSameOrigin.loads", ".documentOpen.whileParsing"});
 }
 
 TEST(ChromeProbes, TopLevelSynthesizedDocuments) {
   useBindings();
   ASSERT_TRUE(server().port > 0);
-  for (const auto& [path, name] : std::vector<std::pair<const char*, const char*>>{{"/nav/pixel.png", "top_image"}, {"/nav/text.txt", "top_text"}, {"/nav/data.json", "top_json"}}) {
+  for (const auto& [path, name] : std::vector<std::pair<const char*, const char*>>{{"/nav/pixel.png", "top_image"}, {"/nav/badpng.png", "top_badimage"}, {"/nav/text.txt", "top_text"}, {"/nav/data.json", "top_json"}}) {
     std::optional<JsonValue> chrome = readChrome(name);
     ASSERT_TRUE(chrome);
     HeadlessRenderer r{HeadlessOptions()};
@@ -488,6 +495,61 @@ TEST(MainFrame, ARefusedOrFailedNavigationKeepsTheDocument) {
   EXPECT_TRUE(r.page().isLoadComplete());
 }
 
+// Only the embedder's own load can fail the page: a page's navigation that goes nowhere leaves it as it was, Page::load included.
+TEST(MainFrame, APageWhoseOwnNavigationGoesNowhereHasNotFailed) {
+  useBindings();
+  ASSERT_TRUE(server().port > 0);
+  HeadlessRenderer r{HeadlessOptions()};
+  std::string error, page = server().url("/nav/blank.html");
+  ASSERT_TRUE(r.load(page, &error)) << error;
+  if (!jsAvailable(r.page())) return;
+  FrameLoader& loader = r.page().mainFrame().loader();
+  dom::Document* document = r.page().mainFrame().document();
+  for (const char* target : {"mailto:a@b.c", "tel:123", "myapp://x", "http://127.0.0.1:1/refused"}) {
+    evalString(r, std::string("location.href = '") + target + "'; ''");
+    r.runUntil([&] { return !loader.isLoading(); });
+    EXPECT_EQ(r.page().mainFrame().document(), document) << target;
+    EXPECT_FALSE(loader.lastNavigationFailed()) << target;
+    EXPECT_TRUE(r.page().isLoadComplete()) << target;
+  }
+  HeadlessRenderer during{HeadlessOptions()};
+  ASSERT_TRUE(during.load(server().url("/nav/mailtoload"), &error)) << error;
+  EXPECT_EQ(evalString(during, "document.getElementById('kept').textContent"), std::string("kept"));
+  // A load that never had a document still fails, and so does the embedder's own from a page that has one.
+  HeadlessRenderer refused{HeadlessOptions()};
+  EXPECT_FALSE(refused.load("http://127.0.0.1:1/refused", &error));
+}
+
+// HTML §8.4.1 at the top level, where no script of the page can watch across it.
+TEST(MainFrame, DocumentOpenInTheMainFrame) {
+  useBindings();
+  ASSERT_TRUE(server().port > 0);
+  HeadlessRenderer r{HeadlessOptions()};
+  std::string error, page = server().url("/nav/blank.html#frag");
+  ASSERT_TRUE(r.load(page, &error)) << error;
+  if (!jsAvailable(r.page())) return;
+  std::string origin = r.page().mainFrame().document()->origin();
+  // Open with no close(): the page has nothing to wait for.
+  evalString(r, "document.open(); document.write('<p id=w>w</p>'); ''");
+  r.page().eventLoop().runUntilIdle(0.05);
+  EXPECT_TRUE(r.page().isLoadComplete());
+  EXPECT_EQ(r.page().mainFrame().document()->origin(), origin);
+  EXPECT_EQ(evalString(r, "document.readyState"), std::string("loading"));
+  EXPECT_EQ(documentURL(r), page);
+  evalString(r, "window.loads = 0; addEventListener('load', () => loads++); document.close(); ''");
+  r.runUntil([&] { return evalString(r, "document.readyState") == "complete"; });
+  EXPECT_EQ(evalString(r, "String(loads)"), std::string("1"));
+  EXPECT_TRUE(r.page().isLoadComplete());
+  // An implicit open from a write, and a navigation still works afterwards.
+  evalString(r, "document.write('<p>implicit</p>'); document.close(); ''");
+  r.runUntil([&] { return evalString(r, "document.readyState") == "complete"; });
+  EXPECT_EQ(evalString(r, "document.body.textContent"), std::string("implicit"));
+  std::string other = server().url("/nav/other.html");
+  r.page().load(url::URL::parse(std::string_view(other)));
+  r.runUntil([&] { return documentURL(r) == other && r.page().isLoadComplete(); });
+  EXPECT_EQ(documentURL(r), other);
+}
+
 TEST(MainFrame, TheSecondNavigationWinsAndTheFirstResponseIsIgnored) {
   useBindings();
   ASSERT_TRUE(server().port > 0);
@@ -519,6 +581,16 @@ TEST(MainFrame, RefreshPolicy) {
     ASSERT_TRUE(r.load(server().url("/nav/refreshheader"), &error)) << error;
     r.runUntil([&] { return documentURL(r) == target; });
     EXPECT_EQ(documentURL(r), target);
+  }
+  // §4.2.5.3: "If urlRecord's scheme is javascript, then return."
+  for (const char* route : {"/nav/refreshjs", "/nav/refreshjsheader"}) {
+    HeadlessRenderer r{HeadlessOptions()};
+    std::string error, page = server().url(route);
+    ASSERT_TRUE(r.load(page, &error)) << error;
+    if (!jsAvailable(r.page())) return;
+    r.page().eventLoop().runUntilIdle(0.1);
+    EXPECT_EQ(evalString(r, "String(window.refreshRan)"), std::string("undefined")) << route;
+    EXPECT_EQ(documentURL(r), page);
   }
   {
     HeadlessRenderer r{HeadlessOptions()};
@@ -610,9 +682,8 @@ TEST(Robustness, NavigationsToNonsense) {
 }
 
 // src/dom/event_dispatch.cpp: removing a once listener can finalize its target's wrapper while the listener list is mid-erase, and
-// the finalizer walks that list. Contract request to dom-core: move the callback out of the entry before erasing it.
+// the finalizer walks that list.
 TEST(Robustness, AOnceListenerHoldingTheLastReferenceToItsTarget) {
-  TEST_SKIP_UNTIL("proto-followups");
   useBindings();
   HeadlessRenderer r{HeadlessOptions()};
   std::string error;

@@ -4,4 +4,6 @@ return {
   title: document.title,
   type: document.contentType,
   characterSet: document.characterSet,
+  compatMode: document.compatMode,
+  doctype: document.doctype === null ? null : document.doctype.name,
 };

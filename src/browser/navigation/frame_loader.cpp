@@ -266,8 +266,12 @@ void FrameLoader::navigate(NavigationRequest request) {
     }
   }
   bool historyLoad = request.kind == Kind::BackForward || request.kind == Kind::Reload;
-  // The meta element asks through Frame::navigate as a replacing navigation with no script behind it.
-  if (!historyLoad && request.replace && !source && request.kind == Kind::Normal && request.referrer.isValid() && document && !initialEmpty_) {
+  request.pageInitiated = !historyLoad && (source || request.referrer.isValid());
+  // The meta element asks through Frame::navigate, from a task: a replacing navigation with no script behind it.
+  bool declarativeRefresh = !historyLoad && request.replace && !source && request.kind == Kind::Normal && request.referrer.isValid();
+  // §4.2.5.3 "shared declarative refresh steps": "If urlRecord's scheme is javascript, then return."
+  if (declarativeRefresh && request.url.scheme() == "javascript") return;
+  if (declarativeRefresh && document && !initialEmpty_) {
     bool blocked = sandboxFlags_ & html::kSandboxAutomaticFeatures;
     if (blocked || (frame_.page().settings().headless && hasDelayedDeclarativeRefresh(*document))) return;
   }
@@ -295,11 +299,10 @@ void FrameLoader::navigate(NavigationRequest request) {
       return;
     }
     // Blink: about:srcdoc is only for srcdoc frames; script may not put a data: URL at the top level; and a web page may not reach a file.
-    bool scripted = source || request.referrer.isValid();
     std::string blocked;
     if (isAboutSrcdoc(request.url)) blocked = "Not allowed to load local resource: about:srcdoc";
-    else if (scripted && !frame_.parent() && request.url.isDataURL()) blocked = "Not allowed to navigate top frame to data URL";
-    else if (scripted && request.url.isFileURL() && request.referrer.isHttpFamily()) blocked = "Not allowed to load local resource: " + request.url.serialize();
+    else if (request.pageInitiated && !frame_.parent() && request.url.isDataURL()) blocked = "Not allowed to navigate top frame to data URL";
+    else if (request.pageInitiated && request.url.isFileURL() && request.referrer.isHttpFamily()) blocked = "Not allowed to load local resource: " + request.url.serialize();
     if (!blocked.empty()) {
       console(2, blocked);
       finishWithoutDocument(true);
@@ -447,6 +450,8 @@ void FrameLoader::loadInitialEmptyDocument() {
   // §7.3.1 "append an html element, a head and a body": complete at once, in quirks mode, with no parser and no load event to see.
   RefPtr<dom::Document> document = frame_.document();
   document->setMode(dom::DocumentMode::Quirks);
+  // §7.5.1 "create and initialize a Document": the creator's URL is the initial document's referrer.
+  if (Frame* parent = frame_.parent(); parent && parent->document()) document->setReferrer(documentReferrer(parent->document()->url(), loader::ReferrerPolicy::Default, parent->document()->url()));
   auto element = [&](const char* name) { return document->createElement(dom::QualifiedName::html(AtomicString(name)), false, AtomicString::null(), true); };
   RefPtr<dom::Element> root = element("html");
   ExceptionState ignored;
@@ -456,27 +461,52 @@ void FrameLoader::loadInitialEmptyDocument() {
   document->setParsing(false);
   document->setReadyState(dom::DocumentReadyState::Complete);
   document->setLoadEventFinished(true);
-  armForDocumentOpen(*document);
   navigating_ = false;
 }
 
-// HTML §8.4.1: document.open() runs "the end" again on a document that has finished. Nothing else tells the loader, so the
-// load-pending hook stays armed for it: complete, with a load event for the listeners added since open() erased the others.
+// HTML §8.4.1 "document open steps", the part html::documentOpen leaves out. Whatever URL the document takes, its origin stays (the
+// parser's Document::setURL recomputes it); the entry document lends its URL; the navigation under way and the document's own response
+// end (Blink's CancelClientNavigation), and the document is no longer the initial one.
+void FrameLoader::didOpenDocument(dom::Document& document, const std::string& origin, dom::Document* entry) {
+  if (frame_.document() != &document) return;
+  document.setOrigin(origin);
+  // An opaque origin stays as about:blank: Frame::isSameOrigin tells two of them apart by walking up from about: URLs (contract request
+  // to browser-core), so a file: URL here would lose the parent. Chrome takes the URL there too.
+  if (entry && entry != &document && entry->origin() == origin && origin != "null") setDocumentURL(document, entry->url().withoutFragment());
+  if (currentEntry_) currentEntry_->url = document.url();
+  ++navigationId_;
+  ++loadEventGeneration_;
+  plannedSubmission_ = 0;
+  navigating_ = false;
+  cancelProvisionalLoad();
+  if (documentLoad_) {
+    cancelDocumentLoad();
+    parserStopped_ = true;
+  }
+  kind_ = DocumentKind::HTML;
+  initialEmpty_ = false;
+  committedRealDocument_ = true;
+  armForDocumentOpen(document);
+}
+
+// §13.2.7 "the end" runs again for an opened document, in close() itself unless a subresource holds it back. Chrome's rule (Blink's
+// Document::open keeps load_event_progress_ while the load event runs): opening a document whose load event is running completes it
+// without another one. A finished document only counts as loading again from close() on, because a page that never calls close() has
+// nothing to wait for.
 void FrameLoader::armForDocumentOpen(dom::Document& document) {
+  bool fireLoad = !loadEventRunning_;
   dom::Document* raw = &document;
-  document.setDocumentHasLoadEventPending([this, raw] {
+  if (fireLoad) {
+    document.addEventListener(AtomicString("DOMContentLoaded"),
+                              makeRef<dom::NativeEventListener>([this, raw, alive = std::weak_ptr<bool>(alive_)](dom::Event&) {
+                                if (!alive.expired() && frame_.document() == raw) raw->setLoadEventFinished(false);
+                              }),
+                              dom::AddEventListenerOptions());
+  }
+  document.setDocumentHasLoadEventPending([this, raw, fireLoad] {
     if (frame_.document() != raw) return;
-    RefPtr<dom::Document> keep(raw);
-    raw->eventLoop().postTask(
-        TaskSource::DOMManipulation,
-        [this, keep] {
-          if (frame_.document() != keep.get()) return;
-          keep->setReadyState(dom::DocumentReadyState::Complete);
-          if (frame_.document() != keep.get()) return;
-          if (dom::EventTarget* window = keep->windowEventTarget()) window->dispatchEvent(*dom::Event::create(AtomicString("load")));
-          if (frame_.document() == keep.get()) armForDocumentOpen(*keep);
-        },
-        &tasks_);
+    if (fireLoad) runLoadEventSteps(raw);
+    else raw->setReadyState(dom::DocumentReadyState::Complete);
   });
 }
 
@@ -663,9 +693,12 @@ void FrameLoader::loadFailed(loader::Resource& resource, loader::LoadError) {
   fail(message);
 }
 
+// Only a load the embedder asked for can fail the page: a page's own navigation that goes nowhere (mailto:, an unknown scheme, an
+// unreachable host) leaves the document it started from. Chrome would show an error page for an unreachable host (ARCHITECTURE.md §13
+// has none); a real browser hands the other schemes to the system.
 void FrameLoader::fail(const std::string& message) {
   navigating_ = false;
-  failed_ = true;
+  failed_ = !pending_.pageInitiated || !committedRealDocument_;
   lastError_ = message;
   console(2, message);
   finishWithoutDocument(true);
@@ -689,7 +722,7 @@ void FrameLoader::applyRefreshHeader(const std::string& value) {
   if (!document || (sandboxFlags_ & html::kSandboxAutomaticFeatures)) return;
   String text = String::fromUtf8(value);
   std::optional<html::RefreshDirective> directive = html::parseRefreshContent(text.view(), document->url());
-  if (!directive || (directive->seconds > 0 && frame_.page().settings().headless)) return;
+  if (!directive || directive->url.scheme() == "javascript" || (directive->seconds > 0 && frame_.page().settings().headless)) return;
   url::URL target = directive->url;
   document->eventLoop().postDelayedTask(
       TaskSource::DOMManipulation, directive->seconds,
@@ -796,6 +829,7 @@ void FrameLoader::commitDocument(const url::URL& u, DocumentKind kind, const std
   kind_ = kind;
   committed_ = true;
   frame_.installDocument(doc);
+  if (js::Realm* realm = frame_.realm()) installDocumentOpenSteps(*realm);
   if (parent) ensureCrossOriginAccess();
   dom::Document* raw = doc.get();
   doc->setDocumentHasLoadEventPending([this, raw] {
@@ -826,7 +860,9 @@ void FrameLoader::commitDocument(const url::URL& u, DocumentKind kind, const std
   }
   html::HTMLDocumentParser::Options options;
   options.scriptingEnabled = scripting;
-  options.isSrcdoc = isAboutSrcdoc(u);
+  // A document with no doctype of its own in the markup Chrome synthesizes is in no-quirks mode all the same, which is what the initial
+  // insertion mode does for a srcdoc document (§13.2.6.4.1).
+  options.isSrcdoc = isAboutSrcdoc(u) || kind != DocumentKind::HTML;
   options.timeBudget = 0.01;  // docs/design/browser.md §4: parser tasks yield every ~10 ms
   if (!charset.empty()) options.transportEncoding = encoding::encodingForLabel(std::string_view(charset));
   // §13.2.3.2 step 6: a same-origin parent's encoding, as a tentative guess.
@@ -861,7 +897,12 @@ bool FrameLoader::isLoading() const {
 void FrameLoader::scheduleLoadEventSteps() {
   RefPtr<dom::Document> doc = frame_.document();
   if (!doc) return;
-  frame_.page().eventLoop().postTask(TaskSource::DOMManipulation, [this, doc] { runLoadEventSteps(doc.get()); }, &tasks_);
+  frame_.page().eventLoop().postTask(
+      TaskSource::DOMManipulation,
+      [this, doc, generation = loadEventGeneration_] {
+        if (generation == loadEventGeneration_) runLoadEventSteps(doc.get());  // else document.open() has taken over
+      },
+      &tasks_);
 }
 
 void FrameLoader::applyInitialScroll() {
@@ -873,8 +914,13 @@ void FrameLoader::applyInitialScroll() {
 
 // HTML §13.2.7 "the end" steps 10-15.
 void FrameLoader::runLoadEventSteps(dom::Document* document) {
-  if (!document || frame_.document() != document || document->loadEventFinished()) return;
+  if (!document || frame_.document() != document || document->loadEventFinished() || loadEventRunning_) return;
   RefPtr<dom::Document> keep(document);
+  struct Running {
+    bool& flag;
+    explicit Running(bool& f) : flag(f) { flag = true; }
+    ~Running() { flag = false; }
+  } running(loadEventRunning_);
   document->setReadyState(dom::DocumentReadyState::Complete);
   if (frame_.document() != document) return;
   if (document->url().fragment() || restoreScrollPending_) applyInitialScroll();
@@ -884,7 +930,7 @@ void FrameLoader::runLoadEventSteps(dom::Document* document) {
     for (dom::Element* e = dom::ElementTraversal::firstWithin(*document); e; e = dom::ElementTraversal::next(*e)) {
       if (e->isHTMLElement() && e->localName() == "img") {
         auto* image = static_cast<html::HTMLImageElement*>(e);
-        document->setTitle(imageDocumentTitle(document->url(), image->naturalWidth(), image->naturalHeight()));
+        if (image->naturalWidth() || image->naturalHeight()) document->setTitle(imageDocumentTitle(document->url(), image->naturalWidth(), image->naturalHeight()));
         break;
       }
     }
@@ -898,7 +944,6 @@ void FrameLoader::runLoadEventSteps(dom::Document* document) {
   if (frame_.document() != document) return;  // a load handler navigated
   if (window) window->dispatchEvent(*makeRef<dom::PageTransitionEvent>(AtomicString("pageshow"), false));
   if (frame_.document() != document) return;
-  armForDocumentOpen(*document);
   if (loadCallback_) loadCallback_();
 }
 

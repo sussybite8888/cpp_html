@@ -13,7 +13,10 @@
     36,
     36,
     40,
-    40
+    40,
+    40,
+    42,
+    43
   ],
   "loadOrder": [
     "log.html?a:script rs=loading",
@@ -624,5 +627,251 @@
     ],
     "sandboxNoForms": "about:srcdoc",
     "sandboxTopStayed": true
+  },
+  "refreshJavascript": {
+    "refreshjs": {
+      "ran": 0,
+      "url": "ORIGIN/nav/refreshjs",
+      "stayed": true
+    },
+    "refreshjsheader": {
+      "ran": 0,
+      "url": "ORIGIN/nav/refreshjsheader",
+      "stayed": true
+    },
+    "written": {
+      "ran": 0,
+      "stayed": true
+    }
+  },
+  "hashNoChange": {
+    "emptyOnNone": {
+      "url": "ORIGIN/nav/log.html?hash",
+      "len": 0,
+      "hash": "",
+      "log": []
+    },
+    "markOnNone": {
+      "url": "ORIGIN/nav/log.html?hash",
+      "len": 0,
+      "hash": "",
+      "log": []
+    },
+    "toX": {
+      "url": "ORIGIN/nav/log.html?hash#x",
+      "len": 1,
+      "hash": "#x",
+      "log": [
+        "log.html?hash:popstate null same=true",
+        "log.html?hash:hashchange log.html?hash -> log.html?hash#x"
+      ]
+    },
+    "xAgain": {
+      "url": "ORIGIN/nav/log.html?hash#x",
+      "len": 1,
+      "hash": "#x",
+      "log": []
+    },
+    "emptyOnX": {
+      "url": "ORIGIN/nav/log.html?hash#",
+      "len": 2,
+      "hash": "",
+      "log": [
+        "log.html?hash:popstate null same=true",
+        "log.html?hash:hashchange log.html?hash#x -> log.html?hash#"
+      ]
+    },
+    "emptyOnEmpty": {
+      "url": "ORIGIN/nav/log.html?hash#",
+      "len": 2,
+      "hash": "",
+      "log": []
+    },
+    "markOnEmpty": {
+      "url": "ORIGIN/nav/log.html?hash#",
+      "len": 2,
+      "hash": "",
+      "log": []
+    }
+  },
+  "documentOpen": {
+    "initial": {
+      "url": "about:blank",
+      "location": "about:blank",
+      "referrer": "ORIGIN/nav/top.html",
+      "origin": "ORIGIN",
+      "compat": "BackCompat"
+    },
+    "opened": {
+      "url": "ORIGIN/nav/top.html",
+      "base": "ORIGIN/nav/top.html",
+      "location": "ORIGIN/nav/top.html",
+      "origin": "ORIGIN",
+      "ready": "loading",
+      "contentDocument": true,
+      "contentWindowDocument": true,
+      "referrer": "ORIGIN/nav/top.html",
+      "compat": "CSS1Compat"
+    },
+    "writtenScript": [
+      "top",
+      "/nav/top.html",
+      true,
+      true
+    ],
+    "closed": {
+      "ready": "complete",
+      "loads": 1,
+      "contentDocument": true,
+      "contentWindowDocument": true,
+      "html": "<html><head><script>try { parent.writtenSaw = [parent.document.title, parent.location.pathname, window.origin === parent.origin, document === parent.document.querySelector('iframe:last-of-type').contentDocument]; } catch (e) { parent.writtenSaw = e.name; }</script></head><body><p id=\"w\">w</p></body></html>",
+      "url": "ORIGIN/nav/top.html"
+    },
+    "settled": {
+      "ready": "complete",
+      "loads": 1,
+      "url": "ORIGIN/nav/top.html",
+      "contentDocument": true
+    },
+    "again": {
+      "ready": "complete",
+      "loads": 2
+    },
+    "againSettled": 2,
+    "navigatedAfter": {
+      "url": "ORIGIN/nav/blank.html?afterOpen",
+      "loads": 3
+    },
+    "onload": "complete",
+    "onloadLater": "complete",
+    "implicitOpen": {
+      "url": "ORIGIN/nav/top.html",
+      "ready": "loading",
+      "loads": 0,
+      "contentDocument": true
+    },
+    "beforeClose": {
+      "ready": "loading",
+      "loads": 0
+    },
+    "afterClose": {
+      "ready": "complete",
+      "loads": 1
+    },
+    "afterCloseSettled": {
+      "ready": "complete",
+      "loads": 1
+    },
+    "order": [
+      "dcl",
+      "body",
+      "window complete",
+      "owner",
+      "pageshow",
+      "closed"
+    ],
+    "withImage": {
+      "ready": "complete",
+      "loads": 0
+    },
+    "withImageLater": {
+      "ready": "complete",
+      "loads": 1
+    },
+    "httpClosed": {
+      "ready": "complete",
+      "loads": 0,
+      "order": []
+    },
+    "httpSettled": {
+      "ready": "complete",
+      "loads": 0,
+      "order": [],
+      "url": "ORIGIN/nav/top.html"
+    },
+    "httpLater": {
+      "opened": {
+        "url": "ORIGIN/nav/top.html",
+        "origin": "ORIGIN"
+      },
+      "closed": {
+        "ready": "complete",
+        "loads": 1
+      },
+      "settled": {
+        "ready": "complete",
+        "loads": 1,
+        "order": [
+          "body",
+          "window complete",
+          "owner",
+          "pageshow",
+          "closed"
+        ]
+      }
+    },
+    "srcdocLater": {
+      "opened": {
+        "url": "ORIGIN/nav/top.html",
+        "origin": "ORIGIN"
+      },
+      "closed": {
+        "ready": "complete",
+        "loads": 1
+      },
+      "settled": {
+        "ready": "complete",
+        "loads": 1,
+        "order": [
+          "body",
+          "window complete",
+          "owner",
+          "pageshow",
+          "closed"
+        ]
+      }
+    },
+    "dataLater": "no document",
+    "fromLoad": {
+      "order": [
+        "owner 0",
+        "inner closed complete"
+      ],
+      "html": "<html><head></head><body><p>inner</p></body></html>"
+    },
+    "srcBlank": {
+      "loads": 1,
+      "same": true,
+      "url": "ORIGIN/nav/top.html"
+    },
+    "srcBlankSettled": 1,
+    "srcdoc": {
+      "loads": 0,
+      "same": true,
+      "url": "ORIGIN/nav/top.html",
+      "origin": "ORIGIN"
+    },
+    "srcdocSettled": 0,
+    "pending": {
+      "ready": "complete",
+      "loads": 1,
+      "same": true
+    },
+    "pendingLater": {
+      "url": "ORIGIN/nav/top.html",
+      "loads": 1,
+      "mine": true
+    },
+    "sandboxedOpaque": true,
+    "sandboxedSameOrigin": {
+      "same": true,
+      "loads": 1
+    },
+    "whileParsing": [
+      "wrote parent reached",
+      "owner load rs=loading",
+      "closed complete",
+      "parent load"
+    ]
   }
 }

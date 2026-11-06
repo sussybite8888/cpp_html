@@ -29,6 +29,36 @@ test(function() {
   assert_throws_js(TypeError, () => new Location());
 }, 'the shape of a Location');
 
+promise_test(async function() {
+  // Blink's EqualIgnoringNullity: clearing a hash that is not there changes nothing. On a real fragment it navigates to "page#".
+  const f = await frame({src: 'about:blank'});
+  const w = f.contentWindow;
+  const events = [];
+  w.addEventListener('hashchange', () => events.push('hashchange'));
+  w.addEventListener('popstate', () => events.push('popstate'));
+  const length = w.history.length;
+  const step = (value) => {
+    w.location.hash = value;
+    return new Promise((r) => setTimeout(r, 10));
+  };
+  await step('');
+  await step('#');
+  assert_equals(w.location.href, 'about:blank');
+  assert_equals(w.history.length, length);
+  assert_array_equals(events, []);
+  await step('#x');
+  assert_equals(w.location.href, 'about:blank#x');
+  assert_array_equals(events, ['popstate', 'hashchange']);
+  await step('');
+  assert_equals(w.location.href, 'about:blank#');
+  assert_equals(events.length, 4);
+  await step('');
+  await step('#');
+  assert_equals(w.location.href, 'about:blank#');
+  assert_equals(events.length, 4);
+  f.remove();
+}, 'location.hash with nothing to change');
+
 test(function() {
   assert_equals(location.href, 'about:blank');
   assert_equals(location.protocol, 'about:');

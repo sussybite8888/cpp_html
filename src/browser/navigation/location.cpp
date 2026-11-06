@@ -195,7 +195,9 @@ void Location::setHash(const String& value, ExceptionState& es) {
   url::URL current = currentURL();
   String input = value.startsWith(u"#") ? value.substring(1) : value;
   url::URL copy = url::URL::parse(ascii(current.serialize(true) + "#") + input.toWellFormed());
-  if (!copy.isValid() || copy.fragment() == current.fragment()) return;
+  // Blink compares with EqualIgnoringNullity: clearing a hash that is not there changes nothing, where the standard's null against ""
+  // would navigate to "page#" with a new entry, popstate and hashchange.
+  if (!copy.isValid() || copy.fragment().value_or("") == current.fragment().value_or("")) return;
   navigateTo(copy, false);
 }
 

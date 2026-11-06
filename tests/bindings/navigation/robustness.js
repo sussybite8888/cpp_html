@@ -142,3 +142,47 @@ promise_test(async function() {
   await tick(50);
   f.remove();
 }, 'submissions in a row to every target');
+
+promise_test(async function() {
+  const opened = async (act) => {
+    const f = document.createElement('iframe');
+    document.documentElement.appendChild(f);
+    await tick(1);
+    const d = f.contentDocument;
+    await act(f, d);
+    await tick(10);
+    f.remove();
+    await tick(1);
+  };
+  // The frame goes away from each handler of a load that document.close() started.
+  await opened((f, d) => { f.onload = () => f.remove(); d.open(); d.write('x'); d.close(); });
+  await opened((f, d) => { d.open(); d.write('<body onload="frameElement.remove()">'); d.close(); });
+  await opened((f, d) => { d.open(); d.write('<script>addEventListener("pageshow", () => frameElement.remove());<\/script>'); d.close(); });
+  await opened((f, d) => { d.open(); d.write('<script>document.addEventListener("DOMContentLoaded", () => frameElement.remove());<\/script>'); d.close(); });
+  // Open from inside what it would replace; a script that opens its own parser is a no-op.
+  await opened((f, d) => { d.open(); d.write('<script>document.open(); document.write("<p>n<\\/p>"); document.close();<\/script><p>after'); d.close(); });
+  await opened((f, d) => { d.write('<script>document.write("<scr" + "ipt>document.write(1)<\\/scr" + "ipt>")<\/script>'); });
+  await opened((f, d) => { d.open(); d.write('<script>document.addEventListener("readystatechange", () => { document.open(); document.close(); });<\/script>'); d.close(); });
+  await opened((f, d) => { d.open(); d.write('<body onload="document.open();document.write(1);document.close();">'); d.close(); });
+  // A navigation or stop against a document being written.
+  await opened((f, d) => { d.open(); f.contentWindow.location.href = 'about:blank#x'; d.close(); });
+  await opened((f, d) => { d.open(); f.src = 'about:blank'; d.write('x'); d.close(); });
+  await opened((f, d) => { f.src = 'data:text/html,x'; d.open(); f.contentWindow.stop(); d.write('x'); d.close(); d.open(); d.close(); });
+  await opened((f, d) => { d.open(); f.remove(); d.write('x'); d.close(); d.open(); });
+  await opened((f, d) => { d.open(); f.contentWindow.history.pushState(null, '', '#p'); f.contentWindow.location.hash = 'q'; d.close(); });
+  await opened((f, d) => { d.write('<meta http-equiv=refresh content="0;url=about:blank#r">'); d.close(); });
+  // Receivers that are no frame's document.
+  const open = Document.prototype.open;
+  assert_throws_js(TypeError, () => open.call(null));
+  assert_throws_js(TypeError, () => Document.prototype.write.call({}, 'x'));
+  const plain = document.implementation.createHTMLDocument('');
+  plain.open();
+  plain.write('<p>x');
+  plain.close();
+  const xml = document.implementation.createDocument(null, 'r');
+  assert_throws_dom('InvalidStateError', () => xml.open());
+  assert_throws_dom('InvalidStateError', () => xml.write('x'));
+  assert_equals(open.name, 'open');
+  assert_equals(Document.prototype.write.name, 'write');
+  assert_equals(typeof Object.getOwnPropertyDescriptor(Document.prototype, 'writeln').value, 'function');
+}, 'document.open against everything a frame can do');

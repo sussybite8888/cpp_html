@@ -633,4 +633,259 @@ await (async () => {
   busted.remove();
   out.permissions = r;
 })().catch((e) => { out.errors = (out.errors || []).concat(strip(e.name + ': ' + e.message + (e.stack || ''))); }).finally(() => out.lengths.push(history.length - firstLength));
+// --- a declarative refresh never runs a javascript: URL --------------------------------------------------------------------
+await (async () => {
+  const r = {};
+  window.refreshRan = 0;
+  for (const route of ['refreshjs', 'refreshjsheader']) {
+    const f = await frame('/nav/' + route);
+    await wait(150);
+    r[route] = {ran: window.refreshRan, url: here(f), stayed: !!f.contentDocument.getElementById('stayed')};
+    f.remove();
+  }
+  // The element written into a blank frame by script, where the refresh is still no script of ours.
+  const b = await frame(null);
+  const written = b.contentDocument;
+  written.open();
+  written.write("<meta http-equiv=refresh content='0; url=javascript:parent.refreshRan=2'><p id=stayed>w</p>");
+  written.close();
+  await wait(150);
+  r.written = {ran: window.refreshRan, stayed: !!written.getElementById('stayed')};
+  b.remove();
+  out.refreshJavascript = r;
+})().catch((e) => { out.errors = (out.errors || []).concat(strip(e.name + ': ' + e.message + (e.stack || ''))); }).finally(() => out.lengths.push(history.length - firstLength));
+// --- location.hash with nothing to change --------------------------------------------------------------------------------
+await (async () => {
+  const r = {};
+  const f = await frame('/nav/log.html?hash');
+  await wait();
+  takeLog();
+  const w = f.contentWindow;
+  const len = w.history.length;
+  const step = async (value) => {
+    w.location.hash = value;
+    await wait();
+    return {url: here(f), len: w.history.length - len, hash: w.location.hash, log: takeLog()};
+  };
+  r.emptyOnNone = await step('');
+  r.markOnNone = await step('#');
+  r.toX = await step('#x');
+  r.xAgain = await step('x');
+  r.emptyOnX = await step('');
+  r.emptyOnEmpty = await step('');
+  r.markOnEmpty = await step('#');
+  f.remove();
+  takeLog();
+  out.hashNoChange = r;
+})().catch((e) => { out.errors = (out.errors || []).concat(strip(e.name + ': ' + e.message + (e.stack || ''))); }).finally(() => out.lengths.push(history.length - firstLength));
+// --- document.open on a blank frame ---------------------------------------------------------------------------------------
+await (async () => {
+  const r = {};
+  const blank = (attrs) => {
+    const f = document.createElement('iframe');
+    Object.assign(f, attrs || {});
+    document.body.append(f);
+    f.loads = 0;
+    f.addEventListener('load', () => { f.loads++; });
+    return f;
+  };
+  // The written document stays same-origin with its parent, and takes the opener's URL.
+  {
+    const f = blank();
+    const d = f.contentDocument;
+    r.initial = {url: d.URL, location: d.location.href, referrer: strip(d.referrer), origin: strip(f.contentWindow.origin), compat: d.compatMode};
+    window.writtenSaw = 'nothing';
+    d.open();
+    r.opened = {url: strip(d.URL), base: strip(d.baseURI), location: strip(f.contentWindow.location.href), origin: strip(f.contentWindow.origin), ready: d.readyState,
+                contentDocument: f.contentDocument === d, contentWindowDocument: f.contentWindow.document === d, referrer: strip(d.referrer), compat: d.compatMode};
+    d.write("<script>try { parent.writtenSaw = [parent.document.title, parent.location.pathname, window.origin === parent.origin, document === parent.document.querySelector('iframe:last-of-type').contentDocument]; } catch (e) { parent.writtenSaw = e.name; }<\/script><p id=w>w</p>");
+    r.writtenScript = window.writtenSaw;
+    d.close();
+    r.closed = {ready: d.readyState, loads: f.loads, contentDocument: f.contentDocument === d, contentWindowDocument: f.contentWindow.document === d, html: strip(d.documentElement.outerHTML), url: strip(d.URL)};
+    await wait();
+    r.settled = {ready: d.readyState, loads: f.loads, url: strip(d.URL), contentDocument: f.contentDocument === d};
+    // Again, on the document that was written.
+    d.open();
+    d.write('<p>again</p>');
+    d.close();
+    r.again = {ready: d.readyState, loads: f.loads};
+    await wait();
+    r.againSettled = f.loads;
+    // A navigation afterwards works, and fires `load` as usual.
+    await navigated(f, () => { f.contentWindow.location.href = '/nav/blank.html?afterOpen'; });
+    r.navigatedAfter = {url: here(f), loads: f.loads};
+    f.remove();
+  }
+  // onload set first, and the handler's readyState.
+  {
+    const f = blank();
+    const d = f.contentDocument;
+    let ran = 'no';
+    f.onload = () => { ran = d.readyState; };
+    d.open();
+    d.write('<p>x</p>');
+    d.close();
+    r.onload = ran;
+    await wait();
+    r.onloadLater = ran;
+    f.remove();
+  }
+  // write followed by a later close; nothing without close.
+  {
+    const f = blank();
+    const d = f.contentDocument;
+    d.write('<p>implicit</p>');
+    r.implicitOpen = {url: strip(d.URL), ready: d.readyState, loads: f.loads, contentDocument: f.contentDocument === d};
+    await wait();
+    r.beforeClose = {ready: d.readyState, loads: f.loads};
+    d.close();
+    r.afterClose = {ready: d.readyState, loads: f.loads};
+    await wait();
+    r.afterCloseSettled = {ready: d.readyState, loads: f.loads};
+    f.remove();
+  }
+  // The written window's own load event, and the order against the owner's.
+  {
+    const f = blank();
+    const d = f.contentDocument;
+    window.openOrder = [];
+    f.addEventListener('load', () => { window.openOrder.push('owner'); });
+    d.open();
+    d.write("<body onload=\"parent.openOrder.push('body')\"><script>addEventListener('load', () => parent.openOrder.push('window ' + document.readyState)); addEventListener('pageshow', () => parent.openOrder.push('pageshow'));document.addEventListener('DOMContentLoaded', () => parent.openOrder.push('dcl'));<\/script>");
+    d.close();
+    window.openOrder.push('closed');
+    await wait();
+    r.order = window.openOrder;
+    f.remove();
+  }
+  // A written image delays the load event.
+  {
+    const f = blank();
+    const d = f.contentDocument;
+    d.open();
+    d.write('<img src="/nav/pixel.png?delay">');
+    d.close();
+    r.withImage = {ready: d.readyState, loads: f.loads};
+    await wait(150);
+    r.withImageLater = {ready: d.readyState, loads: f.loads};
+    f.remove();
+  }
+  // A frame loaded over http takes no owner load from document.open; its window hears one.
+  {
+    const f = await frame('/nav/blank.html?httpOpen');
+    f.loads = 0;
+    f.addEventListener('load', () => { f.loads++; });
+    const d = f.contentDocument;
+    window.openOrder = [];
+    d.open();
+    d.write("<script>addEventListener('load', () => parent.openOrder.push('window ' + document.readyState));<\/script>");
+    d.close();
+    r.httpClosed = {ready: d.readyState, loads: f.loads, order: window.openOrder.slice()};
+    await wait();
+    r.httpSettled = {ready: d.readyState, loads: f.loads, order: window.openOrder.slice(), url: here(f)};
+    f.remove();
+  }
+  // The same with the frame's load event over, which the continuation above still runs inside of.
+  for (const [name, src, attrs] of [['httpLater', '/nav/blank.html?httpLater', {}], ['srcdocLater', null, {srcdoc: '<p>s</p>'}], ['dataLater', 'data:text/html,<p>d</p>', {}]]) {
+    const f = await frame(src, attrs);
+    await wait();
+    f.loads = 0;
+    f.addEventListener('load', () => { f.loads++; window.openOrder.push('owner'); });
+    let d, entry = {};
+    try {
+      d = f.contentDocument;
+      window.openOrder = [];
+      d.open();
+      entry.opened = {url: strip(d.URL), origin: strip(f.contentWindow.origin)};
+      d.write("<body onload=\"parent.openOrder.push('body')\"><script>addEventListener('load', () => parent.openOrder.push('window ' + document.readyState)); addEventListener('pageshow', () => parent.openOrder.push('pageshow'));<\/script>");
+      d.close();
+      window.openOrder.push('closed');
+      entry.closed = {ready: d.readyState, loads: f.loads};
+      await wait();
+      entry.settled = {ready: d.readyState, loads: f.loads, order: window.openOrder.slice()};
+    } catch (e) { entry = e.name; }
+    r[name] = d ? entry : 'no document';
+    f.remove();
+  }
+  // A document.close() called from the frame's own load handler.
+  {
+    const f = await frame('/nav/blank.html?fromLoad');
+    await wait();
+    window.openOrder = [];
+    let nested = 0;
+    const d = f.contentDocument;
+    f.addEventListener('load', () => {
+      window.openOrder.push('owner ' + nested);
+      if (nested++ === 0) { d.open(); d.write('<p>inner</p>'); d.close(); window.openOrder.push('inner closed ' + d.readyState); }
+    });
+    d.open();
+    d.write('<p>outer</p>');
+    d.close();
+    await wait();
+    r.fromLoad = {order: window.openOrder.slice(), html: dom(f)};
+    f.remove();
+  }
+  // about:blank asked for by src, and srcdoc.
+  {
+    const f = await frame('about:blank');
+    f.loads = 0;
+    f.addEventListener('load', () => { f.loads++; });
+    const d = f.contentDocument;
+    d.open();
+    d.write('<p>x</p>');
+    d.close();
+    r.srcBlank = {loads: f.loads, same: f.contentDocument === d, url: strip(d.URL)};
+    await wait();
+    r.srcBlankSettled = f.loads;
+    f.remove();
+    const s = await frame(null, {srcdoc: '<p>s</p>'});
+    s.loads = 0;
+    s.addEventListener('load', () => { s.loads++; });
+    const sd = s.contentDocument;
+    sd.open();
+    sd.write('<p>x</p>');
+    sd.close();
+    r.srcdoc = {loads: s.loads, same: s.contentDocument === sd, url: strip(sd.URL), origin: strip(s.contentWindow.origin)};
+    await wait();
+    r.srcdocSettled = s.loads;
+    s.remove();
+  }
+  // Opening a frame with a navigation under way.
+  {
+    const f = document.createElement('iframe');
+    f.src = '/nav/slow.html?pending';
+    document.body.append(f);
+    f.loads = 0;
+    f.addEventListener('load', () => { f.loads++; });
+    const d = f.contentDocument;
+    d.open();
+    d.write('<p id=mine>mine</p>');
+    d.close();
+    r.pending = {ready: d.readyState, loads: f.loads, same: f.contentDocument === d};
+    await wait(400);
+    r.pendingLater = {url: here(f), loads: f.loads, mine: !!(f.contentDocument && f.contentDocument.getElementById('mine'))};
+    f.remove();
+  }
+  // A sandboxed blank frame without allow-same-origin keeps its opaque origin.
+  {
+    const f = blank({sandbox: 'allow-scripts'});
+    r.sandboxedOpaque = f.contentDocument === null;
+    f.remove();
+    const g = blank({sandbox: 'allow-same-origin'});
+    const d = g.contentDocument;
+    d.open();
+    d.write('<p>x</p>');
+    d.close();
+    r.sandboxedSameOrigin = {same: g.contentDocument === d, loads: g.loads};
+    g.remove();
+  }
+  // While the parent parses.
+  {
+    const f = await frame('/nav/openparsing');
+    await wait();
+    r.whileParsing = f.contentWindow.seen;
+    f.remove();
+  }
+  out.documentOpen = r;
+})().catch((e) => { out.errors = (out.errors || []).concat(strip(e.name + ': ' + e.message + (e.stack || ''))); }).finally(() => out.lengths.push(history.length - firstLength));
 return out;

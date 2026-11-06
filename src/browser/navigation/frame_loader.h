@@ -49,6 +49,7 @@ struct NavigationRequest {
   RefPtr<SessionHistoryEntry> historyEntry;  // Kind::BackForward and Reload: the entry to make active
   std::string initiatorOrigin;  // filled by navigate(): the origin about:blank and about:srcdoc inherit
   bool inheritOrigin = false;   // the document takes initiatorOrigin whatever its URL (a javascript: URL's result)
+  bool pageInitiated = false;   // filled by navigate(): script or a document asked for it, not the embedder
 };
 
 class FrameLoader final : public loader::ResourceClient {
@@ -69,6 +70,8 @@ class FrameLoader final : public loader::ResourceClient {
   bool isLoading() const;  // a navigation is in flight or the current document has not fired load
   // HTML §4.10.21.3: the submission navigates its target in a later task, replacing a submission still waiting there.
   void submitForm(html::FormSubmission);
+  // After html::documentOpen really opened the active document: `origin` is what it had before, `entry` the entry document.
+  void didOpenDocument(dom::Document&, const std::string& origin, dom::Document* entry);
   bool lastNavigationFailed() const { return failed_; }
   const std::string& lastError() const { return lastError_; }
   bool isInitialEmptyDocument() const { return initialEmpty_; }
@@ -152,12 +155,14 @@ class FrameLoader final : public loader::ResourceClient {
   std::string textCharset_;
   DocumentKind kind_ = DocumentKind::HTML;
   uint64_t navigationId_ = 0;   // the "ongoing navigation": an older navigation's task or response is ignored
+  uint64_t loadEventGeneration_ = 0;  // document.open() counts up: a load-event task from before it is stale
   uint64_t plannedSubmission_ = 0;  // the form navigation waiting in a task; a later navigation takes it away
   uint64_t submissionCounter_ = 0;
   int unloadCounter_ = 0;       // HTML "unload counter": navigation is refused while unload handlers run
   uint32_t sandboxFlags_ = 0;
   bool navigating_ = false, failed_ = false, initialEmpty_ = true, committed_ = false, parserStopped_ = false;
   bool committedRealDocument_ = false;  // anything other than about:blank has committed in this frame
+  bool loadEventRunning_ = false;      // inside runLoadEventSteps: from `load` to `pageshow`
   bool restoreScrollPending_ = false;  // the document came from a traversal or reload and has not shown its old position yet
   bool historyLoad_ = false;           // ... from a traversal or reload at all (a manual entry scrolls nowhere)
   NavigationRequest::Kind lastCommitKind_ = NavigationRequest::Kind::Normal;

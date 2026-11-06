@@ -105,7 +105,7 @@ promise_test(async function() {
   outer.remove();
 }, 'sandboxing flags');
 
-test_skip_until('proto-followups', function() {
+test_skip_until('browser-core', function() {
   // Frame::isSameOrigin walks up from an about: document to its parent without looking at the frame's sandbox flags, so two opaque
   // origins compare equal here. tests/probes/browser-navigation/navigation.js has the same case under an http parent, where it holds.
   const opaque = document.createElement('iframe');
@@ -163,6 +163,65 @@ promise_test(async function() {
   assert_equals(window.lateFrame, 0);
   f.remove();
 }, 'the tasks of a navigated-away document are cancelled');
+
+promise_test(async function() {
+  // The classic widget: the frame's initial document written by its parent. tests/probes/browser-navigation/navigation.js has this under
+  // an http parent, where a lost origin shows.
+  const f = document.createElement('iframe');
+  document.documentElement.appendChild(f);
+  await tick();
+  let loads = 0;
+  f.onload = () => loads++;
+  const d = f.contentDocument;
+  d.open();
+  d.write('<script>parent.writtenFrom = document;<\/script><p id=w>written');
+  assert_equals(window.writtenFrom, d);
+  assert_equals(loads, 0, 'not before close()');
+  d.close();
+  await tick();
+  assert_equals(loads, 1);
+  assert_equals(d.readyState, 'complete');
+  assert_equals(f.contentDocument, d);
+  assert_equals(f.contentWindow.document, d);
+  d.open();
+  d.write('<p>again');
+  d.close();
+  await tick();
+  assert_equals(loads, 2);
+  // Opening a document from the frame's own load handler completes it without another load event.
+  f.onload = () => {
+    if (++loads > 3) return;
+    d.open();
+    d.write('<p>inner');
+    d.close();
+  };
+  d.open();
+  d.close();
+  await tick();
+  assert_equals(loads, 3);
+  assert_equals(d.readyState, 'complete');
+  f.remove();
+}, 'document.open on the initial document of a frame fires load at its owner');
+
+promise_test(async function() {
+  // A navigation under way ends with document.open(), and an open with no close() has no load event.
+  const f = document.createElement('iframe');
+  f.src = 'data:text/html,<p id=navigated>';
+  document.documentElement.appendChild(f);
+  let loads = 0;
+  f.addEventListener('load', () => loads++);
+  const d = f.contentDocument;
+  d.write('<p id=mine>');
+  await tick(50);
+  assert_equals(f.contentDocument, d);
+  assert_true(!!d.getElementById('mine'));
+  assert_equals(loads, 0);
+  assert_equals(d.readyState, 'loading');
+  d.close();
+  await tick();
+  assert_equals(loads, 1);
+  f.remove();
+}, 'document.open cancels a navigation of the frame');
 
 promise_test(async function() {
   // document.open() on a frame: the same document, complete in the end, and its load event fires again.

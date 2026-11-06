@@ -12,4 +12,9 @@ namespace web::browser {
 
 void installCrossOriginAccess(js::Realm&);
 
+// HTML §8.4.1: nothing tells the browser that a document was opened, and html::documentOpen loses the origin and gets no entry document
+// (contract requests to html-parser and html-interactive-scripting). So Document.prototype's open, write and writeln run
+// FrameLoader::didOpenDocument around it. Every frame's realm needs this.
+void installDocumentOpenSteps(js::Realm&);
+
 }  // namespace web::browser

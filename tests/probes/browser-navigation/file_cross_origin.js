@@ -27,4 +27,14 @@ const loaded = new Promise((resolve) => {
 w.location.href = new URL('file_child.html?moved', location.href).href;
 await loaded;
 out.stale = {closed: w.closed, sameObject: f.contentWindow === w};
+// A blank frame stays reachable after its parent writes it, even with every file: document's origin opaque.
+const blank = document.createElement('iframe');
+document.body.append(blank);
+const written = blank.contentDocument;
+written.open();
+written.write("<script>parent.writtenSaw = parent.document === document ? 'self' : parent.document.title;<\/script>");
+written.close();
+const blankOpen = {contentDocument: blank.contentDocument === written, contentWindowDocument: blank.contentWindow.document === written, saw: window.writtenSaw};
+blank.remove();
+out.blankOpen = blankOpen;
 return out;
