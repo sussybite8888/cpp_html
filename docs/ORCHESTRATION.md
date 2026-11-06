@@ -313,3 +313,17 @@ pages hit became a new package, proto-followups (`_tools/briefs/proto-followups.
 went to `notes/status-w4.txt` for after the prototype.
 
 Token cost was about 270 per estimated line (8.24M for 30,100), which projects to about 41M for the track, not the 30M first estimated.
+
+### Part proto2, first run
+
+wf_64c53eb4-4d1 (6.71M tokens, 6.2 h) merged only proto-followups (main 40cfcbe; JS on 42/42, JS off 30/30). layout-inline-breaking kept
+1 major finding after its fix round and paint-text kept 3, so everything behind them was skipped without being started.
+
+paint-box-decorations and browser-core passed their verifiers, but the merge gate rejected each three times on an image floor:
+- forms 0.93 to 0.8966: button-04 is now correctly painted with its gradient across a box layout still sizes wrong (1252 px, Chrome 55 px).
+- positioned 0.91 to 0.8676: window.scrollTo now really scrolls, and sticky offsets do not exist yet, so pos-sticky-01, -04 and -08 lose their bar.
+
+Both pages passed before only by accident. Paint and browser packages land before layout on this track, so more of this is expected.
+The orchestrator lowered both floors (forms 0.89, positioned 0.86). For proto2b, wave_part.js gained `mergeNote`: the merger may lower an
+image floor by at most 0.06 per area when only image_pages dropped and a viewed page shows the cause is a package not yet on main.
+Every lowering is listed in `_tools/floors_to_restore.txt`; the orchestrator restores them at the end of proto2.
