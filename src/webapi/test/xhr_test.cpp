@@ -530,7 +530,8 @@ TEST(XhrHttp, ErrorsTimeoutAbortAndRedirects) {
     EXPECT_EQ(f.run(*x, rec, "GET", "/redirect?to=/hello&code=302"), std::string("loadstart,rs2,rs3,progress,rs4,load,loadend"));
     EXPECT_EQ(x->responseURL(), String::fromUtf8(f.url("/hello")));
     EXPECT_EQ(f.run(*x, rec, "GET", "/redirect-loop"), std::string("loadstart,rs4,error,loadend"));
-    EXPECT_EQ(f.run(*x, rec, "GET", "/truncated"), std::string("loadstart,rs4,error,loadend"));
+    // The response head and the bytes that did arrive are delivered as they come (the load is incremental), then the error.
+    EXPECT_EQ(f.run(*x, rec, "GET", "/truncated"), std::string("loadstart,rs2,rs3,progress,rs4,error,loadend"));
   }
   {
     auto x = XMLHttpRequest::create(f.env.ctx(), es);

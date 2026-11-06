@@ -136,6 +136,9 @@ class Resource : public RefCounted<Resource> {
   // in-flight set and its remaining clients get loadFailed(Cancelled). No-op once Finished or Failed. A client that
   // only wants to stop listening calls removeClient (and cancel() when clientCount() is then zero).
   void cancel();
+  // Fails a load still in flight with LoadError::Timeout once `seconds` have passed since it started (XHR §4.5.4: the
+  // timeout may be set after send()). 0 clears nothing already armed; a value already elapsed fails the load now.
+  void setTimeout(double seconds);
   bool isLoaded() const { return status_ == Status::Finished; }
   // Text decoding helper honouring BOM, charset, and a fallback.
   String decodedText(const std::string& fallbackCharset = "utf-8") const;
@@ -199,6 +202,12 @@ class ResourceFetcher {
   void loadWithOwnCookies(Resource& resource);
   static bool integrityHolds(const ResourceRequest& request, const Resource& cached);
   static void deliverTo(const RefPtr<Resource>& resource, ResourceClient* client);
+  // Brings `client` up to date with what `resource` has received (incremental delivery, see Resource::Impl::Cursor).
+  static void pump(const RefPtr<Resource>& resource, ResourceClient* client);
+  static void pumpAll(const RefPtr<Resource>& resource);
+  void startHttpLoad(const RefPtr<Resource>& resource, const std::string& shareKey);
+  static void retireLoad(const RefPtr<Resource>& resource);
+  void finishLoad(const RefPtr<Resource>& resource, const std::string& shareKey);
   EventLoop& loop_;
   std::unique_ptr<Impl> impl_;
 };

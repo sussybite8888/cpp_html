@@ -67,6 +67,7 @@ class ExecutionContext {
 
  private:
   std::vector<ContextDestroyedObserver*> observers_;
+  std::vector<ContextDestroyedObserver*> notifying_;  // the observers of a notification in progress (nulled on removal)
   bool destroyed_ = false;
 };
 

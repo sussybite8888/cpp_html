@@ -10,6 +10,7 @@
 // line-height is lineSpacing = round(ascent) + round(descent) + round(lineGap).
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -64,6 +65,38 @@ struct MetricsOverride {
 };
 
 class WebFontProvider;
+
+// One @font-face of a family after style matching (CSS Fonts 4 section 5.2): the faces of a family that are split by
+// `unicode-range` (Google Fonts and most CDNs serve one face per script subset) are all returned, and FontList picks
+// the one whose range contains the text (section 5.2 "character map": the last declared face covering a code point wins).
+struct WebFontSegment {
+  enum class State : uint8_t {
+    Loaded,    // `data` is usable
+    Blocking,  // loading, in its font-display block period: text in its range is laid out with the fallback, drawn invisible
+    Unloaded,  // not requested yet: `request` starts the load the first time text in its range needs the face
+    Fallback   // loading in its swap/failure period: the next family draws the text
+  };
+  State state = State::Fallback;
+  RefPtr<FontData> data;
+  std::optional<MetricsOverride> metricsOverride;
+  std::vector<std::pair<uint32_t, uint32_t>> ranges;  // inclusive code point intervals; empty = every code point
+  // The face's @font-face style descriptors, which decide synthetic bold and italic (CSS Fonts 4 section 5.4); when
+  // absent the loaded file's own weight and style decide.
+  struct FaceStyle {
+    float weightMax = 400;
+    bool italicCapable = false;  // font-style italic or oblique declared
+  };
+  std::optional<FaceStyle> faceStyle;
+  // Starts the load of an Unloaded face and returns the segment as it is afterwards (a local() source can finish at
+  // once). Null for the other states.
+  std::function<WebFontSegment()> request;
+  bool covers(uint32_t cp) const {
+    if (ranges.empty()) return true;
+    for (const auto& [first, last] : ranges)
+      if (cp >= first && cp <= last) return true;
+    return false;
+  }
+};
 
 class Font : public RefCounted<Font> {
  public:
@@ -157,11 +190,22 @@ class FontList : public RefCounted<FontList> {
     RefPtr<Font> font;                 // null when the face's file cannot be loaded (e.g. PingFang's hvgl outlines)
     bool substitute = false;           // added because no family produced a font
     bool loadingStandIn = false;       // stands in for a web font in its block period
+    // A web family split into unicode-range segments (or whose single face is not loaded yet): the segment for a
+    // cluster is chosen per cluster. `font` is the representative loaded segment (null while none is loaded).
+    std::vector<WebFontSegment> segments;
+    std::vector<RefPtr<Font>> segmentFonts;  // parallel to `segments`; null until the segment is loaded
+    RefPtr<Font> standIn;                    // invisible stand-in for a segment in its block period (made on demand)
   };
   struct Choice {
     const Entry* entry = nullptr;
     const FaceRecord* fallback = nullptr;
+    RefPtr<Font> font;  // set for a web font segment: the font of that segment (overrides entry->font)
   };
+  RefPtr<Font> segmentFont(Entry& entry, size_t index);
+  RefPtr<Font> standInFor(size_t entryIndex);
+  // The font of the web family `entry` for a cluster needing `needed` (CSS Fonts 4 section 5.2); `blocked` is set when
+  // the face for the text is in its block period (the returned stand-in is drawn invisible).
+  RefPtr<Font> webFontFor(size_t entryIndex, const std::vector<uint32_t>& needed, bool lenientBase);
   void rememberFallback(const FaceRecord* face);
   Choice choose(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale, bool renderableOnly);
   std::vector<Entry> entries_;
@@ -190,6 +234,9 @@ class WebFontProvider {
     (void)family;
     return std::nullopt;
   }
+  // Every face of the family that style matching keeps for the request, highest priority first (later declared
+  // faces first), including faces not loaded yet. The default wraps matchWebFont as one segment without a range.
+  virtual std::vector<WebFontSegment> matchWebFonts(const FontDescription& desc, const String& family);
 };
 
 // Font cache: FontData per file/face/variations, Font per (data, size, style).

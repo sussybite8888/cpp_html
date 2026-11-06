@@ -399,7 +399,8 @@ namespace {
 
 class FetchHost final : public dom::DocumentHost {
  public:
-  FetchHost() : fetcher_(loop_) {}
+  // Like browser::Page: loads run on the network thread, so the loop is not idle while the fetcher has one in flight.
+  FetchHost() : fetcher_(loop_) { loop_.setVirtualTimePauser([this] { return !fetcher_.isIdle(); }); }
   EventLoop& eventLoop() override { return loop_; }
   loader::ResourceFetcher& fetcher() override { return fetcher_; }
   dom::EventTarget* windowEventTarget() override { return nullptr; }

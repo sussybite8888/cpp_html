@@ -48,10 +48,8 @@ void MediaEventTarget::setAttributeEventHandler(const AtomicString& type, RefPtr
   addEventListener(type, listener, false);
 }
 
-void MediaEventTarget::traceJS(JSTracer& tracer) const {
-  dom::EventTarget::traceJS(tracer);
-  for (const auto& [type, listener] : handlers_) listener->traceJS(tracer);
-}
+// No traceJS override: every handler is also a registered listener, which dom::EventTarget::traceJS reports; reporting
+// it a second time double-counts the edge and corrupts QuickJS's trial-deletion GC.
 
 TextTrackCueList* TextTrack::cues() {
   if (mode_ == TextTrackMode::Disabled) return nullptr;

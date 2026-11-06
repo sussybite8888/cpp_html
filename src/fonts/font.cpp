@@ -69,10 +69,13 @@ Font::Font(RefPtr<FontData> data, float size, FontSynthesis synthesis, std::opti
   // lroundf semantics (halves up). Optima at 100px has a nominal 2.5 px gap, but the 16.16 quantization above makes it
   // 2.4994 px, so it rounds down and Chrome's line box is 121 (92 + 27 + 2).
   metrics_.lineGap = std::round(rawGap);
-  if (override_) {  // @font-face ascent-override / descent-override / line-gap-override (fractions of the size)
-    if (override_->ascent) metrics_.ascent = std::round(*override_->ascent * size_);
-    if (override_->descent) metrics_.descent = std::round(*override_->descent * size_);
-    if (override_->lineGap) metrics_.lineGap = std::round(*override_->lineGap * size_);
+  if (override_) {
+    // @font-face ascent-override / descent-override / line-gap-override (CSS Fonts 5 section 2.2-2.4): fractions of the used
+    // font size, which size-adjust has already scaled (Chrome: ascent-override 80% with size-adjust 120% at 24px is 23.04px).
+    const float adjusted = size_ * sizeAdjust;
+    if (override_->ascent) metrics_.ascent = std::round(*override_->ascent * adjusted);
+    if (override_->descent) metrics_.descent = std::round(*override_->descent * adjusted);
+    if (override_->lineGap) metrics_.lineGap = std::round(*override_->lineGap * adjusted);
   }
   // FontMetrics::SetLineSpacing(lroundf(ascent) + lroundf(descent) + lroundf(lineGap)).
   metrics_.lineSpacing = std::round(metrics_.ascent) + std::round(metrics_.descent) + std::round(metrics_.lineGap);
@@ -185,12 +188,17 @@ RefPtr<Font> makeFontFor(const FaceRecord& rec, const FontDescription& desc) {
   return FontCache::instance().font(data, desc.computedSize, synthesis, override, firstFamily(desc));
 }
 
-// A web font returned by the provider: synthesis from the face's own weight/style (CSS Fonts 4 5.4).
-RefPtr<Font> makeWebFont(RefPtr<FontData> data, const FontDescription& desc, std::optional<MetricsOverride> override) {
+// A web font returned by the provider. CSS Fonts 4 section 5.4: synthesis follows the face's @font-face descriptors (a
+// regular file declared `font-weight: 700` or `100 900` is not emboldened, one declared `normal` is), not the file's own
+// OS/2 values; without descriptors (a provider that only returns font data) the file decides.
+RefPtr<Font> makeWebFont(RefPtr<FontData> data, const FontDescription& desc, std::optional<MetricsOverride> override,
+                         const std::optional<WebFontSegment::FaceStyle>& faceStyle = std::nullopt) {
   const FontStyleInfo& info = data->styleInfo();
+  const float faceWeight = faceStyle ? faceStyle->weightMax : static_cast<float>(info.weight);
+  const bool faceItalic = faceStyle ? faceStyle->italicCapable : (info.italic || info.oblique);
   FontSynthesis synthesis;
-  synthesis.bold = desc.synthesizeBold && desc.weight >= 600 && info.weight < 600;
-  synthesis.italic = desc.synthesizeItalic && desc.style != FontStyle::Normal && !info.italic && !info.oblique;
+  synthesis.bold = desc.synthesizeBold && desc.weight >= 600 && faceWeight < 600;
+  synthesis.italic = desc.synthesizeItalic && desc.style != FontStyle::Normal && !faceItalic;
   synthesis.obliqueSkew = syntheticSkew(desc);
   if (desc.sizeAdjust != 1) {
     if (!override) override = MetricsOverride{};
@@ -201,6 +209,22 @@ RefPtr<Font> makeWebFont(RefPtr<FontData> data, const FontDescription& desc, std
 
 }  // namespace
 
+std::vector<WebFontSegment> WebFontProvider::matchWebFonts(const FontDescription& desc, const String& family) {
+  std::vector<WebFontSegment> out;
+  bool stillLoading = false;
+  WebFontSegment segment;
+  if (RefPtr<FontData> data = matchWebFont(desc, family, stillLoading)) {
+    segment.state = WebFontSegment::State::Loaded;
+    segment.data = std::move(data);
+    segment.metricsOverride = metricsOverrideFor(desc, family);
+    out.push_back(std::move(segment));
+  } else if (stillLoading) {
+    segment.state = WebFontSegment::State::Blocking;
+    out.push_back(std::move(segment));
+  }
+  return out;
+}
+
 FontList::FontList(FontDescription description) : FontList(std::move(description), nullptr) {}
 
 FontList::FontList(FontDescription description, WebFontProvider* webFonts) : description_(std::move(description)) {
@@ -208,16 +232,35 @@ FontList::FontList(FontDescription description, WebFontProvider* webFonts) : des
   std::vector<size_t> pendingLoading;  // positions in entries_ where a still-loading web font's stand-in goes
   for (const String& family : description_.families) {
     if (webFonts) {
-      bool stillLoading = false;
-      if (RefPtr<FontData> data = webFonts->matchWebFont(description_, family, stillLoading)) {
+      std::vector<WebFontSegment> segments = webFonts->matchWebFonts(description_, family);
+      if (segments.size() == 1 && segments[0].ranges.empty()) {
+        // One face for every code point: resolved now (the load of an unloaded face starts here).
+        WebFontSegment seg = std::move(segments[0]);
+        if (seg.state == WebFontSegment::State::Unloaded && seg.request) seg = seg.request();
+        if (seg.state == WebFontSegment::State::Loaded && seg.data) {
+          Entry e;
+          e.font = makeWebFont(seg.data, description_, seg.metricsOverride, seg.faceStyle);
+          entries_.push_back(std::move(e));
+          continue;
+        }
+        if (seg.state == WebFontSegment::State::Blocking) {
+          pendingLoading.push_back(entries_.size());
+          continue;  // the stand-in is added below, once the rest of the list is known
+        }
+      } else if (!segments.empty()) {
+        // CSS Fonts 4 section 5.2: faces split by unicode-range. Each cluster picks its segment (webFontFor), and a
+        // segment's load starts the first time text in its range needs it.
         Entry e;
-        e.font = makeWebFont(data, description_, webFonts->metricsOverrideFor(description_, family));
+        e.segmentFonts.resize(segments.size());
+        for (size_t i = 0; i < segments.size(); ++i) {
+          WebFontSegment& seg = segments[i];
+          if (seg.state != WebFontSegment::State::Loaded || !seg.data) continue;
+          e.segmentFonts[i] = makeWebFont(seg.data, description_, seg.metricsOverride, seg.faceStyle);
+          if (!e.font || (seg.covers('a') && !segments[0].covers('a'))) e.font = e.segmentFonts[i];
+        }
+        e.segments = std::move(segments);
         entries_.push_back(std::move(e));
         continue;
-      }
-      if (stillLoading) {
-        pendingLoading.push_back(entries_.size());
-        continue;  // the stand-in is added below, once the rest of the list is known
       }
     }
     const FaceRecord* rec = db.matchStyle(db.facesForFamily(family, description_), description_);
@@ -287,9 +330,70 @@ const Font& FontList::primaryFont() const {
 }
 
 bool FontList::isLoadingFallback(const Font& font) const {
-  for (const Entry& e : entries_)
+  for (const Entry& e : entries_) {
     if (e.loadingStandIn && e.font.get() == &font) return true;
+    if (e.standIn.get() == &font) return true;
+  }
   return false;
+}
+
+// The stand-in for text whose web font segment is in its block period: a distinct copy of the font that takes the
+// family's place (the next family with a font, else the first font of the list), so layout uses the fallback's metrics
+// and paint draws it transparent (CSS Fonts 4 section 4.7 "block period").
+RefPtr<Font> FontList::standInFor(size_t entryIndex) {
+  Entry& e = entries_[entryIndex];
+  if (e.standIn) return e.standIn;
+  RefPtr<Font> source;
+  for (size_t i = entryIndex + 1; i < entries_.size() && !source; ++i)
+    if (entries_[i].font && !entries_[i].loadingStandIn) source = entries_[i].font;
+  if (!source && !fonts_.empty()) source = fonts_.front();
+  if (!source) return nullptr;
+  e.standIn = makeRef<Font>(source->dataRef(), source->size(), source->synthesis(), source->metricsOverride(), firstFamily(description_));
+  return e.standIn;
+}
+
+RefPtr<Font> FontList::segmentFont(Entry& e, size_t index) {
+  if (!e.segmentFonts[index]) {
+    const WebFontSegment& seg = e.segments[index];
+    if (seg.state == WebFontSegment::State::Loaded && seg.data)
+      e.segmentFonts[index] = makeWebFont(seg.data, description_, seg.metricsOverride, seg.faceStyle);
+  }
+  return e.segmentFonts[index];
+}
+
+// CSS Fonts 4 section 5.2: among the faces of the family whose unicode-range contains the cluster, the highest
+// priority (last declared) that is loaded and has the glyphs wins; the first one still in its block period makes the text
+// invisible (the stand-in). A face nobody asked for yet is loaded now. `lenientBase` accepts a segment that has only the
+// cluster's first code point (a base plus marks split across subsets).
+RefPtr<Font> FontList::webFontFor(size_t entryIndex, const std::vector<uint32_t>& needed, bool lenientBase) {
+  Entry& e = entries_[entryIndex];
+  for (size_t i = 0; i < e.segments.size(); ++i) {
+    WebFontSegment* seg = &e.segments[i];
+    bool inRange = lenientBase ? seg->covers(needed[0]) : std::all_of(needed.begin(), needed.end(), [&](uint32_t cp) { return seg->covers(cp); });
+    if (!inRange) continue;
+    if (seg->state == WebFontSegment::State::Unloaded && seg->request) {
+      WebFontSegment updated = seg->request();
+      e.segments[i] = std::move(updated);
+      seg = &e.segments[i];
+    }
+    switch (seg->state) {
+      case WebFontSegment::State::Loaded: {
+        RefPtr<Font> font = segmentFont(e, i);
+        if (!font) break;
+        bool covered = true;
+        for (uint32_t cp : lenientBase ? std::vector<uint32_t>{needed[0]} : needed) covered = covered && font->data().hasGlyphFor(cp);
+        if (covered) return font;
+        break;
+      }
+      case WebFontSegment::State::Blocking: {
+        RefPtr<Font> standIn = standInFor(entryIndex);
+        if (standIn) return standIn;
+        break;
+      }
+      default: break;
+    }
+  }
+  return nullptr;
 }
 
 String FontList::postScriptNameFor(const Font& font) const {
@@ -412,7 +516,17 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
   };
 
   // 1. The family list in order. Emoji presentation wants a colour font; text presentation avoids the colour font.
-  for (const Entry& e : entries_) {
+  for (size_t index = 0; index < entries_.size(); ++index) {
+    Entry& e = entries_[index];
+    if (!e.segments.empty()) {
+      RefPtr<Font> font = webFontFor(index, needed, false);
+      if (!font) continue;
+      bool color = font->data().styleInfo().isColor;
+      if ((presentation == EmojiPresentation::Emoji && !color) || (presentation == EmojiPresentation::Text && color)) continue;
+      choice.entry = &e;
+      choice.font = std::move(font);
+      return choice;
+    }
     if (!entryUsable(e) || e.loadingStandIn) continue;
     if (presentation == EmojiPresentation::Emoji && !entryIsColor(e)) continue;
     if (presentation == EmojiPresentation::Text && entryIsColor(e)) continue;
@@ -473,7 +587,16 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
       rememberFallback(whole);
       return choice;
     }
-    for (const Entry& e : entries_) {
+    for (size_t index = 0; index < entries_.size(); ++index) {
+      Entry& e = entries_[index];
+      if (!e.segments.empty()) {
+        if (RefPtr<Font> font = webFontFor(index, needed, true)) {
+          choice.entry = &e;
+          choice.font = std::move(font);
+          return choice;
+        }
+        continue;
+      }
       if (!entryUsable(e)) continue;
       bool base = e.face ? db.covers(*e.face, needed[0]) : (e.font && e.font->data().hasGlyphFor(needed[0]));
       if (base) {
@@ -499,7 +622,7 @@ FontList::Choice FontList::choose(StringView cluster, unicode::Script script, Em
 RefPtr<Font> FontList::fontForCluster(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale) {
   if (fonts_.empty()) return nullptr;
   Choice c = choose(cluster, script, emoji, locale, true);
-  if (c.entry) return c.entry->font;
+  if (c.entry) return c.font ? c.font : c.entry->font;
   if (c.fallback) {
     FontDescription desc = description_;
     if (!locale.isEmpty()) desc.locale = locale;
@@ -516,6 +639,7 @@ RefPtr<Font> FontList::fontForCluster(StringView cluster, unicode::Script script
 
 String FontList::faceNameForCluster(StringView cluster, unicode::Script script, EmojiPresentation emoji, const String& locale) {
   Choice c = choose(cluster, script, emoji, locale, false);
+  if (c.entry && c.font) return c.font->data().styleInfo().postScriptName;
   if (c.entry) return c.entry->face ? c.entry->face->postScriptName : (c.entry->font ? c.entry->font->data().styleInfo().postScriptName : String());
   if (c.fallback) return c.fallback->postScriptName;
   for (const Entry& e : entries_)

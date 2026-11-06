@@ -27,12 +27,14 @@
 #include "dom/element.h"
 #include "dom/event.h"
 #include "dom/events/ui_events.h"
+#include "dom/promise_hooks.h"
 #include "framework/test.h"
 #include "html/elements/html_element.h"
 #include "html/parser/html_parser.h"
 #include "js/binding_support.h"
 #include "js/callback.h"
 #include "js/exceptions.h"
+#include "js/promise_bridge.h"
 #include "js/script/integrity.h"
 #include "js/script/module_map.h"
 #include "js/script/script_host.h"
@@ -815,6 +817,102 @@ TEST(ScriptMicrotasks, QueueMicrotaskReportErrorAndEntryRealm) {
     EXPECT_EQ(env.errors[0].rfind("Uncaught RangeError: reported", 0), 0u) << env.errors[0];
     EXPECT_EQ(Realm::entry(), nullptr);
     EXPECT_EQ(Realm::executionContextDepth(), 0u);
+  });
+}
+
+// --- bridged web::Promise lifetime (proto-followups item 2) -----------------------------------------------------
+
+// A pending web::Promise that native code can still settle keeps its JS promise, and the reactions script attached to it,
+// alive when script dropped every reference of its own: `fetch(url).then(cb)` must call cb.
+TEST(ScriptPromises, PendingBridgedPromiseKeepsItsReactionsAcrossGC) {
+  runOnEngineThread([] {
+    ScriptEnv env;
+    const size_t baseline = env.runtime->liveWrapperCount();
+    RefPtr<Promise> producer = Promise::create();  // the in-flight operation's reference
+    {
+      ScriptValue js = toScriptValue(*env.realm, *producer);
+      JS_SetPropertyStr(env.ctx(), global(*env.realm), "p", dupSlot(env.ctx(), js.slot()));
+    }
+    env.eval("p.then((v) => record('then:' + v)); p = undefined;");
+    env.runtime->runGC();
+    env.runtime->runGC();
+    env.drain();
+    EXPECT_TRUE(env.log.empty());
+    producer->resolve(PromiseValue(42.0));
+    env.drain();
+    EXPECT_EQ(env.log, std::vector<std::string>{"then:42"});
+    // Settled: the hold is gone, and nothing outlives script's own references.
+    producer = nullptr;
+    env.runtime->runGC();
+    EXPECT_LE(env.runtime->liveWrapperCount(), baseline);
+  });
+}
+
+TEST(ScriptPromises, RejectionOfAPendingPromiseReachesAHandlerAfterGC) {
+  runOnEngineThread([] {
+    ScriptEnv env;
+    RefPtr<Promise> producer = Promise::create();
+    {
+      ScriptValue js = toScriptValue(*env.realm, *producer);
+      JS_SetPropertyStr(env.ctx(), global(*env.realm), "p", dupSlot(env.ctx(), js.slot()));
+    }
+    env.eval("p.catch((e) => record('caught:' + e.name)); p = undefined;");
+    env.runtime->runGC();
+    producer->rejectWithDOMException(DOMExceptionCode::NetworkError);
+    env.drain();
+    EXPECT_EQ(env.log, std::vector<std::string>{"caught:NetworkError"});
+    EXPECT_TRUE(env.rejections.empty());
+  });
+}
+
+// A promise nothing can settle any more is not held: a thousand of them leave the table bounded (sweeps) and collectable.
+TEST(ScriptPromises, AbandonedPendingPromisesAreNotHeldForever) {
+  runOnEngineThread([] {
+    ScriptEnv env;
+    size_t before = env.runtime->liveWrapperCount();
+    for (int i = 0; i < 300; ++i) {
+      RefPtr<Promise> orphan = Promise::create();
+      ScriptValue js = toScriptValue(*env.realm, *orphan);
+    }
+    env.runtime->runGC();
+    EXPECT_LT(env.runtime->liveWrapperCount(), before + 300u);  // the sweep released the abandoned ones
+    // Shutdown (the fixture's destructor) CHECKs that no wrapper or QuickJS object is left.
+  });
+}
+
+// Fonts 4 section 2.4 / HTML section 8.1.7.3: a failed FontFace.loaded is marked handled before script reads it.
+TEST(ScriptPromises, MarkPromiseHandledSuppressesUnhandledRejection) {
+  runOnEngineThread([] {
+    ScriptEnv env;
+    RefPtr<Promise> failed = Promise::create();
+    failed->rejectWithDOMException(DOMExceptionCode::NetworkError);
+    dom::markPromiseHandled(*failed);  // before any wrapper exists
+    RefPtr<Promise> failedLater = Promise::create();
+    {
+      ScriptValue js = toScriptValue(*env.realm, *failedLater);  // bridged while pending, then rejected and marked
+      JS_SetPropertyStr(env.ctx(), global(*env.realm), "later", dupSlot(env.ctx(), js.slot()));
+    }
+    failedLater->rejectWithDOMException(DOMExceptionCode::SyntaxError);
+    dom::markPromiseHandled(*failedLater);
+    {
+      ScriptValue js = toScriptValue(*env.realm, *failed);
+      JS_SetPropertyStr(env.ctx(), global(*env.realm), "loaded", dupSlot(env.ctx(), js.slot()));
+    }
+    env.drain();
+    EXPECT_TRUE(env.rejections.empty()) << env.rejections.size();
+    // The control: an unmarked rejected promise is reported.
+    RefPtr<Promise> unmarked = Promise::create();
+    unmarked->rejectWithDOMException(DOMExceptionCode::NetworkError);
+    {
+      ScriptValue js = toScriptValue(*env.realm, *unmarked);
+      JS_SetPropertyStr(env.ctx(), global(*env.realm), "unmarked", dupSlot(env.ctx(), js.slot()));
+    }
+    env.drain();
+    EXPECT_EQ(env.rejections.size(), 1u);
+    // The marked one still rejects for a script that does look at it.
+    env.eval("loaded.catch((e) => record(e.name))");
+    env.drain();
+    EXPECT_EQ(env.log, std::vector<std::string>{"NetworkError"});
   });
 }
 

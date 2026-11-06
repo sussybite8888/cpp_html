@@ -57,6 +57,10 @@ void ExecutionContext::addContextDestroyedObserver(ContextDestroyedObserver* obs
 
 void ExecutionContext::removeContextDestroyedObserver(ContextDestroyedObserver* observer) {
   observers_.erase(std::remove(observers_.begin(), observers_.end(), observer), observers_.end());
+  // A notification in progress works through a private copy: an observer removed by an earlier callback
+  // (an XHR keep-alive release, a fetch promise unpin destroying a Request) must not be called afterwards.
+  for (ContextDestroyedObserver*& pending : notifying_)
+    if (pending == observer) pending = nullptr;
 }
 
 void ExecutionContext::notifyContextDestroyed() {
@@ -64,9 +68,16 @@ void ExecutionContext::notifyContextDestroyed() {
   destroyed_ = true;
   taskGroup().cancelAll();
   timers().clearAll();
-  std::vector<ContextDestroyedObserver*> observers;
-  observers.swap(observers_);
-  for (ContextDestroyedObserver* o : observers) o->contextDestroyed(*this);
+  // Index-based walk over the pending list: removeContextDestroyedObserver() nulls the entries of observers
+  // destroyed meanwhile, and observers added meanwhile are refused (destroyed_ is set).
+  notifying_.swap(observers_);
+  for (size_t i = 0; i < notifying_.size(); ++i) {
+    if (ContextDestroyedObserver* o = notifying_[i]) {
+      notifying_[i] = nullptr;
+      o->contextDestroyed(*this);
+    }
+  }
+  notifying_.clear();
 }
 
 void registerElementFactory(const AtomicString& namespaceURI, ElementFactoryFn factory) { factories()[namespaceURI] = std::move(factory); }

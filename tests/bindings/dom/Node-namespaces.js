@@ -33,8 +33,8 @@ test(function() {
   assert_throws_js(TypeError, function() { kid.lookupNamespaceURI(); });
 }, 'lookupNamespaceURI, lookupPrefix and isDefaultNamespace');
 
-// The selector engine is installed by style (style-selectors-invalidation); dom has a fallback for trivial selectors only.
-test_skip_until('style-selectors-invalidation', function() {
+// A document without a StyleEngine queries through style::sharedSelectorEngine() (Document::defaultSelectorEngine).
+test(function() {
   var doc = document.implementation.createDocument(null, null);
   var root = doc.createElementNS('urn:x', 'root');
   doc.appendChild(root);
@@ -65,7 +65,7 @@ test_skip_until('style-selectors-invalidation', function() {
   assert_throws_dom('SyntaxError', function() { c.closest('!!'); });
 }, 'matches and closest');
 
-test_skip_until('style-selectors-invalidation', function() {
+test(function() {
   var doc = document.implementation.createDocument(null, null);
   var root = doc.createElementNS('urn:x', 'root'); doc.appendChild(root);
   var items = [];

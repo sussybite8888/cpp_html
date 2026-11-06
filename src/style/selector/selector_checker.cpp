@@ -9,9 +9,8 @@
 // - in its own shadow tree the host is featureless to every simple selector except :host*, :scope, :has() and the
 //   logical pseudo-classes around a :host* or :has(), so `*:host` and `:host:not(.x)` do not match it (Blink's CheckOne,
 //   IsOrContainsHostPseudoClass); `:host:has()` looks in the shadow tree, not at the light children (has_cache.cpp);
-// - :optional also matches buttons and the input types `required` does not apply to, :in-range number and date inputs
-//   without limits, and :disabled option and optgroup elements of a disabled select (Blink's IsOptionalFormControl,
-//   IsInRange, IsDisabledFormControl; style-side until html::forms::matchesFormPseudo says so);
+// - (the form pseudo-classes, :optional on buttons, :in-range without limits and :disabled options, follow Chrome in
+//   html::forms::matchesFormPseudo);
 // - walks up a shadow tree end at the host, so `.x :host` never matches (Blink's NextSelectorExceedsScope).
 #include "style/selector/selector_checker.h"
 
@@ -208,9 +207,6 @@ WEB_HTML_NAME(kButton, "button")
 WEB_HTML_NAME(kDetails, "details")
 WEB_HTML_NAME(kDialog, "dialog")
 WEB_HTML_NAME(kInput, "input")
-WEB_HTML_NAME(kObject, "object")
-WEB_HTML_NAME(kOptgroup, "optgroup")
-WEB_HTML_NAME(kOption, "option")
 WEB_HTML_NAME(kSelect, "select")
 WEB_HTML_NAME(kVideo, "video")
 #undef WEB_HTML_NAME
@@ -221,17 +217,6 @@ bool isLinkForSelectors(const dom::Element& e) {
   if (e.isHTMLElement() || !(e.localName() == "a") || !(e.namespaceURI() == "http://www.w3.org/2000/svg")) return false;
   return e.hasAttribute(dom::QualifiedName::attribute("href")) ||
          !e.getAttributeNS(AtomicString("http://www.w3.org/1999/xlink"), AtomicString("href")).isNull();
-}
-
-// HTML §4.16.3 :disabled, with Chrome's option rule: an option or optgroup is disabled by its own attribute, by its
-// optgroup, or by the select it is in.
-bool isDisabledOptionOrOptgroup(const dom::Element& e) {
-  const dom::QualifiedName disabled = dom::QualifiedName::attribute("disabled");
-  for (const dom::Element* a = &e; a; a = a->parentElement()) {
-    if (isHTMLNamed(*a, kSelect())) return a->isDisabledFormControl();
-    if ((isHTMLNamed(*a, kOption()) || isHTMLNamed(*a, kOptgroup())) && a->hasAttribute(disabled)) return true;
-  }
-  return false;
 }
 
 const html::HTMLInputElement* asInput(const dom::Element& e) {
@@ -901,8 +886,6 @@ bool Matcher::matchPseudoClass(const SimpleSelector& s, const dom::Element& e, c
     // HTML §4.16.3 input pseudo-classes, answered by the form controls.
     case PseudoClass::Enabled:
     case PseudoClass::Disabled:
-      if (isHTMLNamed(e, kObject())) return false;
-      if (isHTMLNamed(e, kOption()) || isHTMLNamed(e, kOptgroup())) return isDisabledOptionOrOptgroup(e) == (s.pseudoClass == PseudoClass::Disabled);
       return form(s.pseudoClass == PseudoClass::Enabled ? PseudoState::Enabled : PseudoState::Disabled);
     case PseudoClass::ReadWrite: return form(PseudoState::ReadWrite);
     case PseudoClass::ReadOnly: return form(PseudoState::ReadOnly);
@@ -912,15 +895,10 @@ bool Matcher::matchPseudoClass(const SimpleSelector& s, const dom::Element& e, c
     case PseudoClass::Indeterminate: return form(PseudoState::Indeterminate);
     case PseudoClass::Valid: return form(PseudoState::Valid);
     case PseudoClass::Invalid: return form(PseudoState::Invalid);
-    case PseudoClass::InRange: {
-      if (form(PseudoState::InRange)) return true;
-      const html::HTMLInputElement* input = asInput(e);
-      return input && html::forms::hasStepRange(input->inputType()) && !input->isBarredFromConstraintValidation() && !input->isOutOfRange();
-    }
+    case PseudoClass::InRange: return form(PseudoState::InRange);
     case PseudoClass::OutOfRange: return form(PseudoState::OutOfRange);
     case PseudoClass::Required: return form(PseudoState::Required);
-    case PseudoClass::Optional:
-      return form(PseudoState::Optional) || ((asInput(e) || isHTMLNamed(e, kButton())) && !form(PseudoState::Required));
+    case PseudoClass::Optional: return form(PseudoState::Optional);
     case PseudoClass::UserValid: return form(PseudoState::UserValid);
     case PseudoClass::UserInvalid: return form(PseudoState::UserInvalid);
     case PseudoClass::Autofill:

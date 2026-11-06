@@ -111,6 +111,7 @@ class ListedElement {
  private:
   dom::Element* host_;
   WeakPtr<HTMLFormElement> parserOwner_;
+  WeakPtr<HTMLFormElement> lastFormOwner_;  // the form owner when the ancestor chain last changed (:default bookkeeping)
   String customMessage_;
   RefPtr<ValidityState> validity_;
   bool userInteracted_ = false;

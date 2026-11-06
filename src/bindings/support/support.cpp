@@ -36,6 +36,18 @@ std::unordered_map<Key, JSValue, KeyHash>& interfaceObjects() {
 
 js::Realm& currentRealm(JSContext* ctx) {
   js::Realm* realm = js::realmFor(ctx);
+  if (realm && realm->isAlive()) return *realm;
+  // A function of a retired realm (a removed iframe's own prototype chain) runs
+  // in a context whose Realm is gone (HTML section 8.1.4.1: the function's realm
+  // stays reachable through the object). Chrome keeps running such functions in
+  // the detached context; this engine has no realm state left to run in, so it
+  // falls back to the running script's realm, else any live realm of the same
+  // runtime. The result is never null for a script that is executing.
+  if (js::Realm* running = js::Realm::current(); running && running->isAlive()) return *running;
+  if (js::Runtime* runtime = js::runtimeFor(ctx)) {
+    for (js::Realm* candidate : runtime->realms())
+      if (candidate && candidate->isAlive()) return *candidate;
+  }
   CHECK_MSG(realm, "a binding ran in a context without a js::Realm");
   return *realm;
 }

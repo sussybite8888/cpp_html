@@ -48,7 +48,6 @@ class MediaEventTarget : public dom::EventTarget {
  public:
   dom::EventListener* attributeEventHandler(const AtomicString& type) override;
   void setAttributeEventHandler(const AtomicString& type, RefPtr<dom::EventListener> listener);
-  void traceJS(JSTracer& tracer) const override;
 
  private:
   std::map<AtomicString, RefPtr<dom::EventListener>> handlers_;

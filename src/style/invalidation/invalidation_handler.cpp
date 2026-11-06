@@ -540,14 +540,11 @@ class Handler final : public SelectorInvalidationHandler {
     if (notStyled(e)) return true;
     Change change(engine);
     auto in = [](const std::vector<AtomicString>& list, const AtomicString& c) { return std::find(list.begin(), list.end(), c) != list.end(); };
-    // dom computes the old list after the attribute was written when it had none cached, which is when the element had
-    // no class the last time anything asked: equal lists then mean every class is new.
-    const bool oldListKnown = oldClasses != newClasses;
     for (const AtomicString& c : oldClasses) {
       if (!in(newClasses, c)) change.classChanged(e, c);
     }
     for (const AtomicString& c : newClasses) {
-      if (!oldListKnown || !in(oldClasses, c)) change.classChanged(e, c);
+      if (!in(oldClasses, c)) change.classChanged(e, c);
     }
     return true;
   }

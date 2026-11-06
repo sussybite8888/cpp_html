@@ -53,6 +53,7 @@ class HTMLEmbeddedObjectBase : public HTMLFrameOwnerElement, private loader::Res
   bool isObject_;
   EmbeddedContent content_ = EmbeddedContent::None;
   bool useFallback_ = false;
+  bool renderedFallback_ = false;  // useFallback_ when the boxes were last invalidated
   bool decidedFrame_ = false;
   uint64_t generation_ = 0;
   RefPtr<loader::Resource> resource_;

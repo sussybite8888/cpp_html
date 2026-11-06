@@ -735,8 +735,8 @@ TEST(FontFaceMatching, SizeAdjustReachesTheFont) {
   const fonts::Font& font = list.primaryFont();
   ASSERT_TRUE(font.metricsOverride().has_value());
   EXPECT_EQ(font.metricsOverride()->sizeAdjust, 1.5f);
-  EXPECT_NEAR(*font.metricsOverride()->ascent, 0.75f, 1e-6);  // 50% of the used size: 20px * 150%
-  EXPECT_EQ(font.metrics().ascent, 15.f);                      // what Chrome draws: 0.5 * 20 * 1.5
+  EXPECT_NEAR(*font.metricsOverride()->ascent, 0.5f, 1e-6);  // the descriptor as written; Font applies it to 20px * 150%
+  EXPECT_EQ(font.metrics().ascent, 15.f);                     // what Chrome draws: 0.5 * 20 * 1.5
 }
 
 TEST(FontFaceMatching, VariableFaceIsPinnedToItsDescriptorRanges) {

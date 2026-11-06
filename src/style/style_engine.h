@@ -178,6 +178,7 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   std::shared_ptr<const ComputedStyle> firstLineStyle(dom::Element&, const std::shared_ptr<const ComputedStyle>&);
   std::shared_ptr<const ComputedStyle> parentStyleForPseudo(dom::Element&, const dom::PseudoKey&,
                                                             const std::shared_ptr<const ComputedStyle>& elementStyle);
+  std::shared_ptr<const ComputedStyle> firstLetterStyle(dom::Element&);
 
   dom::Document& document_;
   css::MediaEnvironment media_;

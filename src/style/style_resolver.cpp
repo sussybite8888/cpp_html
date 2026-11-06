@@ -138,6 +138,7 @@ void applyFlags(ComputedStyleBuilder& b, const ElementStyleFlags& f) {
   b.setChildrenAffectedByLastChild(f.childrenAffectedByLastChild);
   b.setChildrenAffectedByNth(f.childrenAffectedByNth);
   b.setAffectedByEmpty(f.affectedByEmpty);
+  b.setAffectedByHas(f.affectedByHas);
   b.setChildrenAffectedByDirectAdjacent(f.childrenAffectedByDirectAdjacent);
   b.setChildrenAffectedByIndirectAdjacent(f.childrenAffectedByIndirectAdjacent);
 }
@@ -194,6 +195,7 @@ StyleResolverState::StyleResolverState(StyleEngine& engine, dom::Element& elemen
   builder_.setIsLink(pseudo.isNone() && element.isLink());
   builder_.setInsideLink(insideLink_);
   builder_.setWebFontProvider(&engine.fontFaceSet());
+  builder_.setFontGeneration(engine.fontFaceSet().generation());  // a web font load changes the style (diff: layout)
   builder_.setHasExplicitInheritance(false);
   builder_.setDependsOnAttributes(false);
 }
@@ -719,7 +721,9 @@ void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& p
       author.collectHostRules(*rules, *root, CascadePriority::treeContextOrderForDepth(StyleEngine::shadowDepth(*root)));
     }
   }
-  if (pseudo.isNone()) {
+  {
+    // CSS Scoping 1 section 3.3 ::slotted(): the slots the element is assigned to, also for its pseudo-element styles
+    // (`::slotted(x)::before`).
     int guard = 0;
     for (dom::Element* slot = element.assignedSlotInternal(); slot && guard < 64; slot = slot->assignedSlotInternal(), ++guard) {
       dom::TreeScope& slotScope = slot->treeScope();
@@ -733,17 +737,22 @@ void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& p
     author.collectMatchingRules(*rules, CascadeOrigin::Author, ownContext, &scope);
     if (!pseudo.isNone()) author.collectShadowPseudoRules(*rules, scope, ownContext, CascadeOrigin::Author);
   }
-  if (scope.rootNode().isShadowRoot()) {
-    dom::ShadowRoot& shadow = static_cast<dom::ShadowRoot&>(scope.rootNode());
-    dom::TreeScope& hostScope = shadow.host().treeScope();
-    const uint16_t hostContext = CascadePriority::treeContextOrderForDepth(StyleEngine::shadowDepth(hostScope));
-    if (const RuleSet* rules = engine_.authorRules(hostScope)) {
-      // CSS Scoping 1 §3: UA shadow pseudo-elements (::placeholder, ::-webkit-*) are styled from the host's tree,
-      // and ::part() rules of the host's tree reach part elements of author shadow trees.
-      if (shadow.isUserAgent()) author.collectShadowPseudoRules(*rules, hostScope, hostContext, CascadeOrigin::Author);
-      else if (element.hasAttribute(dom::QualifiedName::attribute("part"))) {
-        author.collectPartRules(*rules, hostScope, hostContext);
+  {
+    // CSS Scoping 1 section 3 / CSS Shadow Parts 1 section 4: UA shadow pseudo-elements (::placeholder, ::-webkit-*) are
+    // styled from the host's tree, and ::part() rules of every enclosing tree reach a part element (the selector
+    // checker follows the `exportparts` chain from the element up to the sheet's tree, so a rule from a tree the part
+    // was not exported to simply does not match).
+    const bool hasPartAttribute = element.hasAttribute(dom::QualifiedName::attribute("part"));
+    dom::TreeScope* inner = &scope;
+    for (int guard = 0; inner->rootNode().isShadowRoot() && guard < 64; ++guard) {
+      dom::ShadowRoot& shadow = static_cast<dom::ShadowRoot&>(inner->rootNode());
+      dom::TreeScope& hostScope = shadow.host().treeScope();
+      const uint16_t hostContext = CascadePriority::treeContextOrderForDepth(StyleEngine::shadowDepth(hostScope));
+      if (const RuleSet* rules = engine_.authorRules(hostScope)) {
+        if (inner == &scope && shadow.isUserAgent()) author.collectShadowPseudoRules(*rules, hostScope, hostContext, CascadeOrigin::Author);
+        else if (hasPartAttribute && !shadow.isUserAgent()) author.collectPartRules(*rules, hostScope, hostContext);
       }
+      inner = &hostScope;
     }
   }
   anyRuleMatched |= author.hasMatches();

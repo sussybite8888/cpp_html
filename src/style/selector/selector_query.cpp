@@ -197,6 +197,8 @@ class SharedEngine final : public dom::SelectorEngine {
 // The selector-driven invalidation is installed with the engine (this file is always linked with StyleEngine).
 const bool kInvalidationInstalled = [] {
   installStyleInvalidation();
+  // Documents without a StyleEngine (DOMParser, createHTMLDocument(), template contents) query through the shared one.
+  dom::Document::setDefaultSelectorEngine(&sharedSelectorEngine());
   return true;
 }();
 

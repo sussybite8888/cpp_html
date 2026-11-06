@@ -52,6 +52,7 @@ FontFaceSet::FontFaceSet(dom::Document& document) : document_(&document) {
 }
 
 FontFaceSet::~FontFaceSet() {
+  *alive_ = false;
   for (auto& f : faces_) f->removeClient(this);
   for (auto& f : cssFaces_) f->removeClient(this);
   if (document_) {
@@ -262,6 +263,59 @@ RefPtr<fonts::FontData> FontFaceSet::matchWebFont(const fonts::FontDescription& 
     case FontFace::Status::Loaded: return face->fontDataFor(desc);
     default: return nullptr;
   }
+}
+
+namespace {
+constexpr uint32_t kMaxCodePoint = 0x10FFFF;
+}  // namespace
+
+// One face as a segment: its state for the request, descriptors and unicode-range. An unloaded face carries the
+// request that starts its load (with the same synchronous-completion guard as matchWebFont).
+fonts::WebFontSegment FontFaceSet::segmentFor(FontFace& face, const fonts::FontDescription& desc) {
+  fonts::WebFontSegment seg;
+  for (const UnicodeRange& r : face.unicodeRanges()) seg.ranges.emplace_back(r.first, r.last);
+  if (seg.ranges.size() == 1 && seg.ranges[0].first == 0 && seg.ranges[0].second >= kMaxCodePoint) seg.ranges.clear();
+  seg.metricsOverride = face.metricsOverride();
+  seg.faceStyle = fonts::WebFontSegment::FaceStyle{face.caps().weightMax, face.caps().kind != FontStyleCaps::Kind::Normal};
+  switch (face.status()) {
+    case FontFace::Status::Loaded:
+      if (RefPtr<fonts::FontData> data = face.fontDataFor(desc)) {
+        seg.state = fonts::WebFontSegment::State::Loaded;
+        seg.data = std::move(data);
+      }
+      break;
+    case FontFace::Status::Loading:
+      seg.state = face.period() == FontFace::Period::Block ? fonts::WebFontSegment::State::Blocking : fonts::WebFontSegment::State::Fallback;
+      break;
+    case FontFace::Status::Unloaded:
+      seg.state = fonts::WebFontSegment::State::Unloaded;
+      seg.request = [this, alive = alive_, ref = RefPtr<FontFace>(&face), desc]() -> fonts::WebFontSegment {
+        if (!*alive) return fonts::WebFontSegment();
+        struct Guard {
+          bool& flag;
+          ~Guard() { flag = false; }
+        } guard{inMatch_};
+        inMatch_ = true;
+        matchCalled_ = true;
+        ref->startLoad();
+        fonts::WebFontSegment after = segmentFor(*ref, desc);
+        if (after.state == fonts::WebFontSegment::State::Unloaded) after.state = fonts::WebFontSegment::State::Fallback;
+        after.request = nullptr;
+        return after;
+      };
+      break;
+    default: break;
+  }
+  return seg;
+}
+
+std::vector<fonts::WebFontSegment> FontFaceSet::matchWebFonts(const fonts::FontDescription& desc, const String& family) {
+  matchCalled_ = true;
+  scheduleReadyCheck();
+  std::vector<FontFace*> group = matchedFaces(desc, family);
+  std::vector<fonts::WebFontSegment> out;
+  for (size_t i = group.size(); i-- > 0;) out.push_back(segmentFor(*group[i], desc));  // later @font-face rules win
+  return out;
 }
 
 std::optional<fonts::MetricsOverride> FontFaceSet::metricsOverrideFor(const fonts::FontDescription& desc, const String& family) {
@@ -506,9 +560,8 @@ void FontFaceSet::scheduleReadyCheck() {
 
 // ARCHITECTURE.md §8.2 "Web font loaded": a new generation drops FontCache's FontLists; the matched-properties cache
 // is cleared (it holds styles with their lists); and the elements whose font-family list names `family` (every element
-// when it is empty) are restyled with a layout-tree reattach. Their recalculated style compares equal to the old one,
-// so the style difference alone would not tell layout that the glyphs and metrics changed (a contract change request
-// asks style-cascade to record the generation in ComputedStyle::fontGeneration).
+// when it is empty) are restyled. StyleResolverState records the generation in ComputedStyle::fontGeneration, so the
+// recalculated style differs from the old one by a layout change and the layout tree reshapes the text (no reattach).
 void FontFaceSet::invalidate(const String& family) {
   generation_ = ++gGeneration;
   fonts::FontCache::instance().setWebFontGeneration(generation_);
@@ -532,7 +585,7 @@ void FontFaceSet::invalidate(const String& family) {
       if (auto style = element->computedStyle()) {
         for (const String& name : style->fontDescription().families)
           if (fonts::FontDatabase::foldName(name) == wanted) {
-            element->setNeedsStyleRecalc(dom::StyleChangeType::Reattach);
+            element->setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
             break;
           }
       }

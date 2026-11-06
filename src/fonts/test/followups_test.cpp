@@ -239,3 +239,155 @@ TEST(FollowupsFontList, SpaceFallbackCountsAsCoverage) {
     EXPECT_TRUE(font.get() == &primary) << std::hex << space;
   }
 }
+
+// --- proto-followups: web font segments, synthesis from descriptors, override fractions ---------------------------------
+
+namespace {
+
+// A provider with scripted segments, highest priority first.
+class SegmentProvider final : public WebFontProvider {
+ public:
+  RefPtr<FontData> matchWebFont(const FontDescription&, const String&, bool& stillLoading) override {
+    stillLoading = false;
+    return nullptr;
+  }
+  std::vector<WebFontSegment> matchWebFonts(const FontDescription&, const String& family) override {
+    ++matches;
+    return family == "Split" ? segments : std::vector<WebFontSegment>();
+  }
+  std::vector<WebFontSegment> segments;
+  int matches = 0;
+};
+
+WebFontSegment loadedSegment(RefPtr<FontData> data, std::vector<std::pair<uint32_t, uint32_t>> ranges) {
+  WebFontSegment s;
+  s.state = WebFontSegment::State::Loaded;
+  s.data = std::move(data);
+  s.ranges = std::move(ranges);
+  return s;
+}
+
+}  // namespace
+
+// Item 6: a family split into unicode-range faces draws every cluster from the face whose range holds it.
+TEST(WebFontSegments, EachClusterComesFromTheSegmentWhoseRangeHoldsIt) {
+  RefPtr<FontData> upper = loadTestFont("colr-var-test.ttf"), lower = loadTestFont("geist-latin.woff");
+  ASSERT_TRUE(upper && lower);
+  ASSERT_TRUE(lower->hasGlyphFor('a') && lower->hasGlyphFor('H'));
+  SegmentProvider provider;
+  provider.segments = {loadedSegment(lower, {{0x61, 0x7A}}), loadedSegment(upper, {{0x41, 0x5A}, {0x3A, 0x3E}})};
+  FontDescription desc;
+  desc.families = {String("Split"), String("Helvetica")};
+  desc.computedSize = 20;
+  RefPtr<FontList> list = FontCache::instance().fontList(desc, &provider);
+  auto fontFor = [&](const char16_t* s) {
+    return list->fontForCluster(StringView(s), unicode::Script::Latin, EmojiPresentation::Default, String());
+  };
+  RefPtr<Font> a = fontFor(u"a");
+  ASSERT_TRUE(a != nullptr);
+  EXPECT_TRUE(a->dataRef().get() == lower.get());
+  // 'H' is in the other segment's range; the first segment has the glyph but not the range, so it is not used.
+  RefPtr<Font> h = fontFor(u"H");
+  if (upper->hasGlyphFor('H')) EXPECT_TRUE(h->dataRef().get() == upper.get());
+  // Outside both ranges ('0'): the next family in the list.
+  RefPtr<Font> zero = fontFor(u"0");
+  EXPECT_TRUE(zero->dataRef().get() != lower.get() && zero->dataRef().get() != upper.get());
+  EXPECT_EQ(list->postScriptNameFor(*zero).toUtf8(), std::string("Helvetica"));
+}
+
+// A face nobody asked for is loaded the first time text in its range needs it, and not before.
+TEST(WebFontSegments, AnUnloadedSegmentLoadsWhenTextInItsRangeNeedsIt) {
+  RefPtr<FontData> data = loadTestFont("geist-latin.woff");
+  ASSERT_TRUE(data);
+  int requests = 0;
+  SegmentProvider provider;
+  WebFontSegment lazy;
+  lazy.state = WebFontSegment::State::Unloaded;
+  lazy.ranges = {{0x61, 0x7A}};
+  lazy.request = [&requests, data] {
+    ++requests;
+    return loadedSegment(data, {{0x61, 0x7A}});
+  };
+  provider.segments = {lazy};
+  FontDescription desc;
+  desc.families = {String("Split"), String("Helvetica")};
+  desc.computedSize = 18;
+  RefPtr<FontList> list = FontCache::instance().fontList(desc, &provider);
+  EXPECT_EQ(requests, 0);  // building the list loads nothing
+  RefPtr<Font> digit = list->fontForCluster(StringView(u"7"), unicode::Script::Latin, EmojiPresentation::Default, String());
+  EXPECT_EQ(requests, 0);  // '7' is outside the range
+  RefPtr<Font> letter = list->fontForCluster(StringView(u"q"), unicode::Script::Latin, EmojiPresentation::Default, String());
+  EXPECT_EQ(requests, 1);
+  EXPECT_TRUE(letter->dataRef().get() == data.get());
+  list->fontForCluster(StringView(u"r"), unicode::Script::Latin, EmojiPresentation::Default, String());
+  EXPECT_EQ(requests, 1);  // asked once
+}
+
+// Text in the range of a segment still in its block period is laid out with the fallback's metrics and drawn invisible.
+TEST(WebFontSegments, ASegmentInItsBlockPeriodGivesAnInvisibleStandIn) {
+  RefPtr<FontData> data = loadTestFont("geist-latin.woff");
+  ASSERT_TRUE(data);
+  SegmentProvider provider;
+  WebFontSegment blocking;
+  blocking.state = WebFontSegment::State::Blocking;
+  blocking.ranges = {{0x61, 0x7A}};
+  provider.segments = {blocking, loadedSegment(data, {{0x41, 0x5A}})};
+  FontDescription desc;
+  desc.families = {String("Split"), String("Helvetica")};
+  desc.computedSize = 16;
+  RefPtr<FontList> list = FontCache::instance().fontList(desc, &provider);
+  RefPtr<Font> lower = list->fontForCluster(StringView(u"x"), unicode::Script::Latin, EmojiPresentation::Default, String());
+  EXPECT_TRUE(list->isLoadingFallback(*lower));
+  RefPtr<Font> fallback = list->fontForCluster(StringView(u"0"), unicode::Script::Latin, EmojiPresentation::Default, String());
+  EXPECT_EQ(lower->metrics().ascent, fallback->metrics().ascent);  // the next family's metrics, not the web font's
+  EXPECT_TRUE(lower->dataRef().get() == fallback->dataRef().get());
+  RefPtr<Font> upper = list->fontForCluster(StringView(u"X"), unicode::Script::Latin, EmojiPresentation::Default, String());
+  EXPECT_FALSE(list->isLoadingFallback(*upper));
+  EXPECT_TRUE(upper->dataRef().get() == data.get());
+}
+
+// Item 7: CSS Fonts 4 section 5.4, the face's @font-face descriptors decide synthesis, not the file's own weight/style.
+TEST(WebFontSegments, SyntheticBoldAndItalicFollowTheFaceDescriptors) {
+  RefPtr<FontData> data = loadTestFont("geist-latin.woff");
+  ASSERT_TRUE(data);
+  SegmentProvider provider;
+  FontDescription desc;
+  desc.families = {String("Split")};
+  desc.computedSize = 16;
+  desc.weight = 700;
+  desc.style = FontStyle::Italic;
+  auto primary = [&](float weightMax, bool italicCapable) {
+    provider.segments = {loadedSegment(data, {})};
+    provider.segments[0].faceStyle = WebFontSegment::FaceStyle{weightMax, italicCapable};
+    FontDescription d = desc;
+    d.computedSize += weightMax / 1000 + (italicCapable ? 1 : 0);  // distinct FontList cache keys
+    return FontCache::instance().fontList(d, &provider);
+  };
+  RefPtr<FontList> regular = primary(400, false);
+  EXPECT_TRUE(regular->primaryFont().syntheticBold());     // `font-weight: normal` face asked for 700
+  EXPECT_TRUE(regular->primaryFont().syntheticItalic());   // `font-style: normal` face asked for italic
+  RefPtr<FontList> declared700 = primary(700, true);
+  EXPECT_FALSE(declared700->primaryFont().syntheticBold());  // declared 700: the file already is the bold face
+  EXPECT_FALSE(declared700->primaryFont().syntheticItalic());
+  RefPtr<FontList> variable = primary(900, false);           // `font-weight: 100 900`
+  EXPECT_FALSE(variable->primaryFont().syntheticBold());
+  EXPECT_TRUE(variable->primaryFont().syntheticItalic());
+}
+
+// Item 8: ascent / descent / line-gap overrides are fractions of the size-adjusted size.
+TEST(WebFontSegments, OverrideFractionsApplyToTheSizeAdjustedSize) {
+  RefPtr<FontData> data = loadTestFont("geist-latin.woff");
+  ASSERT_TRUE(data);
+  MetricsOverride o;
+  o.sizeAdjust = 1.5f;
+  o.ascent = 0.5f;
+  o.descent = 0.2f;
+  o.lineGap = 0.1f;
+  RefPtr<Font> font = FontCache::instance().font(data, 20, FontSynthesis(), o);
+  EXPECT_EQ(font->metrics().ascent, 15.f);   // 0.5 * 20 * 1.5
+  EXPECT_EQ(font->metrics().descent, 6.f);   // 0.2 * 20 * 1.5
+  EXPECT_EQ(font->metrics().lineGap, 3.f);   // 0.1 * 20 * 1.5
+  EXPECT_EQ(font->metrics().lineSpacing, 24.f);
+  o.sizeAdjust = 1;
+  EXPECT_EQ(FontCache::instance().font(data, 20, FontSynthesis(), o)->metrics().ascent, 10.f);
+}

@@ -806,7 +806,7 @@ TEST(FormsPseudo, PredicatesFollowSpecState) {
   EXPECT_FALSE(is("ph", PS::PlaceholderShown));
   EXPECT_TRUE(is("num", PS::OutOfRange));
   EXPECT_TRUE(is("num2", PS::InRange));
-  EXPECT_FALSE(is("num3", PS::InRange)) << "no range limitation";
+  EXPECT_TRUE(is("num3", PS::InRange)) << "Chrome: a number input without limits is in range";
   EXPECT_FALSE(is("num3", PS::OutOfRange));
   EXPECT_TRUE(is("b1", PS::Default));
   EXPECT_FALSE(is("b2", PS::Default));

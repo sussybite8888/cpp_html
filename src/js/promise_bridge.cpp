@@ -18,6 +18,10 @@
 
 #include "js/promise_bridge.h"
 
+#include <unordered_map>
+#include <vector>
+
+#include "dom/promise_hooks.h"
 #include "js/binding_support.h"
 #include "js/exceptions.h"
 #include "js/quickjs_interop.h"
@@ -49,13 +53,98 @@ JSAtom holderAtom(JSContext* ctx) {
   return s.promiseHolderAtom;
 }
 
+// --- pending holds (ARCHITECTURE.md section 6.5, "active" wrappers) ---------------------------------------------
+//
+// A bridged web::Promise that is still pending keeps its JS promise (and every reaction script attached to it)
+// alive for as long as native code can still settle it: `fetch(url).then(cb)` drops the JS promise right away,
+// and without a root the next collection frees the promise together with `cb`. The hold is a counted root of the
+// JS promise (a JSValueSlot, freed at shutdown) that exists exactly while the web::Promise is pending AND has an
+// owner besides its own holder wrapper (refCount() > 1: a FetchController, a FontFace, a stream read ...). A
+// pending promise nobody can settle any more is not held, so it stays collectable. Entries are dropped when the
+// promise settles, and swept (settled, orphaned or realm gone) as the table grows.
+struct PendingHold {
+  JSValueSlot slot;
+  Realm* realm;
+  uint64_t serial;
+};
+
+std::unordered_map<Promise*, PendingHold>& pendingHolds() {
+  thread_local std::unordered_map<Promise*, PendingHold> holds;
+  return holds;
+}
+
+size_t& pendingSweepThreshold() {
+  thread_local size_t threshold = 64;
+  return threshold;
+}
+
+void releaseHolds(std::vector<JSValueSlot>& doomed) { doomed.clear(); }  // freed here, outside any table iteration
+
+void sweepPendingHolds() {
+  auto& holds = pendingHolds();
+  std::vector<JSValueSlot> doomed;
+  for (auto it = holds.begin(); it != holds.end();) {
+    Promise* promise = it->first;
+    bool keep = promise->isPending() && promise->refCount() > 1 && liveRealm(it->second.realm, it->second.serial);
+    if (keep) {
+      ++it;
+    } else {
+      doomed.push_back(std::move(it->second.slot));
+      it = holds.erase(it);
+    }
+  }
+  releaseHolds(doomed);
+  pendingSweepThreshold() = std::max<size_t>(64, holds.size() * 2);
+}
+
+void dropPendingHold(Promise& promise) {
+  auto& holds = pendingHolds();
+  auto it = holds.find(&promise);
+  if (it == holds.end()) return;
+  JSValueSlot doomed = std::move(it->second.slot);
+  holds.erase(it);
+}  // `doomed` is freed here, after the table no longer names it
+
+void addPendingHold(Realm& realm, Promise& promise, JSContext* ctx, JSValueConst jsPromise) {
+  if (!promise.isPending() || promise.refCount() <= 1) return;
+  auto& holds = pendingHolds();
+  if (holds.size() >= pendingSweepThreshold()) sweepPendingHolds();
+  PendingHold& hold = holds[&promise];
+  setSlot(hold.slot, ctx, jsPromise);
+  hold.realm = &realm;
+  hold.serial = realm.serial();
+}
+
+// Promises marked handled before script asked for them (a failed FontFace.loaded): the registry owns a reference, so
+// the key cannot be recycled; entries nobody else references any more are swept.
+std::unordered_map<Promise*, RefPtr<Promise>>& handledPromises() {
+  thread_local std::unordered_map<Promise*, RefPtr<Promise>> handled;
+  return handled;
+}
+
+JSValue noopReaction(JSContext*, JSValueConst, int, JSValueConst*) { return JS_UNDEFINED; }
+
+// HTML section 8.1.7.3 "mark a promise as handled": a then() with a rejection reaction makes the host's
+// HostPromiseRejectionTracker see the handler, so no unhandledrejection event fires.
+void attachNoopRejectionHandler(JSContext* ctx, JSValueConst jsPromise) {
+  JSValue handler = JS_NewCFunction(ctx, noopReaction, "", 1);
+  JSValue derived = JS_PromiseThen(ctx, jsPromise, JS_UNDEFINED, handler);
+  if (JS_IsException(derived)) JS_FreeValue(ctx, JS_GetException(ctx));
+  JS_FreeValue(ctx, derived);
+  JS_FreeValue(ctx, handler);
+}
+
 class BridgeObserver final : public Promise::Observer {
  public:
   void promiseSettled(Promise& promise) override {
     void* holder = promise.wrapperObject();
     WrapperData* data = holder ? wrapperDataOf(JS_MKPTR(JS_TAG_OBJECT, holder)) : nullptr;
     Realm* realm = data ? liveRealm(data->relevantRealm, data->realmSerial) : nullptr;
-    if (!realm || realm->runtime().inGC() || JS_IsUndefined(data->sameObjectSlots[kResolve])) return;
+    if (!realm || realm->runtime().inGC() || JS_IsUndefined(data->sameObjectSlots[kResolve])) {
+      if (!realm || !realm->runtime().inGC()) dropPendingHold(promise);
+      return;
+    }
+    RefPtr<Promise> keep(&promise);
     JSContext* ctx = context(*realm);
     bool fulfilled = promise.state() == Promise::State::Fulfilled;
     JSValue arg = fulfilled ? toJS(*realm, promise.value()) : rejectionToJS(ctx, promise.rejection());
@@ -70,6 +159,7 @@ class BridgeObserver final : public Promise::Observer {
     JS_FreeValue(ctx, arg);
     JS_FreeValue(ctx, resolve);
     JS_FreeValue(ctx, reject);
+    dropPendingHold(promise);  // settled: script's own references (or none) decide the JS promise's lifetime now
   }
 };
 
@@ -83,7 +173,12 @@ void derefPromise(void* opaque) { static_cast<Promise*>(opaque)->deref(); }
 
 }  // namespace
 
-void installPromiseBridgeType() { Promise::kWrapperTypeKey.info = &kPromiseBridgeType; }
+void markPromiseHandledImpl(Promise& promise);
+
+void installPromiseBridgeType() {
+  Promise::kWrapperTypeKey.info = &kPromiseBridgeType;
+  dom::setPromiseHandledHook(&markPromiseHandledImpl);
+}
 
 JSValue rejectionToJS(JSContext* ctx, const PromiseRejection& rejection) {
   using Kind = ExceptionState::Kind;
@@ -119,7 +214,26 @@ JSValue promiseToJS(Realm& realm, Promise& promise) {
   // The JS promise keeps the holder (hence the web::Promise) alive.
   JS_DefinePropertyValue(ctx, jsPromise, holderAtom(ctx), holder, 0);
   promise.setObserver(&bridgeObserver());  // settles now if already settled
+  addPendingHold(realm, promise, ctx, jsPromise);
+  if (auto handled = handledPromises().find(&promise); handled != handledPromises().end()) {
+    attachNoopRejectionHandler(ctx, jsPromise);
+    handledPromises().erase(handled);
+  }
   return jsPromise;
+}
+
+void markPromiseHandledImpl(Promise& promise) {
+  if (void* holder = promise.wrapperObject()) {
+    WrapperData* data = wrapperDataOf(JS_MKPTR(JS_TAG_OBJECT, holder));
+    Realm* realm = data ? liveRealm(data->relevantRealm, data->realmSerial) : nullptr;
+    if (realm && !realm->runtime().inGC()) attachNoopRejectionHandler(context(*realm), data->sameObjectSlots[kJSPromise]);
+    return;
+  }
+  auto& handled = handledPromises();
+  if (handled.size() >= 32) {
+    for (auto it = handled.begin(); it != handled.end();) it = it->second->refCount() <= 1 ? handled.erase(it) : std::next(it);
+  }
+  handled.emplace(&promise, RefPtr<Promise>(&promise));
 }
 
 // --- ScriptPromiseResolver -------------------------------------------------------------

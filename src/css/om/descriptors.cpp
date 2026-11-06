@@ -198,7 +198,9 @@ std::optional<String> unicodeRange(TokenRange value) {
 }
 
 // Runs `parse` over the whole range of numbers/keywords: font-weight, font-stretch, font-style share this shape.
-std::optional<String> fontWeight(TokenRange r) {
+// Fonts 4 section 4.2 `font-weight` descriptor: <font-weight-absolute>{1,2}, where the number may be a math function
+// (Chrome: `calc(100 + 200)` is accepted and serialized as the resolved `calc(300)`).
+std::optional<String> fontWeight(TokenRange r, const ParserContext& ctx) {
   r = r.trimmed();
   if (r.size() == 1 && r.peek().type == TokenType::Ident) {
     if (isIdent(r.peek(), "normal")) return String("normal");
@@ -207,6 +209,16 @@ std::optional<String> fontWeight(TokenRange r) {
   }
   std::vector<String> nums;
   while (!r.atEnd() && nums.size() < 3) {
+    if (r.peek().type == TokenType::Function) {
+      ValueRange range;
+      range.min = 1;
+      range.max = 1000;
+      RefPtr<const CSSValue> v = consume::number(r, ctx, range);
+      if (!v) return std::nullopt;
+      r.consumeWhitespace();
+      nums.push_back(v->cssText());
+      continue;
+    }
     const Token& t = r.consumeIncludingWhitespace();
     if (t.type != TokenType::Number || t.number < 1 || t.number > 1000) return std::nullopt;
     nums.push_back(numberText(t.number));
@@ -634,7 +646,7 @@ std::optional<NormalizedDescriptor> normalizeDescriptor(std::string_view atRule,
     if (name == "font-family") return done(name, familyNameOnly(value));
     if (name == "src") return done(name, fontFaceSrc(value));
     if (name == "unicode-range") return done(name, unicodeRange(value));
-    if (name == "font-weight") return done(name, fontWeight(value));
+    if (name == "font-weight") return done(name, fontWeight(value, ctx));
     if (name == "font-style") return done(name, fontStyle(value));
     if (name == "font-stretch" || name == "font-width") return done("font-stretch", fontStretch(value));
     if (name == "font-display") return done(name, keywordFrom(value, {"auto", "block", "swap", "fallback", "optional"}));

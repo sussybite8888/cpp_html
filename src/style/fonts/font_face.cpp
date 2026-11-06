@@ -8,6 +8,7 @@
 #include "css/om/css_style_sheet.h"
 #include "dom/document.h"
 #include "dom/execution_context.h"
+#include "dom/promise_hooks.h"
 #include "fonts/font_database.h"
 #include "loader/resource_loader.h"
 
@@ -256,15 +257,14 @@ void FontFace::setLineGapOverride(const String& v, ExceptionState& es) { setDesc
 
 std::optional<fonts::MetricsOverride> FontFace::metricsOverride() const {
   if (!ascent_ && !descent_ && !lineGap_ && !sizeAdjust_) return std::nullopt;
-  // CSS Fonts 5 §2.2-§2.4: the overrides are fractions of the used font size, which size-adjust has already scaled
-  // (Chrome: ascent-override 80% with size-adjust 120% at 24px gives 23.04px). fonts::Font multiplies the fractions by
-  // the unadjusted size, so they are pre-multiplied here; FontFaceMatching.SizeAdjustReachesTheFont pins the result.
+  // CSS Fonts 5 section 2.2-2.4: the overrides are fractions of the used font size, which size-adjust has already scaled
+  // (Chrome: ascent-override 80% with size-adjust 120% at 24px gives 23.04px). fonts::Font applies the fractions to
+  // that size-adjusted size, so the descriptor values go through as written.
   fonts::MetricsOverride o;
   o.sizeAdjust = sizeAdjust_ ? *sizeAdjust_ : 1.f;
-  auto scaled = [&](const std::optional<float>& v) { return v ? std::optional<float>(*v * o.sizeAdjust) : std::nullopt; };
-  o.ascent = scaled(ascent_);
-  o.descent = scaled(descent_);
-  o.lineGap = scaled(lineGap_);
+  o.ascent = ascent_;
+  o.descent = descent_;
+  o.lineGap = lineGap_;
   return o;
 }
 
@@ -291,6 +291,9 @@ void FontFace::setStatus(Status status, DOMExceptionCode error) {
     loaded_->rejectWithDOMException(error == DOMExceptionCode::None ? DOMExceptionCode::NetworkError : error,
                                     error == DOMExceptionCode::SyntaxError ? String("A font face parse error occurred.")
                                                                            : String("A network error occurred."));
+  // Fonts 4 section 2.4: Chrome marks the `loaded` promise of a failed face handled, so a script that only reads
+  // `face.loaded` raises no unhandledrejection.
+  if (status == Status::Error) dom::markPromiseHandled(*loaded_);
 }
 
 void FontFace::addClient(FontFaceClient* c) {

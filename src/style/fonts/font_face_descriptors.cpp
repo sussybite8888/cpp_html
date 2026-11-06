@@ -286,7 +286,10 @@ bool parseWeightRange(const String& normalized, float& min, float& max) {
   auto one = [](const String& s) -> std::optional<float> {
     if (s == "normal") return 400.f;
     if (s == "bold") return 700.f;
-    auto n = number(s);
+    // A resolved math function keeps its wrapper ("calc(300)": Chrome's serialization of `calc(100 + 200)`).
+    StringView text = s.view();
+    if (text.size() > 6 && s.startsWith(u"calc(") && s[s.length() - 1] == ')') text = text.substr(5, text.size() - 6);
+    auto n = number(String(text));
     if (!n || *n < 1 || *n > 1000) return std::nullopt;
     return static_cast<float>(*n);
   };

@@ -1,5 +1,7 @@
 // w2-followups: Node::isInclusiveAncestorOf, TreeScope id ordering at scale, the document's Selection owner, the
 // live-range hook shortcut and the created-event initialized flag.
+#include <functional>
+#include <string>
 #include <vector>
 
 #include "base/event_loop.h"
@@ -233,4 +235,150 @@ TEST(FollowupsEvent, CreatedEventsStartUninitialized) {
   e->initEvent(AtomicString("x"), false, false);
   EXPECT_TRUE(e->initializedFlag());
   EXPECT_TRUE(Event::create(AtomicString("y"))->initializedFlag());
+}
+
+// --- proto-followups ---------------------------------------------------------------------------------------------
+
+namespace {
+// Records the class lists of classAttributeChanged.
+class ClassHost final : public RenderingHost {
+ public:
+  std::vector<std::vector<AtomicString>> olds, news;
+  void nodeWillBeDestroyed(Node&) override {}
+  void nodeWillBeRemoved(Node&) override {}
+  void subtreeRemoved(Node&) override {}
+  void childrenChanged(ContainerNode&, const ChildChange&) override {}
+  void styleInvalidated(Node&, StyleChangeType) override {}
+  void attributeChanged(Element&, const QualifiedName&) override {}
+  void classAttributeChanged(Element&, const std::vector<AtomicString>& o, const std::vector<AtomicString>& n) override {
+    olds.push_back(o);
+    news.push_back(n);
+  }
+  void idChanged(Element&, const AtomicString&, const AtomicString&) override {}
+  void pseudoStateChanged(Element&, PseudoState) override {}
+  void textChanged(CharacterData&) override {}
+  void styleSheetsChanged(Document&) override {}
+};
+
+std::vector<std::string> strings(const std::vector<AtomicString>& v) {
+  std::vector<std::string> out;
+  for (const AtomicString& a : v) out.push_back(a.string().toUtf8());
+  return out;
+}
+
+int gHookCalls = 0;
+std::string gHookLast;
+void inlineStyleProbe(Element&, const AtomicString& value) {
+  ++gHookCalls;
+  gHookLast = value.isNull() ? "<null>" : value.string().toUtf8();
+}
+
+class CountingEngine final : public SelectorEngine {
+ public:
+  int compiles = 0;
+  RefPtr<Compiled> compile(const String&, Document&, ExceptionState&) override {
+    ++compiles;
+    return nullptr;
+  }
+  bool matches(const Compiled&, Element&, const Node*) override { return false; }
+  void queryAll(const Compiled&, ContainerNode&, std::vector<Element*>&, bool) override {}
+};
+}  // namespace
+
+// Item 0b: an observer removed (and destroyed) by an earlier observer's callback is not called.
+TEST(ProtoFollowups, ContextDestroyedToleratesAnObserverRemovedByAnEarlierCallback) {
+  RefPtr<Document> doc = Document::createHTML();
+  struct Observer : ContextDestroyedObserver {
+    int calls = 0;
+    std::function<void()> onCall;
+    void contextDestroyed(ExecutionContext&) override {
+      ++calls;
+      if (onCall) onCall();
+    }
+  };
+  Observer first, victim, last;
+  first.onCall = [&] { doc->removeContextDestroyedObserver(&victim); };  // e.g. the keep-alive release that frees it
+  doc->addContextDestroyedObserver(&first);
+  doc->addContextDestroyedObserver(&victim);
+  doc->addContextDestroyedObserver(&last);
+  doc->notifyContextDestroyed();
+  EXPECT_EQ(first.calls, 1);
+  EXPECT_EQ(victim.calls, 0);
+  EXPECT_EQ(last.calls, 1);
+  doc->notifyContextDestroyed();  // runs once
+  EXPECT_EQ(first.calls, 1);
+  // An observer that removes itself while it is being called, and one added during the notification, are both fine.
+  RefPtr<Document> doc2 = Document::createHTML();
+  Observer self, late;
+  self.onCall = [&] {
+    doc2->removeContextDestroyedObserver(&self);
+    doc2->addContextDestroyedObserver(&late);  // refused: the context is destroyed
+  };
+  doc2->addContextDestroyedObserver(&self);
+  doc2->notifyContextDestroyed();
+  EXPECT_EQ(self.calls, 1);
+  EXPECT_EQ(late.calls, 0);
+}
+
+// Item 1: a document with no engine of its own uses the process-wide default.
+TEST(ProtoFollowups, DocumentsWithoutAnEngineUseTheDefaultSelectorEngine) {
+  RefPtr<Document> doc = Document::createHTML();
+  SelectorEngine* saved = Document::defaultSelectorEngine();
+  Document::setDefaultSelectorEngine(nullptr);
+  EXPECT_TRUE(doc->selectorEngine() == nullptr);
+  RefPtr<Element> html = make(*doc, "html");
+  doc->appendChild(html, ignored);
+  ExceptionState es;
+  EXPECT_TRUE(html->querySelector("p", es) == nullptr);
+  EXPECT_TRUE(es.hadException());  // no engine at all: NotSupportedError, not a crash
+  CountingEngine fallback, own;
+  Document::setDefaultSelectorEngine(&fallback);
+  EXPECT_TRUE(doc->selectorEngine() == &fallback);
+  ExceptionState es2;
+  html->querySelector("p", es2);
+  EXPECT_EQ(fallback.compiles, 1);
+  doc->setSelectorEngine(&own);
+  html->querySelector("p", es2);
+  EXPECT_EQ(own.compiles, 1);
+  EXPECT_EQ(fallback.compiles, 1);
+  doc->setSelectorEngine(nullptr);
+  Document::setDefaultSelectorEngine(saved);
+}
+
+// Item 17: the old class list handed to the rendering host comes from the old attribute value.
+TEST(ProtoFollowups, ClassAttributeChangeReportsTheOldListFromTheOldValue) {
+  RefPtr<Document> doc = Document::createHTML();
+  ClassHost host;
+  doc->setRenderingHost(&host);
+  RefPtr<Element> e = make(*doc, "div");
+  e->setAttribute(AtomicString("class"), AtomicString("a b"), ignored);  // nothing asked for classNames() before
+  ASSERT_EQ(host.olds.size(), 1u);
+  EXPECT_TRUE(strings(host.olds[0]).empty());
+  EXPECT_EQ(strings(host.news[0]), (std::vector<std::string>{"a", "b"}));
+  e->setAttribute(AtomicString("class"), AtomicString("b  c b"), ignored);
+  EXPECT_EQ(strings(host.olds[1]), (std::vector<std::string>{"a", "b"}));
+  EXPECT_EQ(strings(host.news[1]), (std::vector<std::string>{"b", "c"}));
+  e->removeAttribute(AtomicString("class"));
+  EXPECT_EQ(strings(host.olds[2]), (std::vector<std::string>{"b", "c"}));
+  EXPECT_TRUE(strings(host.news[2]).empty());
+  doc->setRenderingHost(nullptr);
+}
+
+// Item 19: the style attribute reaches an existing inline block with no rendering host (css/om installs the hook).
+TEST(ProtoFollowups, InlineStyleAttributeHookRunsWithoutARenderingHost) {
+  gHookCalls = 0;
+  RefPtr<Document> doc = Document::createHTML();
+  RefPtr<Element> e = make(*doc, "div");
+  Element::setInlineStyleAttributeHook(&inlineStyleProbe);
+  e->setAttribute(AtomicString("style"), AtomicString("color: red"), ignored);
+  EXPECT_EQ(gHookCalls, 0);  // no inline block exists yet: nothing to refresh
+  struct Block : RefCounted<Block> {};
+  e->setInlineStyleData(makeRef<Block>());
+  e->setAttribute(AtomicString("style"), AtomicString("color: blue"), ignored);
+  EXPECT_EQ(gHookCalls, 1);
+  EXPECT_EQ(gHookLast, std::string("color: blue"));
+  e->removeAttribute(AtomicString("style"));
+  EXPECT_EQ(gHookCalls, 2);
+  EXPECT_EQ(gHookLast, std::string("<null>"));
+  Element::setInlineStyleAttributeHook(nullptr);
 }

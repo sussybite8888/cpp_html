@@ -217,11 +217,25 @@ InlineStyle::~InlineStyle() {
 
 InlineStyle* InlineStyle::from(const dom::Element& e) { return static_cast<InlineStyle*>(e.inlineStyleData()); }
 
+namespace {
+// Installed with the first InlineStyle (this file is linked wherever style attributes are used).
+const bool kInlineStyleHookInstalled = [] {
+  dom::Element::setInlineStyleAttributeHook([](dom::Element& e, const AtomicString& value) {
+    if (InlineStyle* s = InlineStyle::from(e)) s->attributeChanged(e, value.isNull() ? String() : value.string());
+  });
+  return true;
+}();
+}  // namespace
+
 InlineStyle& InlineStyle::ensure(dom::Element& e) {
+  (void)kInlineStyleHookInstalled;
   if (InlineStyle* s = from(e)) return *s;
   RefPtr<InlineStyle> s = adoptRef(new InlineStyle());
   InlineStyle* raw = s.get();
   e.setInlineStyleData(std::move(s));
+  // CSSOM section 6.6.1: the block starts as the parse of the style attribute that is already there.
+  const AtomicString& text = e.getAttribute(dom::QualifiedName::attribute("style"));
+  if (!text.isNull() && !text.isEmpty()) raw->attributeChanged(e, text.string());
   return *raw;
 }
 

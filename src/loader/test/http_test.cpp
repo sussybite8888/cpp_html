@@ -1248,6 +1248,195 @@ TEST(HttpNet, ThroughResourceFetcher) {
   EXPECT_EQ(nf->response().status, 500);
 }
 
+namespace {
+
+// A ResourceClient that records what a fetcher delivers, with the loop time of each event.
+struct Recorder : ResourceClient {
+  bool gotResponse = false, finished = false, failed = false;
+  int dataCalls = 0;
+  std::string body;
+  LoadError error = LoadError::None;
+  int status = 0;
+  std::string order;  // R = response, D = data, F = finished, X = failed
+  void responseReceived(Resource&, const ResourceResponse& r) override {
+    gotResponse = true;
+    status = r.status;
+    order += 'R';
+  }
+  void dataReceived(Resource&, ByteSpan c) override {
+    ++dataCalls;
+    body.append(c.begin(), c.end());
+    order += 'D';
+  }
+  void loadFinished(Resource&) override { finished = true, order += 'F'; }
+  void loadFailed(Resource&, LoadError e) override { failed = true, error = e, order += 'X'; }
+  bool done() const { return finished || failed; }
+};
+
+void pumpLoop(EventLoop& loop, const std::function<bool()>& until, double seconds = 10) {
+  double deadline = monotonicNow() + seconds;
+  while (!until() && monotonicNow() < deadline) {
+    loop.waitForWork(0.02);
+    loop.runReadyTasks();
+  }
+}
+
+}  // namespace
+
+// proto-followups item 4: an http load runs through the event loop, so timers and input keep running while it is in flight.
+TEST(HttpNet, FetcherLoadsWithoutBlockingTheEventLoop) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  Recorder client;
+  int ticks = 0;
+  TimerId timer = loop.postRepeatingTask(TaskSource::Timer, 0.02, [&] { ++ticks; });
+  double t0 = monotonicNow();
+  RefPtr<Resource> res = fetcher.fetch(req("/slow?ms=500"), &client);
+  EXPECT_EQ(fetcher.inFlightCount(), 1u);
+  pumpLoop(loop, [&] { return client.done(); });
+  loop.cancelTimer(timer);
+  ASSERT_TRUE(client.finished) << static_cast<int>(client.error);
+  EXPECT_TRUE(monotonicNow() - t0 > 0.4);
+  EXPECT_TRUE(ticks >= 10) << ticks;  // a blocked loop would have run none of them while the response was awaited
+  EXPECT_EQ(client.body, std::string("slow"));
+  EXPECT_EQ(fetcher.inFlightCount(), 0u);
+}
+
+// The response, then every body chunk as it arrives, then the end: not one delivery at the end (item 4).
+TEST(HttpNet, FetcherDeliversResponseAndChunksIncrementally) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  Recorder client;
+  RefPtr<Resource> res = fetcher.fetch(req("/slow-body?ms=80"), &client);
+  pumpLoop(loop, [&] { return client.done(); });
+  ASSERT_TRUE(client.finished);
+  EXPECT_EQ(client.body, std::string("one two three"));
+  EXPECT_TRUE(client.dataCalls >= 2) << client.dataCalls;
+  EXPECT_EQ(client.order.front(), 'R');
+  EXPECT_EQ(client.order.back(), 'F');
+  EXPECT_EQ(client.order.find('R'), 0u);
+  EXPECT_EQ(std::count(client.order.begin(), client.order.end(), 'R'), 1);
+}
+
+// A client that joins a shared load in flight is caught up from the buffered bytes and then follows the live ones.
+TEST(HttpNet, LateClientOfASharedLoadIsCaughtUp) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  Recorder first, late;
+  ResourceRequest r = req("/slow-body?ms=120", ResourceType::Image);
+  RefPtr<Resource> a = fetcher.fetch(r, &first);
+  pumpLoop(loop, [&] { return first.dataCalls >= 1; });
+  ASSERT_TRUE(first.dataCalls >= 1);
+  ASSERT_FALSE(first.done());
+  RefPtr<Resource> b = fetcher.fetch(r, &late);
+  EXPECT_EQ(a.get(), b.get());
+  pumpLoop(loop, [&] { return first.done() && late.done(); });
+  ASSERT_TRUE(first.finished && late.finished);
+  EXPECT_EQ(first.body, std::string("one two three"));
+  EXPECT_EQ(late.body, std::string("one two three"));
+  EXPECT_EQ(late.order.front(), 'R');
+  EXPECT_EQ(late.order.back(), 'F');
+}
+
+// Item 4: aborting mid-flight stops the load; the client hears Cancelled once and nothing afterwards.
+TEST(HttpNet, FetcherCancelsAnInFlightLoad) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  Recorder client;
+  RefPtr<Resource> res = fetcher.fetch(req("/slow?ms=600"), &client);
+  pumpLoop(loop, [&] { return false; }, 0.1);
+  ASSERT_FALSE(client.done());
+  res->cancel();
+  EXPECT_TRUE(client.failed);
+  EXPECT_EQ(static_cast<int>(client.error), static_cast<int>(LoadError::Cancelled));
+  EXPECT_EQ(fetcher.inFlightCount(), 0u);
+  pumpLoop(loop, [&] { return false; }, 0.8);  // the late response must not arrive
+  EXPECT_EQ(client.order, std::string("X"));
+  // The fetcher is still usable.
+  Recorder next;
+  RefPtr<Resource> again = fetcher.fetch(req("/hello"), &next);
+  pumpLoop(loop, [&] { return next.done(); });
+  EXPECT_TRUE(next.finished);
+  EXPECT_EQ(next.body, std::string("hello"));
+}
+
+// Item 4: a timeout armed after the request started (XHR timeout set after send()).
+TEST(HttpNet, FetcherTimeoutSetAfterTheLoadStarted) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  Recorder client;
+  RefPtr<Resource> res = fetcher.fetch(req("/slow?ms=1500"), &client);
+  pumpLoop(loop, [&] { return false; }, 0.1);
+  res->setTimeout(0.3);
+  double t0 = monotonicNow();
+  pumpLoop(loop, [&] { return client.done(); });
+  EXPECT_TRUE(client.failed);
+  EXPECT_EQ(static_cast<int>(client.error), static_cast<int>(LoadError::Timeout));
+  EXPECT_TRUE(monotonicNow() - t0 < 1.0);
+}
+
+// Item 5: concurrent GETs of one URL share a load only when they would send the same request.
+TEST(HttpNet, ConcurrentFetchesWithDifferentHeadersDoNotShareALoad) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  Recorder a, b, c, d;
+  ResourceRequest ra = req("/echo", ResourceType::Fetch), rb = ra;
+  ra.headers.set("x-which", "alpha");
+  rb.headers.set("x-which", "beta");
+  RefPtr<Resource> resA = fetcher.fetch(ra, &a);
+  RefPtr<Resource> resB = fetcher.fetch(rb, &b);
+  EXPECT_NE(resA.get(), resB.get());
+  // fetch() and XHR never share, even with identical requests (own signal, timeout, CORS view).
+  RefPtr<Resource> resA2 = fetcher.fetch(ra, &c);
+  EXPECT_NE(resA.get(), resA2.get());
+  pumpLoop(loop, [&] { return a.done() && b.done() && c.done(); });
+  ASSERT_TRUE(a.finished && b.finished && c.finished);
+  EXPECT_TRUE(contains(a.body, "alpha"));
+  EXPECT_FALSE(contains(a.body, "beta"));
+  EXPECT_TRUE(contains(b.body, "beta"));
+  EXPECT_FALSE(contains(b.body, "alpha"));
+  // Subresources keep sharing; headers, redirect mode and integrity are part of the key.
+  ResourceRequest i1 = req("/slow?ms=100", ResourceType::Image), i2 = i1, i3 = i1, i4 = i1;
+  i3.headers.set("range", "bytes=0-1");
+  i4.redirect = RedirectMode::Manual;
+  Recorder r1, r2, r3, r4;
+  RefPtr<Resource> s1 = fetcher.fetch(i1, &r1), s2 = fetcher.fetch(i2, &r2), s3 = fetcher.fetch(i3, &r3), s4 = fetcher.fetch(i4, &r4);
+  EXPECT_EQ(s1.get(), s2.get());
+  EXPECT_NE(s1.get(), s3.get());
+  EXPECT_NE(s1.get(), s4.get());
+  ResourceRequest withIntegrity = i1;
+  withIntegrity.integrity = "sha256-AAAA";
+  Recorder r5;
+  RefPtr<Resource> s5 = fetcher.fetch(withIntegrity, &r5);
+  EXPECT_NE(s1.get(), s5.get());
+  pumpLoop(loop, [&] { return r1.done() && r2.done() && r3.done() && r4.done() && r5.done(); });
+  EXPECT_TRUE(r1.finished && r2.finished && r3.finished && r4.finished);
+  EXPECT_TRUE(r5.failed);  // a body that does not match its integrity metadata never reaches the client
+  EXPECT_EQ(r5.order.find('D'), std::string::npos);
+  EXPECT_EQ(static_cast<int>(r5.error), static_cast<int>(LoadError::IntegrityMismatch));
+}
+
+// Item 4: the loads of a page's subresources overlap (tests/http_routes/proto-followups.py: 150 + 150 + 100 ms of server
+// time); a fetcher that ran them one after the other inside the loop would need their sum.
+TEST(HttpNet, SlowSubresourcesLoadInParallelThroughTheFetcher) {
+  EventLoop loop;
+  ResourceFetcher fetcher(loop);
+  Recorder css, js, png;
+  double t0 = monotonicNow();
+  RefPtr<Resource> a = fetcher.fetch(req("/pf/style.css", ResourceType::Stylesheet), &css);
+  RefPtr<Resource> b = fetcher.fetch(req("/pf/app.js", ResourceType::Script), &js);
+  RefPtr<Resource> c = fetcher.fetch(req("/pf/pixel.png", ResourceType::Image), &png);
+  EXPECT_EQ(fetcher.inFlightCount(), 3u);
+  pumpLoop(loop, [&] { return css.done() && js.done() && png.done(); });
+  double elapsed = monotonicNow() - t0;
+  ASSERT_TRUE(css.finished && js.finished && png.finished);
+  EXPECT_TRUE(contains(css.body, "rgb(1, 2, 3)"));
+  EXPECT_TRUE(contains(js.body, "DOMContentLoaded"));
+  EXPECT_EQ(png.body.size(), 70u);
+  EXPECT_TRUE(elapsed < 0.33) << elapsed;  // sequential loads would take at least 0.40
+  EXPECT_TRUE(elapsed >= 0.14) << elapsed;
+}
+
 TEST(HttpNet, RouteModulesAreServedWithoutEditingTheServer) {
   Stores s;
   Out repo = run(s, req("/loader-http/ping"));  // tests/http_routes/loader-http.py, picked up by default

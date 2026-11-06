@@ -36,7 +36,11 @@ dom::Document* HTMLEmbeddedObjectBase::getSVGDocument() const {
 }
 
 void HTMLEmbeddedObjectBase::invalidateRendering() {
-  setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+  // HTML section 4.8.7 "represents": an object shows its fallback content instead of the resource (and back) as boxes,
+  // so the layout tree of the element is rebuilt when that flips; any other change keeps its boxes.
+  const bool fallbackFlipped = useFallback_ != renderedFallback_;
+  renderedFallback_ = useFallback_;
+  setNeedsStyleRecalc(fallbackFlipped ? dom::StyleChangeType::Reattach : dom::StyleChangeType::LocalChange);
   document().setNeedsLayout();
   if (dom::DocumentHost* host = document().host()) host->scheduleRenderingUpdate();
 }

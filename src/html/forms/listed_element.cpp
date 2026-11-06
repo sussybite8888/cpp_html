@@ -76,9 +76,33 @@ HTMLFormElement* ListedElement::formOwner() const {
 
 void ListedElement::setParserFormOwner(HTMLFormElement* form) { parserOwner_ = form ? form->weakPtr() : WeakPtr<HTMLFormElement>(); }
 
+namespace {
+// HTML section 4.16.3 :default for a form's default button (the first submit button in tree order): when a submit button
+// arrives in, leaves or moves between forms, the default button of the forms involved may have changed hands. The first
+// two submit buttons of the form cover both sides of the change (the new default and the one it displaced or replaced);
+// notifying a button whose state did not change only costs an invalidation.
+void notifyDefaultButtons(HTMLFormElement* form) {
+  if (!form) return;
+  int notified = 0;
+  for (HTMLFormControlElement* c : form->controls()) {
+    if (!c->isSubmitButton()) continue;
+    pseudoChanged(*c, dom::PseudoState::Default);
+    if (++notified == 2) break;
+  }
+}
+}  // namespace
+
 void ListedElement::ancestorChainChanged(bool inserted) {
   // "Parser inserted" ends when a script inserts or removes the element (insertion and removal steps).
   if (parserOwner_.get() && (!inserted || !host_->createdByParser())) parserOwner_.reset();
+  HTMLFormElement* previous = lastFormOwner_.get();
+  HTMLFormElement* now = formOwner();
+  lastFormOwner_ = now ? now->weakPtr() : WeakPtr<HTMLFormElement>();
+  if (isBuiltInControl(*host_) && static_cast<HTMLFormControlElement*>(static_cast<HTMLElement*>(host_))->isSubmitButton()) {
+    pseudoChanged(*host_, dom::PseudoState::Default);
+    notifyDefaultButtons(previous);
+    if (now != previous) notifyDefaultButtons(now);
+  }
   formOwnerChanged();
   validityChanged();
 }

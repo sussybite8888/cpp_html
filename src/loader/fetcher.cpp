@@ -54,6 +54,24 @@ bool HttpHeaders::has(std::string_view name) const { return get(name).has_value(
 struct Resource::Impl {
   bool cancelled = false;
   std::function<void(Resource&)> detach;  // removes the resource from its fetcher's in-flight bookkeeping
+  // What each client has been told so far: an incremental load delivers the response and every body chunk to the
+  // clients that exist at that moment, and a client that joins later is caught up from the buffered bytes.
+  struct Cursor {
+    ResourceClient* client;
+    bool gotResponse = false;
+    size_t offset = 0;
+    bool done = false;
+  };
+  std::vector<Cursor> cursors;
+  std::function<void()> abort;               // stops an in-flight HttpLoad (set while an asynchronous load runs)
+  std::function<void(double)> armTimeout;    // Resource::setTimeout
+  bool responseReady = false;                // headers received (an asynchronous load)
+  Cursor& cursorFor(ResourceClient* c) {
+    for (Cursor& cur : cursors)
+      if (cur.client == c) return cur;
+    cursors.push_back(Cursor{c});
+    return cursors.back();
+  }
 };
 
 RefPtr<SharedBuffer> Resource::data() const { return SharedBuffer::create(buffer_); }
@@ -67,6 +85,17 @@ bool Resource::hasClient(ResourceClient* client) const { return std::find(client
 
 void Resource::removeClient(ResourceClient* client) {
   clients_.erase(std::remove(clients_.begin(), clients_.end(), client), clients_.end());
+  if (impl_)
+    impl_->cursors.erase(std::remove_if(impl_->cursors.begin(), impl_->cursors.end(),
+                                        [&](const Impl::Cursor& c) { return c.client == client; }),
+                         impl_->cursors.end());
+}
+
+// Fetch §4.? "timeout" (XHR §4.5.4): fails a load still in flight with LoadError::Timeout once `seconds` have passed since
+// it started; a value already past fails it now. Ignored for finished loads and for those that are not asynchronous HTTP.
+void Resource::setTimeout(double seconds) {
+  if (status_ != Status::Loading && status_ != Status::Pending) return;
+  if (impl_ && impl_->armTimeout) impl_->armTimeout(seconds);
 }
 
 void Resource::cancel() {
@@ -77,6 +106,12 @@ void Resource::cancel() {
   if (impl_) {
     impl_->cancelled = true;
     if (impl_->detach) impl_->detach(*this);
+    if (impl_->abort) {
+      std::function<void()> abort = std::move(impl_->abort);
+      impl_->abort = nullptr;
+      abort();  // the network load stops here: no event reaches the resource afterwards
+    }
+    impl_->armTimeout = nullptr;
   }
   std::vector<ResourceClient*> clients = clients_;
   for (ResourceClient* c : clients)
@@ -115,12 +150,23 @@ struct ResourceFetcher::Impl {
 
 namespace {
 
-// Same-URL requests share a Resource when they are GETs without a body and use the same CORS mode and credentials
-// (ARCHITECTURE.md section 12 "Cache"). Reload-style cache modes always start a new load.
+// Same-URL requests share a Resource when they are GETs without a body that would send the same request: the same URL,
+// CORS mode, credentials, redirect mode, integrity metadata, referrer policy, timeout and headers (ARCHITECTURE.md
+// section 12 "Cache"). Reload-style cache modes always start a new load. Script-initiated fetch() and XMLHttpRequest
+// never share: each has its own abort signal, timeout and CORS-exposed view of the response, and two fetches of one URL
+// with different headers (Accept, Range, Authorization) are different requests.
 std::string shareKey(const ResourceRequest& r) {
   if (r.method != "GET" || r.body || !r.url.isValid()) return {};
   if (r.cache == CacheMode::NoStore || r.cache == CacheMode::Reload || r.cache == CacheMode::NoCache) return {};
-  return r.url.serialize(true) + "|" + std::to_string(static_cast<int>(r.mode)) + "|" + std::to_string(static_cast<int>(r.credentials));
+  if (r.type == ResourceType::Fetch || r.type == ResourceType::XHR || r.type == ResourceType::EventSource ||
+      r.type == ResourceType::Beacon || r.keepalive)
+    return {};
+  std::string key = r.url.serialize(true);
+  key += '|' + std::to_string(static_cast<int>(r.mode)) + '|' + std::to_string(static_cast<int>(r.credentials)) + '|' +
+         std::to_string(static_cast<int>(r.redirect)) + '|' + std::to_string(static_cast<int>(r.referrerPolicy)) + '|' + r.origin +
+         '|' + std::to_string(r.timeoutSeconds) + '|' + r.integrity + '|';
+  for (const auto& [name, value] : r.headers.list) key += name + ':' + value + '\n';
+  return key;
 }
 
 // file:, data: and about: results may be kept for the fetcher's lifetime; blob: depends on the registry (revocation)
@@ -169,6 +215,12 @@ ResourceFetcher::~ResourceFetcher() {
   for (auto& r : impl_->inflight) {
     r->impl_->cancelled = true;
     r->impl_->detach = nullptr;
+    r->impl_->armTimeout = nullptr;
+    if (r->impl_->abort) {
+      std::function<void()> abort = std::move(r->impl_->abort);
+      r->impl_->abort = nullptr;
+      abort();
+    }
     r->status_ = Resource::Status::Failed;
     r->error_ = LoadError::Cancelled;
   }
@@ -205,6 +257,51 @@ void ResourceFetcher::deliverTo(const RefPtr<Resource>& res, ResourceClient* c) 
   }
 }
 
+// Incremental delivery (Fetch §4.? "process response" / "process response body chunk" / "end-of-body"): the client gets
+// the response once, every byte of the body exactly once in order, then the end. A request with integrity metadata is
+// delivered only after the whole body matched (SRI §3.3.5), so a mismatching response never reaches the client.
+void ResourceFetcher::pump(const RefPtr<Resource>& res, ResourceClient* c) {
+  if (!res->impl_ || !c || !res->hasClient(c)) return;
+  RefPtr<Resource> keep(res);
+  Resource::Impl& im = *res->impl_;
+  bool finished = res->status_ == Resource::Status::Finished;
+  bool failed = res->status_ == Resource::Status::Failed;
+  bool loading = !finished && !failed;
+  bool buffered = !res->request_.integrity.empty() && loading;
+  if (loading && (!im.responseReady || buffered)) return;
+  if (im.cursorFor(c).done) return;
+  if (failed && !im.responseReady) {
+    im.cursorFor(c).done = true;
+    c->loadFailed(*res, res->error_);
+    return;
+  }
+  if (!im.cursorFor(c).gotResponse) {
+    im.cursorFor(c).gotResponse = true;
+    c->responseReceived(*res, res->response_);
+    if (!res->hasClient(c)) return;
+  }
+  while (res->hasClient(c)) {
+    Resource::Impl::Cursor& cur = im.cursorFor(c);
+    if (cur.offset >= res->buffer_.size()) break;
+    size_t from = cur.offset;
+    cur.offset = res->buffer_.size();
+    c->dataReceived(*res, ByteSpan(res->buffer_.data() + from, res->buffer_.size() - from));
+  }
+  if (!res->hasClient(c)) return;
+  if (finished) {
+    im.cursorFor(c).done = true;
+    c->loadFinished(*res);
+  } else if (failed) {
+    im.cursorFor(c).done = true;
+    c->loadFailed(*res, res->error_);
+  }
+}
+
+void ResourceFetcher::pumpAll(const RefPtr<Resource>& res) {
+  std::vector<ResourceClient*> clients = res->clients_;
+  for (ResourceClient* c : clients) pump(res, c);
+}
+
 RefPtr<Resource> ResourceFetcher::fetch(const ResourceRequest& request, ResourceClient* client) {
   Impl& st = *impl_;
   std::string key = shareKey(request);
@@ -214,6 +311,16 @@ RefPtr<Resource> ResourceFetcher::fetch(const ResourceRequest& request, Resource
     if (auto it = st.joinable.find(key); it != st.joinable.end()) {
       RefPtr<Resource> res(it->second);
       res->addClient(client);
+      // A load that already received its response (or part of the body) catches the late client up from the buffer.
+      if (client && res->impl_->responseReady) {
+        auto alive = st.alive;
+        loop_.postTask(
+            TaskSource::Networking,
+            [alive, res, client] {
+              if (*alive && !res->impl_->cancelled) pump(res, client);
+            },
+            &st.tasks);
+      }
       return res;
     }
 
@@ -268,23 +375,143 @@ RefPtr<Resource> ResourceFetcher::fetch(const ResourceRequest& request, Resource
       TaskSource::Networking,
       [this, alive, res, key] {
         if (!*alive || res->impl_->cancelled) return;
-        if (res->status_ == Resource::Status::Loading) loadWithOwnCookies(*res);
-        if (res->status_ == Resource::Status::Loading || res->status_ == Resource::Status::Pending) {
-          res->status_ = Resource::Status::Failed;  // a backend that left the load unfinished
-          res->error_ = LoadError::NetworkError;
+        // http(s) loads run on the network thread and reach the resource as events of later tasks, so the page keeps
+        // scrolling and taking input while anything loads; the local schemes finish inside this task.
+        if (res->status_ == Resource::Status::Loading && res->request_.url.isHttpFamily() && res->request_.url.isValid()) {
+          startHttpLoad(res, key);
+          return;
         }
-        res->response_.responseStartTime = res->response_.endTime = loop_.now();
-        Impl& st = *impl_;
-        st.inflight.erase(std::remove(st.inflight.begin(), st.inflight.end(), res), st.inflight.end());
-        if (!key.empty()) st.joinable.erase(key);
-        if (res->status_ == Resource::Status::Finished && res->request_.cache != CacheMode::NoStore &&
-            res->request_.method == "GET" && isLocallyCacheable(res->request_.url))
-          st.cache.store(res->request_.url, res, loop_.now());
-        std::vector<ResourceClient*> clients = res->clients_;
-        for (ResourceClient* c : clients) deliverTo(res, c);
+        if (res->status_ == Resource::Status::Loading) loadWithOwnCookies(*res);
+        finishLoad(res, key);
       },
       &st.tasks);
   return res;
+}
+
+// The end of a load, however it ran: stamps the timing, leaves the in-flight set, caches local results and tells the
+// clients.
+void ResourceFetcher::finishLoad(const RefPtr<Resource>& res, const std::string& key) {
+  if (res->status_ == Resource::Status::Loading || res->status_ == Resource::Status::Pending) {
+    res->status_ = Resource::Status::Failed;  // a backend that left the load unfinished
+    res->error_ = LoadError::NetworkError;
+  }
+  res->response_.endTime = loop_.now();
+  res->impl_->armTimeout = nullptr;  // it names this fetcher; a finished resource outlives it in its clients' hands
+  if (res->response_.responseStartTime == 0) res->response_.responseStartTime = res->response_.endTime;
+  Impl& st = *impl_;
+  st.inflight.erase(std::remove(st.inflight.begin(), st.inflight.end(), res), st.inflight.end());
+  if (!key.empty()) st.joinable.erase(key);
+  if (res->status_ == Resource::Status::Finished) res->impl_->responseReady = true;
+  if (res->status_ == Resource::Status::Finished && res->request_.cache != CacheMode::NoStore &&
+      res->request_.method == "GET" && isLocallyCacheable(res->request_.url))
+    st.cache.store(res->request_.url, res, loop_.now());
+  pumpAll(res);
+}
+
+namespace {
+// HttpLoads that were stopped or finished while one of their own callbacks was running stay alive here until the loop is
+// back at top level (destroying an HttpLoad inside its event would destroy the running lambda).
+std::vector<std::shared_ptr<HttpLoad>>& retiredLoads() {
+  static thread_local auto* loads = new std::vector<std::shared_ptr<HttpLoad>>();  // never destroyed: no exit-order hazard
+  return *loads;
+}
+
+// Stops `load` (no event is delivered afterwards) and frees it from a later task of the loop.
+void retire(EventLoop* loop, const std::shared_ptr<HttpLoad>& load) {
+  load->cancel();
+  retiredLoads().push_back(load);
+  loop->postTask(TaskSource::Networking, [] { retiredLoads().clear(); });
+}
+}  // namespace
+
+void ResourceFetcher::retireLoad(const RefPtr<Resource>& res) {
+  if (!res->impl_ || !res->impl_->abort) return;
+  std::function<void()> abort = std::move(res->impl_->abort);
+  res->impl_->abort = nullptr;
+  abort();
+}
+
+// Fetch §4.6 HTTP-network-or-cache fetch, driven through the event loop: HttpLoad::start returns at once and its
+// events (response, body chunks, end) arrive as main-thread tasks of this loop. The Resource buffers the body and
+// pumps each client as bytes arrive. Cancelling the resource, a timeout or the fetcher's destruction stop the load.
+void ResourceFetcher::startHttpLoad(const RefPtr<Resource>& res, const std::string& key) {
+  Impl& st = *impl_;
+  std::shared_ptr<bool> alive = st.alive;
+  EventLoop* loop = &loop_;
+  HttpContext ctx = HttpContext::processDefault();
+  ctx.cookies = &st.cookies;  // Set-Cookie responses and document.cookie share this fetcher's jar
+  const double startTime = res->response_.startTime;
+  res->response_.url = res->request_.url;
+
+  auto guarded = [alive, res](auto&& fn) {
+    return [alive, res, fn = std::forward<decltype(fn)>(fn)](auto&&... args) {
+      if (!*alive || res->impl_->cancelled || res->status_ != Resource::Status::Loading) return;
+      fn(std::forward<decltype(args)>(args)...);
+    };
+  };
+  HttpLoadEvents events;
+  events.onResponse = guarded([this, res, startTime](const ResourceResponse& r) {
+    res->response_ = r;
+    res->response_.startTime = startTime;
+    res->response_.responseStartTime = loop_.now();
+    res->impl_->responseReady = true;
+    pumpAll(res);
+  });
+  events.onData = guarded([res](ByteSpan chunk) {
+    res->buffer_.insert(res->buffer_.end(), chunk.begin(), chunk.end());
+    pumpAll(res);
+  });
+  events.onFinish = guarded([this, res, key, startTime](const ResourceResponse& r) {
+    double responseStart = res->response_.responseStartTime;
+    res->response_ = r;
+    res->response_.startTime = startTime;
+    res->response_.responseStartTime = responseStart;
+    // Fetch §4.1 main fetch: integrity metadata must match the whole body (SRI §3.3.5); a mismatch is a network error.
+    if (!res->request_.integrity.empty() && !integrityMatches(res->request_.integrity, res->dataSpan())) {
+      res->status_ = Resource::Status::Failed;
+      res->error_ = LoadError::IntegrityMismatch;
+      res->buffer_.clear();
+    } else {
+      res->status_ = Resource::Status::Finished;
+    }
+    retireLoad(res);
+    finishLoad(res, key);
+  });
+  events.onFail = guarded([this, res, key](LoadError e) {
+    res->status_ = Resource::Status::Failed;
+    res->error_ = e;
+    retireLoad(res);
+    finishLoad(res, key);
+  });
+
+  HttpDispatcher dispatcher = [loop, alive](std::function<void()> task) {
+    loop->postCrossThread([alive, task = std::move(task)] {
+      if (*alive) task();
+    });
+  };
+  std::shared_ptr<HttpLoad> load = HttpLoad::start(res->request_, ctx, std::move(dispatcher), std::move(events));
+  if (res->status_ != Resource::Status::Loading) {  // finished before start() returned
+    retire(loop, load);
+    return;
+  }
+  res->impl_->abort = [loop, load] { retire(loop, load); };
+  // XHR §4.5.4 timeout: counted from the start of the load, may be armed after it began (Resource::setTimeout).
+  Resource* raw = res.get();
+  res->impl_->armTimeout = [this, alive, raw, key, startTime](double seconds) {
+    if (seconds <= 0) return;
+    RefPtr<Resource> self(raw);
+    double remaining = seconds - (loop_.now() - startTime);
+    loop_.postDelayedTask(
+        TaskSource::Networking, remaining > 0 ? remaining : 0,
+        [this, alive, self, key] {
+          if (!*alive || self->impl_->cancelled || self->status_ != Resource::Status::Loading) return;
+          retireLoad(self);
+          self->status_ = Resource::Status::Failed;
+          self->error_ = LoadError::Timeout;
+          finishLoad(self, key);
+        },
+        &impl_->tasks);
+  };
 }
 
 RefPtr<Resource> ResourceFetcher::fetchSync(const ResourceRequest& request) {

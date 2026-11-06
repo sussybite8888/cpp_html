@@ -5,6 +5,7 @@
 #include "style/rule_set.h"
 
 #include <algorithm>
+#include <unordered_set>
 #include <optional>
 
 #include "css/conditional/supports.h"
@@ -160,6 +161,8 @@ std::optional<PseudoElement> elementBackedPseudo(PseudoElement p) {
 // bucket. A shadow-crossing pseudo-element splits the compound (Combinator::ShadowPseudo, css.md §4), so it is the
 // whole subject compound.
 struct SubjectInfo {
+  bool nestedHost = false;  // :host* inside :is()/:where()/:not() of the subject compound (also from `&` under :host)
+  bool part = false, slotted = false;  // ::part() / ::slotted() somewhere in the subject compound (`::part(x)::before`)
   const AtomicString* id = nullptr;
   const AtomicString* cls = nullptr;
   const AtomicString* attr = nullptr;
@@ -170,8 +173,34 @@ struct SubjectInfo {
   uint32_t compoundLength = 0;
 };
 
+// Whether the subject compound of a selector of `list` can match the shadow host through :host, :host() or
+// :host-context(), looking through :is(), :where(), :not() (CSS Scoping 1 section 3.2.1, as the matcher allows it
+// through allowedOnSheetHost). A SelectorList reachable twice (nesting expands `&` to the same parent list in every
+// selector) is read once: `seen` holds the lists already examined.
+bool listHasHost(const css::SelectorList& list, std::unordered_set<const css::SelectorList*>& seen, int depth) {
+  if (depth > 32 || !seen.insert(&list).second) return false;
+  for (size_t i = 0; i < list.size(); ++i) {
+    css::ComplexSelectorView v = list.at(i);
+    for (uint32_t k = 0; k < v.length; ++k) {
+      const SimpleSelector& s = v.rightmost[k];
+      if (s.match == SelectorMatch::PseudoClass) {
+        switch (s.pseudoClass) {
+          case PseudoClass::Host: case PseudoClass::HostFunction: case PseudoClass::HostContext: return true;
+          case PseudoClass::Is: case PseudoClass::Where: case PseudoClass::WebkitAny: case PseudoClass::Not:
+            if (s.argument && listHasHost(*s.argument, seen, depth + 1)) return true;
+            break;
+          default: break;
+        }
+      }
+      if (s.isLastInComplex || s.relation != Combinator::SubSelector) break;
+    }
+  }
+  return false;
+}
+
 SubjectInfo analyzeSubject(const css::ComplexSelectorView& v) {
   SubjectInfo info;
+  std::unordered_set<const css::SelectorList*> seen;
   for (uint32_t k = 0; k < v.length; ++k) {
     const SimpleSelector& s = v.rightmost[k];
     switch (s.match) {
@@ -180,11 +209,19 @@ SubjectInfo analyzeSubject(const css::ComplexSelectorView& v) {
       case SelectorMatch::Tag:
         if (!s.lowerName.isNull() && !(s.lowerName == "*")) info.tag = &s.lowerName;
         break;
-      case SelectorMatch::PseudoElement: info.pseudo = s.pseudoElement; break;
+      case SelectorMatch::PseudoElement:
+        info.pseudo = s.pseudoElement;
+        info.part |= s.pseudoElement == PseudoElement::Part;
+        info.slotted |= s.pseudoElement == PseudoElement::Slotted;
+        break;
       case SelectorMatch::PseudoClass:
         if (s.pseudoClass == PseudoClass::Host || s.pseudoClass == PseudoClass::HostFunction ||
             s.pseudoClass == PseudoClass::HostContext) {
           info.host = true;
+        } else if ((s.pseudoClass == PseudoClass::Is || s.pseudoClass == PseudoClass::Where ||
+                    s.pseudoClass == PseudoClass::WebkitAny || s.pseudoClass == PseudoClass::Not) &&
+                   s.argument && listHasHost(*s.argument, seen, 0)) {
+          info.nestedHost = true;
         }
         break;
       case SelectorMatch::AttributeExists: case SelectorMatch::AttributeEquals: case SelectorMatch::AttributeIncludes:
@@ -622,8 +659,8 @@ void RuleSet::addRuleData(RuleData data) {
   css::ComplexSelectorView view = data.selector();
   features_->addSelector(view);
   SubjectInfo s = analyzeSubject(view);
-  if (s.pseudo && *s.pseudo == PseudoElement::Slotted) return slotted_.push_back(data);
-  if (s.pseudo && *s.pseudo == PseudoElement::Part) return part_.push_back(data);
+  if (s.slotted) return slotted_.push_back(data);
+  if (s.part) return part_.push_back(data);
   if (s.pseudo && css::isShadowCrossingPseudoElement(*s.pseudo)) {
     shadowPseudo_.push_back(data);
     // The element-backed pseudo styles also match as `<originating compound>::pseudo` on the originating element.
@@ -642,6 +679,9 @@ void RuleSet::addRuleData(RuleData data) {
     return;
   }
   if (s.host) return host_.push_back(data);
+  // `:is(:host, .x)`, `:not(:not(:host))` and `&` under `:host`: the rule can match the host as well as the ordinary
+  // elements its other branches select, so it is indexed in the host bucket and in its regular one.
+  if (s.nestedHost) host_.push_back(data);
   if (s.pseudo) return pseudo_[static_cast<uint8_t>(*s.pseudo)].push_back(data);
   if (s.id) return id_[*s.id].push_back(data);
   if (s.cls) return class_[*s.cls].push_back(data);

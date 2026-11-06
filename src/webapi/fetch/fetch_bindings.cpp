@@ -443,9 +443,8 @@ JSValue Window_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
   toRequestInfo(ctx, argv[0], info, es);
   if (!es.hadException() && argc > 1) toRequestInit(ctx, argv[1], init, es);
   if (es.hadException()) return js::rejectedPromiseFromException(ctx, es);
-  // The pin roots the bridged JS promise until the response promise settles (see PromisePinner).
-  RefPtr<Promise> promise = fetch(realm->executionContext(), info, init, es,
-                                  [realm](Promise& p) { return js::toScriptValue(*realm, p).slot(); });
+  // The JS promise bridge roots the bridged promise while the load owns the pending web::Promise.
+  RefPtr<Promise> promise = fetch(realm->executionContext(), info, init, es);
   if (es.hadException() || !promise) return js::rejectedPromiseFromException(ctx, es);
   return js::toJSPromise(*realm, *promise);
 }

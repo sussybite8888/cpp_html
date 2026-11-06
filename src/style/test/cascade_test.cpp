@@ -20,6 +20,7 @@
 #include "css/selectors/selector_parser.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/character_data.h"
 #include "dom/shadow_root.h"
 #include "framework/test.h"
 #include "html/elements/html_element.h"
@@ -29,6 +30,8 @@
 #include "style/computed/computed_style_declaration.h"
 #include "style/computed/computed_value.h"
 #include "style/computed_style.h"
+#include "style/fonts/font_face.h"
+#include "style/fonts/font_face_set.h"
 #include "style/matched_properties_cache.h"
 #include "style/rule_set.h"
 #include "style/style_adjuster.h"
@@ -568,9 +571,8 @@ TEST(StyleSheets, ShadowTreeScopesAndContexts) {
   ASSERT_TRUE(p.engine->authorRules(*root));
   EXPECT_EQ(p.engine->authorRules(*root)->hostRules().size(), 1u);
   // Cascade 5 §6.1: the outer (document) context wins for normal declarations, the inner (:host) one for important
-  // declarations. :host matching itself is style-selectors-invalidation's.
+  // declarations.
   EXPECT_EQ(p.value("host", "margin-left"), "1px");
-  TEST_SKIP_UNTIL("style-selectors-invalidation");
   EXPECT_EQ(p.value("host", "margin-top"), "3px");
 }
 
@@ -1763,4 +1765,257 @@ TEST(FollowupsStyle, IntegersPrintInFullAndRatiosKeepMathFunctions) {
   EXPECT_EQ(p.el("a")->getAttribute(dom::QualifiedName::attribute("style")).string().toUtf8().find("calc(1 + 1)") != std::string::npos, true);
   EXPECT_EQ(p.value("b", "clip-path"), "inset(10px 20px 30px)");
   EXPECT_EQ(p.value("b", "object-view-box"), "inset(1px 2px round 3px)");
+}
+
+// --- proto-followups -------------------------------------------------------------------------------------------------------
+
+namespace {
+
+RefPtr<dom::Element> makeElement(Page& p, const char* tag, std::initializer_list<std::pair<const char*, const char*>> attributes = {}) {
+  ExceptionState es;
+  RefPtr<dom::Element> e = p.doc->createElement(AtomicString(tag), es);
+  for (const auto& [name, value] : attributes) e->setAttribute(dom::QualifiedName::attribute(name), AtomicString(value));
+  return e;
+}
+
+RefPtr<dom::Element> styleElement(Page& p, const char* text) {
+  ExceptionState es;
+  RefPtr<dom::Element> style = makeElement(p, "style");
+  style->setTextContent(String(text), es);
+  return style;
+}
+
+}  // namespace
+
+// Item 11: text data changes reach the selector invalidation (:empty, :has(:empty), dir=auto), and so do style attribute changes.
+TEST(ProtoFollowupsStyle, TextDataChangesInvalidateEmptyHasAndDirAuto) {
+  Page p(u"<!DOCTYPE html><style>#e:empty { margin-left: 7px } #w:has(> #e2:empty) { margin-top: 5px }"
+         u"#d:dir(rtl) { margin-left: 3px }</style><div id=e></div><div id=w><div id=e2></div></div><div id=d dir=auto>abc</div>");
+  ExceptionState es;
+  EXPECT_EQ(p.value("e", "margin-left"), "7px");
+  EXPECT_EQ(p.value("w", "margin-top"), "5px");
+  EXPECT_EQ(p.value("d", "margin-left"), "0px");
+  RefPtr<dom::Text> text = p.doc->createTextNode(String("x"));
+  p.el("e")->appendChild(text, es);
+  RefPtr<dom::Text> text2 = p.doc->createTextNode(String(""));
+  p.el("e2")->appendChild(text2, es);
+  p.update();
+  EXPECT_EQ(p.value("e", "margin-left"), "0px");  // inserted data: no longer empty
+  EXPECT_EQ(p.value("w", "margin-top"), "5px");   // an empty text node keeps :empty
+  text->setData(String(""));  // the data change itself, no tree change
+  text2->setData(String("now not empty"));
+  p.update();
+  EXPECT_EQ(p.value("e", "margin-left"), "7px");  // :empty again
+  EXPECT_EQ(p.value("w", "margin-top"), "0px");   // :has(:empty) follows
+  text->setData(String("again"));
+  p.update();
+  EXPECT_EQ(p.value("e", "margin-left"), "0px");
+  // dir=auto reads the text: a Hebrew letter makes it rtl, back to Latin ltr.
+  dom::Node* abc = p.el("d")->firstChild();
+  ASSERT_TRUE(abc != nullptr && abc->isTextNode());
+  static_cast<dom::Text*>(abc)->setData(String(u"\u05d0\u05d1\u05d2"));
+  p.update();
+  EXPECT_EQ(p.value("d", "margin-left"), "3px");
+  static_cast<dom::Text*>(abc)->setData(String("latin"));
+  p.update();
+  EXPECT_EQ(p.value("d", "margin-left"), "0px");
+}
+
+TEST(ProtoFollowupsStyle, StyleAttributeChangesReachAttributeSelectors) {
+  Page p(u"<!DOCTYPE html><style>[style] + .y { margin-left: 9px } [style] .z { margin-top: 8px } div:has([style]) { margin-right: 4px }"
+         u"</style><div id=x><span class=z id=z></span></div><div id=y class=y></div>");
+  EXPECT_EQ(p.value("y", "margin-left"), "0px");
+  EXPECT_EQ(p.value("z", "margin-top"), "0px");
+  p.el("x")->setAttribute(dom::QualifiedName::attribute("style"), AtomicString("color: red"));
+  p.update();
+  EXPECT_EQ(p.value("y", "margin-left"), "9px");
+  EXPECT_EQ(p.value("z", "margin-top"), "8px");
+  p.el("x")->removeAttribute(dom::QualifiedName::attribute("style"));
+  p.update();
+  EXPECT_EQ(p.value("y", "margin-left"), "0px");
+  EXPECT_EQ(p.value("z", "margin-top"), "0px");
+  p.el("z")->setAttribute(dom::QualifiedName::attribute("style"), AtomicString("color: blue"));
+  p.update();
+  EXPECT_EQ(p.value("x", "margin-right"), "4px");  // :has([style])
+}
+
+// Item 12: a class toggle that only changes which ::first-letter rule applies reaches the box tree builder.
+TEST(ProtoFollowupsStyle, FirstLetterRuleChangesAreStyleChanges) {
+  Page p(u"<!DOCTYPE html><style>.k::first-letter { color: rgb(255, 0, 0) } .m::first-letter { color: rgb(0, 0, 255) }</style>"
+         u"<p id=p>Hello</p>");
+  p.engine->takeRecalcChanges();
+  const dom::PseudoKey key(dom::PseudoId::FirstLetter);
+  EXPECT_TRUE(p.el("p")->pseudoElementStyle(key) == nullptr);
+  p.el("p")->setAttribute(dom::QualifiedName::attribute("class"), AtomicString("k"));
+  p.update();
+  std::vector<StyleRecalcChange> changes = p.engine->takeRecalcChanges();
+  bool reported = false;
+  for (const StyleRecalcChange& c : changes) reported |= c.element == p.el("p") && !c.diff.isEmpty() && !c.reattach;
+  EXPECT_TRUE(reported) << "the element's recalc change must not be empty, or layout never rebuilds the letter";
+  ASSERT_TRUE(p.el("p")->pseudoElementStyle(key) != nullptr);
+  EXPECT_EQ(p.value("p", "color", "::first-letter"), "rgb(255, 0, 0)");
+  p.el("p")->setAttribute(dom::QualifiedName::attribute("class"), AtomicString("m"));
+  p.update();
+  changes = p.engine->takeRecalcChanges();
+  reported = false;
+  for (const StyleRecalcChange& c : changes) reported |= c.element == p.el("p") && !c.diff.isEmpty();
+  EXPECT_TRUE(reported);
+  EXPECT_EQ(p.value("p", "color", "::first-letter"), "rgb(0, 0, 255)");
+  p.el("p")->removeAttribute(dom::QualifiedName::attribute("class"));
+  p.update();
+  changes = p.engine->takeRecalcChanges();
+  reported = false;
+  for (const StyleRecalcChange& c : changes) reported |= c.element == p.el("p") && !c.diff.isEmpty();
+  EXPECT_TRUE(reported);
+  EXPECT_TRUE(p.el("p")->pseudoElementStyle(key) == nullptr);
+}
+
+// Item 13: ::part() rules of every enclosing tree reach a part element, and ::part() / ::slotted() rules apply to pseudo-elements.
+TEST(ProtoFollowupsStyle, PartRulesComeFromEveryOuterTreeAndReachPseudoElements) {
+  Page p(u"<!DOCTYPE html><style>#outer::part(x) { margin-left: 11px } #outer::part(x)::before { content: 'p'; margin-top: 6px }"
+         u"#outer::part(nope) { margin-right: 12px }</style><div id=outer></div>");
+  ExceptionState es;
+  RefPtr<dom::ShadowRoot> outerRoot = p.el("outer")->attachShadow(dom::ShadowRootInit{}, es);
+  ASSERT_TRUE(outerRoot);
+  RefPtr<dom::Element> middle = makeElement(p, "div", {{"id", "middle"}, {"exportparts", "x"}});
+  outerRoot->appendChild(*middle, es);
+  RefPtr<dom::ShadowRoot> middleRoot = middle->attachShadow(dom::ShadowRootInit{}, es);
+  ASSERT_TRUE(middleRoot);
+  RefPtr<dom::Element> part = makeElement(p, "span", {{"id", "part"}, {"part", "x y"}});
+  middleRoot->appendChild(*part, es);
+  p.update();
+  auto value = [&](const char* property, const char* pseudo = "") {
+    return getComputedStyle(*part, String(pseudo))->getPropertyValue(String(property)).toUtf8();
+  };
+  // The document's sheet is two trees up: the part is exported by `middle`.
+  EXPECT_EQ(value("margin-left"), "11px");
+  EXPECT_EQ(value("margin-right"), "0px");  // a part name nobody exported
+  EXPECT_EQ(value("margin-top", "::before"), "6px");
+  EXPECT_EQ(value("content", "::before"), "\"p\"");
+  // Without exportparts the part stays hidden from the document.
+  middle->removeAttribute(dom::QualifiedName::attribute("exportparts"));
+  p.update();
+  EXPECT_EQ(value("margin-left"), "0px");
+  EXPECT_EQ(value("margin-top", "::before"), "0px");
+}
+
+TEST(ProtoFollowupsStyle, SlottedRulesReachPseudoElements) {
+  Page p(u"<!DOCTYPE html><div id=host><span id=light>x</span></div>");
+  ExceptionState es;
+  RefPtr<dom::ShadowRoot> root = p.el("host")->attachShadow(dom::ShadowRootInit{}, es);
+  ASSERT_TRUE(root);
+  root->appendChild(*styleElement(p, "::slotted(span)::before { content: 's'; margin-left: 13px }"), es);
+  root->appendChild(*makeElement(p, "slot"), es);
+  p.update();
+  EXPECT_EQ(p.value("light", "content", "::before"), "\"s\"");
+  EXPECT_EQ(p.value("light", "margin-left", "::before"), "13px");
+}
+
+// Item 14: a :host nested in :is() / :where() / :not() or reached through `&` under :host styles the host.
+TEST(ProtoFollowupsStyle, NestedHostSelectorsStyleTheHost) {
+  Page p(u"<!DOCTYPE html><div id=host class=c></div><div id=plain></div>");
+  ExceptionState es;
+  RefPtr<dom::ShadowRoot> root = p.el("host")->attachShadow(dom::ShadowRootInit{}, es);
+  ASSERT_TRUE(root);
+  root->appendChild(*styleElement(p, ":is(:host) { margin-left: 1px } :not(:not(:host)) { margin-top: 2px }"
+                                     ":is(:host, .x) { margin-right: 3px } :host { & { margin-bottom: 4px } &:hover { padding-left: 5px } }"
+                                     ":where(:host) { padding-top: 6px } .x { padding-right: 7px }"), es);
+  root->appendChild(*makeElement(p, "div", {{"id", "inner"}, {"class", "x"}}), es);
+  p.update();
+  EXPECT_EQ(p.value("host", "margin-left"), "1px");
+  EXPECT_EQ(p.value("host", "margin-top"), "2px");
+  EXPECT_EQ(p.value("host", "margin-right"), "3px");
+  EXPECT_EQ(p.value("host", "margin-bottom"), "4px");
+  EXPECT_EQ(p.value("host", "padding-top"), "6px");
+  EXPECT_EQ(p.value("host", "padding-left"), "0px");  // &:hover: not hovered (the rule is in the host bucket and checked)
+  // `.x` is still indexed with its regular rules.
+  dom::Element* inner = root->getElementById(AtomicString("inner"));
+  ASSERT_TRUE(inner != nullptr);
+  RefPtr<css::CSSStyleDeclaration> d = getComputedStyle(*inner, String());
+  EXPECT_EQ(d->getPropertyValue(String("margin-right")).toUtf8(), std::string("3px"));  // :is(:host, .x) also matches `.x`
+  EXPECT_EQ(d->getPropertyValue(String("padding-right")).toUtf8(), std::string("7px"));
+  EXPECT_EQ(d->getPropertyValue(String("margin-left")).toUtf8(), std::string("0px"));
+  EXPECT_EQ(p.value("plain", "margin-left"), "0px");
+}
+
+// Item 14b: list-style-image: initial clears the generic value getComputedStyle prints.
+TEST(ProtoFollowupsStyle, ListStyleImageInitialClearsTheInheritedValue) {
+  Page p(u"<!DOCTYPE html><style>ul { list-style-image: url(a.png) } .i { list-style-image: initial } .n { list-style-image: none }"
+         u".h { list-style-image: inherit } .u { list-style-image: unset }</style>"
+         u"<ul id=p><li id=a>a</li><li id=b class=i>b</li><li id=c class=n>c</li><li id=d class=h>d</li><li id=e class=u>e</li></ul>");
+  EXPECT_TRUE(p.value("p", "list-style-image").find("a.png") != std::string::npos);
+  EXPECT_TRUE(p.value("a", "list-style-image").find("a.png") != std::string::npos);
+  EXPECT_EQ(p.value("b", "list-style-image"), "none");
+  EXPECT_TRUE(p.el("b")->computedStyle()->listStyleImage() == nullptr);
+  EXPECT_EQ(p.value("c", "list-style-image"), "none");
+  EXPECT_TRUE(p.value("d", "list-style-image").find("a.png") != std::string::npos);
+  EXPECT_TRUE(p.value("e", "list-style-image").find("a.png") != std::string::npos);
+}
+
+// Item 9: a web font load changes the style of the elements that use the family (fontGeneration), not the others.
+TEST(ProtoFollowupsStyle, WebFontLoadChangesTheFontGenerationOfTheRestyledElements) {
+  Page p(u"<!DOCTYPE html><style>#a { font-family: Wf, serif } #b { font-family: serif }</style><p id=a>x</p><p id=b>y</p>");
+  p.engine->takeRecalcChanges();
+  uint32_t aBefore = p.el("a")->computedStyle()->fontGeneration();
+  auto bytes = readFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/data/fonts/geist-latin.woff");
+  ASSERT_TRUE(bytes.has_value());
+  ExceptionState es;
+  RefPtr<FontFace> face = FontFace::create(*p.doc, String("Wf"), FontFace::Source(Bytes(bytes->begin(), bytes->end())), {}, es);
+  ASSERT_TRUE(face != nullptr);
+  p.engine->fontFaceSet().add(face, es);
+  p.update();
+  uint32_t generation = p.engine->fontFaceSet().generation();
+  EXPECT_NE(generation, aBefore);
+  EXPECT_EQ(p.el("a")->computedStyle()->fontGeneration(), generation);
+  EXPECT_EQ(p.el("b")->computedStyle()->fontGeneration(), generation);  // adding a face restyles the whole document
+  bool layout = false, reattach = false;
+  for (const StyleRecalcChange& c : p.engine->takeRecalcChanges())
+    if (c.element == p.el("a")) {
+      layout |= c.diff.layout;
+      reattach |= c.reattach || c.diff.reattach;
+    }
+  EXPECT_TRUE(layout);     // the style difference alone tells layout the text must be reshaped
+  EXPECT_FALSE(reattach);  // ... without rebuilding the box
+}
+
+// Items 6, 7: faces of one family split by unicode-range all take part, each drawing its own range; synthesis follows the
+// faces' @font-face weight descriptor.
+TEST(ProtoFollowupsStyle, UnicodeRangeFacesOfAFamilyAllReachTheFontList) {
+  Page p(u"<!DOCTYPE html><style>p { font-size: 20px; font-weight: 700 } #reg { font-family: SplitReg, serif } #var { font-family: SplitVar, serif }"
+         u"</style><p id=reg>x</p><p id=var>y</p>");
+  auto latin = readFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/data/fonts/geist-latin.woff");
+  auto other = readFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/data/fonts/colr-var-test.ttf");
+  ASSERT_TRUE(latin.has_value() && other.has_value());
+  ExceptionState es;
+  auto addPair = [&](const char* family, const char* weight) {
+    FontFaceDescriptors lower, upper;
+    lower.unicodeRange = "U+61-7A";
+    upper.unicodeRange = "U+41-5A";
+    lower.weight = upper.weight = weight;
+    RefPtr<FontFace> a = FontFace::create(*p.doc, String(family), FontFace::Source(Bytes(latin->begin(), latin->end())), lower, es);
+    RefPtr<FontFace> b = FontFace::create(*p.doc, String(family), FontFace::Source(Bytes(other->begin(), other->end())), upper, es);
+    p.engine->fontFaceSet().add(a, es);
+    p.engine->fontFaceSet().add(b, es);
+    return std::make_pair(a, b);
+  };
+  auto [regLower, regUpper] = addPair("SplitReg", "normal");
+  auto [varLower, varUpper] = addPair("SplitVar", "100 900");
+  ASSERT_TRUE(regLower && regUpper && varLower && varUpper);
+  p.update();
+  auto fontFor = [&](const char* id, const char16_t* text) {
+    return p.el(id)->computedStyle()->fontList().fontForCluster(StringView(text), unicode::Script::Latin, fonts::EmojiPresentation::Default, String());
+  };
+  RefPtr<fonts::Font> lowerFont = fontFor("reg", u"a");
+  ASSERT_TRUE(lowerFont != nullptr);
+  EXPECT_EQ(lowerFont->data().uniqueId(), regLower->fontDataFor(p.el("reg")->computedStyle()->fontDescription())->uniqueId());
+  RefPtr<fonts::Font> upperFont = fontFor("reg", u"Q");
+  ASSERT_TRUE(upperFont != nullptr);
+  if (regUpper->rawData()->hasGlyphFor('Q')) EXPECT_EQ(upperFont->data().uniqueId(), regUpper->rawData()->uniqueId());
+  EXPECT_NE(lowerFont->data().uniqueId(), upperFont->data().uniqueId());
+  // font-weight: 700 against faces declared `normal`: bold is synthesized; against faces declared `100 900` it is not.
+  EXPECT_TRUE(lowerFont->syntheticBold());
+  if (regUpper->rawData()->hasGlyphFor('Q')) EXPECT_TRUE(upperFont->syntheticBold());
+  RefPtr<fonts::Font> variable = fontFor("var", u"a");
+  ASSERT_TRUE(variable != nullptr);
+  EXPECT_FALSE(variable->syntheticBold());
 }

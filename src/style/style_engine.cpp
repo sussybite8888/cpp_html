@@ -489,6 +489,19 @@ void StyleEngine::updatePseudoStyles(dom::Element& element, const ComputedStyle&
     else change.diff.merge(old->diff(*pseudo));
     element.setPseudoElementStyle(key, std::move(pseudo));
   }
+  // CSS Pseudo 4 section 2.4 ::first-letter: the letter box is built by layout (updateFirstLetter) from this style, and
+  // runs when the element's change is not empty, so a restyle that only changes which ::first-letter rules match (a class
+  // toggle) must show up as a difference. Its presence flipping asks for a layout pass, not for a reattach.
+  {
+    const dom::PseudoKey key(dom::PseudoId::FirstLetter);
+    std::shared_ptr<const ComputedStyle> letter = firstLetterStyle(element);
+    const auto& old = element.pseudoElementStyle(key);
+    if (old || letter) {
+      if (!old || !letter) change.diff.layout = true;
+      else change.diff.merge(old->diff(*letter));
+      element.setPseudoElementStyle(key, std::move(letter));
+    }
+  }
 }
 
 void StyleEngine::clearSubtreeStyles(dom::Element& element) {
@@ -630,6 +643,26 @@ std::shared_ptr<const ComputedStyle> StyleEngine::firstLineStyle(dom::Element& e
     eStyle = parentStyle;
   }
   return nullptr;
+}
+
+// The style layout gives the ::first-letter of a block container (CSS Pseudo 4 section 2.4: it inherits from ::first-line
+// when one applies); null when no rule targets it. Most documents have no ::first-letter rule, and only that check runs.
+std::shared_ptr<const ComputedStyle> StyleEngine::firstLetterStyle(dom::Element& element) {
+  const std::shared_ptr<const ComputedStyle>& style = element.computedStyle();
+  if (!style || !isBlockContainerDisplay(style->display())) return nullptr;
+  const auto pseudo = css::PseudoElement::FirstLetter;
+  const RuleSet* doc = authorRules(document_);
+  const RuleSet* scope = authorRules(element.treeScope());
+  if ((!doc || !doc->pseudoElementRules(pseudo)) && (!scope || !scope->pseudoElementRules(pseudo)) &&
+      !userAgentRules().pseudoElementRules(pseudo))
+    return nullptr;
+  StyleRecalcContext ctx;
+  const dom::PseudoKey key(dom::PseudoId::FirstLetter);
+  if (!resolver_->resolvePseudoStyle(element, key, *style, *style, ctx, true)) return nullptr;
+  if (std::shared_ptr<const ComputedStyle> firstLine = firstLineStyle(element, style)) {
+    if (auto letter = resolver_->resolvePseudoStyle(element, key, *firstLine, *style, ctx, true)) return letter;
+  }
+  return resolver_->resolvePseudoStyle(element, key, *style, *style, ctx, false);
 }
 
 // Nested pseudos (::after::marker) inherit from the outer pseudo-element; the others from the originating element.
@@ -815,7 +848,12 @@ void StyleEngine::subtreeRemoved(dom::Node& root) {
 void StyleEngine::childrenChanged(dom::ContainerNode& parent, const dom::ChildChange& change) {
   if (isStyleElement(parent)) sheetsDirty_ = true;
   if (change.changed) markSheetsDirtyIfStyleElement(*change.changed);
-  if (change.type == dom::ChildChange::Type::TextChanged) return;
+  if (change.type == dom::ChildChange::Type::TextChanged) {
+    // Selectors 4 :empty (a text node becoming empty or not), :has(:empty) and dir=auto (HTML section 3.2.6.4) read the
+    // text data; nothing else of the tree moved.
+    if (gInvalidationHandler) gInvalidationHandler->childrenChanged(*this, parent, change);
+    return;
+  }
   if (change.changed && change.changed->isElementNode()) {
     static_cast<dom::Element*>(change.changed)->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
   }
@@ -830,12 +868,12 @@ void StyleEngine::attributeChanged(dom::Element& element, const dom::QualifiedNa
   if (name.namespaceURI().isNull()) {
     const AtomicString& local = name.localName();
     if (local == "style") {
-      // CSSOM §6.6.1: re-parse the declarations unless CSSOM itself wrote the attribute.
-      if (css::InlineStyle* s = css::InlineStyle::from(element)) {
-        const AtomicString& v = element.getAttribute(name);
-        s->attributeChanged(element, v.isNull() ? String() : v.string());
-      }
+      // CSSOM §6.6.1: the declarations were re-parsed by dom's inline style hook (css/om), unless CSSOM itself wrote the
+      // attribute.
       element.setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+      // `[style] .x`, `[style] + .y` and `:has([style])` select on the attribute's presence, so the selector invalidation
+      // sees the change like any other attribute.
+      if (gInvalidationHandler) gInvalidationHandler->attributeChanged(*this, element, name);
       return;
     }
     if (isStyleElement(element) && (local == "media" || local == "type" || local == "title")) sheetsDirty_ = true;

@@ -119,17 +119,25 @@ const AtomicString& Element::classAttribute() const { return getAttribute(Qualif
 const AtomicString& Element::slotAttribute() const { return getAttribute(QualifiedName::attribute(attr_names::kSlot)); }
 bool Element::hasClass() const { return !classAttribute().isEmpty(); }
 
+namespace {
+Element::InlineStyleAttributeHook gInlineStyleHook = nullptr;
+// DOM section 3.? "class": the attribute split on ASCII whitespace into a set (first occurrence order).
+void splitClassTokens(const AtomicString& value, std::vector<AtomicString>& out) {
+  out.clear();
+  for (const String& s : value.string().splitOnWhitespace()) {
+    AtomicString token(s);
+    if (std::find(out.begin(), out.end(), token) == out.end()) out.push_back(token);
+  }
+}
+}  // namespace
+
 const std::vector<AtomicString>& Element::classNames() const {
   static const std::vector<AtomicString> empty;
   if (!rareData_ || rareData_->classNamesDirty) {
     const AtomicString& cls = classAttribute();
     if (cls.isEmpty() && !rareData_) return empty;
     ElementRareData& rd = const_cast<Element*>(this)->ensureRareData();
-    rd.classNames.clear();
-    for (const String& s : cls.string().splitOnWhitespace()) {
-      AtomicString token(s);
-      if (std::find(rd.classNames.begin(), rd.classNames.end(), token) == rd.classNames.end()) rd.classNames.push_back(token);
-    }
+    splitClassTokens(cls, rd.classNames);
     rd.classNamesDirty = false;
   }
   return rareData_->classNames;
@@ -375,6 +383,7 @@ void Element::didModifyAttribute(const QualifiedName& name, const AtomicString& 
         *this, "attributeChangedCallback",
         std::vector<CustomElementCallbackArg>{name.localName().string(), oldValue.string(), newValue.string(), name.namespaceURI().string()});
   if (name.namespaceURI().isNull()) {
+    if (name.localName() == "style" && rareData_ && rareData_->inlineStyle && gInlineStyleHook) gInlineStyleHook(*this, newValue);
     if (name.localName() == attr_names::kId) {
       if (isConnected() || isInShadowTree()) {
         if (!oldValue.isEmpty()) treeScope().removeElementById(oldValue, *this);
@@ -385,7 +394,10 @@ void Element::didModifyAttribute(const QualifiedName& name, const AtomicString& 
       if (oldId != id_)
         if (RenderingHost* rendering = document().renderingHost()) rendering->idChanged(*this, oldId, id_);
     } else if (name.localName() == attr_names::kClass) {
-      std::vector<AtomicString> oldClasses = classNames();
+      // The cached list is whatever was parsed last (or the new value, when nothing asked before the write): the old
+      // classes come from the old attribute value.
+      std::vector<AtomicString> oldClasses;
+      splitClassTokens(oldValue, oldClasses);
       if (rareData_) rareData_->classNamesDirty = true;
       if (document().renderingHost()) document().renderingHost()->classAttributeChanged(*this, oldClasses, classNames());
     } else if (name.localName() == attr_names::kName) {
@@ -742,6 +754,8 @@ void Element::clearPseudoElementData() {
 }
 RefCountedBase* Element::animationData() const { return rareData_ ? rareData_->animationData.get() : nullptr; }
 void Element::setAnimationData(RefPtr<RefCountedBase> data) { ensureRareData().animationData = std::move(data); }
+void Element::setInlineStyleAttributeHook(InlineStyleAttributeHook hook) { gInlineStyleHook = hook; }
+
 RefCountedBase* Element::inlineStyleData() const { return rareData_ ? rareData_->inlineStyle.get() : nullptr; }
 void Element::setInlineStyleData(RefPtr<RefCountedBase> data) { ensureRareData().inlineStyle = std::move(data); }
 

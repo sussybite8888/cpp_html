@@ -365,8 +365,15 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   ScriptHost* scriptHost() const { return scriptHost_; }
   void setScriptHost(ScriptHost* s) { scriptHost_ = s; }
   bool scriptingEnabled() const { return !inertScripting_ && scriptHost_ && scriptHost_->scriptingEnabled() && host_; }
-  SelectorEngine* selectorEngine() const { return selectorEngine_; }
+  // The document's own engine (its StyleEngine), else the process-wide default that documents without a rendering
+  // host share (DOMParser results, createHTMLDocument(), template contents): selector queries only read the DOM.
+  SelectorEngine* selectorEngine() const { return selectorEngine_ ? selectorEngine_ : defaultSelectorEngine(); }
   void setSelectorEngine(SelectorEngine* e) { selectorEngine_ = e; }
+  static SelectorEngine*& defaultSelectorEngine() {
+    static SelectorEngine* engine = nullptr;
+    return engine;
+  }
+  static void setDefaultSelectorEngine(SelectorEngine* e) { defaultSelectorEngine() = e; }
   RenderingHost* renderingHost() const { return renderingHost_; }
   void setRenderingHost(RenderingHost* r) { renderingHost_ = r; }
   bool hasHost() const { return host_ != nullptr; }

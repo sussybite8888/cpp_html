@@ -30,6 +30,12 @@ void applyProperty(css::PropertyId id, StyleResolverState& state, const css::CSS
     if (kw == css::CSSWideKeyword::Inherit && !state.parentStyle()) kw = css::CSSWideKeyword::Initial;
     if (applier) {
       kw == css::CSSWideKeyword::Initial ? applier->applyInitial(state) : applier->applyInherit(state);
+      // list-style-image keeps its generic computed value (what getComputedStyle prints) in a companion field the
+      // generated applier does not know: `initial` must clear it too, else the inherited value is reported.
+      if (id == css::PropertyId::ListStyleImage) {
+        state.style().setListStyleImageValue(kw == css::CSSWideKeyword::Initial ? StyleValueRef()
+                                                                                : state.parentStyle()->listStyleImageValue());
+      }
     } else if (kw == css::CSSWideKeyword::Initial) {
       state.style().setGenericValue(id, nullptr);
     } else {

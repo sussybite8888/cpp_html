@@ -336,6 +336,10 @@ class Element : public ContainerNode {
   // style="" attribute declaration block, owned by css module (opaque here).
   RefCountedBase* inlineStyleData() const;
   void setInlineStyleData(RefPtr<RefCountedBase> data);
+  // CSSOM section 6.6.1: a change of the `style` attribute reaches an existing inline declaration block (css::InlineStyle,
+  // which dom cannot name) even in a document with no rendering host. Installed by css/om.
+  using InlineStyleAttributeHook = void (*)(Element& element, const AtomicString& newValue);
+  static void setInlineStyleAttributeHook(InlineStyleAttributeHook hook);
   // Cached `lang` for :lang() and font selection (nearest ancestor lang/xml:lang).
   AtomicString computeInheritedLanguage() const;
   // Directionality (HTML §3.2.6.4 "the directionality"): ltr/rtl/auto resolution.

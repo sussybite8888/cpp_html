@@ -72,6 +72,9 @@ class FontFaceSet final : public dom::EventTarget,
   // fonts::WebFontProvider (CSS Fonts 4 §5.2): the loaded face for the description, starting its load on first need.
   RefPtr<fonts::FontData> matchWebFont(const fonts::FontDescription&, const String& family, bool& stillLoading) override;
   std::optional<fonts::MetricsOverride> metricsOverrideFor(const fonts::FontDescription&, const String& family) override;
+  // Every style-matched face of the family with its unicode-range, last declared first; FontList picks per cluster
+  // and asks for the load of a face the first time text in its range needs it (CSS Fonts 4 section 5.2).
+  std::vector<fonts::WebFontSegment> matchWebFonts(const fonts::FontDescription&, const String& family) override;
   // The face matchWebFont would use (tests, FontList); null when the family has no usable face.
   FontFace* selectFace(const fonts::FontDescription&, const String& family);
   // Every face of the family that style matching keeps for the request, split by unicode-range (CSS Fonts 4 §5.2).
@@ -140,6 +143,9 @@ class FontFaceSet final : public dom::EventTarget,
   void syncRules() const;
   bool contains(const FontFace&) const;
 
+  fonts::WebFontSegment segmentFor(FontFace&, const fonts::FontDescription&);
+
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);  // segment load requests outlive the set inside FontLists
   dom::Document* document_;
   std::vector<RefPtr<FontFace>> faces_;     // FontFaceSet.add() faces
   std::vector<RefPtr<FontFace>> cssFaces_;  // CSS-connected faces from @font-face rules
