@@ -114,9 +114,10 @@ void updateStickyConstraints(LayoutBox& box) {
   c.stickyBoxRect = {*inScroller + toScrollport, fragment->size()};
 
   // The containing block's content box, without the box's margins (it does not leave with a margin sticking out). Internal
-  // table boxes are no bounds of it: the table is, as the header cells of a long table need (as measured).
+  // table boxes and anonymous blocks are no bounds of it: the table is, as the header cells of a long table need, and the block
+  // around the anonymous one (as measured).
   const LayoutBox* container = box.fragmentContainer();
-  while (container && isInternalTableBox(*container)) container = container->fragmentContainer();
+  while (container && (isInternalTableBox(*container) || container->isAnonymousBox())) container = container->fragmentContainer();
   if (!container) return;
   const PhysicalBoxFragment* containerFragment = container->firstFragment();
   const std::optional<PhysicalOffset> containerInScroller = offsetFrom(*container, *scroller);

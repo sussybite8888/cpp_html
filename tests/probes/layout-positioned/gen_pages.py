@@ -27,7 +27,8 @@ def page(name, extra, cases):
     for c in cases:
         body.append(c)
     with open(name + ".html", "w") as f:
-        f.write(HEAD % extra + "\n".join(body) + "\n")
+        # One line: these are data, in the generator's terms. A difference names its case by path, not by line.
+        f.write(HEAD % extra.replace("\n", "") + "".join(body) + "\n")
 
 
 def box(q, inner=K, cstyle="", before="", after=""):
@@ -323,7 +324,7 @@ for cw in ["", "writing-mode:vertical-rl", "direction:rtl", "writing-mode:vertic
             cases.append(fb(f"left:auto;top:auto;position-area:bottom right;width:30px;height:15px;position-try-fallbacks:{t};{sw}", astyle=CORNER, cstyle=cw))
             cases.append(fb(f"left:anchor(--a left);top:anchor(--a bottom);width:30px;height:15px;justify-self:end;margin:1px 2px 3px 4px;position-try-fallbacks:{t};{sw}", astyle=CORNER, cstyle=cw))
             cases.append(fb(f"left:anchor(--a 25%);top:anchor(--a start);width:anchor-size(--a width);height:anchor-size(--a height);max-height:30px;position-try-fallbacks:{t};{sw}", astyle=CORNER, cstyle=cw))
-page("fallbacks", TRY + "\n".join(rules), cases)
+page("fallbacks", TRY + "".join(rules), cases)
 
 # --- position-visibility and scrolled anchors (the page scrolls its scrollers with a script) ---------------------------------------
 cases = []
@@ -412,6 +413,12 @@ for q in ["top:0", "top:10px", "bottom:0", "bottom:10px", "left:0", "left:10px",
     cases.append(f'<div class=c><div {SC % ""}><div style="position:absolute;left:11px;top:13px;width:100px;height:300px"><div style="{S};{q}"></div></div>{FILL}</div></div>')
     cases.append(f'<div class=c style="overflow:hidden;height:60px"><div style="height:30px"></div><div style="{S};{q}"></div>{FILL}</div>')
     cases.append(f'<div class=c style="overflow:clip;height:60px"><div style="height:30px"></div><div style="{S};{q}"></div>{FILL}</div>')
+for q in ["left:0", "right:0", "right:10px", "top:0"]:
+    cases.append(f'<div class=c><div {SC % "direction:rtl"}>{PRE}<div style="{S};{q}"></div>{FILL}</div></div>')
+    cases.append(f'<div class=c><div {SC % "writing-mode:vertical-rl"}><div style="width:100px;height:50px"></div><div style="{S};{q}"></div>{FILL}</div></div>')
+    cases.append(f'<div class=c><div {SC % ""}><div style="display:inline-block;{S};{q}"></div>{FILL}</div></div>')
+    cases.append(f'<div class=c><div {SC % ""}><div style="float:left;{S};{q}"></div>{FILL}</div></div>')
+    cases.append(f'<div class=c style="padding:5px;width:300px;height:300px"><div style="height:9px"></div><div style="{S};{q}"></div></div>')
 page("sticky", "", cases)
 with open("sticky.html", "a") as f:
     f.write(extra_js)

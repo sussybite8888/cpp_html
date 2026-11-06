@@ -1,6 +1,7 @@
 // Out-of-flow layout (CSS Position 3, CSS Anchor Positioning 1, docs/design/layout.md §11) against Chrome 156: the pages in
 // tests/probes/layout-positioned were written by gen_pages.py there and captured from it, a case to a container, so that a
 // difference names its case by path. The other tests are for what the layout JSON does not show.
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
@@ -479,6 +480,75 @@ TEST(PositionedHostile, ChangesAcrossLayouts) {
   EXPECT_TRUE(p.box("q").firstFragment() != nullptr);
 }
 
+TEST(PositionedHostile, TryRulesCannotChangeWhatTheBoxIs) {
+  Page p(std::string(kHead) + "@position-try --x{position:static;display:none;overflow:scroll;float:left;left:anchor(--a right);transform:scale(2);width:10px}"
+         "#a{position:absolute;anchor-name:--a;left:0;width:10px;height:10px}"
+         "#q{position:absolute;left:5000px;width:20px;height:10px;position-try-fallbacks:--x}</style>"
+         "<div id=c style='position:relative;width:100px;height:100px'><div id=a></div><div id=q><div id=in style='height:5px'></div></div></div>");
+  EXPECT_TRUE(p.box("q").isOutOfFlowPositioned());
+  EXPECT_RECT(p.rect("q"), 10, 0, 10, 10);
+  EXPECT_TRUE(p.box("q").scrollableArea() == nullptr);
+}
+
+TEST(PositionedHostile, RandomStylesAndChanges) {
+  // The same sequence every time: whatever it finds can be run again.
+  uint32_t state = 12345;
+  const auto next = [&](size_t n) {
+    state = state * 1664525u + 1013904223u;
+    return static_cast<size_t>((state >> 8) % n);
+  };
+  const std::vector<std::string> choices = {
+      "left:10px", "right:-5px", "top:50%", "bottom:calc(10% - 5px)", "inset:0", "left:anchor(--a right)", "right:anchor(--b left,5px)", "top:anchor(--a 30%)",
+      "bottom:anchor(--c inside)", "left:anchor(outside)", "width:anchor-size(--a width)", "height:calc(anchor-size(--b height) * 2)", "max-width:anchor-size(inline)",
+      "min-height:anchor-size(--a self-block,3px)", "margin:anchor-size(--c block)", "margin:auto", "margin:-7px 3%", "padding:4px", "border:2px solid", "width:50%", "height:120px", "width:max-content",
+      "height:stretch", "width:fit-content", "aspect-ratio:2", "position-anchor:--a", "position-anchor:--c", "position-anchor:none", "position-anchor:auto", "position-area:top", "position-area:bottom left",
+      "position-area:span-all center", "position-area:start end", "position-area:self-end", "position-try-fallbacks:flip-block", "position-try-fallbacks:flip-start flip-x,--t", "position-try-fallbacks:--t flip-inline,top left",
+      "position-try-order:most-width", "position-try-order:most-block-size", "position-visibility:no-overflow", "position-visibility:always", "justify-self:anchor-center", "align-self:anchor-center", "justify-self:safe end",
+      "align-self:center", "justify-self:stretch", "align-self:unsafe self-end", "writing-mode:vertical-rl", "writing-mode:sideways-lr", "direction:rtl", "display:inline", "display:flex", "display:grid", "display:table", "display:none",
+      "display:contents", "float:left", "overflow:auto", "overflow:clip", "transform:rotate(3deg)", "contain:layout", "contain:size", "anchor-name:--a", "anchor-name:--b,--c", "anchor-scope:all", "anchor-scope:--a", "position:absolute",
+      "position:absolute", "position:absolute", "position:fixed", "position:relative", "position:sticky", "columns:2", "box-sizing:border-box"};
+  const auto randomStyle = [&]() {
+    std::string out;
+    for (size_t n = next(7); n > 0; --n) out += choices[next(choices.size())] + ";";
+    return out;
+  };
+  for (int round = 0; round < 60; ++round) {
+    std::string body;
+    const char* ids[] = {"e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7"};
+    int open = 0;
+    for (const char* id : ids) {
+      body += std::string("<") + (next(4) == 0 ? "span" : "div") + " id=" + id + " style='" + randomStyle() + "'>";
+      ++open;
+      if (next(3) == 0) body += "text ";
+      if (next(2) == 0 && open > 0) {
+        body += "</" + std::string(body.rfind("<span") > body.rfind("<div") ? "span" : "div") + ">";
+        --open;
+      }
+    }
+    Page p(std::string(kHead) + "@position-try --t{left:anchor(--b right);top:anchor(--a bottom);width:20px;position-area:none}</style>" + body, 300, 200);
+    for (int change = 0; change < 6; ++change) {
+      const char* id = ids[next(8)];
+      if (dom::Element* e = p.doc->getElementById(AtomicString(id))) {
+        ExceptionState es;
+        e->setAttribute(AtomicString("style"), String::fromUtf8(randomStyle()), es);
+      }
+      p.relayout();
+      for (const char* other : ids) {
+        dom::Element* e = p.doc->getElementById(AtomicString(other));
+        const LayoutObject* o = e ? e->layoutObject() : nullptr;
+        if (!o || !o->isBox()) continue;
+        auto& b = static_cast<LayoutBox&>(const_cast<LayoutObject&>(*o));
+        if (b.scrollableArea()) b.scrollableArea()->setScrollOffset({5, 9}, ScrollType::Programmatic);
+        for (const gfx::DoubleQuad& q : mapLocalQuadsToViewport(b, kIncludeScroll | kIncludeSticky | kIncludeAnchorScroll)) {
+          const gfx::DoubleRect r = q.boundingBox();
+          EXPECT_TRUE(std::isfinite(r.x) && std::isfinite(r.y));
+        }
+      }
+      updateAnchorScrollOffsets(*p.view);
+    }
+  }
+}
+
 // --- Scrolling, sticky ------------------------------------------------------------------------------------------------------------
 
 TEST(StickyConstraints, AreFilledOnceTheTreeIsComplete) {
@@ -498,6 +568,14 @@ TEST(StickyConstraints, AreFilledOnceTheTreeIsComplete) {
   EXPECT_EQ(*c.bottom, LayoutUnit(20));
   EXPECT_EQ(*c.left, LayoutUnit(5));
   EXPECT_FALSE(c.right.has_value());
+}
+
+TEST(StickyConstraints, AnAnonymousBlockIsNoBoundOfAnInlineLevelBox) {
+  Page p(std::string(kHead) + "</style><div id=sc style='overflow:auto;width:150px;height:80px'>"
+         "<div id=s style='display:inline-block;position:sticky;top:0;width:50px;height:20px'></div><div style='height:600px'></div></div>");
+  ASSERT_TRUE(dynamic_cast<const StickyData*>(p.box("s").firstFragment()->extensionData()) != nullptr);
+  p.box("sc").scrollableArea()->setScrollOffset({0, 20}, ScrollType::Programmatic);
+  EXPECT_RECT(p.rect("s"), 0, 0, 50, 20);
 }
 
 TEST(StickyConstraints, FollowLayoutAndCorrectEverythingElseOfTheFragment) {
