@@ -63,6 +63,7 @@ struct SelectorCaches::Data {
   // :dir() and :lang(): both inherit, so a deep tree would otherwise walk its ancestors once per element.
   std::unordered_map<const dom::Element*, gfx::TextDirection> directions;
   std::unordered_map<const dom::Element*, AtomicString> languages;
+  std::unordered_map<const css::SelectorList*, bool> hostOrHasLists;  // whether the list holds :host* or :has()
   SelectorFilter filter;
 };
 
@@ -113,7 +114,7 @@ class Matcher {
   bool nthIndexIsOne(const css::SimpleSelector&, const dom::Element&, bool fromEnd);
   gfx::TextDirection inheritedDirection(const dom::Element&);
   const AtomicString& inheritedLanguage(const dom::Element&);
-  bool allowedOnSheetHost(const css::SimpleSelector&) const;
+  bool allowedOnSheetHost(const css::SimpleSelector&);
   void noteParent(const dom::Element&, uint32_t flag);
   void note(const dom::Element&, uint32_t flag);
   SelectorCaches::Data& data();

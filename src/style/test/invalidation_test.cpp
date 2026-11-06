@@ -28,6 +28,7 @@
 #include "html/elements/forms/html_input_element.h"
 #include "html/elements/html_element.h"
 #include "html/parser/html_parser.h"
+#include "html/parser/template_content.h"
 #include "style/computed/computed_style_declaration.h"
 #include "style/computed_style.h"
 #include "style/invalidation/rule_features.h"
@@ -354,6 +355,203 @@ TEST(InvalidationCounts, Structural) {
   p.el("t1")->remove();
   EXPECT_EQ(p.recalculatedNames(), "t t2 t3");
   EXPECT_EQ(p.order("t2"), "5");
+}
+
+namespace {
+RefPtr<dom::Element> madeElement(Page& p, const char* tag, const char* id = nullptr, const char* cls = nullptr) {
+  ExceptionState es;
+  RefPtr<dom::Element> e = p.doc->createElement(AtomicString(tag), es);
+  if (id) e->setAttribute(dom::QualifiedName::attribute("id"), AtomicString(id));
+  if (cls) e->setAttribute(classAttr(), AtomicString(cls));
+  return e;
+}
+int orderOf(const dom::Element& e) { return e.computedStyle()->order(); }
+}  // namespace
+
+// dom links a whole fragment, then notifies per node with its real neighbours: only the first of them sees the old last
+// child as its previous sibling, only the last of them sees the old first child as its next.
+TEST(InvalidationCounts, FragmentsReachTheOldFirstAndLastChild) {
+  Page p(u"<!DOCTYPE html><style>li:first-child { order: 1 } li:last-child { order: 2 } li:only-child { order: 3 } li:first-child span { order: 4 } li:last-child span { order: 5 }</style>"
+         u"<ul id=a><li id=a1></li><li id=a2></li><li id=a3><span id=as></span></li></ul>"
+         u"<ul id=b><li id=b1><span id=bs></span></li><li id=b2></li><li id=b3></li></ul>"
+         u"<ul id=c><li id=c1></li></ul><ul id=d><li id=d1></li></ul>"
+         u"<ul id=e>\n <li id=e1></li>\n <li id=e2></li>\n</ul>"
+         u"<ul id=m><li id=m1></li><li id=m2></li></ul><ul id=s><li id=s1></li><li id=s2></li><li id=s3></li></ul>"
+         u"<ul id=x><li id=x1></li><li id=x2></li></ul>"
+         u"<ul id=t><li id=t1></li><li id=t2></li></ul><ul id=u><li id=u1></li><li id=u2></li></ul><template id=tpl><li></li>\n<li id=cloned></li>\n</template>"
+         u"<ul id=q><li id=q1></li><li id=q2></li></ul><ul id=r><li id=r1></li><li id=r2></li></ul><ul id=v><li id=v1></li><li id=v2></li></ul>");
+  ExceptionState es;
+  auto fragmentOf = [&](std::vector<RefPtr<dom::Node>> nodes) { return nodes; };
+
+  // append(a, b)
+  EXPECT_EQ(p.order("a3"), "2");
+  EXPECT_EQ(p.order("as"), "5");
+  p.el("a")->append(fragmentOf({madeElement(p, "li", "a4"), madeElement(p, "li", "a5")}), es);
+  EXPECT_EQ(p.recalculatedNames(), "a a3 as");
+  EXPECT_EQ(p.order("a3"), "0");
+  EXPECT_EQ(p.order("as"), "0");
+  EXPECT_EQ(p.order("a4"), "0");
+  EXPECT_EQ(p.order("a5"), "2");
+
+  // prepend(a, b)
+  EXPECT_EQ(p.order("b1"), "1");
+  EXPECT_EQ(p.order("bs"), "4");
+  RefPtr<dom::Element> front = madeElement(p, "li", "b0");
+  p.el("b")->prepend(fragmentOf({front, madeElement(p, "li", "b00")}), es);
+  EXPECT_EQ(p.recalculatedNames(), "b b1 bs");
+  EXPECT_EQ(p.order("b1"), "0");
+  EXPECT_EQ(p.order("bs"), "0");
+  EXPECT_EQ(p.order("b0"), "1");
+  EXPECT_EQ(p.order("b00"), "0");
+
+  // :only-child goes either way.
+  EXPECT_EQ(p.order("c1"), "3");
+  p.el("c")->append(fragmentOf({madeElement(p, "li"), madeElement(p, "li")}), es);
+  EXPECT_EQ(p.recalculatedNames(), "c c1");
+  EXPECT_EQ(p.order("c1"), "1");
+  EXPECT_EQ(p.order("d1"), "3");
+  p.el("d")->prepend(fragmentOf({madeElement(p, "li"), madeElement(p, "li")}), es);
+  EXPECT_EQ(p.recalculatedNames(), "d d1");
+  EXPECT_EQ(p.order("d1"), "2");
+
+  // Text around the elements, on both sides.
+  std::vector<RefPtr<dom::Node>> mixed{p.doc->createTextNode("x"), madeElement(p, "li"), p.doc->createTextNode("y"), madeElement(p, "li"), p.doc->createTextNode("z")};
+  p.el("e")->prepend(std::move(mixed), es);
+  EXPECT_EQ(p.recalculatedNames(), "e e1");
+  EXPECT_EQ(p.order("e1"), "0");
+  std::vector<RefPtr<dom::Node>> mixedEnd{p.doc->createTextNode("x"), madeElement(p, "li"), p.doc->createTextNode("y"), madeElement(p, "li"), p.doc->createTextNode("z")};
+  p.el("e")->append(std::move(mixedEnd), es);
+  EXPECT_EQ(p.recalculatedNames(), "e e2");
+  EXPECT_EQ(p.order("e2"), "0");
+
+  // Elements that already had a style, from another list of the page.
+  EXPECT_EQ(p.order("m2"), "2");
+  EXPECT_EQ(p.order("s3"), "2");
+  p.el("m")->append(fragmentOf({p.el("s1"), p.el("s2")}), es);
+  EXPECT_EQ(p.recalculatedNames(), "m m2 s s1 s2 s3");
+  EXPECT_EQ(p.order("m2"), "0");
+  EXPECT_EQ(p.order("s1"), "0");
+  EXPECT_EQ(p.order("s2"), "2");
+  EXPECT_EQ(p.order("s3"), "3");
+
+  // A fragment in the middle moves neither end.
+  RefPtr<dom::DocumentFragment> middle = p.doc->createDocumentFragment();
+  middle->appendChild(madeElement(p, "li"), es);
+  middle->appendChild(madeElement(p, "li"), es);
+  p.el("x")->insertBefore(RefPtr<dom::Node>(middle), p.el("x2"), es);
+  EXPECT_EQ(p.recalculatedNames(), "x");
+  EXPECT_EQ(p.order("x1"), "1");
+  EXPECT_EQ(p.order("x2"), "2");
+
+  // A cloned <template> whose content has whitespace between its elements.
+  auto cloneOfTemplate = [&]() {
+    return html::templateContentOf(*p.el("tpl"))->cloneNode(true);
+  };
+  p.el("t")->appendChild(cloneOfTemplate(), es);
+  EXPECT_EQ(p.recalculatedNames(), "t t2");
+  EXPECT_EQ(p.order("t2"), "0");
+  p.el("u")->insertBefore(cloneOfTemplate(), p.el("u1"), es);
+  EXPECT_EQ(p.recalculatedNames(), "u u1");
+  EXPECT_EQ(p.order("u1"), "0");
+
+  // One node at a time, as a list is usually built: the same element, each once.
+  for (int i = 0; i < 3; ++i) p.el("q")->appendChild(madeElement(p, "li"), es);
+  EXPECT_EQ(p.recalculatedNames(), "q q2");
+  EXPECT_EQ(p.order("q2"), "0");
+  for (int i = 0; i < 3; ++i) p.el("r")->insertBefore(madeElement(p, "li"), p.el("r")->firstChild(), es);
+  EXPECT_EQ(p.recalculatedNames(), "r r1");
+  EXPECT_EQ(p.order("r1"), "0");
+  for (int i = 0; i < 3; ++i) p.el("v")->insertBefore(madeElement(p, "li"), p.el("v1"), es);
+  EXPECT_EQ(p.recalculatedNames(), "v v1");
+  EXPECT_EQ(p.order("v1"), "0");
+  EXPECT_FALSE(es.hadException());
+}
+
+// The children of a shadow root keep their flags on the host.
+TEST(InvalidationCounts, FragmentsInAShadowRootReachItsOldFirstAndLastChild) {
+  Page p(u"<!DOCTYPE html><div id=h><template shadowrootmode=open><style>i:first-child { order: 1 } i:last-child { order: 2 }</style><i id=s1></i><i id=s2></i></template></div>");
+  dom::ShadowRoot* root = p.el("h")->authorShadowRoot();
+  ASSERT_TRUE(root);
+  dom::Element* s2 = root->lastElementChild();
+  dom::Element* s1 = s2->previousElementSibling();
+  EXPECT_EQ(orderOf(*s2), 2);
+  ExceptionState es;
+  std::vector<RefPtr<dom::Node>> nodes{madeElement(p, "i"), madeElement(p, "i")};
+  root->append(std::move(nodes), es);
+  p.engine->recalcStyle();
+  EXPECT_EQ(orderOf(*s2), 0);
+  EXPECT_EQ(orderOf(*root->lastElementChild()), 2);
+  // The <style> is the first element child of this root.
+  EXPECT_EQ(orderOf(*s1), 0);
+}
+
+// A fragment filling an empty parent: each of its nodes sees the others already there.
+TEST(InvalidationCounts, FragmentsFillAnEmptyParent) {
+  Page p(u"<!DOCTYPE html><style>:empty + .a { order: 1 } div:empty span { order: 2 }</style>"
+         u"<div id=e></div><i id=a class=a></i><div id=t></div><i id=b class=a></i><div id=m><u></u></div><i id=c class=a></i>");
+  ExceptionState es;
+  EXPECT_EQ(p.order("a"), "1");
+  std::vector<RefPtr<dom::Node>> nodes{madeElement(p, "b"), madeElement(p, "b")};
+  p.el("e")->append(std::move(nodes), es);
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("a"), "0");
+  EXPECT_EQ(p.order("b"), "1");
+  std::vector<RefPtr<dom::Node>> texts{p.doc->createTextNode("x"), p.doc->createTextNode("y")};
+  p.el("t")->append(std::move(texts), es);
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("b"), "0");
+  // Had content before: no change, and the sibling is not touched. (<u> is empty, so #c never had it.)
+  p.snapshot();
+  std::vector<RefPtr<dom::Node>> more{madeElement(p, "b"), madeElement(p, "b")};
+  p.el("m")->append(std::move(more), es);
+  EXPECT_EQ(p.recalculatedNames(), "m");
+  EXPECT_EQ(p.order("c"), "0");
+  EXPECT_FALSE(es.hadException());
+}
+
+// `+` and its chains: the element that loses its neighbour is further from it than the fragment's last node thinks. Each
+// rule on its own page, since a longer chain in the same sheet widens how far every look-back goes.
+TEST(InvalidationCounts, FragmentsSeparateAdjacentSiblings) {
+  ExceptionState es;
+  auto insert = [&](Page& p, const char* before, int count, const char* lastClass = nullptr) {
+    RefPtr<dom::DocumentFragment> fragment = p.doc->createDocumentFragment();
+    for (int i = 0; i < count; ++i) fragment->appendChild(madeElement(p, "i", nullptr, i + 1 == count ? lastClass : nullptr), es);
+    p.el(before)->parentNode()->insertBefore(RefPtr<dom::Node>(fragment), p.el(before), es);
+  };
+  for (int count : {2, 3, 10, 100}) {
+    {
+      Page p(u"<!DOCTYPE html><style>.x + .y { order: 6 }</style><div id=a><i id=a1 class=x></i><i id=a2 class=y></i><i id=a3 class=y></i></div>");
+      EXPECT_EQ(p.order("a2"), "6");
+      insert(p, "a2", count);
+      EXPECT_EQ(p.recalculatedNames(), "a a2 a3");  // the set went out twice, and then for every sibling
+      EXPECT_EQ(p.order("a2"), "0");
+    }
+    {
+      Page p(u"<!DOCTYPE html><style>.x + .w + .z { order: 7 }</style><div id=b><i id=b1 class=x></i><i id=b2 class=w></i><i id=b3 class=z></i></div>"
+             u"<div id=c><i id=c1 class=x></i><i id=c2 class=w></i><i id=c3 class=z></i></div>");
+      EXPECT_EQ(p.order("b3"), "7");
+      insert(p, "b2", count);
+      p.engine->recalcStyle();
+      EXPECT_EQ(p.order("b3"), "0");
+      EXPECT_EQ(p.order("c3"), "7");
+      insert(p, "c3", count);
+      p.engine->recalcStyle();
+      EXPECT_EQ(p.order("c3"), "0");
+    }
+    {
+      // The fragment's last node is the new neighbour, and `~` still holds across the fragment.
+      Page p(u"<!DOCTYPE html><style>.n + .y { order: 8 } .x ~ .far { order: 9 }</style><div id=e><i id=e1></i><i id=e2 class=y></i></div>"
+             u"<div id=f><i id=f1 class=x></i><i id=f2></i><i id=f3 class=far></i></div>");
+      insert(p, "e2", count, "n");
+      p.engine->recalcStyle();
+      EXPECT_EQ(p.order("e2"), "8");
+      insert(p, "f2", count);
+      p.engine->recalcStyle();
+      EXPECT_EQ(p.order("f3"), "9");
+    }
+    if (web::testing::currentTestFailed()) break;
+  }
+  EXPECT_FALSE(es.hadException());
 }
 
 TEST(InvalidationCounts, RulesBeyondSimpleCompounds) {
@@ -987,6 +1185,51 @@ TEST(InvalidationStress, ManyTogglesStayLinear) {
   EXPECT_LT(removeMs, 5000.0);
 }
 
+// What finds the old first and last child, or the old neighbour, across a fragment must not cost per node what the
+// fragment or the list built so far costs. Nothing here recalculates until the end.
+TEST(InvalidationStress, FragmentsAndNodeByNodeListsStayLinear) {
+  Page p(u"<!DOCTYPE html><style>li:first-child { order: 1 } li:last-child { order: 2 } ul:empty + i { order: 3 } .x + li { order: 4 } li + li { order: 5 } .x ~ .y { order: 6 }</style>"
+         u"<ul id=a><li class=x id=a1></li><li id=a2></li></ul><ul id=b><li class=x id=b1></li><li id=b2></li></ul><ul id=c></ul><i id=ci></i><ul id=d><li class=x id=d1></li><li id=d2></li></ul>");
+  EXPECT_EQ(p.order("ci"), "3");
+  ExceptionState es;
+  auto timed = [&](const char* what, auto&& f) {
+    const auto start = std::chrono::steady_clock::now();
+    f();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::printf("[invalidation] %s, before the recalc: %.1f ms\n", what, ms);
+    EXPECT_LT(ms, 5000.0);
+  };
+  constexpr int kNodes = 10000;
+  std::vector<RefPtr<dom::Node>> nodes;
+  auto make = [&]() {
+    nodes.clear();
+    for (int i = 0; i < kNodes; ++i) nodes.push_back(madeElement(p, "li"));
+  };
+  make();
+  timed("10,000 nodes in one append", [&] { p.el("a")->append(std::move(nodes), es); });
+  make();
+  timed("10,000 nodes in one prepend", [&] { p.el("a")->prepend(std::move(nodes), es); });
+  make();
+  timed("10,000 nodes appended one by one", [&] { for (auto& n : nodes) p.el("b")->appendChild(n, es); });
+  make();
+  timed("10,000 nodes inserted in front one by one", [&] { for (auto& n : nodes) p.el("b")->insertBefore(n, p.el("b")->firstChild(), es); });
+  make();
+  timed("10,000 nodes inserted in order before the same old child", [&] { for (auto& n : nodes) p.el("b")->insertBefore(n, p.el("b1"), es); });
+  make();
+  timed("10,000 nodes appended one by one to an empty list", [&] { for (auto& n : nodes) p.el("c")->appendChild(n, es); });
+  make();
+  timed("10,000 nodes inserted in order after the same old child", [&] {
+    dom::Node* reference = p.el("d2");
+    for (auto& n : nodes) p.el("d")->insertBefore(n, reference, es);
+  });
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("a1"), "5");  // no longer first, no longer after a .x
+  EXPECT_EQ(p.order("b1"), "5");
+  EXPECT_EQ(p.order("ci"), "0");
+  EXPECT_EQ(p.order("d2"), "2");
+  EXPECT_FALSE(es.hadException());
+}
+
 TEST(InvalidationStress, PendingSetsSurviveAndForgetRemovedNodes) {
   Page p(u"<!DOCTYPE html><style>.a .b { order: 1 } .c + .d { order: 2 } :hover .b { order: 3 }</style><div id=x><i id=b class=b></i></div><div id=y><i id=c></i><i id=d class=d></i></div><div id=z></div>");
   ExceptionState es;
@@ -1133,7 +1376,7 @@ void differential(const char* selector, uint32_t seed) {
   int nextId = 100;
   for (int step = 0; step < 60; ++step) {
     dom::Element* e = pick();
-    int action = static_cast<int>(rng() % 10);
+    int action = static_cast<int>(rng() % 12);
     std::string what;
     switch (action) {
       case 0: case 1: case 2:
@@ -1165,6 +1408,33 @@ void differential(const char* selector, uint32_t seed) {
         dom::Element* target = pick();
         if (!e->contains(target) && e != p.doc->body()) target->appendChild(RefPtr<dom::Node>(e), es);
         what = "move";
+        break;
+      }
+      case 10: case 11: {
+        // One fragment: dom links all of it before it tells style about the first node.
+        std::vector<RefPtr<dom::Node>> nodes;
+        for (uint32_t i = 0, n = 2 + rng() % 2; i < n; ++i) {
+          RefPtr<dom::Element> made = p.doc->createElement(AtomicString(tags[rng() % 4]), es);
+          if (rng() % 2) made->setAttribute(classAttr(), AtomicString(classes[rng() % 4]));
+          made->setAttribute(dom::QualifiedName::attribute("id"), AtomicString(String::fromUtf8("n" + std::to_string(nextId++))));
+          nodes.push_back(made);
+          if (rng() % 4 == 0) nodes.push_back(p.doc->createTextNode("t"));
+        }
+        dom::Element* moved = pick();  // an element of the page among them, as in append(existing, new)
+        if (rng() % 3 == 0 && moved != p.doc->body() && !moved->contains(e)) nodes.push_back(RefPtr<dom::Node>(moved));
+        ExceptionState fes;
+        const uint32_t where = rng() % 5;
+        if (where == 0) e->prepend(std::move(nodes), fes);
+        else if (where == 1) e->append(std::move(nodes), fes);
+        else if (where == 2) e->replaceChildren(std::move(nodes), fes);
+        else {
+          RefPtr<dom::DocumentFragment> fragment = p.doc->createDocumentFragment();
+          for (RefPtr<dom::Node>& n : nodes) fragment->appendChild(n, fes);
+          dom::Node* reference = e->firstChild();
+          for (uint32_t i = rng() % 4; reference && i; --i) reference = reference->nextSibling();
+          e->insertBefore(RefPtr<dom::Node>(fragment), reference, fes);
+        }
+        what = "fragment";
         break;
       }
       default:
@@ -1276,8 +1546,18 @@ void differentialFullRestyle(const char* docRule, const char* shadowRule, uint32
       case 5: {
         RefPtr<dom::Element> n = p.doc->createElement(AtomicString(rng() % 2 ? "i" : "b"), es);
         if (rng() % 2) n->setAttribute(classAttr(), AtomicString(classes[rng() % 2]));
-        e->appendChild(n, es);
-        what = "insert";
+        if (rng() % 2) {
+          e->appendChild(n, es);
+          what = "insert";
+        } else {
+          RefPtr<dom::Element> second = p.doc->createElement(AtomicString(rng() % 2 ? "i" : "b"), es);
+          if (rng() % 2) second->setAttribute(classAttr(), AtomicString(classes[rng() % 2]));
+          std::vector<RefPtr<dom::Node>> nodes{n, second};
+          ExceptionState fes;
+          if (rng() % 2) e->prepend(std::move(nodes), fes);
+          else e->append(std::move(nodes), fes);
+          what = "fragment";
+        }
         break;
       }
       case 6:

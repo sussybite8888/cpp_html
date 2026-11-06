@@ -303,19 +303,21 @@ bool shadowPseudoNameMatches(const SimpleSelector& s, const AtomicString& name) 
   }
 }
 
-// Blink's IsOrContainsHostPseudoClass (with :has()), through the logical pseudo-classes. Shared lists are not walked
-// twice in practice: the depth limit stops a pathological DAG, answering what a too-deep selector would.
-bool listContainsHostOrHas(const css::SelectorList& list, int depth) {
-  if (depth > 8) return false;
+// Blink's IsOrContainsHostPseudoClass (with :has()), through the logical pseudo-classes. Nested rules share their
+// parents' lists, so each list is read once per pass.
+bool listContainsHostOrHas(const css::SelectorList& list, std::unordered_map<const css::SelectorList*, bool>& known) {
+  if (auto it = known.find(&list); it != known.end()) return it->second;
+  bool found = false;
   for (const SimpleSelector& s : list.simples()) {
     if (s.match != SelectorMatch::PseudoClass) continue;
     if (s.pseudoClass == PseudoClass::Host || s.pseudoClass == PseudoClass::HostFunction || s.pseudoClass == PseudoClass::HostContext ||
-        s.pseudoClass == PseudoClass::Has) {
-      return true;
+        s.pseudoClass == PseudoClass::Has || (s.argument && listContainsHostOrHas(*s.argument, known))) {
+      found = true;
+      break;
     }
-    if (s.argument && listContainsHostOrHas(*s.argument, depth + 1)) return true;
   }
-  return false;
+  known.emplace(&list, found);
+  return found;
 }
 
 // A list worth memoizing: flat lists of compounds are as cheap to match again as to look up.
@@ -536,14 +538,14 @@ bool Matcher::matchCompound(const SimpleSelector* compound, uint32_t length, con
 
 // CSS Scoping 1 §3.2.1: in its own shadow tree the host is featureless, only :host* can match it. Blink also lets :scope
 // and :has() look, and the logical pseudo-classes around one of those (see the top of this file).
-bool Matcher::allowedOnSheetHost(const SimpleSelector& s) const {
+bool Matcher::allowedOnSheetHost(const SimpleSelector& s) {
   switch (s.match) {
     case SelectorMatch::PseudoClass:
       switch (s.pseudoClass) {
         case PseudoClass::Host: case PseudoClass::HostFunction: case PseudoClass::HostContext: case PseudoClass::Scope:
         case PseudoClass::Has: return true;
         case PseudoClass::Is: case PseudoClass::Where: case PseudoClass::WebkitAny: case PseudoClass::Not:
-          return s.argument && listContainsHostOrHas(*s.argument, 0);
+          return s.argument && listContainsHostOrHas(*s.argument, data().hostOrHasLists);
         default: return false;
       }
     case SelectorMatch::PseudoElement:

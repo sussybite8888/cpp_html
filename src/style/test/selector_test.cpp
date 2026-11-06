@@ -711,6 +711,62 @@ TEST(SelectorHostile, NestedListsAreNotExponential) {
   EXPECT_EQ(q.computed(*q.el("a"), "order"), "6");
 }
 
+// A small sheet in a shadow tree: every walk up reaches the host, where the featureless check asks whether each :is()
+// holds a :host or :has() somewhere. Nested rules share their parent's list, so each list must count once.
+TEST(SelectorHostile, WideNestingInAShadowTreeWalksUpToTheHost) {
+  auto nested = [](int width, int depth, const char* first) {
+    std::string css, close;
+    for (int level = 0; level < depth; ++level) {
+      css += first;
+      for (int i = 1; i < width; ++i) css += ", & .a" + std::to_string(i);
+      css += " {";
+      close += "}";
+    }
+    return css + "order: 5" + close;
+  };
+  struct Shape {
+    int width, depth;
+    const char* first;
+  };
+  for (const Shape& shape : {Shape{8, 10, ".a0"}, Shape{12, 10, ".a0"}, Shape{30, 10, ".a0"}, Shape{60, 30, ".a0"}, Shape{30, 200, ".a0"}, Shape{30, 10, ":host .a0, .a0"}}) {
+    std::string chain, close;
+    for (int level = 0; level + 1 < shape.depth; ++level) {
+      chain += "<div class=a0>";
+      close += "</div>";
+    }
+    const auto start = std::chrono::steady_clock::now();
+    Page p(String::fromUtf8("<!DOCTYPE html><div id=h><template shadowrootmode=open><style>" + nested(shape.width, shape.depth, shape.first) + "</style>" + chain + "<i class=a0></i><u class=a1></u>" + close + "</template></div>"));
+    const double ms = millisSince(start);
+    std::printf("[selector hostile] width %d, depth %d in a shadow tree: %.1f ms\n", shape.width, shape.depth, ms);
+    EXPECT_LT(ms, 5000.0);
+    dom::ShadowRoot* root = p.el("h")->authorShadowRoot();
+    ASSERT_TRUE(root);
+    ExceptionState es;
+    const dom::Element* i = root->querySelector(String("i"), es);
+    ASSERT_TRUE(i);
+    EXPECT_EQ(i->computedStyle()->order(), 5);
+    if (web::testing::currentTestFailed()) return;
+  }
+}
+
+// The answer does not depend on how deep the :host is: the walk up from <i> ends on the featureless host.
+TEST(SelectorHostile, FeaturelessHostLooksThroughDeepLists) {
+  auto wrapped = [](const std::string& inner, int depth) {
+    std::string out = inner;
+    for (int i = 0; i < depth; ++i) out = ":is(" + out + ")";
+    return out;
+  };
+  Page p(String::fromUtf8("<!DOCTYPE html><div id=h class=c><template shadowrootmode=open><style>" + wrapped(":host", 12) + " > i { order: 9 } " + wrapped(".c", 12) + " > i { z-index: 3 } :not(" +
+                          wrapped(":host(.nope)", 12) + ") > i { flex-grow: 3 } :not(" + wrapped(".nope", 12) + ") > i { flex-shrink: 3 }</style><i></i></template></div>"));
+  dom::ShadowRoot* root = p.el("h")->authorShadowRoot();
+  ASSERT_TRUE(root);
+  dom::Element* i = root->lastElementChild();
+  EXPECT_EQ(p.computed(*i, "order"), "9");
+  EXPECT_EQ(p.computed(*i, "z-index"), "auto");  // nothing in the list can match a featureless host
+  EXPECT_EQ(p.computed(*i, "flex-grow"), "3");
+  EXPECT_EQ(p.computed(*i, "flex-shrink"), "1");
+}
+
 TEST(SelectorHostile, NthChildAmongManySiblings) {
   // Note 1 from style-cascade: 60,000 siblings spent 1.2 s in nthIndex.
   std::string html = "<!DOCTYPE html><style>li:nth-child(2n+1) { order: 1 } li:nth-last-child(3n) { order: 2 } li:nth-of-type(5) { order: 3 } li:last-of-type { order: 4 } li:nth-child(even of .a) { order: 5 }</style><ul id=u>";

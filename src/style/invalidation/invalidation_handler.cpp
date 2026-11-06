@@ -177,12 +177,13 @@ class Change {
     const bool element = changed && changed->isElementNode();
     if (holder) {
       const uint32_t flags = holder->styleAffectedFlags();
-      if (parent.isElementNode() && (flags & kAffectedByEmpty) && emptinessMayHaveChanged(parent, changed)) applyStructural(*holder);
+      if (parent.isElementNode() && (flags & kAffectedByEmpty) && emptinessMayHaveChanged(parent, changed, change.type == dom::ChildChange::Type::Inserted)) applyStructural(*holder);
       if (element) {
         dom::Element* before = previousElement(change.previousSibling);
         dom::Element* after = nextElement(change.nextSibling);
-        if ((flags & kChildrenAffectedByFirstChild) && !before && after) applyStructural(*after);
-        if ((flags & kChildrenAffectedByLastChild) && !after && before) applyStructural(*before);
+        const bool inserted = change.type == dom::ChildChange::Type::Inserted;
+        if ((flags & kChildrenAffectedByFirstChild) && after && (inserted ? mayHaveBeenFirst(*after, parent, *changed) : !before)) applyStructural(*after);
+        if ((flags & kChildrenAffectedByLastChild) && before && (inserted ? mayHaveBeenLast(*before, parent, *changed) : !after)) applyStructural(*before);
         for (const RuleFeatureSet* f : sets_) {
           const InvalidationSet* structural = f->structuralInvalidation();
           if (!structural) continue;
@@ -443,12 +444,30 @@ class Change {
     }
   }
 
+  // dom links a whole fragment and then notifies per node with the real neighbours (DOM §4.2.3 steps 7, 9), so the old
+  // first or last child can stand next to a node other than the end one. Whatever was put in front of the old first
+  // child is subtree-dirty until the next recalc, so looking at the first element alone is enough, in constant time: a
+  // page building a list node by node pays nothing here. An old element that happens to be subtree-dirty costs one
+  // restyle more. A neighbour that is itself subtree-dirty needs nothing.
+  static bool fullyDirty(const dom::Node& n) { return n.styleChangeType() >= dom::StyleChangeType::SubtreeChange; }
+  static bool mayHaveBeenFirst(const dom::Element& after, const dom::ContainerNode& parent, const dom::Node& changed) {
+    if (fullyDirty(after)) return false;
+    const dom::Element* first = nextElement(parent.firstChild());
+    return first == &changed || (first && fullyDirty(*first));
+  }
+  static bool mayHaveBeenLast(const dom::Element& before, const dom::ContainerNode& parent, const dom::Node& changed) {
+    if (fullyDirty(before)) return false;
+    const dom::Element* last = previousElement(parent.lastChild());
+    return last == &changed || (last && fullyDirty(*last));
+  }
+
   // Selectors 4 §14.2: does the parent still have content other than `changed`? (Whether `changed` counted is known by
-  // looking at it; a change of an empty text node or a comment moves nothing.)
-  static bool emptinessMayHaveChanged(const dom::ContainerNode& parent, const dom::Node* changed) {
+  // looking at it; a change of an empty text node or a comment moves nothing.) An insertion can bring more of it at once;
+  // as above, the first of the others tells in constant time.
+  static bool emptinessMayHaveChanged(const dom::ContainerNode& parent, const dom::Node* changed, bool inserted) {
     if (!changed || !(changed->isElementNode() || changed->isTextNode())) return false;
     for (const dom::Node* c = parent.firstChild(); c; c = c->nextSibling()) {
-      if (c != changed && (c->isElementNode() || (c->isTextNode() && !static_cast<const dom::CharacterData*>(c)->data().isEmpty()))) return false;
+      if (c != changed && (c->isElementNode() || (c->isTextNode() && !static_cast<const dom::CharacterData*>(c)->data().isEmpty()))) return inserted && fullyDirty(*c);
     }
     return true;
   }
@@ -477,15 +496,17 @@ class Change {
     featuresOf(changed, 1);
     unsigned limit = 0;
     for (const RuleFeatureSet* f : sets_) limit = std::max(limit, f->maxDirectAdjacent());
-    int distance = 1;
-    for (dom::Element* b = before; b && (indirect || static_cast<unsigned>(distance) <= limit); b = b->previousElementSibling(), ++distance) {
-      if (distance > kMaxPreviousSiblingsLookedAt) {
+    // Subtree-dirty siblings are not counted: the rest of a fragment was not there, and `.x + .y` held across it.
+    int distance = 1, looked = 0;
+    for (dom::Element* b = before; b && (indirect || static_cast<unsigned>(distance) <= limit); b = b->previousElementSibling()) {
+      if (++looked > kMaxPreviousSiblingsLookedAt) {
         for (const RuleFeatureSet* f : sets_) {
           if (const InvalidationSet* all = f->allSiblingsInvalidation()) schedule(*all);
         }
         break;
       }
       featuresOf(*b, distance);
+      if (!fullyDirty(*b)) ++distance;
     }
   }
 
