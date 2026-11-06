@@ -95,7 +95,9 @@ void Frame::installDocument(RefPtr<dom::Document> doc) {
   revealed_ = false;
   viewportResized_ = false;
   environmentChanged_ = false;
-  reportedViewportSize_ = size;
+  // A child's viewport is unknown (0x0 in Chrome) until its owner's first layout, which counts as a resize even when the
+  // box has the default 300x150 (tests/probes/browser-core/frame_events.chrome.json).
+  reportedViewportSize_ = parent_ && !sizedByOwner_ ? gfx::IntSize{0, 0} : size;
   lifecycle_ = DocumentLifecycle::VisualUpdatePending;
   timeOriginSeconds_ = page_.eventLoop().now();
   webapi::PerformanceTimeline::of(*doc);  // HR Time §4: performance.now() and frame timestamps share this time origin
@@ -230,7 +232,9 @@ void Frame::updateChildFrameSizes() {
         size = child->ownerContentSize_;
       }
     }
-    if (size.width != child->ownerContentSize_.width || size.height != child->ownerContentSize_.height) {
+    bool first = !child->sizedByOwner_;
+    child->sizedByOwner_ = true;
+    if (first || size.width != child->ownerContentSize_.width || size.height != child->ownerContentSize_.height) {
       child->ownerContentSize_ = size;
       child->viewportChanged();
     }
@@ -254,6 +258,7 @@ void Frame::runPaint() {
   options.headless = page_.settings().headless;
   options.paintCaret = !page_.settings().headless;  // the caret is never painted in headless dumps (§8.5)
   options.animationTime = timelineTimeMs();
+  options.cullRect = captureRect_;
   displayList_ = paint::paintDocument(*layoutView_, *layers_, *trees_, options);
   lifecycle_ = DocumentLifecycle::PaintClean;
 }

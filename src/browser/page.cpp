@@ -54,6 +54,9 @@ webapi::StorageNamespace* storageForContext(dom::ExecutionContext& context) {
   return &static_cast<Frame*>(doc->host())->page().storage();
 }
 
+// Script run inside a rendering step can remove `frame` (its Window goes at once, Frame::takeWindows) or navigate it.
+bool stillShows(const Frame& frame, const dom::Document& doc) { return !frame.isDetached() && frame.document() == &doc; }
+
 void collectFrames(Frame& frame, std::vector<Frame*>& out) {
   out.push_back(&frame);
   for (const auto& child : frame.children()) collectFrames(*child, out);
@@ -269,9 +272,9 @@ void Page::updateRendering(double frameTimeMs) {
   forEach([](Frame& frame, dom::Document& doc, double) {
     if (frame.takeViewportResized()) {
       frame.window().dispatchSimpleEvent(AtomicString("resize"));
-      if (frame.document() == &doc) frame.window().visualViewport().dispatchSimpleEvent(AtomicString("resize"));
+      if (stillShows(frame, doc)) frame.window().visualViewport().dispatchSimpleEvent(AtomicString("resize"));
     }
-    if (frame.document() == &doc && frame.takeEnvironmentChanged()) reselectImageSources(doc);
+    if (stillShows(frame, doc) && frame.takeEnvironmentChanged()) reselectImageSources(doc);
   });
   // 5. Scroll steps. 6. Media query change events.
   forEach([&](Frame&, dom::Document& doc, double) { scroll_->runScrollSteps(doc); });
@@ -299,12 +302,13 @@ void Page::updateRendering(double frameTimeMs) {
     if (!ro.hasObservers()) return;
     size_t depth = 0;
     ro.gatherActiveObservationsAtDepth(depth);
-    while (ro.hasActiveObservations() && frame.document() == &doc) {
+    while (ro.hasActiveObservations() && stillShows(frame, doc)) {
       depth = ro.broadcastActiveObservations();
+      if (!stillShows(frame, doc)) return;
       frame.updateStyleAndLayout();
       ro.gatherActiveObservationsAtDepth(depth);
     }
-    if (ro.hasSkippedObservations()) ro.deliverLoopLimitError();
+    if (stillShows(frame, doc) && ro.hasSkippedObservations()) ro.deliverLoopLimitError();
   });
   // 14. content-visibility: auto relevance is computed by layout itself. 15. Intersection observations.
   forEach([](Frame&, dom::Document& doc, double docTime) {

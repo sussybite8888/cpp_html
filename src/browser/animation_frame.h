@@ -88,13 +88,22 @@ class AnimationFrameCallbackList {
   unsigned nextHandle_ = 1;
 };
 
+// Cooperative Scheduling §5.4 "start an idle period", shared by the windows of a Page (which share one loop). `end` is in
+// loop time, so script cannot keep a period going: only the loop's clock ends it.
+struct IdlePeriod {
+  double end = -1;
+  bool contains(double now) const { return now + 1e-9 < end; }  // the slack: `end` can round just past a timer at `end`
+};
+
 // requestIdleCallback bookkeeping: idle tasks run when the loop has nothing else to do (EventLoop::postIdleTask);
-// a timeout additionally queues a timer task that runs the callback with didTimeout = true.
+// a timeout additionally queues a timer task that runs the callback with didTimeout = true. A callback posted during an
+// idle period waits for the next one (§5.2), which is what lets the clock advance past a self-rescheduling callback.
 class IdleCallbackList {
  public:
   IdleCallbackList();
   ~IdleCallbackList();
-  unsigned add(RefPtr<IdleRequestCallback> callback, const IdleRequestOptions& options, EventLoop& loop, TaskGroup& group);
+  unsigned add(RefPtr<IdleRequestCallback> callback, const IdleRequestOptions& options, EventLoop& loop, TaskGroup& group,
+               IdlePeriod& period);
   void cancel(unsigned handle);
   void clear();
   size_t size() const;

@@ -20,6 +20,7 @@
 #include "js/realm.h"
 #include "js/script/script_host.h"
 #include "layout/layout_view.h"
+#include "layout/scroll/scrollable_area.h"
 #include "paint/display_list.h"
 #include "paint/raster.h"
 
@@ -150,22 +151,26 @@ bool HeadlessRenderer::waitUntilSettled() {
 RefPtr<gfx::Bitmap> HeadlessRenderer::renderBitmap() {
   Frame& frame = page_->mainFrame();
   if (!frame.hasLayoutView()) return nullptr;
-  // Full-page mode resizes the viewport height to the document height and lays out again (Chrome's
-  // captureBeyondViewport).
+  // Full-page mode (Chrome's captureBeyondViewport with a clip of max(viewport, cssContentSize), chrome_ref.mjs) changes
+  // nothing the page can see: no relayout, so vh, the ICB and fixed boxes keep the configured viewport. The capture covers
+  // the document from its origin, so a scrolled page paints shifted back by its scroll offset and a fixed box lands at
+  // viewport position + scroll (tests/probes/browser-core/full_page_*.chrome.png).
   int cssWidth = page_->settings().viewportWidth;
+  int cssHeight = page_->settings().viewportHeight;
+  gfx::Point scroll;
   if (options_.fullPage) {
     frame.updateStyleAndLayout();
-    int docHeight = frame.layoutView().documentRect().height.ceil();
-    page_->setViewportSize(options_.viewportWidth, std::max(options_.viewportHeight, docHeight));
-    // Chrome's clip is max(viewport, cssContentSize) in both directions (chrome_ref.mjs); only the height relays out.
-    frame.updateStyleAndLayout();
-    cssWidth = std::max(options_.viewportWidth, frame.layoutView().documentRect().width.ceil());
+    cssWidth = std::max(cssWidth, frame.layoutView().documentRect().width.ceil());
+    cssHeight = std::max(cssHeight, frame.layoutView().documentRect().height.ceil());
+    scroll = frame.layoutView().viewportScroller().scrollOffset();
+    frame.setCaptureRect(gfx::Rect(-scroll.x, -scroll.y, static_cast<float>(cssWidth), static_cast<float>(cssHeight)));
   }
   frame.invalidatePaint();
   frame.updateLifecycle(LifecycleTarget::Paint);
+  frame.setCaptureRect(gfx::Rect());
   float dsf = page_->settings().deviceScaleFactor;
   double deviceWidth = std::max(1.0, std::round(cssWidth * static_cast<double>(dsf)));
-  double deviceHeight = std::max(1.0, std::round(page_->settings().viewportHeight * static_cast<double>(dsf)));
+  double deviceHeight = std::max(1.0, std::round(cssHeight * static_cast<double>(dsf)));
   // Refuse outputs beyond Chrome's limits (16384 device pixels per side, 2^28 pixels in all) instead of letting
   // an untrusted --width/--dpr or a huge --full-page document exhaust memory; writePNG then fails (exit 1).
   if (deviceWidth > kMaxBitmapSide || deviceHeight > kMaxBitmapSide || deviceWidth * deviceHeight > kMaxBitmapPixels)
@@ -177,7 +182,12 @@ RefPtr<gfx::Bitmap> HeadlessRenderer::renderBitmap() {
   if (RefPtr<const paint::DisplayList> list = frame.displayList()) {
     paint::RasterOptions raster;
     raster.deviceScaleFactor = dsf;
+    ext.clear(raster.baseBackground);  // under the shift, which would leave the base background's own rectangle short
+    raster.baseBackground = gfx::Color::transparent();
+    ext.save();
+    ext.concatTransform(gfx::AffineTransform::translation(scroll.x * dsf, scroll.y * dsf));
     paint::rasterize(*list, ext, raster);
+    ext.restore();
   } else {
     ext.clear(gfx::Color::white());
   }

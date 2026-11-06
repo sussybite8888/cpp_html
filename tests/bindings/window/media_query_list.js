@@ -15,6 +15,26 @@ test(function() {
   assert_equals(matchMedia('(scripting: enabled)').matches, true);
 }, 'matches and media');
 
+promise_test(async function() {
+  // A child frame's viewport is its owner's box: reading it lays the ancestors out first (Chrome's MediaQueryList::matches).
+  const f = document.createElement('iframe');
+  f.style.width = '100px';
+  document.documentElement.appendChild(f);
+  const w = f.contentWindow;
+  const kept = w.matchMedia('(min-width: 150px)');
+  assert_false(kept.matches, 'not the 300px default before the first layout');
+  const changes = [];
+  kept.onchange = (e) => changes.push(e.matches);
+  await new Promise((r) => w.requestAnimationFrame(r));
+  assert_array_equals(changes, [], 'no change: it never matched');
+  f.style.width = '600px';
+  assert_true(kept.matches);
+  assert_true(w.matchMedia('(min-width: 150px)').matches);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  assert_array_equals(changes, [true], 'a read does not swallow the change event');
+  f.remove();
+}, 'in a child frame, matchMedia and matches see the size the owner has now');
+
 test(function() {
   assert_equals(matchMedia('not a query (').media, 'not all');
   assert_equals(matchMedia('not a query (').matches, false);

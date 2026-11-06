@@ -17,6 +17,7 @@
 
 #include "base/event_loop.h"
 #include "base/file.h"
+#include "codec/png.h"
 #include "browser/animation_frame.h"
 #include "browser/engine.h"
 #include "browser/frame.h"
@@ -793,7 +794,7 @@ TEST(HeadlessRenderer, ChildFrameDumpInTopDocumentCoordinates) {
 // A navigation replaces the main frame's Window, realm and document; the old ones go away once the task that committed it
 // has finished, and nothing from the old page survives (no growth over many navigations).
 TEST(Page, MainFrameNavigationsReleaseTheOldPage) {
-  TEST_SKIP_UNTIL("js-runtime-gc");  // Runtime::registerContext keeps every context until shutdown (contract request)
+  TEST_SKIP_UNTIL("proto-followups");  // Runtime::registerContext keeps every context until shutdown (contract request)
   useBindings();
   Page page(PageSettings(), nullptr);
   if (!page.jsRuntime()) return;
@@ -1026,8 +1027,9 @@ void runChromeProbe(const char* name, const char* page, const std::vector<std::s
 }  // namespace
 
 // Differences on purpose: webdriver (§15); history/location/navigation (browser-navigation, and the Navigation API is
-// not exposed, §19); TaskController and friends (dom::AbortController is final: known gap); [SecureContext] members on a
-// top-level about:blank (dom assumes about: documents are secure); Screen's parent (webref's IDL has none).
+// not exposed, §19). Open gaps, all with proto-followups: TaskController and friends (dom::AbortController is final);
+// [SecureContext] members on a top-level about:blank (dom assumes about: documents are secure); Screen's parent and
+// Chrome's shape (webref's IDL has no EventTarget parent, the generator takes parents from the IDL).
 TEST(ChromeProbes, WindowValues) {
   runChromeProbe("window_values", nullptr,
                  {".navigator.webdriver", ".navigator.registerProtocolHandler", ".navigator.unregisterProtocolHandler", ".descriptors.location",
@@ -1037,3 +1039,103 @@ TEST(ChromeProbes, WindowValues) {
 }
 
 TEST(ChromeProbes, UserAgentData) { runChromeProbe("ua_data", "ua_data.html", {".screenOnchange"}); }
+
+// When a child frame gets `resize` (also the first sizing from the 0x0 of an unlaid-out owner), what matchMedia sees in a
+// child frame and MessageEvent.origin on a file: page.
+TEST(ChromeProbes, FrameEvents) { runChromeProbe("frame_events", "frame_events.html", {}); }
+
+namespace {
+void compareFullPage(const char* name) {
+  useBindings();
+  std::string dir = std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/browser-core/";
+  std::optional<Bytes> png = readFile(dir + name + ".chrome.png");
+  ASSERT_TRUE(png);
+  RefPtr<gfx::Bitmap> chrome = codec::decodePng(*png);
+  ASSERT_TRUE(chrome);
+  HeadlessOptions options;
+  options.viewportWidth = 400;
+  options.viewportHeight = 300;
+  options.fullPage = true;
+  HeadlessRenderer r(options);
+  std::string error;
+  ASSERT_TRUE(r.load(dir + name + ".html", &error)) << error;
+  ASSERT_TRUE(r.waitUntilSettled());
+  RefPtr<gfx::Bitmap> ours = r.renderBitmap();
+  ASSERT_TRUE(ours);
+  ASSERT_EQ(ours->width(), chrome->width());
+  ASSERT_EQ(ours->height(), chrome->height());
+  int different = 0;
+  for (int y = 0; y < ours->height(); ++y)
+    for (int x = 0; x < ours->width(); ++x) {
+      const uint8_t* a = static_cast<const gfx::Bitmap&>(*ours).data() + (y * ours->width() + x) * 4;
+      const uint8_t* b = static_cast<const gfx::Bitmap&>(*chrome).data() + (y * chrome->width() + x) * 4;
+      for (int c = 0; c < 3; ++c)
+        if (std::abs(a[c] - b[c]) > 2) {
+          ++different;
+          break;
+        }
+    }
+  EXPECT_EQ(different, 0) << name;
+  // Nothing the page can see changed.
+  EXPECT_EQ(r.page().mainFrame().frameViewportSize().height, 300);
+}
+}  // namespace
+
+// Chrome's captureBeyondViewport: vh and the ICB keep the configured viewport, a fixed box stays where the viewport is.
+TEST(Headless, FullPageKeepsTheLayoutViewport) { compareFullPage("full_page_vh"); }
+TEST(Headless, FullPageOfAScrolledPageStartsAtTheDocumentOrigin) { compareFullPage("full_page_scrolled"); }
+TEST(Headless, FullPageIncludesDocumentWidth) { compareFullPage("full_page_wide"); }
+
+// A frame's `resize` listener removes the frame in the first layout (the Window goes while the step is running).
+TEST(Page, ResizeListenerCanRemoveItsFrame) {
+  useBindings();
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  std::string path = tempFile("resize_removes.html",
+                              "<!doctype html><iframe id=f style='width:100px' srcdoc=\"<script>onresize=function(){parent.ran=1;frameElement.remove()}"
+                              "</script>\"></iframe>");
+  std::string error;
+  ASSERT_TRUE(r.load(path, &error)) << error;
+  ASSERT_TRUE(r.waitUntilSettled());
+  if (!jsAvailable(r.page())) return;
+  EXPECT_EQ(evalString(r.page(), "String(window.ran) + ':' + String(document.getElementById('f'))"), "1:null");
+}
+
+// The settle rule ends and timers and frames fire whatever a page's idle callbacks do (ARCHITECTURE.md §8.5).
+TEST(Page, RecursiveIdleCallbackSettles) {
+  useBindings();
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  std::string path = tempFile("idle_loop.html",
+                              "<!doctype html><script>var t = 0, f = 0, n = 0;\n"
+                              "(function loop() { ++n; requestIdleCallback(loop); })();\n"
+                              "setTimeout(function () { t = 1; }, 100);\n"
+                              "requestAnimationFrame(function () { f = 1; });\n"
+                              "</script>");
+  std::string error;
+  ASSERT_TRUE(r.load(path, &error)) << error;
+  ASSERT_TRUE(r.waitUntilSettled());
+  EXPECT_FALSE(r.timedOut());
+  if (!jsAvailable(r.page())) return;
+  EXPECT_EQ(evalString(r.page(), "t + ':' + f"), "1:1");
+  // Each idle period takes 50 ms of the 500 ms settle window (rendering may cut some short); nothing spun.
+  EXPECT_LT(std::atoi(evalString(r.page(), "String(n)").c_str()), 100);
+}
+
+// Removed frames leave nothing behind (ARCHITECTURE.md §6.9): each costs a realm, about a megabyte.
+TEST(Page, RemovedFramesReleaseTheirWindows) {
+  TEST_SKIP_UNTIL("proto-followups");  // Page::staleChildWindows_ and Runtime::registerContext (contract request)
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  if (!page.jsRuntime()) return;
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  size_t wrappersAtStart = 0;
+  for (int i = 0; i < 12; ++i) {
+    evalString(page, "var f = document.createElement('iframe'); document.body.append(f); f.remove(); f = null; void 0");
+    page.eventLoop().runReadyTasks();
+    page.jsRuntime()->runGC();
+    if (i == 1) wrappersAtStart = page.jsRuntime()->liveWrapperCount();
+  }
+  EXPECT_LE(page.jsRuntime()->liveWrapperCount(), wrappersAtStart + 5);
+}

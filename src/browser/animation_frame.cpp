@@ -62,17 +62,20 @@ IdleCallbackList::~IdleCallbackList() { clear(); }
 namespace {
 // Cooperative Scheduling §5.4 "invoke idle callbacks": an idle period lasts at most 50 ms.
 constexpr double kIdlePeriodMs = 50;
+// A timer due a hair after the period starts must still end it later than now, or nothing would ever advance the clock.
+constexpr double kMinIdlePeriodMs = 1;
 
 }  // namespace
 
 unsigned IdleCallbackList::add(RefPtr<IdleRequestCallback> callback, const IdleRequestOptions& options, EventLoop& loop,
-                               TaskGroup& group) {
+                               TaskGroup& group, IdlePeriod& period) {
   unsigned handle = state_->nextHandle++;
   state_->callbacks[handle] = std::move(callback);
   state_->loop = &loop;
   std::weak_ptr<State> weak = state_;
   EventLoop* loopPointer = &loop;
-  auto run = [weak, handle, loopPointer](bool didTimeout) {
+  IdlePeriod* periodPointer = &period;  // the Page's; the loop's tasks are cleared before the Page goes
+  auto run = [weak, handle, loopPointer, periodPointer](bool didTimeout) {
     std::shared_ptr<State> state = weak.lock();
     if (!state) return;
     auto it = state->callbacks.find(handle);
@@ -87,11 +90,19 @@ unsigned IdleCallbackList::add(RefPtr<IdleRequestCallback> callback, const IdleR
     double budget = kIdlePeriodMs;
     if (std::optional<double> next = loopPointer->nextTimerDeadline())
       budget = std::min(budget, std::max(0.0, (*next - loopPointer->now()) * 1000.0));
+    if (!didTimeout && !periodPointer->contains(loopPointer->now()))
+      periodPointer->end = loopPointer->now() + std::max(budget, kMinIdlePeriodMs) / 1000.0;
     RefPtr<IdleDeadline> deadline = makeRef<IdleDeadline>(budget, didTimeout);
     cb->call(*deadline);
   };
   // Idle tasks carry no TaskGroup: the weak state makes a cleared list (detached document) drop them.
-  loop.postIdleTask([run] { run(false); });
+  auto post = [loopPointer, run] { loopPointer->postIdleTask([run] { run(false); }); };
+  // §5.2: posted during an idle period (from a callback, its microtasks or a task it queued, on any window of the page), the
+  // callback belongs to the next period. Chrome's long idle periods behave the same: a recursive callback runs every 50 ms.
+  if (period.contains(loop.now()))
+    loop.postDelayedTask(TaskSource::Idle, period.end - loop.now(), post, &group);
+  else
+    post();
   if (options.timeout && *options.timeout > 0)
     state_->timeouts[handle] =
         loop.postDelayedTask(TaskSource::Idle, *options.timeout / 1000.0, [run] { run(true); }, &group);

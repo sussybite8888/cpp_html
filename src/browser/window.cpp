@@ -159,7 +159,7 @@ void Window::runAnimationFrameCallbacks(double timestampMs) {
 
 unsigned Window::requestIdleCallback(RefPtr<IdleRequestCallback> callback, const IdleRequestOptions& options) {
   if (!frame_ || !callback) return 0;
-  return idleCallbacks_.add(std::move(callback), options, frame_->page().eventLoop(), document_->taskGroup());
+  return idleCallbacks_.add(std::move(callback), options, frame_->page().eventLoop(), document_->taskGroup(), frame_->page().idlePeriod());
 }
 void Window::cancelIdleCallback(unsigned handle) { idleCallbacks_.cancel(handle); }
 
@@ -185,6 +185,8 @@ RefPtr<css::CSSStyleDeclaration> Window::getComputedStyle(dom::Element& element,
 }
 
 RefPtr<MediaQueryList> Window::matchMedia(const String& query) {
+  // A child frame's viewport is its owner's box, so the ancestors' layout comes first (as MediaQueryList::matches).
+  if (frame_ && frame_->parent()) frame_->updateStyleAndLayout();
   css::MediaEnvironment env = frame_ ? frame_->mediaEnvironment() : css::MediaEnvironment();
   return MediaQueryList::create(*this, query, env);
 }
@@ -304,7 +306,8 @@ void Window::postMessage(const js::ScriptValue& message, const WindowPostMessage
   if (es.hadException() || !serialized) return;
   // The source window's origin and proxy are taken now (step 7's incumbent settings object).
   dom::Document* sourceDocument = source->document();
-  String origin = sourceDocument ? browser::origin(*sourceDocument) : String("null");
+  // The serialized origin ("null" for file: documents in Chrome), unlike self.origin's "file://".
+  String origin = sourceDocument ? String::fromUtf8(sourceDocument->origin()) : String("null");
   RefPtr<dom::EventTarget> sourceWindow;
   if (source->globalKind() == js::Realm::GlobalKind::Window) sourceWindow = static_cast<Window*>(&source->globalObject());
   RefPtr<Window> keep(this);

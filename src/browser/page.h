@@ -16,6 +16,7 @@
 #include "base/event_loop.h"
 #include "base/ref_counted.h"
 #include "base/string.h"
+#include "browser/animation_frame.h"
 #include "css/conditional/media_query.h"
 #include "url/url.h"
 
@@ -94,6 +95,7 @@ class Page {
   Frame& mainFrame() { return *mainFrame_; }
   FocusController& focusController() { return *focus_; }
   ScrollManager& scrollManager() { return *scroll_; }
+  IdlePeriod& idlePeriod() { return idlePeriod_; }
   RenderingScheduler& renderingScheduler() { return *scheduler_; }
   const PageSettings& settings() const { return settings_; }
   PageClient* client() const { return client_; }
@@ -145,6 +147,7 @@ class Page {
   std::vector<std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>> staleChildWindows_;
   std::function<void(dom::Document&)> autofocusFlusher_;
   TaskGroup tasks_;  // page-level tasks (retired frame destruction)
+  IdlePeriod idlePeriod_;
   bool tornDown_ = false;
 };
 

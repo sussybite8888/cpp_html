@@ -98,6 +98,8 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   bool takeEnvironmentChanged();  // true once after the viewport or device scale factor changed (image sources, §8.4 step 4)
   // Anything painted changed outside style and layout (a scroll, a repaint request): the next Paint repaints.
   void invalidatePaint();
+  // Full-page capture: the next Paint covers this rectangle (root space CSS px) instead of the viewport; empty = no capture.
+  void setCaptureRect(const gfx::Rect& rect) { captureRect_ = rect; }
   // Where this child frame's document origin lies in its parent's document (the owner's content box); (0, 0) without one.
   gfx::Point ownerContentOrigin() const;
   // HTML §7.3 the browsing context's target name; survives navigations (from the owner's `name` when created).
@@ -186,6 +188,8 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   double timeOriginSeconds_ = 0;  // loop time when the document was installed
   String name_ = String::emptyString();
   gfx::IntSize ownerContentSize_{300, 150};  // the replaced-element default until the parent has laid out
+  bool sizedByOwner_ = false;                // the owner has been laid out at least once
+  gfx::Rect captureRect_;
 };
 
 }  // namespace web::browser

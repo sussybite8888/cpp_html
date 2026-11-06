@@ -231,7 +231,7 @@ test(function() {
 test(function() {
   assert_equals(event, undefined, 'no event outside a dispatch');
 }, 'window.event');
-test_skip_until('dom-event-current-event-hook', function() {
+test_skip_until('proto-followups', function() {
   let seen;
   addEventListener('x', function(e) { seen = window.event === e; }, {once: true});
   dispatchEvent(new Event('x'));

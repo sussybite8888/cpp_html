@@ -1,0 +1,6 @@
+<!doctype html><body>
+<iframe id=mq style="width:100px;height:50px" srcdoc="<script>parent.mqLog=[];parent.mqParse=matchMedia('(min-width:150px)').matches;var m=matchMedia('(min-width:150px)');m.onchange=function(e){parent.mqLog.push(e.matches)};parent.mqKept=m</script>"></iframe>
+<iframe id=parsed style="width:100px"></iframe>
+<script>
+var parsedLog = []; parsed.contentWindow.onresize = function () { parsedLog.push(parsed.contentWindow.innerWidth); };
+</script>

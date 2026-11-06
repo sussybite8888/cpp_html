@@ -14,7 +14,7 @@ test(function() {
 }, 'ElementInternals and ValidityState interfaces');
 
 // html: HTMLLabelElement's labels list leaves out form-associated custom elements.
-test_skip_until('html-forms-dom', 'form-associated custom element', function() {
+test_skip_until('proto-followups', 'form-associated custom element', function() {
   class FaceElement extends HTMLElement {
     static formAssociated = true;
     constructor() { super(); this.internals = this.attachInternals(); }

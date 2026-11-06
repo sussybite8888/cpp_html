@@ -1,0 +1,38 @@
+{
+  "blankSized": [
+    100
+  ],
+  "blankDefault": [
+    300
+  ],
+  "blankSizedChanged": [
+    100,
+    130
+  ],
+  "srcdocSized": [
+    100
+  ],
+  "srcdocSizedChanged": [
+    100,
+    130
+  ],
+  "srcdocDefault": [
+    300
+  ],
+  "parsedBlank": [
+    100
+  ],
+  "mqParse": false,
+  "mqLogFirst": [],
+  "mqKeptNow": true,
+  "mqNewNow": true,
+  "mqLogAfter": [
+    true
+  ],
+  "messageOrigin": "null",
+  "selfOrigin": "file://",
+  "childMessageOrigin": [
+    "null",
+    true
+  ]
+}

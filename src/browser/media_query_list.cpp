@@ -21,6 +21,10 @@ String MediaQueryList::media() const { return queries_ ? queries_->serialize() :
 
 bool MediaQueryList::matches() const {
   if (!window_ || !window_->frame() || !queries_) return matches_;
+  // A child frame's viewport is its owner's box, so the ancestors' layout comes first. matches_ stays: it is the value the
+  // next "evaluate media queries and report changes" compares with, so a read does not swallow the `change` event.
+  if (window_->frame()->parent()) window_->frame()->updateStyleAndLayout();
+  if (!window_ || !window_->frame()) return matches_;
   return queries_->evaluate(window_->frame()->mediaEnvironment());
 }
 

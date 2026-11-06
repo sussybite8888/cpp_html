@@ -83,9 +83,9 @@ promise_test(() => new Promise((resolve, reject) => {
 }), 'idle callbacks wait for other tasks, in order, and can be cancelled');
 
 promise_test(() => new Promise((resolve) => {
-  let busy = 0;
-  (function spin() { if (++busy < 1000) setTimeout(spin, 0); })();
-  requestIdleCallback((deadline) => { resolve(); }, {timeout: 1});
+  let busy = 0, done = false;
+  (function spin() { if (!done && ++busy < 1000) setTimeout(spin, 0); })();
+  requestIdleCallback((deadline) => { done = true; resolve(); }, {timeout: 1});
 }), 'a timeout bounds the wait');
 
 test(function() {
@@ -93,3 +93,81 @@ test(function() {
   assert_throws_js(TypeError, () => requestIdleCallback(1));
   assert_equals(cancelIdleCallback(12345), undefined);
 }, 'argument errors');
+
+// Cooperative Scheduling §5.2: a callback posted during an idle period runs in the next one, so a self-rescheduling callback
+// leaves the clock running. Each shape keeps posting from inside a period: directly, from a microtask, from another task.
+function keepsTheClockRunning(name, start) {
+  promise_test(() => new Promise((resolve, reject) => {
+    let stop = false, idle = 0, raf = false;
+    start(() => stop, () => ++idle);
+    requestAnimationFrame(() => { raf = true; });
+    const t0 = performance.now();
+    setTimeout(() => {
+      stop = true;
+      try {
+        assert_true(raf, 'the frame ran');
+        assert_greater_than(idle, 1, 'idle callbacks ran');
+        assert_less_than(idle, 20, 'one per idle period, not as fast as the loop goes');
+        assert_greater_than(performance.now() - t0, 99);
+        resolve();
+      } catch (e) { reject(e); }
+    }, 100);
+  }), name);
+}
+keepsTheClockRunning('a recursive requestIdleCallback lets timers and frames run', (stopped, count) => {
+  (function f() { count(); if (!stopped()) requestIdleCallback(f); })();
+});
+keepsTheClockRunning('so does one that awaits each callback', async (stopped, count) => {
+  while (!stopped()) { count(); await new Promise((r) => requestIdleCallback(r)); }
+});
+keepsTheClockRunning('so does one that goes through a message', (stopped, count) => {
+  const channel = (e) => { if (e.data === 'idle' && !stopped()) requestIdleCallback(f); };
+  addEventListener('message', channel);
+  function f() { count(); postMessage('idle', '*'); }
+  requestIdleCallback(f);
+});
+promise_test(async function() {
+  // Across windows of the page: the period is the page's, or two frames could hand a callback back and forth for ever.
+  const child = document.createElement('iframe');
+  document.documentElement.appendChild(child);
+  const w = child.contentWindow;
+  let stop = false, idle = 0;
+  function a() { ++idle; if (!stop) w.requestIdleCallback(b); }
+  function b() { ++idle; if (!stop) requestIdleCallback(a); }
+  requestIdleCallback(a);
+  await new Promise((r) => setTimeout(r, 100));
+  stop = true;
+  assert_greater_than(idle, 1);
+  assert_less_than(idle, 20);
+  child.remove();
+}, 'a callback that bounces between two frames');
+promise_test(() => new Promise((resolve, reject) => {
+  const log = [];
+  requestIdleCallback(() => {
+    log.push('a');
+    requestIdleCallback(() => log.push('nested'));
+  });
+  requestIdleCallback(() => log.push('b'));
+  setTimeout(() => {
+    try { assert_array_equals(log, ['a', 'b', 'nested']); resolve(); } catch (e) { reject(e); }
+  }, 200);
+}), 'a period runs what was queued before it; what it queues waits');
+promise_test(() => new Promise((resolve, reject) => {
+  let ran = false;
+  requestIdleCallback(() => {
+    cancelIdleCallback(requestIdleCallback(() => { ran = true; }));
+    setTimeout(() => { try { assert_false(ran); resolve(); } catch (e) { reject(e); } }, 200);
+  });
+}), 'a held callback can still be cancelled');
+promise_test(() => new Promise((resolve, reject) => {
+  const start = performance.now();
+  requestIdleCallback(() => {
+    requestIdleCallback((d) => {
+      try {
+        assert_true(d.didTimeout);
+        assert_less_than(performance.now() - start, 45);
+        resolve();
+      } catch (e) { reject(e); }
+    }, {timeout: 5});
+  });
+}), 'a timeout also bounds a held callback');
