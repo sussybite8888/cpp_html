@@ -1,1 +1,7 @@
+# Image metric of the text corpus (tools/run_pages.py: channel tolerance, differing-pixel fraction threshold). Owned
+# by paint-text; raised to the achieved floor (rounded down) so later packages cannot regress it. paint-text's
+# acceptance bar was 0.70 at tolerance 32 / threshold 0.03; the corpus pages are mostly white, so the fraction
+# metric is saturated (a page with no text at all passes too). The text fidelity that matters is tracked by the
+# mean absolute difference over the ink pixels of the 20 pages whose layout matches Chrome (9.7 levels at the LUT's
+# calibration, text_contrast.cpp), which html_compare reports as meanAbsDiff.
 image_pages >= 1.0

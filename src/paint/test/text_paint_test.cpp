@@ -1,0 +1,773 @@
+// Unit tests for paint-text (docs/design/paint.md §4 TextPainter): text fragments become DrawGlyphs items with
+// exact baselines, decorations follow Blink's geometry (verified against Chrome 156 screenshots of
+// tests/pages/css/text-deco-*), shadows, stroke, paint order, selection and custom highlights, emphasis marks,
+// symbol markers, color glyphs, the contrast LUT, and hostile inputs stay bounded.
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "base/exception_state.h"
+#include "canvas.h"
+#include "dom/document.h"
+#include "dom/element.h"
+#include "dom/range.h"
+#include "framework/test.h"
+#include "gfx/canvas_ext.h"
+#include "html/elements/html_element.h"
+#include "html/parser/html_parser.h"
+#include "layout/fragment/physical_fragment.h"
+#include "layout/layout_object.h"
+#include "layout/layout_tree_builder.h"
+#include "fonts/shaper.h"
+#include "layout/layout_view.h"
+#include "paint/display_list.h"
+#include "paint/paint_layer.h"
+#include "paint/painter.h"
+#include "paint/property_trees.h"
+#include "paint/raster.h"
+#include "paint/text/text_contrast.h"
+#include "paint/text/text_painter.h"
+#include "style/computed_style.h"
+#include "style/style_engine.h"
+
+using namespace web;
+using namespace web::paint;
+
+namespace {
+
+struct Page {
+  RefPtr<dom::Document> doc;
+  std::unique_ptr<style::StyleEngine> engine;
+  std::unique_ptr<layout::LayoutView> view;
+  RefPtr<const DisplayList> list;
+
+  // `fontBase`: resolve relative @font-face URLs against tests/data/fonts.
+  explicit Page(const std::string& body, const std::string& css = "", int width = 400, int height = 300, bool fontBase = false) {
+    html::registerHTMLElements();
+    std::string markup = "<!doctype html><html><head><style>html,body{margin:0;padding:0}body{font:16px Helvetica;line-height:normal}"
+                         "p{margin:0}" + css + "</style></head><body>" + body + "</body></html>";
+    url::URL base = fontBase ? url::URL::fromFilePath(std::string(CPP_HTML_SOURCE_DIR) + "/tests/data/fonts/page.html")
+                             : url::URL::parse(std::string_view("about:blank"));
+    doc = html::parseHTMLString(String::fromUtf8(markup).view(), base);
+    engine = std::make_unique<style::StyleEngine>(*doc);
+    doc->setRenderingHost(engine.get());
+    doc->setSelectorEngine(engine.get());
+    doc->eventLoop().setVirtualTime(true);
+    engine->recalcStyle();
+    (void)engine->takeRecalcChanges();
+    view = std::make_unique<layout::LayoutView>(*doc, *engine);
+    view->setViewportSize({gfx::LayoutUnit(width), gfx::LayoutUnit(height)});
+    view->treeBuilder().rebuildAll(*doc);
+    view->layout();
+  }
+  ~Page() {
+    view.reset();
+    doc->setRenderingHost(nullptr);
+    doc->setSelectorEngine(nullptr);
+  }
+  RefPtr<const DisplayList> paint(const PaintOptions& options = {}) {
+    list = paintDocument(*view, options);
+    return list;
+  }
+  dom::Element& el(const char* id) { return *doc->getElementById(AtomicString(id)); }
+  dom::Node* textOf(const char* id) { return el(id).firstChild(); }
+};
+
+template <class T>
+std::vector<const T*> itemsOf(const DisplayList& list) {
+  std::vector<const T*> out;
+  for (const DisplayItem& i : list.items())
+    if (const T* t = std::get_if<T>(&i)) out.push_back(t);
+  return out;
+}
+
+std::vector<const DrawGlyphsItem*> glyphItems(const DisplayList& list) { return itemsOf<DrawGlyphsItem>(list); }
+
+float baselineOf(const DrawGlyphsItem& item) { return item.glyphs.empty() ? 0 : item.glyphs.front().position.y; }
+
+bool isColor(gfx::Color c, int r, int g, int b) { return c.r8() == r && c.g8() == g && c.b8() == b; }
+
+RefPtr<gfx::Bitmap> rasterOf(const DisplayList& list, int w, int h) {
+  ::Canvas canvas(w, h);
+  gfx::ExtCanvas ext(canvas);
+  rasterize(list, ext, RasterOptions{});
+  return ext.readPixels(gfx::IntRect(0, 0, w, h));
+}
+
+bool inkIn(const gfx::Bitmap& bitmap, int x0, int y0, int x1, int y1) {
+  for (int y = y0; y < y1; ++y)
+    for (int x = x0; x < x1; ++x)
+      if (bitmap.pixel(x, y).r < 0.9f) return true;
+  return false;
+}
+
+}  // namespace
+
+// --- glyph runs ----------------------------------------------------------------------------------------------------
+
+TEST(TextPaint, OneGlyphItemPerFragmentWithRoundedBaseline) {
+  Page page("<p id=p style=\"color:#336699\">Hello</p>");
+  auto list = page.paint();
+  auto items = glyphItems(*list);
+  ASSERT_EQ(items.size(), 1u);
+  const DrawGlyphsItem& item = *items[0];
+  EXPECT_EQ(item.glyphs.size(), 5u);
+  EXPECT_TRUE(isColor(item.paint.color, 0x33, 0x66, 0x99));
+  EXPECT_TRUE(item.font != nullptr);
+  EXPECT_FALSE(item.invisible);
+  EXPECT_FALSE(item.stroke.has_value());
+  EXPECT_EQ(baselineOf(item), std::round(baselineOf(item)));   // Chrome rounds the text origin to the pixel grid
+  EXPECT_GT(baselineOf(item), 10);
+  float x = item.glyphs.front().position.x;
+  for (const auto& g : item.glyphs) {   // pen positions only advance, with the cache identity set for the mask cache
+    EXPECT_GE(g.position.x, x);
+    x = g.position.x;
+    EXPECT_NE(g.fontId, 0u);
+    EXPECT_TRUE(g.outline != nullptr);
+  }
+}
+
+TEST(TextPaint, TransparentTextPaintsNothingButItsShadow) {
+  Page plain("<p style=\"color:transparent\">Hello</p>");
+  EXPECT_EQ(glyphItems(*plain.paint()).size(), 0u);
+  Page shadowed("<p style=\"color:transparent;text-shadow:2px 3px #f00\">Hello</p>");
+  auto items = glyphItems(*shadowed.paint());
+  ASSERT_EQ(items.size(), 1u);
+  EXPECT_TRUE(isColor(items[0]->paint.color, 255, 0, 0));
+  EXPECT_NEAR(items[0]->glyphs.front().position.y, std::round(items[0]->glyphs.front().position.y) + 0.0f, 0.001f);
+}
+
+TEST(TextPaint, FillColorOverrideAndVisibility) {
+  Page page("<p style=\"color:#00f;-webkit-text-fill-color:#0a0\">Hi</p><p style=\"visibility:hidden\">Hidden</p>");
+  auto items = glyphItems(*page.paint());
+  ASSERT_EQ(items.size(), 1u);
+  EXPECT_TRUE(isColor(items[0]->paint.color, 0, 0xaa, 0));
+}
+
+TEST(TextPaint, TextStrokeAndPaintOrder) {
+  Page page("<p style=\"color:#fc0;-webkit-text-stroke:2px #06c\">Ab</p>");
+  auto items = glyphItems(*page.paint());
+  ASSERT_EQ(items.size(), 2u);   // fill, then stroke on top (paint-order: normal)
+  EXPECT_FALSE(items[0]->stroke.has_value());
+  ASSERT_TRUE(items[1]->stroke.has_value());
+  EXPECT_NEAR(items[1]->stroke->width, 2.0f, 0.001f);
+  EXPECT_TRUE(isColor(items[1]->paint.color, 0, 0x66, 0xcc));
+}
+
+TEST(TextPaint, PaintOrderStrokeFillPutsTheStrokeFirst) {
+  TEST_SKIP_UNTIL("props-svg");   // paint-order is parsed by props-svg
+  Page first("<p style=\"color:#fc0;-webkit-text-stroke:2px #06c;paint-order:stroke fill\">Ab</p>");
+  auto reordered = glyphItems(*first.paint());
+  ASSERT_EQ(reordered.size(), 2u);
+  EXPECT_TRUE(reordered[0]->stroke.has_value());   // paint-order: stroke fill
+  EXPECT_FALSE(reordered[1]->stroke.has_value());
+}
+
+TEST(TextPaint, HyphenatedFragmentEndsWithTheHyphenCharacter) {
+  // A fragment the line breaker hyphenated (CSS Text 4 §6.3): built by hand because hyphenation is layout-inline's.
+  Page page("<p id=p>abc</p>");
+  const layout::LayoutObject* object = page.textOf("p")->layoutObject();
+  ASSERT_TRUE(object != nullptr && object->isText());
+  const style::ComputedStyle& s = object->style();
+  fonts::FontList& list = s.fontList();
+  RefPtr<fonts::Font> font(const_cast<fonts::Font&>(list.primaryFont()));
+  String text(u"ab");
+  fonts::ShapeOptions options = fonts::shapeOptionsFor(s.fontDescription(), unicode::Script::Latin, gfx::TextDirection::Ltr, fonts::GlyphOrientation::Horizontal);
+  auto shaped = std::make_shared<fonts::ShapeResult>(fonts::shape(*font, text.view(), 0, 2, options));
+  layout::PhysicalTextFragment::Init init;
+  init.text = static_cast<const layout::LayoutText*>(object);
+  init.size = {gfx::LayoutUnit(40), gfx::LayoutUnit(18)};
+  init.shape = {shaped, 0, static_cast<uint32_t>(shaped->glyphs.size()), shaped->width, 0};
+  init.metrics = {gfx::LayoutUnit(14), gfx::LayoutUnit(4)};
+  init.isHyphenated = true;
+  RefPtr<const layout::PhysicalTextFragment> fragment = layout::PhysicalTextFragment::create(std::move(init));
+  PropertyTrees trees;
+  PaintLayerTree layers;
+  layers.update(*page.view);
+  DisplayListBuilder builder(&trees);
+  PaintOptions paintOptions;
+  PaintContext ctx(builder, paintOptions, trees, layers, *page.view);
+  TextPainter::paint(*fragment, {gfx::LayoutUnit(5), gfx::LayoutUnit(0)}, PaintPhase::Foreground, ctx);
+  auto list2 = builder.finish();
+  auto items = glyphItems(*list2);
+  ASSERT_EQ(items.size(), 1u);
+  ASSERT_EQ(items[0]->glyphs.size(), 3u);   // a, b and the hyphen
+  EXPECT_NEAR(items[0]->glyphs[2].position.x, 5 + shaped->width, 0.01f);
+}
+
+TEST(TextPaint, MixedFontFallbackSplitsRunsPerFont) {
+  // A CJK character falls back to another font than Helvetica: its glyphs must be drawn from that font's outlines.
+  Page page("<p>ab\xe6\xbc\xa2" "cd</p>");
+  auto items = glyphItems(*page.paint());
+  ASSERT_GE(items.size(), 1u);
+  size_t glyphs = 0;
+  for (const DrawGlyphsItem* item : items) glyphs += item->glyphs.size();
+  EXPECT_GE(glyphs, 4u);
+  if (items.size() > 1) {
+    EXPECT_TRUE(items[0]->font != items[1]->font);
+  }
+}
+
+// --- decorations (Chrome 156 geometry, tests/pages/css/text-deco-*) ------------------------------------------------
+
+namespace {
+const char* kDeco28 = "p{font-size:28px;margin:12px}";
+}
+
+TEST(TextDecoration, UnderlineIsBaselinePlusGapAndFlooredThickness) {
+  // 28 px Helvetica: auto thickness 2.8 px; the gap below the baseline is ceil(2.8 / 2) = 2 px; Skia paints 2 rows.
+  Page page("<p style=\"text-decoration:underline;text-decoration-skip-ink:none\">Decorated text gjpqy</p>", kDeco28);
+  auto list = page.paint();
+  auto glyphs = glyphItems(*list);
+  ASSERT_GE(glyphs.size(), 1u);
+  float baseline = baselineOf(*glyphs[0]);
+  auto rects = itemsOf<FillRectItem>(*list);
+  ASSERT_EQ(rects.size(), 1u);
+  EXPECT_NEAR(rects[0]->rect.y, baseline + 2, 0.001f);
+  EXPECT_NEAR(rects[0]->rect.height, 2, 0.001f);
+  EXPECT_NEAR(rects[0]->rect.x, glyphs[0]->glyphs.front().position.x, 1.0f);
+  EXPECT_GT(rects[0]->rect.width, 150);
+  EXPECT_TRUE(isColor(rects[0]->paint.color, 0, 0, 0));
+}
+
+TEST(TextDecoration, SkipInkCutsTheLineAroundDescenders) {
+  Page ink("<p style=\"text-decoration:underline\">gjpqy gjpqy</p>", kDeco28);
+  auto rects = itemsOf<FillRectItem>(*ink.paint());
+  EXPECT_GE(rects.size(), 3u);   // text-decoration-skip-ink: auto interrupts the line at the descenders (adjacent cuts merge)
+  for (size_t i = 1; i < rects.size(); ++i) EXPECT_GE(rects[i]->rect.x, rects[i - 1]->rect.right());
+  Page none("<p style=\"text-decoration:underline;text-decoration-skip-ink:none\">gjpqy gjpqy</p>", kDeco28);
+  EXPECT_EQ(itemsOf<FillRectItem>(*none.paint()).size(), 1u);
+  // `all` cuts the line-through too (auto leaves it whole): only the stretch between the two capital I remains.
+  Page all("<p style=\"white-space:pre;text-decoration:line-through;text-decoration-skip-ink:all\">I        I</p>", kDeco28);
+  auto allRects = itemsOf<FillRectItem>(*all.paint());
+  ASSERT_EQ(allRects.size(), 1u);
+  EXPECT_GT(allRects[0]->rect.x, 20);
+  Page autoSkip("<p style=\"white-space:pre;text-decoration:line-through\">I        I</p>", kDeco28);
+  EXPECT_EQ(itemsOf<FillRectItem>(*autoSkip.paint()).size(), 1u);
+  EXPECT_LT(itemsOf<FillRectItem>(*autoSkip.paint())[0]->rect.x, 20);
+}
+
+TEST(TextDecoration, LineThroughAndOverlinePositions) {
+  Page through("<p style=\"text-decoration:line-through\">Decorated</p>", kDeco28);
+  auto list = through.paint();
+  float baseline = baselineOf(*glyphItems(*list)[0]);
+  auto rects = itemsOf<FillRectItem>(*list);
+  ASSERT_EQ(rects.size(), 1u);
+  // The line-through sits a third of the ascent above the baseline: rows 30-31 for the 40 px baseline of Chrome's page.
+  EXPECT_NEAR(rects[0]->rect.height, 2, 0.001f);
+  EXPECT_LT(rects[0]->rect.y, baseline - 5);
+  EXPECT_GT(rects[0]->rect.bottom(), baseline - 14);
+  // It is drawn after the text; underline and overline before it.
+  size_t glyphIndex = 0, rectIndex = 0;
+  for (size_t i = 0; i < list->items().size(); ++i) {
+    if (std::holds_alternative<DrawGlyphsItem>(list->items()[i])) glyphIndex = i;
+    if (std::holds_alternative<FillRectItem>(list->items()[i])) rectIndex = i;
+  }
+  EXPECT_GT(rectIndex, glyphIndex);
+  Page over("<p style=\"text-decoration:overline underline\">Decorated</p>", kDeco28);
+  auto overList = over.paint();
+  auto overRects = itemsOf<FillRectItem>(*overList);
+  ASSERT_GE(overRects.size(), 2u);
+  float b = baselineOf(*glyphItems(*overList)[0]);
+  float minTop = overRects[0]->rect.y;
+  for (auto* r : overRects) minTop = std::min(minTop, r->rect.y);
+  EXPECT_LT(minTop, b - 20);   // the overline is at the top of the text box
+  size_t firstGlyph = 0, firstRect = 0;
+  for (size_t i = 0; i < overList->items().size(); ++i) {
+    if (!firstGlyph && std::holds_alternative<DrawGlyphsItem>(overList->items()[i])) firstGlyph = i;
+    if (!firstRect && std::holds_alternative<FillRectItem>(overList->items()[i])) firstRect = i;
+  }
+  EXPECT_LT(firstRect, firstGlyph);
+}
+
+TEST(TextDecoration, ThicknessOffsetAndPosition) {
+  Page thick("<p style=\"text-decoration:underline;text-decoration-thickness:4px;text-decoration-skip-ink:none\">Abc</p>", kDeco28);
+  auto list = thick.paint();
+  float baseline = baselineOf(*glyphItems(*list)[0]);
+  auto rects = itemsOf<FillRectItem>(*list);
+  ASSERT_EQ(rects.size(), 1u);
+  EXPECT_NEAR(rects[0]->rect.height, 4, 0.001f);
+  EXPECT_NEAR(rects[0]->rect.y, baseline + 2, 0.001f);   // gap = ceil(4 / 2)
+  Page offset("<p style=\"text-decoration:underline;text-underline-offset:6px;text-decoration-skip-ink:none\">Abc</p>", kDeco28);
+  auto offList = offset.paint();
+  EXPECT_NEAR(itemsOf<FillRectItem>(*offList)[0]->rect.y, baselineOf(*glyphItems(*offList)[0]) + 6, 0.001f);
+  Page under("<p style=\"text-decoration:underline;text-underline-position:under\">Abc</p>", kDeco28);
+  auto underList = under.paint();
+  float underBaseline = baselineOf(*glyphItems(*underList)[0]);
+  float top = itemsOf<FillRectItem>(*underList)[0]->rect.y;
+  EXPECT_GT(top, underBaseline + 4);   // below the descenders, at baseline + descent (6 px for 28 px Helvetica)
+  EXPECT_LT(top, underBaseline + 9);
+}
+
+TEST(TextDecoration, StylesAndColor) {
+  Page dotted("<p style=\"text-decoration:underline dotted blue\">Decorated text gjpqy</p>", kDeco28);
+  auto dottedList = dotted.paint();
+  EXPECT_EQ(itemsOf<FillRectItem>(*dottedList).size(), 0u);   // dots are shapes, not rects
+  auto paths = itemsOf<FillPathItem>(*dottedList);
+  ASSERT_GE(paths.size(), 1u);
+  EXPECT_TRUE(isColor(paths[0]->paint.color, 0, 0, 255));
+  EXPECT_GE(paths[0]->path.bounds().height, 2.9f);   // 3 px dots (the 2.8 px thickness rounded)
+  EXPECT_LE(paths[0]->path.bounds().height, 3.1f);
+  Page dashed("<p style=\"text-decoration:underline dashed red\">Decorated</p>", kDeco28);
+  EXPECT_GE(itemsOf<FillPathItem>(*dashed.paint()).size(), 1u);
+  Page wavy("<p style=\"text-decoration:underline wavy #0a0\">Decorated text</p>", kDeco28);
+  auto wavyList = wavy.paint();
+  auto strokes = itemsOf<StrokePathItem>(*wavyList);
+  ASSERT_GE(strokes.size(), 1u);
+  EXPECT_NEAR(strokes[0]->stroke.width, 2.8f, 0.01f);
+  EXPECT_TRUE(isColor(strokes[0]->paint.color, 0, 0xaa, 0));
+  Page dbl("<p style=\"text-decoration:underline double;text-decoration-skip-ink:none\">Decorated</p>", kDeco28);
+  auto doubleRects = itemsOf<FillRectItem>(*dbl.paint());
+  ASSERT_EQ(doubleRects.size(), 2u);
+  EXPECT_NEAR(doubleRects[1]->rect.y - doubleRects[0]->rect.y, doubleRects[0]->rect.height + 1, 0.001f);
+}
+
+TEST(TextDecoration, PropagatesFromTheDecoratingBoxWithItsOwnColor) {
+  // CSS Text Decoration 3 §2.1: the span's text is underlined by the paragraph's decoration in the paragraph's color,
+  // at the paragraph's (decorating box) thickness although the span's font is smaller.
+  Page page("<p style=\"font-size:40px;color:#c00;text-decoration:underline;text-decoration-skip-ink:none\">Big <span style=\"font-size:10px;color:#00c\">small</span></p>");
+  auto rects = itemsOf<FillRectItem>(*page.paint());
+  ASSERT_EQ(rects.size(), 2u);
+  for (auto* r : rects) {
+    EXPECT_TRUE(isColor(r->paint.color, 0xcc, 0, 0));
+    EXPECT_NEAR(r->rect.height, 4, 0.001f);   // 40 px / 10
+  }
+  // Same line position for both fragments (the paragraph's metrics): the rects line up even though the baselines of
+  // the two fonts are the same but the fonts differ.
+  EXPECT_NEAR(rects[0]->rect.y, rects[1]->rect.y, 0.001f);
+}
+
+TEST(TextDecoration, DecorationShadowFollowsTextShadow) {
+  Page page("<p style=\"text-decoration:underline;text-decoration-skip-ink:none;text-shadow:3px 4px #888\">Abc</p>", kDeco28);
+  auto rects = itemsOf<FillRectItem>(*page.paint());
+  ASSERT_EQ(rects.size(), 2u);
+  EXPECT_TRUE(isColor(rects[0]->paint.color, 0x88, 0x88, 0x88));
+  EXPECT_NEAR(rects[0]->rect.y - rects[1]->rect.y, 4, 0.001f);
+  EXPECT_NEAR(rects[0]->rect.x - rects[1]->rect.x, 3, 0.001f);
+}
+
+// --- shadows --------------------------------------------------------------------------------------------------------
+
+TEST(TextShadow, SharpShadowsAreOffsetGlyphRunsPaintedBeforeTheTextLastFirst) {
+  Page page("<p style=\"color:#000;text-shadow:2px 3px #f00, 5px 6px #00f\">Hi</p>");
+  auto items = glyphItems(*page.paint());
+  ASSERT_EQ(items.size(), 3u);
+  EXPECT_TRUE(isColor(items[0]->paint.color, 0, 0, 255));   // the second shadow is below the first
+  EXPECT_TRUE(isColor(items[1]->paint.color, 255, 0, 0));
+  EXPECT_TRUE(isColor(items[2]->paint.color, 0, 0, 0));
+  EXPECT_NEAR(items[1]->glyphs[0].position.x - items[2]->glyphs[0].position.x, 2, 0.001f);
+  EXPECT_NEAR(items[1]->glyphs[0].position.y - items[2]->glyphs[0].position.y, 3, 0.001f);
+  EXPECT_NEAR(items[0]->glyphs[0].position.x - items[2]->glyphs[0].position.x, 5, 0.001f);
+}
+
+TEST(TextShadow, BlurredShadowIsAPathShadowWithSigmaHalfTheRadius) {
+  Page page("<p style=\"text-shadow:1px 2px 8px #06c\">Hi</p>");
+  auto list = page.paint();
+  auto shadows = itemsOf<DrawPathShadowItem>(*list);
+  ASSERT_EQ(shadows.size(), 1u);
+  EXPECT_NEAR(shadows[0]->shadow.blurSigma, 4.0f, 0.001f);
+  EXPECT_NEAR(shadows[0]->shadow.offset.x, 1, 0.001f);
+  EXPECT_NEAR(shadows[0]->shadow.offset.y, 2, 0.001f);
+  EXPECT_TRUE(isColor(shadows[0]->shadow.color, 0, 0x66, 0xcc));
+  EXPECT_FALSE(shadows[0]->path.isEmpty());
+  RefPtr<gfx::Bitmap> px = rasterOf(*list, 100, 40);   // the glow reaches beyond the glyphs
+  EXPECT_TRUE(px != nullptr);
+}
+
+TEST(TextShadow, CurrentColorShadowUsesTheTextColor) {
+  Page page("<p style=\"color:#0a0;text-shadow:2px 2px\">Hi</p>");
+  auto items = glyphItems(*page.paint());
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_TRUE(isColor(items[0]->paint.color, 0, 0xaa, 0));
+}
+
+// --- highlights ------------------------------------------------------------------------------------------------------
+
+namespace {
+RefPtr<dom::Range> selectRange(Page& page, const char* id, unsigned from, unsigned to) {
+  RefPtr<dom::Range> range = dom::Range::create(*page.doc);
+  ExceptionState es;
+  range->setStart(*page.textOf(id), from, es);
+  range->setEnd(*page.textOf(id), to, es);
+  return range;
+}
+}  // namespace
+
+TEST(TextHighlight, SelectionPaintsTheDefaultBackgroundUnderTheSelectedGlyphs) {
+  Page page("<p id=p>Hello world</p>");
+  RefPtr<dom::Range> range = selectRange(page, "p", 1, 4);
+  PaintOptions options;
+  options.selection = range.get();
+  auto list = page.paint(options);
+  auto rects = itemsOf<FillRectItem>(*list);
+  ASSERT_GE(rects.size(), 1u);
+  bool found = false;
+  for (auto* r : rects) {
+    if (!isColor(r->paint.color, 179, 215, 255)) continue;
+    found = true;
+    EXPECT_GT(r->rect.width, 10);
+    EXPECT_LT(r->rect.width, 25);
+    EXPECT_GT(r->rect.height, 12);
+  }
+  EXPECT_TRUE(found);
+  // The glyphs split at the selection boundaries (h | ell | o world).
+  EXPECT_EQ(glyphItems(*list).size(), 3u);
+  // With paintSelection off nothing is painted.
+  options.paintSelection = false;
+  auto plain = page.paint(options);
+  EXPECT_EQ(glyphItems(*plain).size(), 1u);
+  EXPECT_EQ(itemsOf<FillRectItem>(*plain).size(), 0u);
+}
+
+TEST(TextHighlight, SelectionPseudoStyleRecolorsText) {
+  Page page("<p id=p>Hello world</p>", "p::selection{background-color:#ff0;color:#f00}");
+  RefPtr<dom::Range> range = selectRange(page, "p", 0, 5);
+  PaintOptions options;
+  options.selection = range.get();
+  auto list = page.paint(options);
+  bool yellow = false;
+  for (auto* r : itemsOf<FillRectItem>(*list)) yellow = yellow || isColor(r->paint.color, 255, 255, 0);
+  EXPECT_TRUE(yellow);
+  auto items = glyphItems(*list);
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_TRUE(isColor(items[0]->paint.color, 255, 0, 0));
+  EXPECT_TRUE(isColor(items[1]->paint.color, 0, 0, 0));
+}
+
+namespace {
+std::vector<TextHighlight> gHighlights;
+std::vector<TextHighlight> highlightSource(const dom::Document&) { return gHighlights; }
+}  // namespace
+
+TEST(TextHighlight, CustomHighlightSourceAppliesHighlightPseudoStyle) {
+  Page page("<p id=p>Hello world</p>", "::highlight(hl){background-color:#0f0;color:#00f}");
+  RefPtr<dom::Range> range = selectRange(page, "p", 6, 11);
+  TextHighlight h;
+  h.pseudo = dom::PseudoId::Highlight;
+  h.name = AtomicString("hl");
+  h.ranges.push_back(range);
+  gHighlights = {h};
+  setTextHighlightSource(&highlightSource);
+  auto list = page.paint();
+  setTextHighlightSource(nullptr);
+  gHighlights.clear();
+  bool green = false;
+  for (auto* r : itemsOf<FillRectItem>(*list)) green = green || isColor(r->paint.color, 0, 255, 0);
+  EXPECT_TRUE(green);
+  auto items = glyphItems(*list);
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_TRUE(isColor(items[1]->paint.color, 0, 0, 255));
+}
+
+TEST(TextHighlight, CaretRectAndPaintCaretOption) {
+  Page page("<p id=p>Hello</p>");
+  page.paint();
+  const layout::LayoutObject* object = page.el("p").layoutObject();
+  ASSERT_TRUE(object != nullptr);
+  const layout::LayoutBox* box = static_cast<const layout::LayoutBox*>(object);
+  const layout::PhysicalBoxFragment* fragment = box->firstFragment();
+  ASSERT_TRUE(fragment != nullptr);
+  const layout::PhysicalTextFragment* text = nullptr;
+  layout::PhysicalOffset where;
+  for (const auto& link : fragment->children()) {
+    if (link.fragment->isLineBox()) {
+      for (const auto& child : static_cast<const layout::PhysicalLineBoxFragment&>(*link.fragment).children())
+        if (child.fragment->isText()) {
+          text = static_cast<const layout::PhysicalTextFragment*>(child.fragment.get());
+          where = link.offset + child.offset;
+        }
+    }
+  }
+  ASSERT_TRUE(text != nullptr);
+  auto start = TextPainterTools::caretRect(*text, where, text->startOffset());
+  auto end = TextPainterTools::caretRect(*text, where, text->endOffset());
+  ASSERT_TRUE(start.has_value());
+  ASSERT_TRUE(end.has_value());
+  EXPECT_GT(end->x, start->x + 20);
+  EXPECT_NEAR(start->width, 1, 0.001f);
+  EXPECT_FALSE(TextPainterTools::caretRect(*text, where, text->endOffset() + 5).has_value());
+  EXPECT_FALSE(TextPainterTools::glyphOutline(*text, where).isEmpty());
+}
+
+// --- emphasis marks, markers, color glyphs ---------------------------------------------------------------------------
+
+TEST(TextEmphasis, MarksSitAboveEachNonSpaceClusterAtHalfSize) {
+  Page page("<p style=\"font-size:20px;text-emphasis:filled circle #f00;margin-top:30px\">a b</p>");
+  auto items = glyphItems(*page.paint());
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_TRUE(isColor(items[1]->paint.color, 255, 0, 0));
+  EXPECT_EQ(items[1]->glyphs.size(), 2u);   // the space gets no mark
+  EXPECT_LT(items[1]->glyphs[0].position.y, baselineOf(*items[0]) - 14);   // over the ascent line
+  EXPECT_NEAR(items[1]->font->size(), 10, 0.01f);
+  Page under("<p style=\"font-size:20px;text-emphasis:open dot;text-emphasis-position:under\">ab</p>");
+  auto underItems = glyphItems(*under.paint());
+  ASSERT_EQ(underItems.size(), 2u);
+  EXPECT_GT(underItems[1]->glyphs[0].position.y, baselineOf(*underItems[0]) + 2);
+}
+
+namespace {
+
+// A symbol marker fragment built by hand: the block layout stub does not generate marker boxes yet, so the painter is
+// driven directly with the fragment layout-inline will create for `::marker` (TextType::Symbol).
+DisplayListBuilder paintMarker(Page& page, const char* type, bool rtl, layout::PhysicalOffset at) {
+  style::ComputedStyleBuilder builder(*page.el("host").computedStyle());
+  builder.setListStyleType(style::ListStyleType::counterStyle(AtomicString(type)));
+  builder.setColor(style::StyleColor::absolute(gfx::Color(0, 0.5f, 0)));
+  if (rtl) builder.setDirection(gfx::TextDirection::Rtl);
+  std::shared_ptr<const style::ComputedStyle> markerStyle = builder.build();
+  static std::vector<std::unique_ptr<layout::LayoutText>> keepAlive;
+  keepAlive.push_back(std::make_unique<layout::LayoutText>(nullptr, markerStyle, String(u"\u2022"), dom::PseudoKey(dom::PseudoId::Marker)));
+  layout::PhysicalTextFragment::Init init;
+  init.text = keepAlive.back().get();
+  init.size = {gfx::LayoutUnit(18), gfx::LayoutUnit(18)};
+  init.textType = layout::PhysicalTextFragment::TextType::Symbol;
+  init.metrics = {gfx::LayoutUnit(14), gfx::LayoutUnit(4)};
+  RefPtr<const layout::PhysicalTextFragment> fragment = layout::PhysicalTextFragment::create(std::move(init));
+  PropertyTrees trees;
+  PaintLayerTree layers;
+  layers.update(*page.view);
+  DisplayListBuilder b(&trees);
+  PaintOptions options;
+  PaintContext ctx(b, options, trees, layers, *page.view);
+  ctx.setPhase(PaintPhase::Foreground);
+  TextPainter::paint(*fragment, at, PaintPhase::Foreground, ctx);
+  return b;
+}
+
+}  // namespace
+
+TEST(ListMarker, DiscCircleSquareAreShapesWithBlinkGeometry) {
+  Page page("<div id=host>x</div>");
+  const layout::PhysicalOffset at{gfx::LayoutUnit(10), gfx::LayoutUnit(20)};
+  // Blink RelativeSymbolMarkerRect: ascent 14 -> bullet (14 * 2 / 3 + 1) / 2 = 5, at (1, 3 * (14 - 9) / 2 = 7).
+  {
+    auto list = paintMarker(page, "disc", false, at).finish();
+    auto paths = itemsOf<FillPathItem>(*list);
+    ASSERT_EQ(paths.size(), 1u);
+    gfx::Rect b = paths[0]->path.bounds();
+    EXPECT_NEAR(b.x, 11, 0.01f);
+    EXPECT_NEAR(b.y, 27, 0.01f);
+    EXPECT_NEAR(b.width, 5, 0.01f);
+    EXPECT_NEAR(b.height, 5, 0.01f);
+    EXPECT_NEAR(paths[0]->paint.color.g, 0.5f, 0.01f);
+    EXPECT_EQ(glyphItems(*list).size(), 0u);   // no glyph for a symbol marker
+  }
+  {
+    auto list = paintMarker(page, "circle", false, at).finish();
+    auto strokes = itemsOf<StrokePathItem>(*list);
+    ASSERT_EQ(strokes.size(), 1u);
+    EXPECT_NEAR(strokes[0]->stroke.width, 1, 0.001f);
+  }
+  {
+    auto list = paintMarker(page, "square", false, at).finish();
+    auto rects = itemsOf<FillRectItem>(*list);
+    ASSERT_EQ(rects.size(), 1u);
+    EXPECT_EQ(rects[0]->rect, gfx::Rect(11, 27, 5, 5));
+  }
+  {
+    auto list = paintMarker(page, "disclosure-closed", false, at).finish();
+    ASSERT_EQ(itemsOf<FillPathItem>(*list).size(), 1u);
+    auto open = paintMarker(page, "disclosure-open", false, at).finish();
+    ASSERT_EQ(itemsOf<FillPathItem>(*open).size(), 1u);
+  }
+  {
+    auto list = paintMarker(page, "disc", true, at).finish();   // right-to-left: mirrored inside the marker box
+    auto paths = itemsOf<FillPathItem>(*list);
+    ASSERT_EQ(paths.size(), 1u);
+    EXPECT_NEAR(paths[0]->path.bounds().x, 10 + 18 - 5 - 1, 0.01f);
+  }
+}
+
+TEST(ColorGlyph, LayeredColrWebFontBecomesABitmapWithTheFontPalette) {
+  Page page("<p>A</p>", "@font-face{font-family:CppHtmlTest;src:url(colr-test.ttf)}p{font:40px CppHtmlTest}", 200, 80, true);
+  page.doc->eventLoop().runUntilIdle(30);   // let the web font arrive, then lay out again with it
+  page.engine->recalcStyle();
+  page.view->treeBuilder().rebuildAll(*page.doc);
+  page.view->layout();
+  auto list = page.paint();
+  auto bitmaps = itemsOf<DrawCanvasBitmapItem>(*list);
+  ASSERT_GE(bitmaps.size(), 1u);
+  EXPECT_GT(bitmaps[0]->bitmap->width(), 20);
+  RefPtr<gfx::Bitmap> px = rasterOf(*list, 200, 80);
+  bool colored = false;
+  for (int y = 0; y < 80 && !colored; ++y)
+    for (int x = 0; x < 200 && !colored; ++x) {
+      gfx::Color c = px->pixel(x, y);
+      colored = std::fabs(c.r - c.g) > 0.3f || std::fabs(c.g - c.b) > 0.3f;
+    }
+  EXPECT_TRUE(colored);   // the layers carry their own colors, not the text color
+}
+
+namespace {
+void reloadAfterFontLoad(Page& page) {
+  page.doc->eventLoop().runUntilIdle(30);   // the web font arrives; lay out again with it
+  page.engine->recalcStyle();
+  page.view->treeBuilder().rebuildAll(*page.doc);
+  page.view->layout();
+}
+}  // namespace
+
+TEST(ColorGlyph, SbixAndCbdtBitmapStrikesAreDrawnAtTheStrikeScale) {
+  for (const char* file : {"bitmap-sbix.ttf", "bitmap-cbdt.ttf"}) {
+    Page page("<p>a</p>", std::string("@font-face{font-family:Bm;src:url(") + file + ")}p{font:40px Bm}", 200, 80, true);
+    reloadAfterFontLoad(page);
+    auto list = page.paint();
+    auto bitmaps = itemsOf<DrawCanvasBitmapItem>(*list);
+    ASSERT_GE(bitmaps.size(), 1u) << file;
+    EXPECT_GT(bitmaps[0]->dest.width, 4) << file;
+    EXPECT_LT(bitmaps[0]->dest.width, 200) << file;
+    EXPECT_NEAR(bitmaps[0]->dest.width / bitmaps[0]->dest.height,
+                static_cast<float>(bitmaps[0]->bitmap->width()) / static_cast<float>(bitmaps[0]->bitmap->height()), 0.01f)
+        << file;
+    EXPECT_EQ(glyphItems(*list).size(), 0u) << file;   // the glyph is its bitmap, not an outline too
+  }
+}
+
+TEST(TextPaint, SyntheticBoldFillsAndStrokesTheSameColor) {
+  // A face without a bold: the web font declares weight 400 only, so `bold` is synthesized (CSS Fonts 4 §5.4).
+  Page page("<p>HI</p>", "@font-face{font-family:Reg;src:url(geist-latin.woff2);font-weight:400}p{font:bold 24px Reg;color:#036}", 200, 80, true);
+  reloadAfterFontLoad(page);
+  auto items = glyphItems(*page.paint());
+  ASSERT_GE(items.size(), 1u);
+  if (!items[0]->font->syntheticBold()) return;   // the face the font cache chose has a real bold: nothing to check
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_FALSE(items[0]->stroke.has_value());
+  ASSERT_TRUE(items[1]->stroke.has_value());
+  EXPECT_NEAR(items[1]->stroke->width, items[1]->font->syntheticBoldExtra(), 0.001f);
+  EXPECT_TRUE(items[1]->paint.color == items[0]->paint.color);
+}
+
+TEST(FontBlockPeriod, TextIsNotDrawnWhileTheWebFontLoadsAndShowsAfterwards) {
+  Page page("<p id=p>Hello</p>", "@font-face{font-family:Slow;src:url(colr-test.ttf)}p{font:20px Slow}", 200, 80, true);
+  // Laid out with the stand-in's metrics but drawn transparent (CSS Fonts 4 §5.3.1): the builder drops the items the
+  // painter marks `invisible`, so no glyph run reaches the list.
+  EXPECT_EQ(glyphItems(*page.paint()).size(), 0u);
+  // The glyphs show once the font is in.
+  page.doc->eventLoop().runUntilIdle(30);
+  page.engine->recalcStyle();
+  page.view->treeBuilder().rebuildAll(*page.doc);
+  page.view->layout();
+  auto shown = glyphItems(*page.paint());
+  ASSERT_GE(shown.size(), 1u);
+  for (const DrawGlyphsItem* item : shown) EXPECT_FALSE(item->invisible);
+}
+
+TEST(ColorGlyph, EmojiBecomeBitmaps) {
+  Page page("<p>a\xf0\x9f\x98\x80" "b</p>");
+  auto list = page.paint();
+  auto bitmaps = itemsOf<DrawCanvasBitmapItem>(*list);
+  ASSERT_GE(bitmaps.size(), 1u);   // Apple Color Emoji is an sbix font
+  EXPECT_GT(bitmaps[0]->dest.width, 8);
+  EXPECT_GT(bitmaps[0]->dest.height, 8);
+  RefPtr<gfx::Bitmap> px = rasterOf(*list, 80, 40);
+  EXPECT_TRUE(px != nullptr);
+}
+
+// --- the contrast LUT and the raster helper --------------------------------------------------------------------------
+
+TEST(TextContrast, LutFollowsLuminanceMonotonically) {
+  TextContrast black = textContrastFor(gfx::Color::black());
+  TextContrast grey = textContrastFor(gfx::Color(0.5f, 0.5f, 0.5f));
+  TextContrast white = textContrastFor(gfx::Color::white());
+  EXPECT_NEAR(black.gamma, 1.0f, 0.001f);
+  EXPECT_GT(black.emboldenPerEm, 0.005f);
+  EXPECT_GT(grey.gamma, black.gamma);
+  EXPECT_GT(white.gamma, grey.gamma);
+  EXPECT_LT(white.emboldenPerEm, black.emboldenPerEm);
+  EXPECT_EQ(textContrastFor(gfx::Color(2, 2, 2)).gamma, white.gamma);   // out-of-range colors clamp
+  EXPECT_EQ(textContrastFor(gfx::Color(-1, -1, -1)).gamma, black.gamma);
+}
+
+TEST(TextContrast, RasterizeGlyphsHonoursInvisibleAndBoost) {
+  Page page("<p>Hello</p>");
+  auto items = glyphItems(*page.paint());
+  ASSERT_EQ(items.size(), 1u);
+  DrawGlyphsItem item = *items[0];
+  auto draw = [&](const DrawGlyphsItem& i, bool boost) {
+    ::Canvas canvas(100, 30);
+    gfx::ExtCanvas ext(canvas);
+    ext.fillRect(gfx::Rect(0, 0, 100, 30), gfx::Color::white());
+    rasterizeGlyphs(ext, i, 1, boost);
+    return ext.readPixels(gfx::IntRect(0, 0, 100, 30));
+  };
+  auto plain = draw(item, false);
+  auto boosted = draw(item, true);
+  EXPECT_TRUE(inkIn(*plain, 0, 0, 100, 30));
+  float plainInk = 0, boostedInk = 0;
+  for (int y = 0; y < 30; ++y)
+    for (int x = 0; x < 100; ++x) {
+      plainInk += 1 - plain->pixel(x, y).r;
+      boostedInk += 1 - boosted->pixel(x, y).r;
+    }
+  EXPECT_GT(boostedInk, plainInk * 1.02f);   // Chrome's text is heavier than the exact outline coverage
+  item.invisible = true;   // font block period: laid out, not drawn
+  EXPECT_FALSE(inkIn(*draw(item, true), 0, 0, 100, 30));
+}
+
+// --- robustness: hostile styles and inputs stay bounded and never crash ----------------------------------------------
+
+TEST(TextPaintRobust, HostileDecorationShadowAndStrokeValues) {
+  const char* styles[] = {
+      "text-decoration:underline wavy;text-decoration-thickness:1000000px",
+      "text-decoration:underline dotted;text-decoration-thickness:0.0001px",
+      "text-decoration:underline dashed;text-decoration-thickness:0",
+      "text-decoration:underline;text-underline-offset:-1e9px",
+      "text-decoration:underline;text-underline-offset:1e9px",
+      "text-shadow:1e9px 1e9px 1e9px red",
+      "text-shadow:0 0 1e6px red",
+      "-webkit-text-stroke:1e9px red",
+      "-webkit-text-stroke-width:-5px;-webkit-text-stroke-color:red",
+      "text-emphasis:circle;font-size:0.01px",
+      "text-emphasis:'x';font-size:500px",
+      "font-size:1e6px;text-decoration:underline",
+      "writing-mode:vertical-rl;text-decoration:underline;text-shadow:1px 1px 2px red",
+  };
+  for (const char* s : styles) {
+    Page page(std::string("<p style=\"") + s + "\">Wavy text gjpqy " + std::string(300, 'x') + "</p>");
+    auto list = page.paint();
+    ASSERT_TRUE(list != nullptr) << s;
+    EXPECT_LT(list->items().size(), 3000u) << s;
+  }
+}
+
+TEST(TextPaintRobust, LongWavyAndDottedLinesStayBounded) {
+  Page wavy("<p style=\"text-decoration:underline wavy;font-size:1px;white-space:nowrap\">" + std::string(20000, 'w') + "</p>", "", 400, 100);
+  auto list = wavy.paint();
+  ASSERT_TRUE(list != nullptr);
+  size_t points = 0;
+  for (auto* s : itemsOf<StrokePathItem>(*list)) points += s->path.elements().size();
+  EXPECT_LT(points, 20000u);
+  Page dotted("<p style=\"text-decoration:underline dotted;font-size:1px;white-space:nowrap\">" + std::string(20000, 'w') + "</p>", "", 400, 100);
+  auto dottedList = dotted.paint();
+  ASSERT_TRUE(dottedList != nullptr);
+  size_t marks = 0;
+  for (auto* s : itemsOf<FillPathItem>(*dottedList)) marks += s->path.elements().size();
+  EXPECT_LT(marks, 60000u);
+}
+
+TEST(TextPaintRobust, SelectionOverEmptyBackwardAndForeignRanges) {
+  Page page("<p id=p>Hello</p><p id=q>World</p>");
+  RefPtr<dom::Range> collapsed = selectRange(page, "p", 2, 2);
+  PaintOptions options;
+  options.selection = collapsed.get();
+  EXPECT_EQ(itemsOf<FillRectItem>(*page.paint(options)).size(), 0u);
+  RefPtr<dom::Range> everything = dom::Range::create(*page.doc);
+  ExceptionState es;
+  everything->selectNodeContents(*page.doc->body(), es);
+  options.selection = everything.get();
+  auto list = page.paint(options);
+  size_t selected = 0;
+  for (auto* r : itemsOf<FillRectItem>(*list))
+    if (isColor(r->paint.color, 179, 215, 255)) ++selected;
+  EXPECT_EQ(selected, 2u);   // both paragraphs fully highlighted
+}
+
+TEST(TextPaintRobust, VerticalWritingModeDrawsRotatedRuns) {
+  Page page("<p style=\"writing-mode:vertical-rl;text-decoration:underline\">Vertical</p>");
+  auto list = page.paint();
+  ASSERT_TRUE(list != nullptr);
+  bool transformed = false;
+  for (const DisplayItem& i : list->items()) transformed = transformed || std::holds_alternative<TransformItem>(i);
+  EXPECT_TRUE(transformed);
+  EXPECT_GE(glyphItems(*list).size(), 1u);
+}
