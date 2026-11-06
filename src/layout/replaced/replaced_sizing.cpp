@@ -63,17 +63,21 @@ gfx::IntrinsicSize replacedNaturalSize(const LayoutReplaced& box) {
         const gfx::IntrinsicSize natural = img->intrinsicSize();
         if (natural.hasAnyDimension() || natural.aspectRatio) return scaled(natural, zoom);
         // The broken-image icon stands in for a broken <img> without alt text (Blink: a 16x16 icon); `alt=""` marks
-        // the image as decorative and leaves nothing.
-        if (imageFallbackModeOf(box) == ImageFallbackMode::Replaced) {
-          const bool decorative = !imageAltText(box).isNull() && imageAltText(box).isEmpty();
-          const float side = decorative ? 0.f : kBrokenIconSize * zoom;
-          gfx::IntrinsicSize icon;
-          icon.width = side;
-          icon.height = side;
-          return icon;
-        }
+        // the image as decorative and leaves nothing. An image that has not loaded yet is empty, 0x0, until it does
+        // (Blink's LayoutImage without image content), not the 300x150 default of embedded content.
+        const bool fallback = imageFallbackModeOf(box) == ImageFallbackMode::Replaced;
+        const bool decorative = !imageAltText(box).isNull() && imageAltText(box).isEmpty();
+        const float side = fallback && !decorative ? kBrokenIconSize * zoom : 0.f;
+        gfx::IntrinsicSize empty;
+        empty.width = side;
+        empty.height = side;
+        return empty;
       }
-      return {};
+      // <input type=image> has no image loader in html-forms-dom: empty, like an <img> that has not loaded.
+      gfx::IntrinsicSize empty;
+      empty.width = 0;
+      empty.height = 0;
+      return empty;
     }
     case Kind::Canvas: {
       // HTML §4.12.5: the canvas bitmap's size is the natural size; the ratio follows it.

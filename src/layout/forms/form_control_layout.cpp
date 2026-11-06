@@ -107,7 +107,7 @@ FormControlKind formControlKindOf(const LayoutBox& box) {
     }
     return FormControlKind::None;
   }
-  if (name == "textarea") return FormControlKind::TextArea;
+  if (name == "textarea") return dynamic_cast<const html::HTMLTextAreaElement*>(e) ? FormControlKind::TextArea : FormControlKind::None;
   if (name == "button") return FormControlKind::Button;
   if (name == "select") {
     const auto* select = dynamic_cast<const html::HTMLSelectElement*>(e);
@@ -202,7 +202,8 @@ std::optional<LogicalSize> formControlIntrinsicSize(const LayoutBox& box) {
       return LogicalSize{LayoutUnit::fromFloatCeil(width), computedLineHeight(s)};
     }
     case FormControlKind::TextArea: {
-      const auto* area = static_cast<const html::HTMLTextAreaElement*>(&e);
+      const auto* area = dynamic_cast<const html::HTMLTextAreaElement*>(&e);
+      if (!area) return unknown;
       const float width = textAreaContentWidth(s, area->cols());
       const LayoutUnit height = computedLineHeight(s) * static_cast<int>(std::min<unsigned>(area->rows(), 100000));
       return LogicalSize{LayoutUnit::fromFloatCeil(width), height};

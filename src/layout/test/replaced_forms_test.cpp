@@ -166,6 +166,18 @@ TEST(ImageFallback, ModeDependsOnAltDimensionsAndQuirks) {
   EXPECT_EQ(quirks.h("a"), 20.0);
 }
 
+TEST(ImageFallback, ImageThatHasNotLoadedIsEmptyUntilItHasASize) {
+  // Blink's LayoutImage without content: 0x0, not the 300x150 of embedded content; the dimension attributes still size it.
+  Page p("<img id=a src='nothing-loaded-yet.png'><img id=b src='nothing-loaded-yet.png' width=50 height=30><img id=c src='x.png' width=50>"
+         "<input id=d type=image>");
+  EXPECT_EQ(p.w("a"), 0.0);
+  EXPECT_EQ(p.h("a"), 0.0);
+  EXPECT_EQ(p.w("b"), 50.0);
+  EXPECT_EQ(p.h("b"), 30.0);
+  EXPECT_EQ(p.w("c"), 50.0);
+  EXPECT_EQ(p.h("c"), 0.0);
+}
+
 TEST(ImageFallback, AltTextHasTheTextBaseline) {
   Page p("<div style='font:14px/20px Helvetica'>text <img id=a alt='alt'> more</div>");
   const gfx::DoubleRect r = p.rect("a");
