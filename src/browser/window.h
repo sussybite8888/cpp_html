@@ -194,6 +194,7 @@ class Window final : public dom::EventTarget {
   RefPtr<Navigator> navigator_;
   RefPtr<Screen> screen_;
   RefPtr<VisualViewport> visualViewport_;
+  bool visualViewportRooted_ = false;
   RefPtr<BarProp> barProp_;
   RefPtr<External> external_;
   RefPtr<webapi::Performance> performance_;

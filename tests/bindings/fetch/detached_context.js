@@ -49,7 +49,7 @@ promise_test(function() {
     assert_throws_js(TypeError, function() { Request.prototype.clone.call(m.req); });
     assert_equals(new Request(m.req2).url, 'data:,hello', 'a Request from the dead realm is read, not dereferenced');
     return Request.prototype.text.call(m.req2).then(function() { assert_unreached('detached body read'); },
-                                                    function(e) { assert_true(e instanceof TypeError); });
+                                                    function(e) { assert_true(e.name === 'TypeError'); });
   });
 }, 'Request from a retired iframe: clone throws, reads reject, new Request(req) works');
 

@@ -267,10 +267,11 @@ void Page::updateRendering(double frameTimeMs) {
   // 4. Resize steps (CSSOM View §13.1): `resize` at the window, then at the visual viewport; a changed viewport can also
   // change the source an <img srcset> or <picture> selects (HTML §4.8.4.3.5 "environment changes").
   forEach([](Frame& frame, dom::Document& doc, double) {
-    if (!frame.takeViewportResized()) return;
-    frame.window().dispatchSimpleEvent(AtomicString("resize"));
-    if (frame.windowIfExists() && frame.document() == &doc) frame.window().visualViewport().dispatchSimpleEvent(AtomicString("resize"));
-    if (frame.document() == &doc) reselectImageSources(doc);
+    if (frame.takeViewportResized()) {
+      frame.window().dispatchSimpleEvent(AtomicString("resize"));
+      if (frame.document() == &doc) frame.window().visualViewport().dispatchSimpleEvent(AtomicString("resize"));
+    }
+    if (frame.document() == &doc && frame.takeEnvironmentChanged()) reselectImageSources(doc);
   });
   // 5. Scroll steps. 6. Media query change events.
   forEach([&](Frame&, dom::Document& doc, double) { scroll_->runScrollSteps(doc); });
@@ -318,8 +319,15 @@ void Page::updateRendering(double frameTimeMs) {
   if (tornDown_) return;
   // 17. Pre-paint and paint: headless rasterizes on demand (HeadlessRenderer::renderBitmap), so frames stop at
   // pre-paint; interactive mode paints (child frames first inside updateLifecycle) and hands the list to the client.
-  mainFrame_->updateLifecycle(settings_.headless ? LifecycleTarget::PrePaint : LifecycleTarget::Paint);
-  if (!settings_.headless && client_) client_->didRenderFrame(mainFrame_->displayList().get());
+  if (settings_.headless) {
+    mainFrame_->updateLifecycle(LifecycleTarget::PrePaint);
+    return;
+  }
+  // A frame only runs when something changed, and not every change passes through Frame::scheduleRenderingUpdate (a
+  // layout box's scroll offset, a decoded image): an interactive frame always repaints; the client diffs for damage.
+  mainFrame_->invalidatePaint();
+  mainFrame_->updateLifecycle(LifecycleTarget::Paint);
+  if (client_) client_->didRenderFrame(mainFrame_->displayList().get());
 }
 
 }  // namespace web::browser

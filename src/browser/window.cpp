@@ -86,7 +86,13 @@ Screen& Window::screen() {
   }
   return *screen_;
 }
-VisualViewport& Window::visualViewport() { return *visualViewport_; }
+VisualViewport& Window::visualViewport() {
+  if (!visualViewportRooted_) {
+    visualViewportRooted_ = true;
+    addRealmRoot(*visualViewport_);
+  }
+  return *visualViewport_;
+}
 BarProp& Window::locationbar() {
   if (!barProp_) {
     barProp_ = BarProp::create();

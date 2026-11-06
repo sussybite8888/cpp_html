@@ -26,6 +26,7 @@
 #include "paint/property_trees.h"
 #include "style/animation/animation_engine.h"
 #include "style/style_engine.h"
+#include "webapi/performance/performance.h"
 
 namespace web::browser {
 
@@ -93,8 +94,11 @@ void Frame::installDocument(RefPtr<dom::Document> doc) {
   sheetsNeedUpdate_ = true;
   revealed_ = false;
   viewportResized_ = false;
+  environmentChanged_ = false;
+  reportedViewportSize_ = size;
   lifecycle_ = DocumentLifecycle::VisualUpdatePending;
   timeOriginSeconds_ = page_.eventLoop().now();
+  webapi::PerformanceTimeline::of(*doc);  // HR Time §4: performance.now() and frame timestamps share this time origin
   html::setFrameOwnerHost(*doc, this);
   html::setFormSubmitHost(*doc, this);
 
@@ -287,6 +291,7 @@ gfx::Point Frame::ownerContentOrigin() const {
 
 void Frame::invalidatePaint() {
   if (lifecycle_ > DocumentLifecycle::LayoutClean) lifecycle_ = DocumentLifecycle::LayoutClean;
+  for (const auto& child : children_) child->invalidatePaint();
 }
 
 bool Frame::needsRendering() const {
@@ -304,6 +309,12 @@ bool Frame::reveal() {
   if (revealed_) return false;
   revealed_ = true;
   return true;
+}
+
+bool Frame::takeEnvironmentChanged() {
+  bool changed = environmentChanged_;
+  environmentChanged_ = false;
+  return changed;
 }
 
 bool Frame::takeViewportResized() {
@@ -329,7 +340,12 @@ css::MediaEnvironment Frame::mediaEnvironment() const {
 }
 
 void Frame::viewportChanged() {
-  viewportResized_ = true;
+  gfx::IntSize current = frameViewportSize();
+  if (current.width != reportedViewportSize_.width || current.height != reportedViewportSize_.height) {
+    reportedViewportSize_ = current;
+    viewportResized_ = true;
+  }
+  environmentChanged_ = true;
   if (styleEngine_) {
     styleEngine_->setMediaEnvironment(mediaEnvironment());
     sheetsNeedUpdate_ = true;

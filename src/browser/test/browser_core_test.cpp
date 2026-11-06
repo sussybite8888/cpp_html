@@ -845,6 +845,71 @@ TEST(Window, DetachedWindowIsInert) {
   old->notifyUserActivation();
 }
 
+// ARCHITECTURE.md §6.3: the objects script reaches through Window are realm roots, so expandos and listeners survive a
+// GC with no script reference left; a MediaQueryList with a listener stays alive and still fires (CSSOM View §4.2).
+TEST(Window, RootsSurviveGarbageCollection) {
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  if (!page.jsRuntime()) return;
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  if (!jsAvailable(page)) return;
+  evalString(page,
+             "window.__names = ['navigator', 'screen', 'visualViewport', 'performance', 'crypto', 'customElements',\n"
+             "                  'scheduler', 'locationbar', 'external'];\n"
+             "__names.forEach(function (n) { window[n].mark = n; });\n"
+             "window.__changes = 0; window.__resizes = 0;\n"
+             "matchMedia('(min-width: 1000px)').addEventListener('change', function () { __changes++; });\n"
+             "visualViewport.addEventListener('resize', function () { __resizes++; });\n"
+             "void 0");
+  page.jsRuntime()->runGC();
+  EXPECT_EQ(evalString(page, "__names.filter(function (n) { return window[n].mark !== n; }).join()"), std::string());
+  page.setViewportSize(800, 600);
+  page.renderingScheduler().runFrame();
+  page.jsRuntime()->runGC();
+  page.setViewportSize(1200, 600);
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(evalString(page, "__changes + ':' + __resizes"), std::string("2:2"));
+}
+
+// HTML §8.10.1: the timestamp of a frame is on performance.now()'s clock.
+TEST(Window, FrameTimestampsAreOnThePerformanceClock) {
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  if (!page.jsRuntime()) return;
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  if (!jsAvailable(page)) return;
+  evalString(page, "window.__d = ''; requestAnimationFrame(function (t) { __d = String(performance.now() - t); }); void 0");
+  runUntil(page, [&] { return !evalString(page, "__d").empty(); });
+  EXPECT_NEAR(std::atof(evalString(page, "__d").c_str()), 0.0, 0.001);
+}
+
+// A device scale change re-evaluates media queries without a `resize`; a size change fires both.
+TEST(Page, DeviceScaleFactorChangeIsNotAResize) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  Window& window = page.mainFrame().window();
+  int resizes = 0, changes = 0;
+  window.addEventListener(AtomicString("resize"), makeRef<dom::NativeEventListener>([&](dom::Event&) { ++resizes; }));
+  RefPtr<MediaQueryList> mql = window.matchMedia("(min-resolution: 2dppx)");
+  mql->addEventListener(AtomicString("change"), makeRef<dom::NativeEventListener>([&](dom::Event&) { ++changes; }));
+  page.setDeviceScaleFactor(2);
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(resizes, 0);
+  EXPECT_EQ(changes, 1);
+  EXPECT_NEAR(window.devicePixelRatio(), 2.0, 1e-9);
+  page.setViewportSize(500, 400);
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(resizes, 1);
+  EXPECT_EQ(window.innerWidth(), 500);
+  EXPECT_EQ(window.visualViewport().width(), 500.0);
+  page.setViewportSize(500, 400);
+  page.renderingScheduler().runFrame();
+  EXPECT_EQ(resizes, 1);
+}
+
 // HTML §6.4.3 user activation and the two CloseWatcher hooks.
 TEST(Window, UserActivationStates) {
   Page page(PageSettings(), nullptr);

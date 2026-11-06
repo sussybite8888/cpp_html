@@ -95,6 +95,7 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   uint64_t animationFrameCount() const { return animationFrames_; }
   bool reveal();                // true the first time (§8.4 step 2)
   bool takeViewportResized();   // true once after the viewport size changed (§8.4 step 4)
+  bool takeEnvironmentChanged();  // true once after the viewport or device scale factor changed (image sources, §8.4 step 4)
   // Anything painted changed outside style and layout (a scroll, a repaint request): the next Paint repaints.
   void invalidatePaint();
   // Where this child frame's document origin lies in its parent's document (the owner's content box); (0, 0) without one.
@@ -179,7 +180,8 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   RefPtr<const paint::DisplayList> displayList_;
   DocumentLifecycle lifecycle_ = DocumentLifecycle::Inactive;
   bool layoutTreeBuilt_ = false, sheetsNeedUpdate_ = true, inLifecycle_ = false, detached_ = false;
-  bool delayingParentLoad_ = false, revealed_ = false, viewportResized_ = false;
+  bool delayingParentLoad_ = false, revealed_ = false, viewportResized_ = false, environmentChanged_ = false;
+  gfx::IntSize reportedViewportSize_{0, 0};  // the size the page last knew (a `resize` fires when it differs)
   uint64_t animationFrames_ = 0;
   double timeOriginSeconds_ = 0;  // loop time when the document was installed
   String name_ = String::emptyString();

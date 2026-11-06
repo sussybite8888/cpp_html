@@ -1,7 +1,6 @@
 {
   "strict": true,
   "interfaces": {
-    "VisualViewport": {"idl": ["cssom-view.idl"], "header": "browser/visual_viewport.h", "class": "web::browser::VisualViewport",
-                       "active": true}
+    "VisualViewport": {"idl": ["cssom-view.idl"], "header": "browser/visual_viewport.h", "class": "web::browser::VisualViewport"}
   }
 }
