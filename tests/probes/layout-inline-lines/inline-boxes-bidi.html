@@ -1,0 +1,19 @@
+<!doctype html><html lang=en><meta charset=utf-8><style>body{font:16px Helvetica;margin:8px}div{margin-bottom:6px;width:200px;background:#eee}
+.p{padding:0 10px;border:2px solid #333;margin:0 5px;background:#9bd}.c{box-decoration-break:clone;-webkit-box-decoration-break:clone}
+a{background:#fc9}
+</style><body>
+<div>start <span class=p>span that wraps over more than one line and then a bit more text after that</span> end</div>
+<div>start <span class="p c">span that wraps over more than one line and then a bit more text after that</span> end</div>
+<div dir=rtl>start <span class=p>span that wraps over more than one line and then a bit more text after that</span> end</div>
+<div dir=rtl>start <span class="p c">span that wraps over more than one line</span> end</div>
+<div>abc <span class=p>אבג דהו zzz אבג</span> xyz</div>
+<div dir=rtl>abc <span class=p>אבג דהו zzz אבג</span> xyz</div>
+<div>abc <span class=p>def <b class=p>אבג <i class=p>דהו</i> hij</b> klm</span> nop</div>
+<div dir=rtl>abc <span class=p dir=ltr>def <b class=p dir=rtl>אבג <i class=p>דהו</i> hij</b> klm</span> nop</div>
+<div style="unicode-bidi:bidi-override;direction:rtl">override <span class=p>span</span> text</div>
+<div>x <span style="unicode-bidi:isolate;direction:rtl" class=p>isolate אב</span> y</div>
+<div><span>nested <b>bold <i>italic</i></b> plain</span> <a>link <img style="width:20px;height:20px"></a> <a><img style="width:20px;height:20px"></a> tail</div>
+<div><span><span><span>deep</span> a</span> b</span></div>
+<div>sp<span style="font-size:20px">big</span>sp<span style="letter-spacing:2px">spaced</span><span style="margin-left:3px">margin</span> <span style="line-height:30px">lh</span> <span style="vertical-align:1px">v</span></div>
+<div style="width:60px">aaaa <span id=e6> </span>bbbb <span id=e7 style="background:red"> </span>cccc <span> dddd </span> eeee<span> </span></div>
+</body></html>

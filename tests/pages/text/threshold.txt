@@ -1,4 +1,8 @@
-layout_pages >= 0.13
-node_rate >= 0.67
-text_rate >= 0.24
+# Measured by layout-inline-lines on its rebased tree. What keeps these below the brief's 0.60 / 0.95 / 0.93:
+#  - layout_json.cpp reports a fragment as one text box instead of OffsetMapping::textBoxPieces (layout-cssom-view-json);
+#    with that change the same layout measures 0.869 / 0.954 / 0.885.
+#  - fonts: PingFang (hvgl outlines) cannot be loaded, so another font with other widths stands in on CJK pages.
+layout_pages >= 0.81
+node_rate >= 0.94
+text_rate >= 0.83
 style_rate >= 0.97

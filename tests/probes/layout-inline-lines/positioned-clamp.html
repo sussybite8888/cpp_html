@@ -1,0 +1,19 @@
+<!doctype html><html lang=en><meta charset=utf-8><style>body{font:16px Helvetica;margin:8px}div{width:200px;background:#eee;margin-bottom:6px}.ib{display:inline-block;width:20px;height:20px;background:#d9b}</style><body>
+<div><span style="position:relative;top:10px;left:5px;background:#9bd">rel</span> text <b style="position:relative;left:-3px">bold</b> <span class=ib style="position:relative;top:-5px"></span> tail</div>
+<div dir=rtl><span style="position:relative;top:10px;left:5px;right:7px;background:#9bd">rel</span> text</div>
+<div>wrap <span style="position:relative;top:3px;background:#9bd">rel that wraps <i style="position:relative;left:2px">inner that wraps</i> to next line</span> end</div>
+<div style="height:100px"><span style="position:relative;top:50%;left:10%">pct</span></div>
+<div style="width:100px">aaaa <span style="position:absolute;background:red;width:10px;height:10px"></span>bbbb <div style="position:absolute;background:blue;width:10px;height:10px"></div>cccc <span style="position:absolute;top:0;right:0;width:10px;height:10px;background:green"></span></div>
+<div dir=rtl style="width:100px">aaaa <span style="position:absolute;background:red;width:10px;height:10px"></span>bbbb <div style="position:absolute;background:blue;width:10px;height:10px"></div>cccc</div>
+<div style="width:100px"><div style="position:absolute;background:blue;width:10px;height:10px"></div></div>
+<div style="width:100px">x<br><div style="position:absolute;background:blue;width:10px;height:10px"></div></div>
+<span style="display:inline-block;position:relative"><span style="position:absolute;left:3px;top:4px;width:5px;height:5px;background:red"></span>in ib</span>
+<div>before<span style="display:block">block in inline</span>after</div>
+<div><span style="background:#fc9">before<p style="margin:10px 0">para in span</p>after</span> tail</div>
+<div><span>a<div>b</div></span></div>
+<div style="width:100px;-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden">clamped text <span id=s1 style="background:red">span in</span> second line and <span id=s2 style="background:blue">span on a later line</span> and <b id=s3>bold</b> again and again and again</div>
+<div style="width:100px;-webkit-line-clamp:1;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden">one line clamp that wraps</div>
+<div style="width:100px;-webkit-line-clamp:3;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden">short</div>
+<div style="width:100px;-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden" dir=rtl>clamped rtl text that wraps a lot of lines of text over here</div>
+<div style="width:100px;-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden">aaa<br>bbb<br>ccc<br>ddd</div>
+</body></html>
