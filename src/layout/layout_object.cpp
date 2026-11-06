@@ -293,6 +293,7 @@ void LayoutBox::styleDidChange(const style::ComputedStyle*) {
 // CSS Display 3 §2: the inner display type selects the formatting context.
 FormattingContextKind LayoutBox::formattingContextKind() const {
   using style::EDisplay;
+  if (styleIsLineClampedWebkitBox(style())) return FormattingContextKind::Block;
   switch (style().display()) {
     case EDisplay::Flex: case EDisplay::InlineFlex: case EDisplay::WebkitBox: case EDisplay::WebkitInlineBox:
       return FormattingContextKind::Flex;
@@ -323,6 +324,7 @@ bool LayoutBox::establishesNewFormattingContext() const {
   using style::EDisplay;
   switch (s.display()) {
     case EDisplay::InlineBlock: case EDisplay::FlowRoot: case EDisplay::TableCell: case EDisplay::TableCaption:
+    case EDisplay::WebkitBox: case EDisplay::WebkitInlineBox:  // also the one with a line clamp, which is a block flow
       return true;
     default: break;
   }

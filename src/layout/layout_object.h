@@ -43,6 +43,13 @@ inline bool styleIsListItem(const style::ComputedStyle& s) {
          s.displayForm() == style::EDisplayForm::InlineFlowRootListItem;
 }
 
+// CSS Overflow 4 §5 legacy line clamping: `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: N` is a
+// block container that truncates, as in Blink (LayoutObject::CreateObject makes a LayoutBlockFlow of it), not a flexbox.
+inline bool styleIsLineClampedWebkitBox(const style::ComputedStyle& s) {
+  return (s.display() == style::EDisplay::WebkitBox || s.display() == style::EDisplay::WebkitInlineBox) && s.lineClamp() > 0 &&
+         s.boxOrient() == style::EBoxOrient::Vertical;
+}
+
 enum class LayoutObjectKind : uint8_t { Text, Inline, Box, Replaced, ListMarker, View, Foreign };
 enum class FormattingContextKind : uint8_t { Block, Flex, Grid, Table, TableRowGroup, TableRow, TableCell,
   TableColumn, Replaced, Fieldset, Frameset, MathML, Ruby, Foreign };

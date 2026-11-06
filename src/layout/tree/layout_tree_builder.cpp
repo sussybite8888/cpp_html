@@ -705,8 +705,11 @@ void LayoutTreeBuilder::applyStyleChange(const style::StyleRecalcChange& change)
   const std::shared_ptr<const style::ComputedStyle>& s = element->computedStyle();
   LayoutObject* object = element->layoutObject();
   // The merged difference includes the generated boxes': a changed `content` or marker position rebuilds them too.
+  // A -webkit-box that gains or loses its line clamp changes between flexbox and block flow, which have other children:
+  // white space, floats, anonymous boxes (Blink's NeedsReattachLayoutTree).
+  const bool clampChanged = s && object && styleIsLineClampedWebkitBox(object->style()) != styleIsLineClampedWebkitBox(*s);
   if (change.reattach || change.diff.reattach || (s && !object && !s->isDisplayNone() && !s->isDisplayContents()) ||
-      markersOutOfDate(*element)) {
+      clampChanged || markersOutOfDate(*element)) {
     detachSubtree(*element);
     if (element == view_.document().documentElement()) needsDocumentSync_ = true;  // no parent box to reconcile
     else reconcileFrom(*element);
