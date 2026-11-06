@@ -216,6 +216,7 @@ package on the right has merged (rule 4). Wave-0 order is in §2.
 | html-elements-core | 3 | bindings-dom |
 | html-forms-dom | 3 | bindings-dom |
 | html-interactive-scripting | 3 | bindings-dom, js-script-execution |
+| html-elements-embedded | 3 | bindings-dom |
 | webapi-fetch-xhr | 3 | webapi-streams |
 | layout-inline-lines | 4 | layout-inline-breaking |
 | layout-block-sizing | 4 | layout-inline-breaking, layout-inline-lines |

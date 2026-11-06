@@ -269,3 +269,27 @@ attribute-less elements, which table cells need) is accepted as orchestrator-san
 Known gaps carried to status-w4: Document on* IDL attributes (the generator's mixin claims cannot target one includer), a
 tests/pages page with `<link rel=stylesheet>`. All 81 change requests of 3s/3a/3b are routed (`_tools/wave3_ab_ccr_routing.json`;
 48 to status-w4). Next: parts 3c and 3d, only when the user asks.
+
+## 2026-11-05: prototype track (user decision)
+
+The user asked for a working browser prototype before the rest of the plan: a native window that opens a real page, renders it close
+to Chrome, scrolls, follows links and types into forms. WORKPLAN's packages and briefs are unchanged; only the order is. Parts:
+
+| Part | Packages | Result |
+|---|---|---|
+| proto1 | w3-followups, layout-tree, style-selectors-invalidation, bindings-cssom, webapi-url-encoding-file, style-fontfaceset, webapi-fetch-xhr | JS can touch `script.src`, `el.style`, `el.dataset`, `fetch`, `URL`; selectors and invalidation are real; web fonts load |
+| proto2 | layout-inline-breaking, layout-inline-lines, layout-block-sizing, layout-flex, layout-grid, layout-table, layout-positioned, layout-replaced-forms, paint-box-decorations, paint-text, paint-core, browser-core, browser-navigation | real layout and paint; html_render close to Chrome |
+| proto3 | paint-hit-test, paint-replaced-forms, layout-cssom-view-json, browser-scrolling, browser-input-focus, browser-editing, browser-interactive-web | images and forms paint; geometry APIs; input; the html_view window |
+
+Deferred until after: js-intl, webapi-streams, shaping-complex, style-animations, canvas2d, svg-*, props-svg, messaging/workers,
+websocket/eventsource, bindings-html-custom, status-wN, observers/perf, storage, device stubs, typed OM, layout-multicol/mathml/ruby,
+container queries, view transitions, fidelity-*. The first estimate was 19 packages; reading the briefs added paint-replaced-forms,
+layout-cssom-view-json, browser-editing (typing lives there), style-selectors-invalidation (the selector code was a stub),
+bindings-cssom (`el.style`), webapi-url-encoding-file, style-fontfaceset and w3-followups, for 27 in all.
+
+Args: `_tools/proto_args.py <n>` writes `_tools/proto<n>_args.json`; create each part's worktrees from current main before launching.
+Each args `state` tells agents what is deferred. wave_part.js gained `state`, per-package `wave`/`section`, and keeps the implementer's
+change requests as well as the fixer's. The old behaviour dropped 60 requests across wave 3; they are recovered in
+`_tools/wave3_lost_ccrs.json`, routed to the notes of prototype packages or to w3-followups (`_tools/briefs/w3-followups.md`).
+browser-interactive-web is native only: the user declined WebAssembly, so html_web is not built. Its note adds a minimal address strip.
+A session restart stops workflows and the watchdog; relaunch with the same args, listing packages with partial work in `resume`.
