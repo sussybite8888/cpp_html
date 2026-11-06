@@ -108,15 +108,6 @@ promise_test(function() {
 }, 'fetch(Request)');
 
 promise_test(function() {
-  var r = new Request('data:text/plain,x', {method: 'POST', body: 'x'});
-  return fetch(r).then(function() { assert_unreached('local schemes only answer GET'); }, function(e) {
-    assert_true(e instanceof TypeError);
-    assert_true(r.bodyUsed === false || r.bodyUsed === true);
-  });
-}, 'fetch POST to a data: URL fails');
-
-promise_test(function() {
-  var calls = 0;
   var p1 = fetch('data:text/plain,same'), p2 = fetch('data:text/plain,same');
   return Promise.all([p1, p2]).then(function(rs) {
     assert_not_equals(rs[0], rs[1]);

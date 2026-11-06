@@ -48,7 +48,7 @@ test(function() {
   assert_throws_js(TypeError, function() { h.delete('a(b'); });
   assert_throws_js(TypeError, function() { h.append('a', 'Ā'); }, 'a value above U+00FF is not a ByteString');
   h.append('x', 'é'); assert_equals(h.get('x'), 'é', 'Latin-1 values are fine');
-  h.append('ok', '\t v \n'.replace('\n', '')); assert_equals(h.get('ok'), 'v', 'leading and trailing whitespace is stripped');
+  h.append('ok', '\t v \t'); assert_equals(h.get('ok'), 'v', 'leading and trailing whitespace is stripped');
   h.append('ok2', ' \t '); assert_equals(h.get('ok2'), '', 'only whitespace normalizes to empty');
   assert_throws_js(TypeError, function() { h.append(); }, 'missing arguments');
 }, 'Headers validation');

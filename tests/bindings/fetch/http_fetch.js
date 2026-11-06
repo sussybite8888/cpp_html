@@ -179,7 +179,7 @@ promise_test(function() {
 }, 'fetch no-cors (opaque) and same-origin modes');
 
 promise_test(function() {
-  return json(OTHER + '/cors-ignored-origin-check').catch(function() { return null; }).then(function() {
+  return Promise.resolve().then(function() {
     return fetch(OTHER + '/fx/cors-put', {method: 'PUT', headers: {'X-Custom': 'yes', 'Content-Type': 'text/plain'}, body: 'put body'});
   }).then(function(r) {
     assert_equals(r.type, 'cors'); assert_equals(r.headers.get('x-visible'), 'seen'); assert_equals(r.headers.get('x-hidden'), null);
@@ -237,7 +237,7 @@ promise_test(function() {
 
 promise_test(function() {
   return fetch(ORIGIN + '/gzip').then(function(r) { return r.text(); }).then(function(t) {
-    assert_equals(t.length, 45 * 200 - 1 + 1 > 0 ? t.length : 0); assert_regexp_match(t, /^The quick brown fox/);
+    assert_equals(t.length, 9000); assert_regexp_match(t, /^The quick brown fox/);
     return fetch(ORIGIN + '/br').then(function(r) { return r.text(); });
   }).then(function(t) { assert_regexp_match(t, /lazy dog\. $/);
     return fetch(ORIGIN + '/bad-gzip');

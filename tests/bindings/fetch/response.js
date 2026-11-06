@@ -21,7 +21,7 @@ test(function() {
   assert_equals(new Response('', {status: '201'}).status, 201, 'converted to an unsigned short');
   assert_throws_js(TypeError, function() { new Response('', {statusText: 'a\nb'}); });
   assert_throws_js(TypeError, function() { new Response('', {statusText: 'Ā'}); });
-  assert_equals(new Response('', {statusText: 'ok\tüß'.replace('üß', '')}).statusText, 'ok\t');
+  assert_equals(new Response('', {statusText: 'ok\t'}).statusText, 'ok\t');
   assert_throws_js(TypeError, function() { new Response('body', {status: 204}); }, 'null body status with a body');
   assert_throws_js(TypeError, function() { new Response('body', {status: 304}); });
   assert_equals(new Response(null, {status: 204}).status, 204);

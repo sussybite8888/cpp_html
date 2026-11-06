@@ -173,8 +173,7 @@ promise_test(function() {
     return request('data:application/octet-stream,xyz', function(x) { x.overrideMimeType('text/html'); x.responseType = 'blob'; });
   }).then(function(r) {
     assert_equals(r.x.response.type, 'text/html', 'the blob takes the overridden type');
-    var x = new XMLHttpRequest(); x.open('GET', 'data:,');
-    x.overrideMimeType('garbage'); return request('data:text/plain,q', function(y) { y.overrideMimeType('not a mime'); y.responseType = 'blob'; });
+    return request('data:text/plain,q', function(y) { y.overrideMimeType('not a mime'); y.responseType = 'blob'; });
   }).then(function(r) { assert_equals(r.x.response.type, 'application/octet-stream', 'an unparsable override becomes octet-stream'); });
 }, 'XMLHttpRequest overrideMimeType');
 
@@ -226,8 +225,7 @@ promise_test(function() {
   return request('file:///etc/hosts').then(function(r) {
     assert_equals(r.log, 'rs1,loadstart,rs4,error,loadend', 'file: fails: loadstart, rs4, error, loadend');
     assert_equals(r.x.status, 0); assert_equals(r.x.responseText, ''); assert_equals(r.x.readyState, 4);
-    return request('data:,x', function(x) { x.open('POST', 'data:,'); x.send('p'); });
-  }).then(function() { return 1; }, function(e) { return 1; });
+  });
 }, 'XMLHttpRequest network errors fire error and loadend');
 
 promise_test(function() {

@@ -81,7 +81,7 @@ promise_test(function() {
     assert_equals(r.x.getResponseHeader('set-cookie'), null, 'Set-Cookie is hidden');
     var all = r.x.getAllResponseHeaders();
     assert_false(/set-cookie/i.test(all)); assert_regexp_match(all, /x-a: 1, 2\r\nx-b: b\r\n/);
-    assert_equals(all, all.toLowerCase().replace(/(content-type: text\/plain)/, '$1') === all ? all : all, 'lowercase names');
+    assert_equals(all.split('\r\n').filter(function(l) { return /[A-Z]/.test(l.split(':')[0]); }).length, 0, 'lowercase names');
   });
 }, 'XMLHttpRequest request and response headers');
 

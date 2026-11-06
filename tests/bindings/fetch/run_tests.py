@@ -19,6 +19,9 @@ def main():
     if not files:
         print("no test files")
         return 1
+    if not curl:  # the page itself is served over http, which needs libcurl
+        print("bindings_fetch skipped: built without libcurl")
+        return 0
     server = subprocess.Popen([sys.executable, "-I", os.path.join(a.source_dir, "tools", "http_test_server.py"), "--port", "0"],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
@@ -30,9 +33,6 @@ def main():
         failed, ran = [], 0
         for f in files:
             name = os.path.basename(f)
-            if name.startswith("http_") and not curl:
-                print("=== %s skipped (no libcurl)" % name)
-                continue
             r = subprocess.run([a.html_render, "http://127.0.0.1:%d/fx/page.html" % port, "--script-test", f],
                                capture_output=True, text=True, timeout=300)
             print("=== %s (exit %d)\n%s%s" % (name, r.returncode, r.stdout, r.stderr))

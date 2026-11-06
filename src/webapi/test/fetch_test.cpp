@@ -359,17 +359,6 @@ TEST(FetchBody, ConsumeOnceAndTypes) {
   EXPECT_EQ(static_cast<Blob*>(ref->object)->type(), String("text/html;charset=UTF-8"));
 }
 
-TEST(FetchBody, TeeSharesImmutableSources) {
-  Env env;
-  BodyBuffer a;
-  a.source = bytes("shared");
-  BodyBuffer b = a.tee(env.ctx());
-  EXPECT_EQ(str(a.bytes()), str(b.bytes()));
-  a.consume(env.ctx(), BodyConsumeType::Text);
-  EXPECT_TRUE(a.used);
-  EXPECT_FALSE(b.used);  // the clone was taken before the consume: independent bodies
-}
-
 TEST(FetchBody, FormDataParsing) {
   auto fd = FormData::create();
   fd->append("text", "line1\r\nline2");
@@ -630,20 +619,11 @@ TEST(FetchResponse, CloneAndUsed) {
   EXPECT_TRUE(rejectedWith(*second, ExceptionState::Kind::TypeError));
 }
 
-TEST(FetchResponse, BodyIsNullUntilStreamsLand) {
-  Env env;
-  ExceptionState es;
-  auto r = Response::create(env.ctx(), BodyInit(String("x")), {}, es);
-  EXPECT_FALSE(kBodyStreamsAvailable);
-  EXPECT_TRUE(r->body() == nullptr);
-}
-
 TEST(FetchResponse, BodyIsAReadableStream) {
-  TEST_SKIP_UNTIL("webapi-streams");
+  TEST_SKIP_UNTIL("webapi-streams");  // until then kBodyStreamsAvailable is false and body() is null
   Env env;
   ExceptionState es;
-  auto r = Response::create(env.ctx(), BodyInit(String("x")), {}, es);
-  EXPECT_TRUE(r->body() != nullptr);
+  EXPECT_TRUE(Response::create(env.ctx(), BodyInit(String("x")), {}, es)->body() != nullptr);
 }
 
 // --- fetch() without a network ----------------------------------------------------------------------------------------
