@@ -1678,16 +1678,33 @@ TEST(FollowupsStyle, VarInAFlowRelativeShorthandSurvivesTheLogicalMapping) {
 }
 
 TEST(FollowupsStyle, AttrFunctionStringKeywordAndNamespaces) {
-  Page p(u"<!DOCTYPE html><div id=a title=hello></div><div id=b></div>"
-         u"<style>#a::before { content: attr(title string, 'none') } #b::before { content: attr(title string, \"\") }"
-         u"#a::after { content: attr(title raw-string) } #b::after { content: attr(svg|title) 'x' }</style>");
-  EXPECT_EQ(p.value("a", "content", "::before"), "\"hello\"");
-  EXPECT_EQ(p.value("b", "content", "::before"), "\"\"") << "the fallback of a missing attribute";
-  EXPECT_EQ(p.value("a", "content", "::after"), "\"hello\"");
+  Page p(u"<!DOCTYPE html><div id=a title=x></div><div id=b></div><div id=c title=x></div><div id=d></div>"
+         u"<style>#a::before { content: attr(title string, 'none') } #a::after { content: attr(title string, \"\") }"
+         u"#b::before { content: attr(title foo, 'd') } #b::after { content: attr(svg|title) 'x' }"
+         u"#c::before { content: attr(title string) } #c::after { content: attr(title foo) }"
+         u"#d::before { content: attr(nope string) } #d::after { content: attr(nope raw-string) }</style>");
+  // An unknown type, `string` included, is invalid: the fallback, else invalid at computed-value time (Chrome).
+  EXPECT_EQ(p.value("a", "content", "::before"), "\"none\"");
+  EXPECT_EQ(p.value("a", "content", "::after"), "\"\"");
+  EXPECT_EQ(p.value("b", "content", "::before"), "\"d\"");
   EXPECT_EQ(p.value("b", "content", "::after"), "none") << "attr(ns|name) is not accepted";
+  EXPECT_EQ(p.value("c", "content", "::before"), "none");
+  EXPECT_EQ(p.value("c", "content", "::after"), "none");
+  EXPECT_EQ(p.value("d", "content", "::before"), "none");
+  EXPECT_EQ(p.value("d", "content", "::after"), "none") << "raw-string of a missing attribute, no fallback";
   // Chrome rejects attr(ns|name) while parsing, so the earlier declaration stays.
   Page q(u"<!DOCTYPE html><style>#a::before { content: \"a\"; content: attr(foo|bar) }</style><div id=a></div>");
   EXPECT_EQ(q.value("a", "content", "::before"), "\"a\"");
+}
+
+TEST(FollowupsStyle, AttrTaintOnlyRejectsUrlsBuiltFromAttributeText) {
+  Page p(u"<!DOCTYPE html><div id=a title=x></div>"
+         u"<style>#a::before { content: url(a.png) / attr(title) } #a::after { content: attr(title) url(a.png) }"
+         u"#a { background-image: image-set(attr(title type(<string>)) 1x) }</style>");
+  // The url token is the author's own: it passes, only url()/src()/image-set() built from attr() text is invalid.
+  EXPECT_EQ(p.value("a", "content", "::before"), "url(\"a.png\") / \"x\"");
+  EXPECT_EQ(p.value("a", "content", "::after"), "\"x\" url(\"a.png\")");
+  EXPECT_EQ(p.value("a", "background-image"), "none");
 }
 
 TEST(FollowupsStyle, TransformCreatesAStackingContextOnlyWhenItIsNotNone) {

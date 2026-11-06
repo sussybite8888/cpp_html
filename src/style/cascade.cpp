@@ -204,23 +204,55 @@ class TokenSeq {
     RefPtr<const css::TokenizedText> text;
     const Token* begin;
     const Token* end;
+    bool tainted = false;  // built from attribute text (Values 5 §7.7.2)
   };
-  void append(const css::TokenizedText* text, const Token* b, const Token* e) {
+  void append(const css::TokenizedText* text, const Token* b, const Token* e, bool tainted = false) {
     if (!text || b >= e) return;
     count_ += static_cast<size_t>(e - b);
-    if (!runs_.empty() && runs_.back().text.get() == text && runs_.back().end == b) {
+    if (!runs_.empty() && runs_.back().text.get() == text && runs_.back().end == b &&
+        runs_.back().tainted == tainted) {
       runs_.back().end = e;
       return;
     }
-    runs_.push_back({RefPtr<const css::TokenizedText>(text), b, e});
+    runs_.push_back({RefPtr<const css::TokenizedText>(text), b, e, tainted});
   }
   void append(const TokenSeq& other) {
-    for (const Run& r : other.runs_) append(r.text.get(), r.begin, r.end);
+    for (const Run& r : other.runs_) append(r.text.get(), r.begin, r.end, r.tainted);
   }
-  void appendText(const String& text) {
+  void appendText(const String& text, bool tainted = false) {
     RefPtr<const css::TokenizedText> t = css::TokenizedText::tokenize(text.view());
     TokenRange r = t->range();
-    append(t.get(), r.begin(), r.end());
+    append(t.get(), r.begin(), r.end(), tainted);
+  }
+  // Values 5 §7.7.2: a URL built from attr() tokens is invalid at computed-value time. True when a tainted run holds
+  // a url token or sits inside url()/src()/image-set(); url tokens that came from the author's own text pass.
+  bool urlTainted() const {
+    std::vector<bool> stack;  // per open block: is it a url-like function
+    size_t urlDepth = 0;
+    for (const Run& r : runs_) {
+      for (const Token* t = r.begin; t < r.end; ++t) {
+        if (r.tainted && (t->type == TokenType::Url || t->type == TokenType::BadUrl || urlDepth > 0)) return true;
+        switch (t->type) {
+          case TokenType::Function: {
+            const bool urlLike = css::identEquals(t->value, "url") || css::identEquals(t->value, "src") ||
+                                 css::identEquals(t->value, "image-set") ||
+                                 css::identEquals(t->value, "-webkit-image-set");
+            stack.push_back(urlLike);
+            if (urlLike) ++urlDepth;
+            break;
+          }
+          case TokenType::LeftParen: case TokenType::LeftBracket: case TokenType::LeftBrace: stack.push_back(false); break;
+          case TokenType::RightParen: case TokenType::RightBracket: case TokenType::RightBrace:
+            if (!stack.empty()) {
+              if (stack.back()) --urlDepth;
+              stack.pop_back();
+            }
+            break;
+          default: break;
+        }
+      }
+    }
+    return false;
   }
   bool overflowed() const { return count_ > kMaxSubstitutedTokens; }
   bool empty() const { return runs_.empty(); }
@@ -643,28 +675,6 @@ css::ParserContext StyleCascade::Impl::parserContextFor(bool uaOrigin, const url
   return ctx;
 }
 
-// Values 5 §7.7.2 attr() taint: a URL built from attribute text is invalid at computed-value time.
-static bool containsURL(const css::CSSValue& v, int depth = 0) {
-  if (depth > 16) return false;
-  switch (v.kind()) {
-    case css::CSSValue::Kind::URL: case css::CSSValue::Kind::Image: return true;
-    case css::CSSValue::Kind::List:
-      for (const auto& i : v.to<css::CSSValueList>().items()) {
-        if (i && containsURL(*i, depth + 1)) return true;
-      }
-      return false;
-    case css::CSSValue::Kind::Function:
-      for (const auto& i : v.to<css::CSSFunctionValue>().items()) {
-        if (i && containsURL(*i, depth + 1)) return true;
-      }
-      return false;
-    case css::CSSValue::Kind::Pair:
-      return containsURL(v.to<css::CSSPairValue>().first(), depth + 1) ||
-             containsURL(v.to<css::CSSPairValue>().second(), depth + 1);
-    default: return false;
-  }
-}
-
 RefPtr<const css::CSSValue> StyleCascade::Impl::substituteLonghand(css::PropertyId id, const css::CSSUnparsedValue& u,
                                                                    bool uaOrigin, const dom::TreeScope* scope) {
   SubstContext c;
@@ -674,6 +684,7 @@ RefPtr<const css::CSSValue> StyleCascade::Impl::substituteLonghand(css::Property
   TokenSeq seq;
   if (!substitute(u.tokens(), c, seq) || seq.overflowed()) return nullptr;
   if (seq.usesAttr) usedAttr_ = true;
+  if (seq.urlTainted()) return nullptr;
   String text = seq.serialize();
   if (text.length() > kMaxSubstitutedChars) return nullptr;
   RefPtr<const css::TokenizedText> tokens = css::TokenizedText::tokenize(text.view());
@@ -684,7 +695,6 @@ RefPtr<const css::CSSValue> StyleCascade::Impl::substituteLonghand(css::Property
   if (!v || v->kind() == css::CSSValue::Kind::Unparsed || v->kind() == css::CSSValue::Kind::PendingSubstitution) {
     return nullptr;
   }
-  if (seq.usesAttr && containsURL(*v)) return nullptr;
   return v;
 }
 
@@ -703,7 +713,7 @@ RefPtr<const css::CSSValue> StyleCascade::Impl::resolvePending(css::PropertyId i
     ctx.scope = c.scope;
     ctx.uaOrigin = ua;
     TokenSeq seq;
-    if (substitute(u.tokens(), ctx, seq) && !seq.overflowed()) {
+    if (substitute(u.tokens(), ctx, seq) && !seq.overflowed() && !seq.urlTainted()) {
       if (seq.usesAttr) usedAttr_ = true;
       String text = seq.serialize();
       if (text.length() > kMaxSubstitutedChars) text = String();
@@ -1122,8 +1132,10 @@ bool StyleCascade::Impl::substituteEnv(TokenRange args, const SubstContext& c, T
 }
 
 // CSS Values 5 §7.7 attr( <attr-name> <attr-type>? , <declaration-value>? ) as Chrome 133 ships it: no type is a
-// <string>; type(<syntax>) parses the attribute against the syntax; a dimension unit or % appends that unit to a
-// number. A missing attribute uses the fallback, else the empty string for the string type (invalid otherwise).
+// <string>; raw-string is the same; type(<syntax>) parses the attribute against the syntax; a dimension unit or %
+// appends that unit to a number. Any other type keyword (including the legacy `string`) is invalid and uses the
+// fallback, else the value is invalid at computed-value time. A missing attribute uses the fallback, else the empty
+// string for no type (invalid for raw-string and the other types).
 bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, TokenSeq& out) {
   args.consumeWhitespace();
   if (args.peek().type != TokenType::Ident) return false;
@@ -1131,7 +1143,7 @@ bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, 
   // Chrome 156 does not accept the namespace syntax `attr(ns|name)`: the declaration is invalid.
   if (args.peek().isDelim('|')) return false;
   args.consumeWhitespace();
-  enum class Kind { String, RawString, Typed, Unit } kind = Kind::String;
+  enum class Kind { String, RawString, Typed, Unit, Invalid } kind = Kind::String;
   String syntax, unit;
   if (args.peek().type == TokenType::Function && css::identEquals(args.peek().value, "type")) {
     TokenRange inner = args.consumeBlock().trimmed();
@@ -1141,8 +1153,6 @@ bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, 
   } else if (args.peek().type == TokenType::Ident && css::identEquals(args.peek().value, "raw-string")) {
     args.consumeIncludingWhitespace();
     kind = Kind::RawString;
-  } else if (args.peek().type == TokenType::Ident && css::identEquals(args.peek().value, "string")) {
-    args.consumeIncludingWhitespace();  // the legacy <attr-type> keyword: the attribute value as a CSS string, as no type
   } else if (args.peek().type == TokenType::Ident && css::unitFromName(args.peek().value) &&
              css::categoryOf(*css::unitFromName(args.peek().value)) != css::UnitCategory::Number) {
     unit = String(args.consumeIncludingWhitespace().value).toLowerASCII();
@@ -1151,6 +1161,9 @@ bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, 
     args.consumeIncludingWhitespace();
     unit = String("%");
     kind = Kind::Unit;
+  } else if (args.peek().type == TokenType::Ident) {
+    args.consumeIncludingWhitespace();  // an unknown <attr-type>: invalid, so the fallback or nothing
+    kind = Kind::Invalid;
   }
   bool hasFallback = false;
   if (!args.atEnd()) {
@@ -1163,7 +1176,7 @@ bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, 
   const AtomicString& stored = element.getAttribute(attrName);  // DOM semantics: lowercased for HTML elements
   auto useFallback = [&]() {
     if (!hasFallback) {
-      if (kind == Kind::String || kind == Kind::RawString) {
+      if (kind == Kind::String && stored.isNull()) {
         out.appendText(String("''"));
         return true;
       }
@@ -1175,17 +1188,18 @@ bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, 
     out.append(fallback);
     return true;
   };
-  if (stored.isNull()) return useFallback();
+  if (stored.isNull() || kind == Kind::Invalid) return useFallback();
   switch (kind) {
+    case Kind::Invalid: return useFallback();
     case Kind::String:
     case Kind::RawString:
-      out.appendText(css::serializeString(stored.view()));
+      out.appendText(css::serializeString(stored.view()), true);
       return true;
     case Kind::Unit: {
       RefPtr<const css::TokenizedText> t = css::TokenizedText::tokenize(stored.view());
       TokenRange r = t->range().trimmed();
       if (r.size() != 1 || r.peek().type != TokenType::Number) return useFallback();
-      out.appendText(css::serializeNumber(r.peek().number) + unit);
+      out.appendText(css::serializeNumber(r.peek().number) + unit, true);
       return true;
     }
     case Kind::Typed: {
@@ -1198,7 +1212,7 @@ bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, 
         // Values 5 §7.7.1: the attribute must not itself contain substitution functions.
         if (css::containsSubstitutionFunction(r) || !grammar->parse(r, ctx)) return useFallback();
       }
-      out.append(t.get(), r.begin(), r.end());
+      out.append(t.get(), r.begin(), r.end(), true);
       return true;
     }
   }
