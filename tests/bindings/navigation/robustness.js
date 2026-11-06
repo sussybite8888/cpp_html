@@ -109,6 +109,27 @@ promise_test(async function() {
 }, 'recursive srcdoc');
 
 promise_test(async function() {
+  // A document outlives its frame in a script's hands: nothing it does reaches the loader.
+  const f = await frame({srcdoc: '<p id=p>x'});
+  const w = f.contentWindow;
+  const d = f.contentDocument;
+  const form = d.createElement('form');
+  form.action = 'about:blank';
+  d.body.append(form);
+  f.src = 'about:blank#frag';
+  await tick(20);
+  f.remove();
+  await tick(20);
+  for (const type of ['DOMContentLoaded', 'load', 'readystatechange', 'visibilitychange']) d.dispatchEvent(new Event(type));
+  form.submit();
+  d.open();
+  d.write('<p>stale');
+  d.close();
+  try { w.location.hash = 'x'; w.history.back(); } catch (e) {}
+  await tick(20);
+}, 'a stale document');
+
+promise_test(async function() {
   const f = await frame({srcdoc: '<form id=f action="about:blank"><input name=q value=1></form>'});
   const d = f.contentDocument;
   const form = d.getElementById('f');

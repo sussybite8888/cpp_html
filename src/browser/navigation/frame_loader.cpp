@@ -17,6 +17,7 @@
 #include "html/frame_owner.h"
 #include "html/parser/html_parser.h"
 #include "html/xml/xml_parser.h"
+#include "js/realm.h"
 #include "js/script/script_host.h"
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"
@@ -36,8 +37,8 @@ void setDocumentURL(dom::Document& document, const url::URL& u) {
 }
 
 // Fetch §4.1 "determine request's referrer" under Chrome's default policy (strict-origin-when-cross-origin), for document.referrer.
-String documentReferrer(const url::URL& referrer, const url::URL& target) {
-  if (!referrer.isValid() || !referrer.isHttpFamily()) return String::emptyString();
+String documentReferrer(const url::URL& referrer, loader::ReferrerPolicy policy, const url::URL& target) {
+  if (!referrer.isValid() || !referrer.isHttpFamily() || policy == loader::ReferrerPolicy::NoReferrer) return String::emptyString();
   if (referrer.isSameOrigin(target)) {
     url::URL stripped = referrer.withoutFragment();
     stripped.setUsername(StringView());
@@ -417,8 +418,9 @@ void FrameLoader::loadHTMLString(const String& html, const url::URL& u) {
 
 void FrameLoader::ensureCrossOriginAccess() {
   js::Realm* realm = frame_.realm();
-  if (realm && realm != crossOriginAccessRealm_) installCrossOriginAccess(*realm);
-  crossOriginAccessRealm_ = realm;
+  if (!realm || realm->serial() == crossOriginAccessRealm_) return;
+  crossOriginAccessRealm_ = realm->serial();
+  installCrossOriginAccess(*realm);
 }
 
 void FrameLoader::loadInitialEmptyDocument() {
@@ -625,6 +627,10 @@ void FrameLoader::appendText(ByteSpan chunk, bool final) {
   if (!htmlParser_) return;
   if (!textDecoder_) {
     std::optional<encoding::EncodingId> id = textCharset_.empty() ? std::nullopt : encoding::encodingForLabel(std::string_view(textCharset_));
+    // Encoding §4.1 "BOM sniff" outranks the label.
+    if (chunk.size() >= 2 && chunk[0] == 0xFE && chunk[1] == 0xFF) id = encoding::EncodingId::Utf16be;
+    else if (chunk.size() >= 2 && chunk[0] == 0xFF && chunk[1] == 0xFE) id = encoding::EncodingId::Utf16le;
+    else if (chunk.size() >= 3 && chunk[0] == 0xEF && chunk[1] == 0xBB && chunk[2] == 0xBF) id = encoding::EncodingId::Utf8;
     if (!id) {
       encoding::TextDecoder probe(encoding::EncodingId::Utf8, encoding::TextDecoder::ErrorMode::Fatal);
       StringBuilder ignored;
@@ -786,7 +792,7 @@ void FrameLoader::commitDocument(const url::URL& u, DocumentKind kind, const std
   if ((aboutDocument || pending_.inheritOrigin) && !pending_.initiatorOrigin.empty()) doc->setOrigin(pending_.initiatorOrigin);
   if (aboutDocument && parentDocument && parentDocument->baseURL().isValid()) doc->setBaseElementURL(parentDocument->baseURL());
   if (sandboxFlags_ & html::kSandboxOrigin) doc->setOrigin("null");
-  doc->setReferrer(documentReferrer(pending_.referrer, u));
+  doc->setReferrer(documentReferrer(pending_.referrer, pending_.referrerPolicy, u));
   kind_ = kind;
   committed_ = true;
   frame_.installDocument(doc);
@@ -797,8 +803,10 @@ void FrameLoader::commitDocument(const url::URL& u, DocumentKind kind, const std
   });
   // §7.4.6.3: the fragment (or the old position) applies once the document has parsed, and again when it has loaded.
   if (u.fragment() || historyLoad_) {
+    // The listener outlives this loader on a document script still holds, hence the flag.
     doc->addEventListener(AtomicString("DOMContentLoaded"),
-                          makeRef<dom::NativeEventListener>([this, raw](dom::Event&) {
+                          makeRef<dom::NativeEventListener>([this, raw, alive = std::weak_ptr<bool>(alive_)](dom::Event&) {
+                            if (alive.expired() || frame_.document() != raw) return;
                             frame_.page().eventLoop().postTask(
                                 TaskSource::DOMManipulation,
                                 [this, raw] {
@@ -872,7 +880,7 @@ void FrameLoader::runLoadEventSteps(dom::Document* document) {
   if (document->url().fragment() || restoreScrollPending_) applyInitialScroll();
   restoreScrollPending_ = false;
   // Blink's ImageDocument names itself once the image's size is known.
-  if (!initialEmpty_ && document->contentType().rfind("image/", 0) == 0 && kind_ == DocumentKind::Image) {
+  if (kind_ == DocumentKind::Image) {
     for (dom::Element* e = dom::ElementTraversal::firstWithin(*document); e; e = dom::ElementTraversal::next(*e)) {
       if (e->isHTMLElement() && e->localName() == "img") {
         auto* image = static_cast<html::HTMLImageElement*>(e);

@@ -163,7 +163,8 @@ class FrameLoader final : public loader::ResourceClient {
   NavigationRequest::Kind lastCommitKind_ = NavigationRequest::Kind::Normal;
   std::string lastError_;
   std::function<void()> loadCallback_;
-  const void* crossOriginAccessRealm_ = nullptr;  // the realm whose getters installCrossOriginAccess has wrapped
+  uint64_t crossOriginAccessRealm_ = 0;  // the serial of the realm whose getters installCrossOriginAccess has wrapped
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
   std::unique_ptr<SessionHistory> history_;  // top-level frames only
   RefPtr<HistoryList> historyList_;
   RefPtr<SessionHistoryEntry> currentEntry_;

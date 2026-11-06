@@ -96,6 +96,8 @@ promise_test(async function() {
   syntaxError(() => l.assign('http://[bad'));
   syntaxError(() => l.replace('http://[bad'));
   syntaxError(() => { w.location = 'http://[bad'; });
+  syntaxError(() => { w.document.location = 'http://[bad'; });
+  assert_equals(w.document.location, l);
   f.remove();
 }, 'setters on a frame');
 
@@ -110,6 +112,8 @@ promise_test(async function() {
   assert_equals(f.contentWindow.location.href, 'about:blank');
   assert_true(before.closed, 'a stale WindowProxy reads as a detached window (ARCHITECTURE.md §6.9)');
   assert_equals(stale.href, 'about:srcdoc', 'a stale Location keeps its URL');
+  assert_equals(stale.origin, 'null');
+  assert_equals(stale.ancestorOrigins.length, 0);
   stale.href = 'about:blank#ignored';
   stale.assign('about:blank#ignored');
   stale.reload();
