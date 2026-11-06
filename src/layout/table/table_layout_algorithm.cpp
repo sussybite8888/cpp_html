@@ -887,38 +887,33 @@ RefPtr<const LayoutResult> TableLayouter::buildColumnFragment(size_t slotIndex, 
   return result;
 }
 
-// The physical numbers paint and resolved values go by (paint/box/table_column_painter.h).
+// The physical numbers paint and resolved values go by (paint/box/table_column_painter.h): the tracks along each physical axis in
+// physical order, the logical columns being the rows of a vertical table.
 std::unique_ptr<TableFragmentData> TableLayouter::fragmentData(PhysicalSize size) const {
   auto data = std::make_unique<TableFragmentData>();
-  const size_t columnCount = locations_.size(), rowCount = rowOffsets_.size();
-  std::vector<LayoutUnit> inlineLines(columnCount + 1), blockLines(rowCount + 1);
-  for (size_t i = 0; i < columnCount; ++i) inlineLines[i] = locations_[i].offset;
-  if (columnCount) inlineLines[columnCount] = locations_[columnCount - 1].end();
-  for (size_t i = 0; i < rowCount; ++i) blockLines[i] = rowOffsets_[i];
-  if (rowCount) blockLines[rowCount] = rowOffsets_[rowCount - 1] + rows_[rowCount - 1].blockSize;
-  const auto physicalAxis = [](const std::vector<LayoutUnit>& lines, bool reversed, LayoutUnit outer) {
-    std::vector<LayoutUnit> out;
-    out.reserve(lines.size());
-    if (reversed) {
-      for (size_t i = lines.size(); i-- > 0;) out.push_back(outer - lines[i]);
-    } else {
-      out = lines;
-    }
-    return out;
+  struct Track {
+    LayoutUnit offset, size;
   };
-  std::vector<LayoutUnit> xs, ys;
-  if (wd_.isHorizontal()) {
-    if (columnCount) xs = physicalAxis(inlineLines, !wd_.isLtr(), size.width);
-    if (rowCount) ys = blockLines;
-  } else {
-    if (rowCount) xs = physicalAxis(blockLines, wd_.isFlippedBlocks(), size.width);
-    if (columnCount) ys = physicalAxis(inlineLines, wd_.isInlineReversedPhysically(), size.height);
+  std::vector<Track> columns, rows;
+  columns.reserve(locations_.size());
+  rows.reserve(rows_.size());
+  for (const ColumnLocation& location : locations_) columns.push_back({location.offset, location.size});
+  for (size_t i = 0; i < rows_.size(); ++i) rows.push_back({rowOffsets_[i], rows_[i].blockSize});
+  const auto physical = [](std::vector<Track> tracks, bool reversed, LayoutUnit outer) {
+    if (reversed) {
+      std::reverse(tracks.begin(), tracks.end());
+      for (Track& t : tracks) t.offset = outer - t.offset - t.size;
+    }
+    return tracks;
+  };
+  const std::vector<Track> xs = wd_.isHorizontal() ? physical(columns, !wd_.isLtr(), size.width) : physical(rows, wd_.isFlippedBlocks(), size.width);
+  const std::vector<Track> ys = wd_.isHorizontal() ? rows : physical(columns, wd_.isInlineReversedPhysically(), size.height);
+  for (const Track& t : xs) {
+    data->columnOffsets.push_back(t.offset);
+    data->columnWidths.push_back(t.size);
   }
-  for (size_t i = 0; i + 1 < xs.size(); ++i) {
-    data->columnOffsets.push_back(xs[i]);
-    data->columnWidths.push_back(xs[i + 1] - xs[i]);
-  }
-  data->rowOffsets = ys;
+  for (const Track& t : ys) data->rowOffsets.push_back(t.offset);
+  if (!ys.empty()) data->rowOffsets.push_back(ys.back().offset + ys.back().size);
   if (data_.collapsedBorders.isEnabled() && data_.collapsedBorders.hasEdges()) data_.collapsedBorders.fillPhysicalEdges(*data);
   return data;
 }

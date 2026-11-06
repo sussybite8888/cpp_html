@@ -800,6 +800,7 @@ TEST(TableFragments, ColumnsAndRowsForPaintAndResolvedValues) {
   EXPECT_EQ(data->columnWidths.size(), 2u);
   EXPECT_NEAR(data->columnOffsets[0].toDouble(), 3, 0.02);
   EXPECT_NEAR(data->columnOffsets[1].toDouble() + data->columnWidths[1].toDouble(), 97, 0.02);
+  EXPECT_NEAR(data->columnWidths[0].toDouble(), 45.5, 0.02);  // without the spacing
   EXPECT_EQ(data->rowOffsets.size(), 2u);
   EXPECT_NEAR(data->rowOffsets[0].toDouble(), 10, 0.02);
 }
