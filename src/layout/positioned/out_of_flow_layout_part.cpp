@@ -24,7 +24,6 @@
 #include "layout/positioned/oof_geometry.h"
 #include "layout/positioned/position_try.h"
 #include "layout/scroll/scrollable_area.h"
-#include "style/style_engine.h"
 #include "style/types/anchor.h"
 #include "style/types/box.h"
 #include "style/types/flex.h"
@@ -114,8 +113,7 @@ class CandidateLayout {
   CandidateLayout(BoxFragmentBuilder& builder, const ConstraintSpace& space, const OutOfFlowCandidate& c, AnchorQuery& query,
                   size_t& anchorsSeen)
       : builder_(builder), space_(space), candidate_(c), box_(c.node.box()), query_(query), anchorsSeen_(anchorsSeen),
-        wd_(builder.writingDirection()), converter_(wd_, builder.physicalSize()), baseStyle_(box_->styleRef()),
-        selfWd_(baseStyle_->writingDirection()) {}
+        wd_(builder.writingDirection()), converter_(wd_, builder.physicalSize()), baseStyle_(box_->styleRef()) {}
 
   void run();
 
@@ -162,7 +160,6 @@ class CandidateLayout {
   WritingDirectionMode wd_;
   WritingModeConverter converter_;
   std::shared_ptr<const style::ComputedStyle> baseStyle_;
-  WritingDirectionMode selfWd_;
   PhysicalRect originalContainingRect_;
   AnchorReference implicitReference_;
   std::shared_ptr<const style::ComputedStyle> lastLaidOut_;
