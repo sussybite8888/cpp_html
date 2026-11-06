@@ -24,6 +24,7 @@
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "framework/test.h"
+#include "html/elements/forms/html_input_element.h"
 #include "html/elements/html_element.h"
 #include "html/parser/html_parser.h"
 #include "style/computed/computed_style_declaration.h"
@@ -38,6 +39,11 @@ using namespace web;
 using namespace web::style;
 
 namespace {
+
+ExceptionState& es_for_test() {
+  static ExceptionState es;
+  return es;
+}
 
 const dom::QualifiedName& classAttr() {
   static const dom::QualifiedName q = dom::QualifiedName::attribute("class");
@@ -291,6 +297,13 @@ TEST(InvalidationCounts, PseudoStatesAndAttributes) {
   p.doc->setHoverElement(nullptr);
   EXPECT_EQ(p.recalculatedNames(), "a b");
   EXPECT_EQ(p.order("b"), "0");
+  // A pending set is not a dirty bit yet, and the next rendering update must still run recalc.
+  Page q(u"<!DOCTYPE html><style>:hover .x { order: 2 }</style><a id=a><b id=b class=x></b></a>");
+  EXPECT_TRUE(q.idle());
+  q.doc->setHoverElement(q.el("a"));
+  EXPECT_FALSE(q.idle());
+  EXPECT_EQ(q.recalculatedNames(), "b");
+  EXPECT_TRUE(q.idle());
   // Attributes: the element itself is dom's; the set restyles the .x below.
   p.el("a")->setAttribute(dom::QualifiedName::attribute("data-k"), AtomicString("v"));
   EXPECT_EQ(p.recalculatedNames(), "a b");
@@ -647,6 +660,59 @@ TEST(InvalidationStress, PendingSetsSurviveAndForgetRemovedNodes) {
   EXPECT_EQ(dom::Document::liveDocumentCount(), liveBefore);
 }
 
+TEST(InvalidationCounts, ElementStatesFromDomAndHtml) {
+  Page p(u"<!DOCTYPE html><style>input:checked + .a { order: 1 } fieldset:disabled .b { order: 2 } :required ~ .c { order: 3 } details:open > .d { order: 4 }"
+         u":read-write .e { order: 5 } :any-link .f { order: 6 } :lang(de) .g { order: 7 } :dir(rtl) .h { order: 8 } :defined > .i { order: 9 } :state(busy) .j { order: 10 }"
+         u":popover-open .k { order: 11 } :placeholder-shown + .l { order: 12 } #tw:focus-within > .z { order: 13 }</style>"
+         u"<input id=cb type=checkbox><i id=a class=a></i><fieldset id=fs><i id=b class=b></i></fieldset><input id=rq><i id=c class=c></i>"
+         u"<details id=dt><i id=d class=d></i></details><div id=ce><i id=e class=e></i></div><a id=l><i id=f class=f></i></a>"
+         u"<div id=lg><i id=g class=g></i></div><div id=dr><div><i id=h class=h></i></div></div><div id=ph><input id=pi placeholder=x><i id=lp class=l></i></div>"
+         u"<div id=tw><i id=z class=z></i><div id=tt><input id=fi></div></div>");
+  auto on = [&](const char* id, const char* name, const char* value = "") { p.el(id)->setAttribute(dom::QualifiedName::attribute(name), AtomicString(value)); };
+  static_cast<html::HTMLInputElement*>(static_cast<html::HTMLElement*>(p.el("cb")))->setChecked(true);
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("a"), "1");
+  on("fs", "disabled");
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("b"), "2");
+  on("rq", "required");
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("c"), "3");
+  on("dt", "open");
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("d"), "4");
+  on("ce", "contenteditable");
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("e"), "5");
+  on("l", "href", "#x");
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("f"), "6");
+  on("lg", "lang", "de");
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("g"), "7");
+  on("dr", "dir", "rtl");
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("h"), "8");
+  static_cast<html::HTMLInputElement*>(static_cast<html::HTMLElement*>(p.el("pi")))->setValue(String("v"), es_for_test());
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("lp"), "0");
+  static_cast<html::HTMLInputElement*>(static_cast<html::HTMLElement*>(p.el("pi")))->setValue(String(""), es_for_test());
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("lp"), "12");
+  // :focus-within holds for the ancestors of the focused element; moving it out takes the state away from them, and
+  // dom reports nothing about that.
+  p.doc->setFocusedElement(p.el("fi"));
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("z"), "13");
+  RefPtr<dom::Element> moved(p.el("tt"));
+  moved->remove();
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("z"), "0");
+  p.el("tw")->appendChild(moved, es_for_test());
+  p.engine->recalcStyle();
+  EXPECT_EQ(p.order("z"), "13");
+}
+
 TEST(InvalidationCounts, TextChangesWaitForTheEngineToForwardThem) {
   // StyleEngine::childrenChanged returns before the handler on TextChanged (a contract change request): the handler's
   // part is exercised directly here. `:empty` depends on whether the text is empty (Selectors 4 §14.2).
@@ -783,6 +849,116 @@ TEST(InvalidationDifferential, RandomMutationsAgreeWithFreshMatching) {
   for (const char* s : selectors) {
     for (uint32_t seed : {1u, 2u, 3u}) {
       differential(s, seed);
+      if (web::testing::currentTestFailed()) return;
+    }
+  }
+}
+
+namespace {
+
+// The oracle for what a query cannot reach (shadow trees, ::part(), ::slotted(), pseudo-elements): the stored styles after
+// the incremental recalc must equal a full restyle of the document.
+void differentialFullRestyle(const char* docRule, const char* shadowRule, uint32_t seed) {
+  std::string html = "<!DOCTYPE html><style>";
+  html += docRule;
+  html += " { order: 7; content: 'x' }</style><div id=c><div id=h1 class=host><template shadowrootmode=open><style>";
+  html += shadowRule;
+  html += " { order: 8; content: 'x' }</style><span id=s1 class=in part=p1><slot></slot></span><div id=s2 class=in2><slot name=n></slot><i id=s5></i></div>"
+          "<x-i id=s3 exportparts='ip:fw'><template shadowrootmode=open><u id=t1 part=ip></u></template><q id=s4></q></x-i></template>"
+          "<b id=l1 class=lc></b><b id=l2 slot=n></b><b id=l3></b></div></div><div id=o></div>";
+  Page p(String::fromUtf8(html));
+  ExceptionState es;
+  std::mt19937 rng(seed);
+  const char* classes[] = {"a", "b"};
+  auto all = [&]() {
+    std::vector<dom::Element*> out;
+    p.forEachElement([&](dom::Element& e) {
+      if (!(e.localName() == "style") && !(e.localName() == "html") && !(e.localName() == "head") && !(e.localName() == "body")) out.push_back(&e);
+    });
+    return out;
+  };
+  auto read = [&]() {
+    std::vector<std::string> values;
+    p.forEachElement([&](dom::Element& e) {
+      std::string v = e.localName().toUtf8() + "#" + e.idAttribute().toUtf8() + "=";
+      v += e.computedStyle() ? std::to_string(e.computedStyle()->order()) : "none";
+      const auto& before = e.pseudoElementStyle(dom::PseudoKey(dom::PseudoId::Before));
+      v += before ? "+b" + std::to_string(before->order()) : "";
+      values.push_back(std::move(v));
+    });
+    return values;
+  };
+  for (int step = 0; step < 40; ++step) {
+    auto elements = all();
+    if (elements.empty()) return;
+    dom::Element* e = elements[rng() % elements.size()];
+    const char* what = "";
+    switch (rng() % 8) {
+      case 0: case 1: case 2:
+        p.toggle(*e, classes[rng() % 2]);
+        what = "class";
+        break;
+      case 3: {
+        const auto name = dom::QualifiedName::attribute(rng() % 2 ? "part" : "exportparts");
+        if (e->hasAttribute(name)) e->removeAttribute(name);
+        else e->setAttribute(name, AtomicString(rng() % 2 ? "p1" : "ip:p1"));
+        what = "part";
+        break;
+      }
+      case 4: {
+        const auto name = dom::QualifiedName::attribute("slot");
+        if (e->hasAttribute(name)) e->removeAttribute(name);
+        else e->setAttribute(name, AtomicString("n"));
+        what = "slot";
+        break;
+      }
+      case 5: {
+        RefPtr<dom::Element> n = p.doc->createElement(AtomicString(rng() % 2 ? "i" : "b"), es);
+        if (rng() % 2) n->setAttribute(classAttr(), AtomicString(classes[rng() % 2]));
+        e->appendChild(n, es);
+        what = "insert";
+        break;
+      }
+      case 6:
+        if (!(e->localName() == "slot") && !e->authorShadowRoot()) e->remove();
+        what = "remove";
+        break;
+      default:
+        p.doc->setHoverElement(rng() % 3 ? elements[rng() % elements.size()] : nullptr);
+        what = "hover";
+        break;
+    }
+    p.engine->recalcStyle();
+    const std::vector<std::string> incremental = read();
+    p.doc->documentElement()->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+    p.engine->recalcStyle();
+    const std::vector<std::string> full = read();
+    if (incremental != full) {
+      std::string difference;
+      for (size_t i = 0; i < incremental.size() && i < full.size(); ++i) {
+        if (incremental[i] != full[i]) difference += " [" + incremental[i] + " vs " + full[i] + "]";
+      }
+      EXPECT_EQ(difference, "") << docRule << " / " << shadowRule << " seed " << seed << " step " << step << " after " << what;
+      return;
+    }
+  }
+}
+
+}  // namespace
+
+TEST(InvalidationDifferential, ShadowRulesAgreeWithAFullRestyle) {
+  const char* docRules[] = {".a::part(p1)", ".a::part(fw)", ".a ::part(p1)", "::part(p1):hover", ".a > .b", ".a .lc", ".a::before", ".a + .b::before", ":hover::before", ".a:has(.b)::before", ".host:has(.a)", ".a::part(p1)::before", "::part(p1):hover::before", ".a.host", ".a > .host > .lc::before"};
+  const char* shadowRules[] = {":host(.a) .in", ":host(.a)", ":host(:hover) .in", ":host-context(.a) .in", ":host-context(.a)", ".a ::slotted(.b)", "::slotted(.a)", "slot::slotted(.a)", ".a::slotted(*)",
+                               ":host(.a) ::slotted(*)", ":host:has(.a)", ":host:has(.a) .in", ":host(:not(.a)) .in", ":host(:is(.a, .b)) > *", ".a .b", ".a + .b", "x-i::part(ip)", ".a::part(ip)", ":host .a", ":host > .a", "slot + .a", ".a slot", "::slotted(:hover)", ":host(:hover)", ":host(:hover)::before", ":host-context(:hover) .in", ":host-context(.a)::before", ".a::slotted(*)::before", "::slotted(.a)::before", ":host(.a)::before", ":host::before", ".a::before", ":host:has(> .a)", ":host:has(> .a)::after", ":host:has(:hover)", ":host:has(:hover) .in", ".a:has(.b)", "*:has(.a)", ":has(+ .a)"};
+  for (const char* rule : docRules) {
+    for (uint32_t seed : {1u, 2u, 3u, 4u}) {
+      differentialFullRestyle(rule, ".never", seed);
+      if (web::testing::currentTestFailed()) return;
+    }
+  }
+  for (const char* rule : shadowRules) {
+    for (uint32_t seed : {1u, 2u, 3u, 4u}) {
+      differentialFullRestyle(".never", rule, seed);
       if (web::testing::currentTestFailed()) return;
     }
   }

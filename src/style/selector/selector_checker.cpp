@@ -591,6 +591,7 @@ bool Matcher::matchPseudoElement(const SimpleSelector& s, const dom::Element& e,
       if (!crossShadowPseudo(s, e)) return false;
       Frame inner;
       inner.hostAsNormal = true;
+      inner.inSubject = frame.inSubject;
       return s.argument && matchArgument(*s.argument, e, inner);
     }
     if (s.pseudoElement == PseudoElement::Part) return matchPart(s, e);
@@ -958,6 +959,7 @@ bool Matcher::matchPseudoClass(const SimpleSelector& s, const dom::Element& e, c
       if (sheetHost_ != &e || !s.argument) return false;
       Frame inner;
       inner.hostAsNormal = true;
+      inner.inSubject = frame.inSubject;
       return matchArgument(*s.argument, e, inner);
     }
     case PseudoClass::HostContext: {
@@ -965,6 +967,7 @@ bool Matcher::matchPseudoClass(const SimpleSelector& s, const dom::Element& e, c
       if (sheetHost_ != &e || !s.argument) return false;
       Frame inner;
       inner.hostAsNormal = true;
+      inner.inSubject = frame.inSubject;
       for (const dom::Element* a = &e; a; a = parentOrHost(*a)) {
         if (matchArgument(*s.argument, *a, inner)) return true;
       }

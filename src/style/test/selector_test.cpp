@@ -19,6 +19,7 @@
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "framework/test.h"
+#include "html/elements/embedded/html_media_element.h"
 #include "html/elements/forms/html_input_element.h"
 #include "html/elements/html_element.h"
 #include "html/elements/interactive/html_dialog_element.h"
@@ -405,6 +406,67 @@ TEST(SelectorState, UAShadowPseudoElementsMatchThroughThePseudoAttribute) {
   root->appendChild(fake, es);
   q.update();
   EXPECT_EQ(q.computed(*fake, "order"), "0");
+}
+
+// What author sheets cannot name (Chrome 156 rejects them there; the UA sheets may): matched through a UA-mode parse.
+TEST(SelectorState, PseudoClassesOfUserAgentSheets) {
+  Page p(u"<!DOCTYPE html><div id=a><div id=b><i id=t></i></div></div><details id=dc></details><details id=do open></details>"
+         u"<dialog id=dg></dialog><h2 id=hh></h2><video id=v muted></video><audio id=au></audio><select id=lb multiple><option id=op></option></select>"
+         u"<select id=ml><button id=sb></button></select><select id=mi><option><input id=si></option></select>"
+         u"<datalist id=dl></datalist><input id=wl list=dl><input id=tx><input id=cb type=checkbox><meter id=mt value=1></meter><a id=ll href='#x'></a><a id=lx href='http://other/'></a>");
+  auto matching = [&](const char* selector) {
+    auto tokens = css::TokenizedText::tokenize(String(selector).view());
+    RefPtr<const css::SelectorList> list = css::parseSelectorList(tokens->range(), css::SelectorParserContext{css::ParserMode::UserAgent, nullptr, false, false, false, true});
+    if (!list) return std::string("<invalid>");
+    std::vector<std::string> names;
+    for (dom::Element* e = p.doc->documentElement(); e; e = dom::ElementTraversal::next(*e)) {
+      MatchContext ctx;
+      ctx.forQuery = true;
+      if (e->hasID() && SelectorChecker::matchList(*list, *e, ctx)) names.push_back(nameOf(*e));
+    }
+    return joined(names);
+  };
+  p.doc->setCSSTarget(p.el("t"));
+  EXPECT_EQ(matching(":target"), "t");
+  EXPECT_EQ(matching(":target-within"), "a b t");
+  EXPECT_EQ(matching("details:closed"), "dc");
+  EXPECT_EQ(matching("details:open"), "do");
+  EXPECT_EQ(matching(":heading"), "hh");
+  EXPECT_EQ(matching(":heading(2)"), "hh");
+  EXPECT_EQ(matching(":heading(1, 3)"), "");
+  EXPECT_EQ(matching(":paused"), "v au");
+  static_cast<html::HTMLMediaElement*>(static_cast<html::HTMLElement*>(p.el("v")))->setMuted(true);
+  EXPECT_EQ(matching(":muted"), "v");
+  EXPECT_EQ(matching(":playing, :buffering, :stalled, :seeking, :volume-locked"), "");
+  EXPECT_EQ(matching(":-internal-list-box"), "lb");
+  EXPECT_EQ(matching(":-internal-is-html").empty(), false);
+  EXPECT_EQ(matching(":-internal-has-datalist"), "wl");
+  EXPECT_EQ(matching("input:-internal-text-field"), "si wl tx");
+  EXPECT_EQ(matching(":-internal-select-has-slotted-button"), "ml");
+  EXPECT_EQ(matching(":-internal-select-contains-input"), "");
+  ExceptionState es;
+  p.el("mi")->appendChild(p.doc->createElement(AtomicString("input"), es), es);
+  EXPECT_EQ(matching(":-internal-select-contains-input"), "mi");
+  EXPECT_EQ(matching(":local-link"), "ll");
+  EXPECT_EQ(matching(":has-slotted, :blank, :filtered, :active-option, :overscroll-open, :current, :past, :future, :unbounded, :granted"), "");
+  EXPECT_EQ(matching(":horizontal, :vertical, :decrement, :increment, :start, :end, :double-button, :single-button, :no-button, :corner-present"), "");
+  EXPECT_EQ(matching(":-internal-spatial-navigation-focus, :-internal-multi-select-focus, :-internal-has-open-menuitem"), "");
+  EXPECT_EQ(matching(":-webkit-full-screen, :-webkit-full-screen-ancestor, :-webkit-full-screen-document, :-webkit-full-page-media"), "");
+  p.doc->setFullscreenElement(p.el("b"));
+  EXPECT_EQ(matching(":fullscreen"), "b");
+  EXPECT_EQ(matching(":-webkit-full-screen-ancestor"), "a");
+  EXPECT_EQ(matching(":modal"), "b");
+  p.doc->setFullscreenElement(nullptr);
+  // The host's appearance as seen from its UA shadow tree.
+  dom::ShadowRoot* root = p.el("mt")->userAgentShadowRoot();
+  ASSERT_TRUE(root);
+  dom::Element* bar = dom::ElementTraversal::firstWithin(*root);
+  ASSERT_TRUE(bar);
+  auto tokens = css::TokenizedText::tokenize(String(":-internal-shadow-host-has-non-auto-appearance").view());
+  RefPtr<const css::SelectorList> list = css::parseSelectorList(tokens->range(), css::SelectorParserContext{css::ParserMode::UserAgent, nullptr, false, false, false, true});
+  MatchContext ctx;
+  ctx.forQuery = true;
+  EXPECT_TRUE(SelectorChecker::matchList(*list, *bar, ctx));
 }
 
 TEST(SelectorQueryEngine, FastPathsAgreeWithTheGeneralWalk) {

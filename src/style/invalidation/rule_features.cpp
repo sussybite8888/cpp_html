@@ -392,10 +392,18 @@ class FeatureExtractor {
     }
   }
 
-  void compound(const SimpleSelector* c, uint32_t n, const Filter& filter, const Position& pos, int depth) {
+  void compound(const SimpleSelector* c, uint32_t n, const Filter& filter, const Position& outer, int depth) {
     if (depth > kMaxExtractionDepth) {
       set_.everything_ = true;
       return;
+    }
+    // :host(.a) .b, :host:has(.a) .b: what stands right of a compound on the host is in the shadow tree below it.
+    Position pos = outer;
+    for (uint32_t i = 0; i < n; ++i) {
+      if (c[i].match == SelectorMatch::PseudoClass &&
+          (c[i].pseudoClass == PseudoClass::Host || c[i].pseudoClass == PseudoClass::HostFunction || c[i].pseudoClass == PseudoClass::HostContext)) {
+        pos.crossesShadow = true;
+      }
     }
     // Structural changes look a sibling's features up; a compound without one can be any sibling.
     if (pos.kind == Position::Kind::Siblings && !filter.keyed()) {
@@ -460,14 +468,8 @@ class FeatureExtractor {
         if (s.argument) collectHas(*s.argument, 0, false);
         return;
       case PseudoClass::HostFunction:
-      case PseudoClass::Host: {
-        // :host(.a) .b: .b is in the shadow tree below the host.
-        if (!s.argument) return;
-        Position inHost = pos;
-        inHost.crossesShadow = true;
-        list(*s.argument, inHost, depth);
+        if (s.argument) list(*s.argument, pos, depth);
         return;
-      }
       case PseudoClass::HostContext: {
         // The feature can be on any shadow-including ancestor of the host: restyle everything below that element.
         if (!s.argument) return;

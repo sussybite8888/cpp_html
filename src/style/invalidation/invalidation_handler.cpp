@@ -213,6 +213,7 @@ class Change {
 
   // Selectors 4 §4.5, style.md §7.1: an element or text arrives (after the fact) or leaves (still in place).
   void hasPositionChanged(dom::ContainerNode& parent, dom::Node& changed, dom::Node* previous) {
+    if (!changed.isElementNode() && !changed.isTextNode()) return;
     dom::Element* parentElement = flagsHolder(parent);
     dom::Element* before = previousElement(previous);
     const uint32_t relevant = kAffectedBySubjectHas | kAffectedByNonSubjectHas | kAncestorsOrAncestorSiblingsAffectedByHas | kSiblingsAffectedByHas;
