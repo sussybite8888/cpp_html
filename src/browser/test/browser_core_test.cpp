@@ -750,6 +750,59 @@ TEST(HeadlessRenderer, FullPageBitmapCoversTheDocument) {
   EXPECT_EQ(small->height(), 720);
 }
 
+namespace {
+// tests/pages/positioned/pos-sticky-01.html: Chrome reports scrollY 200 and keeps the bar at the top of the viewport.
+const char kStickyScrollPage[] =
+    "<!doctype html><style>.s{position:sticky;top:0;background:#9bd;height:30px}body{margin:0}"
+    ".c{height:1000px;background:#eee}</style><body><div class=s>sticky</div><div class=c></div>"
+    "<script>scrollTo(0,200)</script>";
+}  // namespace
+
+// window.scrollTo really scrolls a page with a sticky box. The sticky pages' images need the sticky offset below, not an
+// unscrolled page that happens to look the same (document.scrollY is part of the layout metric).
+TEST(HeadlessRenderer, ScrollToScrollsAPageWithAStickyBox) {
+  useBindings();
+  std::string path = tempFile("sticky_scroll.html", kStickyScrollPage);
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load(path, nullptr));
+  if (!jsAvailable(r.page())) return;
+  EXPECT_TRUE(r.waitUntilSettled());
+  EXPECT_EQ(*r.evaluate(u"String(scrollY)", "about:blank"), String("200"));
+  JsonValue json = r.layoutJson();
+  EXPECT_EQ(json["document"]["scrollY"].asInt(), 200);
+  EXPECT_EQ(json["document"]["scrollHeight"].asInt(), 1030);
+}
+
+// CSS Position 3 §3.4, end to end through html_render's pipeline: layout-positioned fills StickyData and computeOffset,
+// paint-core applies the offset. Until both land the bar scrolls out of view (pos-sticky-01, -04 and -08 fail their images).
+TEST(HeadlessRenderer, StickyBoxStaysInViewAfterScrollTo) {
+  TEST_SKIP_UNTIL("paint-core");
+  useBindings();
+  std::string path = tempFile("sticky_scroll.html", kStickyScrollPage);
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load(path, nullptr));
+  if (!jsAvailable(r.page())) return;
+  EXPECT_TRUE(r.waitUntilSettled());
+  JsonValue json = r.layoutJson();
+  bool foundBar = false;
+  for (size_t i = 0; i < json["nodes"].size(); ++i) {
+    const JsonValue& node = json["nodes"][i];
+    if (node["tag"].asString() != "div" || !node["box"].isArray()) continue;
+    if (node["box"][size_t(3)].asInt() != 30) continue;
+    foundBar = true;
+    EXPECT_EQ(node["box"][size_t(1)].asInt(), 200);  // the dump is in document coordinates, as in the Chrome reference
+  }
+  EXPECT_TRUE(foundBar);
+  RefPtr<gfx::Bitmap> bitmap = r.renderBitmap();
+  ASSERT_TRUE(bitmap);
+  gfx::Color bar = bitmap->pixel(640, 15);
+  EXPECT_EQ(int(bar.r8()), 0x99);
+  EXPECT_EQ(int(bar.g8()), 0xbb);
+  EXPECT_EQ(int(bar.b8()), 0xdd);
+}
+
 TEST(HeadlessRenderer, DevicePixelRatioScalesTheBitmap) {
   HeadlessOptions options;
   options.viewportWidth = 300;
