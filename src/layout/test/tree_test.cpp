@@ -4,6 +4,7 @@
 // "::pseudo", "anon"; floats and out-of-flow boxes are marked; text is quoted.
 #include <algorithm>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 #include "base/exception_state.h"
@@ -12,6 +13,7 @@
 #include "dom/character_data.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "framework/test.h"
 #include "html/elements/html_element.h"
@@ -488,6 +490,28 @@ TEST(LayoutTree, FirstLetterInBeforeAndIncrementally) {
   EXPECT_EQ(p.dump("b"), "");
 }
 
+TEST(LayoutTree, FirstLetterPunctuationInEarlierText) {
+  Page p(u"<!doctype html><style>p::first-letter{color:red}</style><body><p id=a><span>\"</span>y</p><p id=b>\"<b id=c>y</b>z</p><p id=d>\"</p>"
+         u"<p id=e>\xA0z</p><p id=f><b>\xA0</b>y</p><p id=g>\"<b>\"</b>y</p>");
+  EXPECT_EQ(p.dump("a"), "Inline span\n  Inline ::first-letter\n    Text \"\"\"\n  Text \"\"\nText \"y\"\n");
+  EXPECT_EQ(p.generated("b", dom::PseudoId::FirstLetter), std::string("\""));
+  EXPECT_EQ(p.generated("d", dom::PseudoId::FirstLetter), std::string("(none)"));
+  EXPECT_EQ(p.generated("e", dom::PseudoId::FirstLetter), std::string("\xC2\xA0z"));
+  EXPECT_EQ(p.generated("f", dom::PseudoId::FirstLetter), std::string("y"));
+  EXPECT_EQ(p.generated("g", dom::PseudoId::FirstLetter), std::string("\""));
+  // The split depends on the later text: it goes when that text goes, and comes back with it.
+  ExceptionState es;
+  RefPtr<dom::Element> c(&p.el("c"));
+  p.el("b").removeChild(*c, es);
+  p.el("b").removeChild(*p.el("b").lastChild(), es);
+  p.update();
+  EXPECT_EQ(p.dump("b"), "Text \"\"\"\n");
+  p.el("b").appendChild(c.get(), es);
+  p.update();
+  EXPECT_EQ(p.generated("b", dom::PseudoId::FirstLetter), std::string("\""));
+  EXPECT_EQ(static_cast<LayoutText*>(p.el("b").firstChild()->layoutObject())->textStartOffset(), 1u);
+}
+
 // --- top layer and shadow trees -------------------------------------------------------------------------------
 
 TEST(LayoutTree, TopLayerAndBackdrop) {
@@ -535,6 +559,53 @@ TEST(LayoutTree, RemovingAnAncestorDetachesTopLayerDescendants) {
   EXPECT_TRUE(keep->layoutObject() == nullptr);
   p.doc->removeFromTopLayer(*keep);
   p.update();
+}
+
+TEST(LayoutTree, NestedTopLayerElementsAndAThird) {
+  // Detaching the outer element also destroys the inner one's box: the view's child list must not be walked across it.
+  Page p(u"<!doctype html><body><dialog id=a open>x<dialog id=b open>y</dialog></dialog><dialog id=c open>z</dialog>");
+  p.doc->addToTopLayer(p.el("a"));
+  p.doc->addToTopLayer(p.el("b"));
+  p.update();
+  p.doc->addToTopLayer(p.el("c"));
+  p.update();
+  ASSERT_EQ(p.view->topLayerBoxes().size(), size_t(3));
+  p.doc->removeFromTopLayer(p.el("c"));
+  p.update();
+  ASSERT_EQ(p.view->topLayerBoxes().size(), size_t(2));
+  EXPECT_EQ(p.obj("c").parent()->node(), p.doc->body());
+  EXPECT_EQ(p.dump("a"), "Text \"x\"\n");
+}
+
+TEST(LayoutTree, TopLayerDescendantBeforeItsAncestor) {
+  // a contains b contains c; re-adding a puts it behind its descendants, whose boxes must survive its rebuild.
+  Page p(u"<!doctype html><body><dialog id=a open>1<dialog id=b open>2<dialog id=c open>3</dialog></dialog></dialog>");
+  for (const char* id : {"a", "b", "c"}) p.doc->addToTopLayer(p.el(id));
+  p.update();
+  p.doc->addToTopLayer(p.el("a"));
+  p.update();
+  ASSERT_EQ(p.view->topLayerBoxes().size(), size_t(3));
+  EXPECT_TRUE(p.view->topLayerBoxes()[0] == &p.obj("b"));
+  EXPECT_TRUE(p.view->topLayerBoxes()[1] == &p.obj("c"));
+  EXPECT_TRUE(p.view->topLayerBoxes()[2] == &p.obj("a"));
+  const std::string stable = p.dumpView();
+  auto* first = &p.obj("b");
+  p.update();
+  EXPECT_TRUE(&p.obj("b") == first);  // nothing changed, nothing rebuilt
+  EXPECT_EQ(p.dumpView(), stable);
+}
+
+TEST(LayoutTree, TopLayerChangesReevaluateWhiteSpace) {
+  Page p(u"<!doctype html><body><div id=r><b>x</b> <dialog id=d open>y</dialog> <b>z</b></div>");
+  const std::string before = p.dump("r");
+  p.doc->addToTopLayer(p.el("d"));
+  p.update();
+  const std::string entered = p.dump("r");
+  p.view->treeBuilder().rebuildAll(*p.doc);
+  EXPECT_EQ(entered, p.dump("r"));
+  p.doc->removeFromTopLayer(p.el("d"));
+  p.update();
+  EXPECT_EQ(p.dump("r"), before);
 }
 
 TEST(LayoutTree, UAShadowTreesAndSlots) {
@@ -721,6 +792,102 @@ TEST(LayoutTreeUpdate, DisplayContentsToggleAndStyleSharing) {
   EXPECT_EQ(p.dump("h"), "Box section#c\n  Text \"x\"\n");
 }
 
+TEST(LayoutTreeUpdate, GeneratedContentOfDisplayContents) {
+  Page p(u"<!doctype html><style>.q::before{content:'B'}.q::after{content:'A'}.c{display:contents}#p::after{content:'E'}</style><body>"
+         u"<div id=p><div id=q class=q>x</div></div>");
+  auto cls = dom::QualifiedName::attribute(AtomicString("class"));
+  const char* contents = "Inline ::before\n  Text \"B\"\nText \"x\"\nInline ::after\n  Text \"A\"\nInline ::after\n  Text \"E\"\n";
+  p.el("q").setAttribute(cls, AtomicString("q c"));
+  p.update();
+  EXPECT_EQ(p.dump("p"), contents);
+  // A sync with nothing to do keeps the objects where they are.
+  const LayoutObject* beforeBox = p.el("q").pseudoElementLayoutObject(dom::PseudoKey(dom::PseudoId::Before));
+  ExceptionState es;
+  RefPtr<dom::Element> added = p.doc->createElement(AtomicString("i"), es);
+  p.el("q").appendChild(added.get(), es);
+  p.update();
+  EXPECT_TRUE(p.el("q").pseudoElementLayoutObject(dom::PseudoKey(dom::PseudoId::Before)) == beforeBox);
+  // New children go between the element's pseudos and in front of its parent's ::after.
+  EXPECT_EQ(p.dump("p"), "Inline ::before\n  Text \"B\"\nText \"x\"\nInline i\nInline ::after\n  Text \"A\"\nInline ::after\n  Text \"E\"\n");
+  added->remove();
+  p.update();
+  EXPECT_EQ(p.dump("p"), contents);
+  // A script-inserted element, then its removal with its generated boxes.
+  RefPtr<dom::Element> second = p.doc->createElement(AtomicString("span"), es);
+  second->setAttribute(cls, AtomicString("q c"));
+  second->appendChild(p.doc->createTextNode(String(u"y")), es);
+  p.el("p").appendChild(second.get(), es);
+  p.update();
+  std::string incremental = p.dump("p");
+  p.view->treeBuilder().rebuildAll(*p.doc);
+  EXPECT_EQ(incremental, p.dump("p"));
+  second->remove();
+  p.update();
+  EXPECT_EQ(p.dump("p"), contents);
+  // Out again: its pseudos go, the box's come back.
+  p.el("q").setAttribute(cls, AtomicString("q"));
+  p.update();
+  EXPECT_EQ(p.dump("q"), "Inline ::before\n  Text \"B\"\nText \"x\"\nInline ::after\n  Text \"A\"\n");
+}
+
+TEST(LayoutTreeUpdate, StaleDisplayContentsPseudosInAShadowHost) {
+  // The element leaves the flat tree without a detach (slot reassignment): its generated boxes go with the walk, even
+  // when the cursor stands on them.
+  Page p(u"<!doctype html><style>.q::before{content:'B'}.q::after{content:'A'}.c{display:contents}</style><body>"
+         u"<div id=h><div id=q class='q c' slot=s>x</div><i id=i>k</i></div>");
+  ExceptionState es;
+  dom::ShadowRootInit init;
+  RefPtr<dom::ShadowRoot> root = p.el("h").attachShadow(init, es);
+  RefPtr<dom::Element> namedSlot = p.doc->createElement(AtomicString("slot"), es);
+  namedSlot->setAttribute(dom::QualifiedName::attribute(AtomicString("name")), AtomicString("s"));
+  root->appendChild(namedSlot, es);
+  root->appendChild(p.doc->createElement(AtomicString("slot"), es), es);
+  p.update();
+  const std::string withBoth = p.dump("h");
+  p.el("q").setAttribute(dom::QualifiedName::attribute(AtomicString("slot")), AtomicString("gone"));
+  p.update();
+  EXPECT_EQ(p.dump("h"), "Inline i#i\n  Text \"k\"\n");
+  p.el("q").setAttribute(dom::QualifiedName::attribute(AtomicString("slot")), AtomicString("s"));
+  p.update();
+  EXPECT_EQ(p.dump("h"), withBoth);
+}
+
+TEST(LayoutTreeUpdate, NeutralChildLeavesABlockInInlineWrapper) {
+  Page p(u"<!doctype html><style>.f{float:left}</style><body><span id=s><div id=a>a</div><div id=b>b</div></span>");
+  p.el("b").setAttribute(dom::QualifiedName::attribute(AtomicString("class")), AtomicString("f"));
+  p.update();
+  const std::string incremental = p.dump("s");
+  EXPECT_EQ(incremental, "Box anon\n  Box div#a\n    Text \"a\"\nBox div#b float\n  Text \"b\"\n");
+  p.view->treeBuilder().rebuildAll(*p.doc);
+  EXPECT_EQ(incremental, p.dump("s"));
+}
+
+TEST(LayoutTreeUpdate, WhiteSpaceBesideMarkersAndFlowChanges) {
+  Page p(u"<!doctype html><style>.o{float:left}.p{white-space:pre}</style><body>"
+         u"<ul style=list-style-position:inside><li id=l> <b>x</b></li></ul><div id=r><b id=b>x</b> <b>y</b></div><div id=w> </div>");
+  const std::string item = p.dump("l");
+  ExceptionState es;
+  p.el("l").appendChild(p.doc->createTextNode(String(u"z")), es);
+  p.update();
+  EXPECT_EQ(p.dump("l"), item + "Text \"z\"\n");
+  auto cls = dom::QualifiedName::attribute(AtomicString("class"));
+  for (const char* value : {"o", ""}) {  // the space after the first <b> depends on whether that <b> floats
+    p.el("b").setAttribute(cls, AtomicString(value));
+    p.update();
+    const std::string incremental = p.dump("r");
+    p.view->treeBuilder().rebuildAll(*p.doc);
+    EXPECT_EQ(incremental, p.dump("r")) << value;
+  }
+  // `white-space` decides whether white space alone produces anything.
+  EXPECT_EQ(p.dump("w"), "");
+  p.el("w").setAttribute(cls, AtomicString("p"));
+  p.update();
+  EXPECT_EQ(p.dump("w"), "Text \" \"\n");
+  p.el("w").setAttribute(cls, AtomicString(""));
+  p.update();
+  EXPECT_EQ(p.dump("w"), "");
+}
+
 TEST(LayoutTreeUpdate, GeneratedStylesFollowTheirElement) {
   Page p(u"<!doctype html><style>#a::before{content:'x';color:red}.on::before{color:blue !important}"
          u".gone::before{content:none !important}.more::after{content:'y'}</style><body><div id=a>t</div>");
@@ -798,7 +965,7 @@ TEST(LayoutTreeUpdate, ContentAndMarkerPositionChangesRebuild) {
 }
 
 TEST(LayoutTree, GeneratedChildrenOnFormControls) {
-  // Chrome: not in text controls or a platform <select>; a checkbox and a button do generate them.
+  // Chrome: not in text controls or a platform <select>; a checkbox and a <button> do generate them.
   Page p(u"<!doctype html><style>*::before{content:'g'}</style><body><input id=t><textarea id=a></textarea><select id=s></select>"
          u"<input id=c type=checkbox><button id=b>x</button>");
   dom::PseudoKey key(dom::PseudoId::Before);
@@ -825,7 +992,7 @@ TEST(LayoutTreeUpdate, RootDisplayToggle) {
 TEST(LayoutTreeUpdate, SameResultAsFullRebuild) {
   // Whatever a series of mutations does, the incremental tree equals a fresh build.
   Page p(u"<!doctype html><style>.b{display:block}.i{display:inline}.f{float:right}.c{display:contents}.n{display:none}"
-         u".l{display:list-item}.b::before{content:'B'}</style><body><div id=r>a<b id=b>b</b> <i id=i>c</i><div id=d>d</div> e</div>");
+         u".l{display:list-item}.b::before{content:'B'}.c::before{content:'C'}.c::after{content:'D'}</style><body><div id=r>a<b id=b>b</b> <i id=i>c</i><div id=d>d</div> e</div>");
   const char* classes[] = {"b", "i", "f", "c", "n", "l", ""};
   const char* ids[] = {"b", "i", "d"};
   unsigned seed = 12345;
@@ -848,6 +1015,88 @@ TEST(LayoutTreeUpdate, SameResultAsFullRebuild) {
     const std::string incremental = p.dump("r");
     p.view->treeBuilder().rebuildAll(*p.doc);
     ASSERT_EQ(incremental, p.dump("r")) << "step " << step;
+  }
+}
+
+TEST(LayoutTreeUpdate, RandomMutationsMatchAFullRebuild) {
+  // Nested elements, generated content, list items, first letters, the top layer, slots, moves, text and white space. The
+  // trees are compared every few steps, so that what one step leaves behind can trip a later one. Swept over 4,000 runs
+  // when the builder last changed; `run` is the only seed, so widen the loop to repeat that.
+  const std::u16string markup =
+      u"<!doctype html><style>.b{display:block}.i{display:inline}.f{float:left}.c{display:contents}.n{display:none}.a{position:absolute}"
+      u".l{display:list-item}.ib{display:inline-block}.fx{display:flex}.p{white-space:pre}.m{list-style-position:inside}"
+      u".g::before{content:'G' counter(x)}.g::after{content:'H'}.t{counter-increment:x}#e3::first-letter,#e5::first-letter,#e7::first-letter,#e9::first-letter,#e10::first-letter,#e12::first-letter{color:red}"
+      u"::backdrop{display:block}</style><body>"
+      u"<div id=r>a <b id=e0>b<i id=e1> c </i></b> <i id=e2>\"</i><div id=e3>d<span id=e4>e</span> </div> f<p id=e5> g</p><dialog id=e6>h<q id=e7>j</q></dialog>"
+      u"<dialog id=e8><span id=e9>k</span></dialog><ul id=e10><li id=e11>l</li> <li id=e12> m</li></ul></div>";
+  const char* classes[] = {"", "b", "i", "f", "c", "n", "a", "l", "ib", "fx", "p", "m", "g", "t", "c g", "b g", "l g", "f g", "i g t", "l m g"};
+  const int kElements = 13;
+  std::vector<std::string> ids;
+  for (int i = 0; i < kElements; ++i) ids.push_back("e" + std::to_string(i));
+  for (unsigned run = 1; run <= 16; ++run) {
+    Page p(markup);
+    {  // Slots: elements leave and enter the flat tree without any removal.
+      ExceptionState es;
+      dom::ShadowRootInit init;
+      RefPtr<dom::ShadowRoot> root = p.el("e3").attachShadow(init, es);
+      RefPtr<dom::Element> named = p.doc->createElement(AtomicString("slot"), es);
+      named->setAttribute(dom::QualifiedName::attribute(AtomicString("name")), AtomicString("s"));
+      root->appendChild(named, es);
+      root->appendChild(p.doc->createElement(AtomicString("slot"), es), es);
+      p.update();
+    }
+    unsigned seed = run * 2654435761u;
+    auto random = [&](unsigned n) {
+      seed = seed * 1103515245 + 12345;
+      return (seed >> 12) % n;
+    };
+    auto cls = dom::QualifiedName::attribute(AtomicString("class"));
+    for (int step = 0; step < 150; ++step) {
+      ExceptionState es;
+      dom::Element& e = p.el(ids[random(kElements)].c_str());
+      dom::Element& other = p.el(ids[random(kElements)].c_str());
+      switch (random(12)) {
+        case 0: case 1: case 2: case 3:
+          e.setAttribute(cls, AtomicString(classes[random(sizeof(classes) / sizeof(classes[0]))]));
+          break;
+        case 4:
+          if (!other.contains(&e)) e.parentNode()->insertBefore(&other, &e, es);
+          break;
+        case 5:
+          if (!e.contains(&other)) other.appendChild(&e, es);
+          break;
+        case 6: {
+          static const char16_t* const kTexts[] = {u" ", u"t", u"\"", u"(", u"\xA0", u"\n", u"x y"};
+          e.parentNode()->insertBefore(p.doc->createTextNode(String(kTexts[random(7)])), &e, es);
+          break;
+        }
+        case 7:
+          p.doc->addToTopLayer(e);
+          break;
+        case 8:
+          p.doc->removeFromTopLayer(e);
+          break;
+        case 9: {
+          static const char* const kSlots[] = {"s", "x", ""};
+          e.setAttribute(dom::QualifiedName::attribute(AtomicString("slot")), AtomicString(kSlots[random(3)]));
+          break;
+        }
+        case 10:
+          if (!e.contains(&p.el("e3"))) p.el("e3").appendChild(&e, es);
+          break;
+        default:
+          if (dom::Node* c = e.firstChild(); c && c->isTextNode()) {
+            RefPtr<dom::Node> keep(c);
+            e.removeChild(*c, es);
+          }
+          break;
+      }
+      p.update();
+      if (step % 3) continue;
+      const std::string incremental = p.dumpView();
+      p.view->treeBuilder().rebuildAll(*p.doc);
+      ASSERT_EQ(incremental, p.dumpView()) << "run " << run << " step " << step;
+    }
   }
 }
 
@@ -1001,8 +1250,10 @@ TEST(LayoutTreeHostile, CounterExtremes) {
   std::u16string css = u"<!doctype html><style>@counter-style huge{system:symbolic;symbols:a}@counter-style big{system:additive;additive-symbols:1 a}"
                        u"@counter-style pad{system:extends decimal;pad:999999999 'x'}#h::before{content:counter(n,huge)}#i::before{content:counter(n,big)}"
                        u"#j::before{content:counter(n,pad)}#k{counter-reset:n 2147483647;counter-increment:n 2147483647}#k::before{content:counter(n)}"
+                       u"@counter-style ea{system:additive;additive-symbols:1 ''}@counter-style es{system:symbolic;symbols:''}"
+                       u"#ea::before{content:counter(n,ea)}#es::before{content:counter(n,es)}"
                        u"#l{counter-reset:n -2147483648;counter-increment:n -2147483648}#l::before{content:counter(n)}"
-                       u"</style><body style='counter-reset:n 2147483647'><div id=h></div><div id=i></div><div id=j></div><div id=k></div><div id=l></div>";
+                       u"</style><body style='counter-reset:n 2147483647'><div id=h></div><div id=i></div><div id=j></div><div id=k></div><div id=l></div><div id=ea></div><div id=es></div>";
   Page p(css);
   // Representations longer than Blink's limit fall back to decimal instead of allocating.
   EXPECT_EQ(p.before("h"), std::string("2147483647"));
@@ -1010,6 +1261,9 @@ TEST(LayoutTreeHostile, CounterExtremes) {
   EXPECT_EQ(p.before("j"), std::string("2147483647"));
   EXPECT_EQ(p.before("k"), std::string("2147483647"));
   EXPECT_EQ(p.before("l"), std::string("-2147483648"));
+  // An empty symbol costs nothing to repeat, so only the count can stop it; Chrome's limit applies to the count.
+  EXPECT_EQ(p.before("ea"), std::string("2147483647"));
+  EXPECT_EQ(p.before("es"), std::string("2147483647"));
 }
 
 TEST(LayoutTreeHostile, LongCounterResetLists) {
@@ -1281,6 +1535,70 @@ TEST(Counters, RecomputedOnStructureChanges) {
   p.el("o").setAttribute(dom::QualifiedName::attribute(AtomicString("style")), AtomicString("list-style-type:upper-roman"));
   p.update();
   EXPECT_EQ(p.marker("a"), std::string("IX. "));
+}
+
+TEST(Counters, ListItemIncrementNeedsAListItem) {
+  Page p(u"<!doctype html><style>.c::before{content:counter(list-item)}</style><body><ol><li id=a class=c style=display:block>x</li>"
+         u"<li id=b class=c>x</li><li id=d class=c style=display:inline>x</li><li id=e class=c>x</li>"
+         u"<li id=f class=c style=display:contents>x</li><li id=g class=c>x</li></ol>");
+  EXPECT_EQ(p.before("a"), std::string("0"));
+  EXPECT_EQ(p.before("b"), std::string("1"));
+  EXPECT_EQ(p.before("d"), std::string("1"));
+  EXPECT_EQ(p.before("e"), std::string("2"));
+  EXPECT_EQ(p.before("f"), std::string("2"));
+  EXPECT_EQ(p.before("g"), std::string("3"));
+}
+
+TEST(Counters, MarkerTextReadsTheMarkerBox) {
+  Page p(u"<!doctype html><style>#b::marker{content:'M' counter(list-item)}#c{list-style-type:none}#d{list-style-type:'S'}</style><body>"
+         u"<ol><li id=a>x</li><li id=b>x</li><li id=c>x</li><li id=d>x</li></ol>");
+  EXPECT_EQ(markerTextFor(p.obj("a")).toUtf8(), std::string("1. "));
+  EXPECT_EQ(markerTextFor(p.obj("b")).toUtf8(), std::string("M2"));
+  EXPECT_EQ(markerTextFor(p.obj("c")).toUtf8(), std::string(""));
+  EXPECT_EQ(markerTextFor(p.obj("d")).toUtf8(), std::string("S"));
+}
+
+TEST(LayoutTreeProbes, Behaviours4) {
+  // tests/probes/layout-tree/behaviours-4.html as Chrome laid it out: ::first-letter across texts, generated content on
+  // form controls, the language of quotes, list-item increments and empty counter symbols.
+  auto read = [](const char* name) {
+    std::ifstream file(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/layout-tree/" + name);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+  };
+  std::string error;
+  std::optional<JsonValue> table = JsonValue::parse(read("behaviours-4.chrome.json"), &error);
+  ASSERT_TRUE(table.has_value()) << error;
+  std::map<std::string, std::map<std::string, std::string>> chrome;
+  for (const JsonValue& entry : table->asArray())
+    if (const std::string& pseudo = entry.get("pseudo").asString(); !pseudo.empty())
+      chrome[entry.get("id").asString()][pseudo] += entry.get("text").asString();
+  const std::string source = read("behaviours-4.html");
+  const String decoded = String::fromUtf8(source);
+  Page p(std::u16string(decoded.view()));
+  struct Kind {
+    const char* name;
+    dom::PseudoId id;
+  };
+  const Kind kinds[] = {{"first-letter", dom::PseudoId::FirstLetter}, {"before", dom::PseudoId::Before},
+                        {"after", dom::PseudoId::After}, {"marker", dom::PseudoId::Marker}};
+  size_t compared = 0;
+  for (dom::Node* n = p.doc->documentElement(); n; n = dom::NodeTraversal::next(*n)) {
+    if (!n->isElementNode()) continue;
+    auto& e = static_cast<dom::Element&>(*n);
+    const std::string id = e.idAttribute().string().toUtf8();
+    if (id.empty()) continue;
+    // Owned by layout-replaced-forms: the fallback content of a broken <img> and an <object>.
+    if (id == "m1" || id == "m3" || id == "m4" || id == "e6" || id == "e7") continue;
+    for (const Kind& kind : kinds) {
+      if (id == "h33" && kind.id == dom::PseudoId::Marker) continue;  // the marker of an <li> without an id inside it
+      const auto own = chrome[id].find(kind.name);
+      EXPECT_EQ(p.generated(id.c_str(), kind.id), own == chrome[id].end() ? std::string("(none)") : own->second) << id << "::" << kind.name;
+      ++compared;
+    }
+  }
+  EXPECT_TRUE(compared > 700u);
 }
 
 TEST(Quotes, NestingDepthAndLanguages) {

@@ -204,7 +204,9 @@ bool LayoutObject::isFixedPositioned() const {
 bool LayoutObject::isFloating() const {
   if (!isBox() || isView() || isOutOfFlowPositioned() || !style().isFloating() || isDocumentElement()) return false;
   // CSS Flexbox 1 §4 / Grid 2 §6: float does not apply to flex and grid items.
+  // An anonymous parent does not count: one in a flex container is on its way out (normalizeFlexOrGridItems).
   LayoutBox* p = parentBox();
+  while (p && p->isAnonymousBox()) p = p->parentBox();
   return !p || (p->formattingContextKind() != FormattingContextKind::Flex &&
                 p->formattingContextKind() != FormattingContextKind::Grid);
 }

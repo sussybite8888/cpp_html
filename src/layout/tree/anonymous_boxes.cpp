@@ -183,7 +183,7 @@ void LayoutTreeBuilder::normalizeInline(LayoutObject& inlineBox) {
       for (LayoutObject* i = c->firstChild(); i; i = i->nextSibling()) {
         const ChildClass k = classify(*i);
         keep |= k == ChildClass::Block;
-        broken |= k == ChildClass::Inline || k == ChildClass::Wrapper;
+        broken |= k != ChildClass::Block;  // a neutral child stays in the inline, between the wrappers
       }
       if (!keep || broken) unwrap(inlineBox, static_cast<LayoutBox&>(*c));
     }

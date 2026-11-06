@@ -69,6 +69,7 @@ class LayoutTreeBuilder {
   static int depthOf(const LayoutObject&);
   void reconcileFrom(dom::Element&);
   void moveToCursor(LayoutObject&, AttachContext&, LayoutObject*& cursor);
+  void reconcileContentsPseudo(dom::Element&, dom::PseudoId, AttachContext&, LayoutObject*& cursor);
   void syncDocument(dom::Document&);
   void syncLogicalText(dom::Text&, LayoutText&);
   void applyStyleChange(const style::StyleRecalcChange&);
@@ -109,7 +110,7 @@ class LayoutTreeBuilder {
   void updateFirstLetter(dom::Element&, LayoutObject& box);
   void undoFirstLetter(LayoutObject& letterBox);
   std::shared_ptr<const style::ComputedStyle> firstLetterStyle(dom::Element&) const;
-  LayoutText* findFirstLetterText(LayoutObject& box, const LayoutObject* existing, bool& reachedExisting) const;
+  LayoutText* findFirstLetterText(LayoutObject& box, size_t& length) const;
 
   LayoutView& view_;
   std::unordered_set<const dom::Element*> topLayerElements_;

@@ -347,7 +347,8 @@ std::unique_ptr<CounterStyle> makePredefined(const AtomicString& name) {
 
 // §2.2-§2.6: the algorithms; nullopt when the system cannot represent the value.
 std::optional<String> repeated(const String& symbol, uint32_t count) {
-  if (symbol.length() * uint64_t(count) > kCounterLengthLimit) return std::nullopt;
+  // The count on its own too: an empty symbol would otherwise loop `count` times for nothing.
+  if (count > kCounterLengthLimit || symbol.length() * uint64_t(count) > kCounterLengthLimit) return std::nullopt;
   StringBuilder sb;
   for (uint32_t i = 0; i < count; ++i) sb.append(symbol.view());
   return sb.toString();

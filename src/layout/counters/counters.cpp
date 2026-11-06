@@ -227,7 +227,7 @@ class Walker {
       if (work_ > kMaxWork) return set;
       set = instantiate(set, d.name, d.value, parent, scope);
     }
-    if (element && !explicitIncrement && isHTML(*element, kLiName())) {
+    if (element && !explicitIncrement && isHTML(*element, kLiName()) && styleIsListItem(s)) {
       Counter* c = nullptr;
       set = writable(set, listItemName(), parent, scope, c);
       c->value = clampedAdd(c->value, listStep());
@@ -353,7 +353,12 @@ class Walker {
     if (!n) n = currentElement_;
     if (n == localeFor_) return locale_;
     localeFor_ = n;
-    locale_ = n && n->isElementNode() ? static_cast<const dom::Element*>(n)->computeInheritedLanguage() : AtomicString();
+    const auto* e = n && n->isElementNode() ? static_cast<const dom::Element*>(n) : nullptr;
+    // Chrome: a <q> or <blockquote> quotes in the language around it, whatever its own lang says; any other element in
+    // its own (tests/probes/layout-tree/behaviours-4.html).
+    static const AtomicString kQ("q"), kBlockquote("blockquote");
+    if (e && (isHTML(*e, kQ) || isHTML(*e, kBlockquote))) e = dom::FlatTreeTraversal::parentElement(*e);
+    locale_ = e ? e->computeInheritedLanguage() : AtomicString();
     return locale_;
   }
 
@@ -537,13 +542,20 @@ String counterText(const LayoutObject& object, const AtomicString& name, const A
 }
 
 String markerTextFor(const LayoutObject& listItem) {
+  // The marker box holds what is shown (`content`, or the text CounterTree wrote); without one, the number it would show.
+  for (const LayoutObject* c = listItem.firstChild(); c; c = c->nextSibling()) {
+    if (!c->isPseudoElement() || c->pseudoKey().id != dom::PseudoId::Marker) continue;
+    StringBuilder sb;
+    for (const LayoutObject* o = c->firstChild(); o; o = o->nextInPreOrder(c))
+      if (o->isText()) sb.append(static_cast<const LayoutText*>(o)->text().view());
+    return sb.toString();
+  }
   LayoutView& view = listItem.view();
   Walker walker(view);
   String result;
   walker.target = &listItem;
   walker.onTarget = [&](Walker& w) {
     if (!w.capturedOrdinal) return;
-    // A `content` marker shows its generated text, not the counter: read it from the box when one exists.
     result = markerTextForListStyle(listItem.style().listStyleType(), *w.capturedOrdinal, w.registry());
   };
   walker.run();

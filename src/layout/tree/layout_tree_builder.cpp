@@ -10,6 +10,7 @@
 #include "dom/node_traversal.h"
 #include "html/elements/embedded/html_embedded_object.h"
 #include "html/elements/forms/html_input_element.h"
+#include "html/elements/forms/html_select_element.h"
 #include "layout/counters/counters.h"
 #include "layout/foreign_layout.h"
 #include "layout/layout_view.h"
@@ -84,16 +85,23 @@ std::unique_ptr<LayoutObject> createObject(dom::Element& e, const std::shared_pt
   return std::make_unique<LayoutBox>(&e, s);
 }
 
-// Blink CanHaveGeneratedChildren: text controls and a <select> drawn by the platform keep ::before and ::after out of
-// their inner boxes; other inputs (checkbox, button) do generate them.
+// Blink CanHaveGeneratedChildren (probed, tests/probes/layout-tree/behaviours-4.html): text controls, buttons made from
+// an <input> and a <select> drawn as a menu keep ::before and ::after out of their inner boxes; a list box and the other
+// inputs (checkbox, date, range) do generate them.
 bool canHaveGeneratedChildren(const dom::Element& e, const style::ComputedStyle& s) {
   if (e.namespaceURI() != htmlNamespace()) return true;
   static const AtomicString kTextarea("textarea"), kSelect("select"), kInput("input");
   if (e.localName() == kTextarea) return false;
-  if (e.localName() == kSelect) return s.appearance() == style::EAppearance::BaseSelect;
+  if (e.localName() == kSelect) {
+    if (s.appearance() == style::EAppearance::BaseSelect) return true;
+    const auto* select = dynamic_cast<const html::HTMLSelectElement*>(&e);
+    return select && select->displaySize() > 1;
+  }
   if (e.localName() == kInput) {
     const auto* input = dynamic_cast<const html::HTMLInputElement*>(&e);
-    return !input || !html::forms::isTextInputType(input->inputType());
+    if (!input) return true;
+    const html::forms::InputType type = input->inputType();
+    return !html::forms::isTextInputType(type) && !html::forms::isButtonType(type) && type != html::forms::InputType::Number;
   }
   return true;
 }
@@ -144,14 +152,26 @@ LayoutObject* physicalInsertionPoint(LayoutObject* logical) {
 }
 
 // The generated children of `node` that come after its flat-tree children: the cursor stops there.
-bool isTrailingPseudoOf(const LayoutObject& o, const dom::Node& node) {
-  return o.isPseudoElement() && o.node() == &node && o.pseudoKey().id != dom::PseudoId::Marker &&
+bool isTrailingPseudoOf(const LayoutObject& o, const dom::Node* node) {
+  return o.isPseudoElement() && o.node() == node && o.pseudoKey().id != dom::PseudoId::Marker &&
          o.pseudoKey().id != dom::PseudoId::Before && o.pseudoKey().id != dom::PseudoId::ScrollButton;
 }
-// Generated objects are managed by reattach, not by the cursor: step over any that the walk meets.
-LayoutObject* skipPseudos(LayoutObject* o, const LayoutObject& parent, const dom::Node& node) {
-  while (o && o->isPseudoElement() && !o->isText() && !isTrailingPseudoOf(*o, node)) o = nextLogical(*o, parent);
+// ::before or ::after of a display: contents element: a child of the box its element's children went to.
+bool isContentsPseudo(const LayoutObject& o) {
+  return o.isPseudoElement() && !o.isText() && o.node() && !o.node()->layoutObject();
+}
+// Generated objects of `parent` and of its element children are managed by reattach, not by the cursor: step over any
+// that the walk meets. Those of display: contents children are visited like the flat-tree children around them.
+LayoutObject* skipPseudos(LayoutObject* o, const LayoutObject& parent) {
+  while (o && o->isPseudoElement() && !o->isText() && !isTrailingPseudoOf(*o, parent.node()) && !isContentsPseudo(*o))
+    o = nextLogical(*o, parent);
   return o;
+}
+// Detaching `node` destroys its box, its generated boxes and those of its flat-tree descendants, wherever they sit in
+// the walked list: the cursor has to be off all of them first.
+LayoutObject* stepOffSubtree(LayoutObject* cursor, const LayoutObject& parent, const dom::Node& node) {
+  while (cursor && cursor->node() && dom::FlatTreeTraversal::contains(node, *cursor->node())) cursor = nextLogical(*cursor, parent);
+  return cursor;
 }
 
 }  // namespace
@@ -299,6 +319,19 @@ void LayoutTreeBuilder::moveToCursor(LayoutObject& object, AttachContext& ctx, L
   markChildListChanged(*ctx.parent);
 }
 
+// CSS Display 3 §2.5: the ::before and ::after of a display: contents element are children of ctx.parent, in order.
+void LayoutTreeBuilder::reconcileContentsPseudo(dom::Element& element, dom::PseudoId id, AttachContext& ctx, LayoutObject*& cursor) {
+  cursor = skipPseudos(cursor, *ctx.parent);
+  if (LayoutObject* existing = element.pseudoElementLayoutObject(dom::PseudoKey(id))) {
+    moveToCursor(*existing, ctx, cursor);
+    if (!existing->isFloating() && !existing->isOutOfFlowPositioned()) ctx.prevInFlow = existing;
+    return;
+  }
+  ctx.before = cursor;
+  attachStandardPseudo(element, id, ctx);
+  ctx.before = nullptr;
+}
+
 void LayoutTreeBuilder::syncLogicalText(dom::Text& text, LayoutText& object) {
   const String& data = text.data();
   if (LayoutObject* letter = object.firstLetterPart()) {
@@ -326,12 +359,12 @@ void LayoutTreeBuilder::reconcileChildren(dom::Node& node, AttachContext& ctx, L
         if (object == cursor) cursor = nextLogical(*object, *ctx.parent);
         destroyObject(*object);
       } else if (object) {
-        cursor = skipPseudos(cursor, *ctx.parent, node);
+        cursor = skipPseudos(cursor, *ctx.parent);
         moveToCursor(*object, ctx, cursor);
         syncLogicalText(text, static_cast<LayoutText&>(*object));
         ctx.prevInFlow = object;
       } else if (rendered) {
-        cursor = skipPseudos(cursor, *ctx.parent, node);
+        cursor = skipPseudos(cursor, *ctx.parent);
         ctx.before = cursor;
         attachText(text, ctx);
         ctx.before = nullptr;
@@ -345,24 +378,26 @@ void LayoutTreeBuilder::reconcileChildren(dom::Node& node, AttachContext& ctx, L
     const bool wanted = s && !s->isDisplayNone() && element.layoutObjectIsNeeded() && !inTopLayer(element);
     if (!wanted) {
       if (object && !inTopLayer(element)) {
-        if (object == cursor) cursor = nextLogical(*object, *ctx.parent);
+        cursor = stepOffSubtree(cursor, *ctx.parent, element);
         detachSubtree(element);
       }
       continue;
     }
     if (s->isDisplayContents()) {
       if (object) {  // no longer has a box of its own
-        if (object == cursor) cursor = nextLogical(*object, *ctx.parent);
+        cursor = stepOffSubtree(cursor, *ctx.parent, element);
         detachSubtree(element);
       }
       if (!element.isReplacedElement() && ctx.depth < kMaxTreeDepth) {
         ++ctx.depth;
+        reconcileContentsPseudo(element, dom::PseudoId::Before, ctx, cursor);
         reconcileChildren(element, ctx, cursor, deep);
+        reconcileContentsPseudo(element, dom::PseudoId::After, ctx, cursor);
         --ctx.depth;
       }
       continue;
     }
-    cursor = skipPseudos(cursor, *ctx.parent, node);
+    cursor = skipPseudos(cursor, *ctx.parent);
     if (!object) {
       ctx.before = cursor;
       attachElement(element, ctx);
@@ -381,18 +416,28 @@ void LayoutTreeBuilder::reconcileBox(dom::Element& element, LayoutObject& object
   AttachContext ctx;
   ctx.parent = &object;
   ctx.depth = depth;
-  LayoutObject* cursor = skipPseudos(firstLogical(object), object, element);
-  // prevInFlow starts after the generated boxes in front of the flat-tree children.
+  LayoutObject* cursor = skipPseudos(firstLogical(object), object);
+  // prevInFlow starts after the generated boxes in front of the flat-tree children; attaching a marker does not set it.
   for (LayoutObject* o = firstLogical(object); o && o != cursor; o = nextLogical(*o, object))
-    if (!o->isFloating() && !o->isOutOfFlowPositioned()) ctx.prevInFlow = o;
+    if (!o->isFloating() && !o->isOutOfFlowPositioned() && o->pseudoKey().id != dom::PseudoId::Marker) ctx.prevInFlow = o;
   reconcileChildren(element, ctx, cursor, deep);
   // Whatever the walk did not claim no longer belongs here (slot reassignment, nodes that left the flat tree).
-  while (cursor && !isTrailingPseudoOf(*cursor, element)) {
+  while (cursor && !isTrailingPseudoOf(*cursor, &element)) {
     LayoutObject* stale = cursor;
-    cursor = nextLogical(*cursor, object);
-    if (stale->isPseudoElement() && !stale->isText()) continue;
-    if (stale->node()) detachSubtree(*stale->node());
-    else destroyObject(*stale);
+    dom::Node* owner = stale->node();
+    if (stale->isPseudoElement() && !stale->isText()) {
+      cursor = nextLogical(*stale, object);
+      // Directly: style recalc forgets the generated boxes of elements in a display: none subtree, so no detach finds it.
+      if (isContentsPseudo(*stale)) destroyObject(*stale);
+      continue;
+    }
+    if (!owner) {
+      cursor = nextLogical(*stale, object);
+      destroyObject(*stale);
+      continue;
+    }
+    cursor = stepOffSubtree(cursor, object, *owner);
+    detachSubtree(*owner);
   }
   updateFirstLetter(element, object);
 }
@@ -408,10 +453,14 @@ LayoutObject* LayoutTreeBuilder::layoutParentFor(const dom::Node& node) const {
 }
 
 void LayoutTreeBuilder::reconcileFrom(dom::Element& element) {
-  if (&element == element.document().documentElement() || inTopLayer(element)) return;
+  if (&element == element.document().documentElement()) return;
   LayoutObject* parent = layoutParentFor(element);
   if (!parent || parent->isView()) return;
   reconcileBox(static_cast<dom::Element&>(*parent->node()), *parent, false, depthOf(*parent));
+  // The first letter of any block around it may sit in, or depend on, what changed. A DOM change gets the same from the
+  // deep document walk; a style change reaches only here.
+  for (LayoutObject* o = parent->parent(); o && !o->isView(); o = o->parent())
+    if (o->node() && !o->isPseudoElement()) updateFirstLetter(static_cast<dom::Element&>(*o->node()), *o);
 }
 
 // CSS Display 3: the document's whole box tree against the flat tree. Runs when the DOM changed, because a mutation
@@ -424,11 +473,15 @@ void LayoutTreeBuilder::syncDocument(dom::Document& document) {
   } else if (root) {
     AttachContext ctx;
     ctx.parent = &view_;
+    ctx.before = view_.firstChild();  // the root box stays in front of the top layer
     attachElement(*root, ctx);
   }
-  const std::vector<LayoutBox*> topLayer = view_.topLayerBoxes();
-  for (LayoutBox* box : topLayer)
-    if (box->node()) reconcileBox(static_cast<dom::Element&>(*box->node()), *box, true, 1);
+  // By owner: reconciling one top-layer box can destroy another whose element left the flat tree inside it.
+  std::vector<dom::Element*> topLayer;
+  for (LayoutBox* box : view_.topLayerBoxes())
+    if (box->node()) topLayer.push_back(static_cast<dom::Element*>(box->node()));
+  for (dom::Element* e : topLayer)
+    if (LayoutObject* box = e->layoutObject()) reconcileBox(*e, *box, true, 1);
   syncedTreeVersion_ = document.domTreeVersion();
   needsDocumentSync_ = false;
 }
@@ -520,6 +573,7 @@ void LayoutTreeBuilder::updateTopLayer(dom::Document& document) {
   auto rendered = [&](dom::Element& e) {
     const auto& s = e.computedStyle();
     if (!s || s->isDisplayNone() || s->isDisplayContents() || !e.layoutObjectIsNeeded()) return false;
+    if (!dom::FlatTreeTraversal::isInFlatTree(e)) return false;  // an unassigned slottable renders nowhere
     for (const dom::Element* a = dom::FlatTreeTraversal::parentElement(e); a; a = dom::FlatTreeTraversal::parentElement(*a)) {
       const auto& as = a->computedStyle();
       if (!as || as->isDisplayNone()) return false;
@@ -546,16 +600,17 @@ void LayoutTreeBuilder::updateTopLayer(dom::Document& document) {
   }
   same = same && i == have.size();
   if (!same) {
+    // Everything goes before anything is attached: detaching an element also destroys the top-layer boxes of its
+    // descendants, whose order in the list says nothing about nesting.
+    std::vector<dom::Node*> owners;
     for (LayoutObject* o : have) {
       if (o->isPseudoElement()) destroyObject(*o);
+      else if (o->node()) owners.push_back(o->node());
     }
-    for (LayoutObject* c = view_.firstChild(); c;) {
-      LayoutObject* next = c->nextSibling();
-      if (c != rootBox && !c->isPseudoElement() && c->node()) detachSubtree(*c->node());
-      c = next;
-    }
+    for (dom::Node* owner : owners)
+      if (owner->layoutObject()) detachSubtree(*owner);
+    for (dom::Element* e : wanted) detachSubtree(*e);  // it may have a box in its old place
     for (dom::Element* e : wanted) {
-      detachSubtree(*e);  // it may have a box in its old place
       AttachContext ctx;
       ctx.parent = &view_;
       attachStandardPseudo(*e, dom::PseudoId::Backdrop, ctx);
@@ -630,12 +685,17 @@ void LayoutTreeBuilder::applyStyleChange(const style::StyleRecalcChange& change)
     return;
   }
   const bool wasInlineLevel = object->isInlineLevel(), wasOutOfFlow = object->isFloating() || object->isOutOfFlowPositioned();
+  const bool collapseChanged = object->style().whiteSpaceCollapse() != s->whiteSpaceCollapse();
   object->setStyle(s, change.diff);
-  // A float or position change can turn a block-level child into a neutral one (CSS 2.1 §9.2.1.1, §9.5, §9.7).
-  if (object->parent() && (wasInlineLevel != object->isInlineLevel() ||
-                           wasOutOfFlow != (object->isFloating() || object->isOutOfFlowPositioned())))
-    markChildListChanged(*object->parent());
   refreshDerivedStyles(*element, object, change.diff);
+  // A float or position change can turn a block-level child into a neutral one (CSS 2.1 §9.2.1.1, §9.5, §9.7), and the
+  // white space around it may now produce a space or stop to. Likewise the white space inside on a `white-space` change.
+  if (object->parent() && (wasInlineLevel != object->isInlineLevel() ||
+                           wasOutOfFlow != (object->isFloating() || object->isOutOfFlowPositioned()))) {
+    markChildListChanged(*object->parent());
+    reconcileFrom(*element);
+  }
+  if (collapseChanged) reconcileBox(*element, *object, false, depthOf(*object));
   if (!change.diff.isEmpty()) updateFirstLetter(*element, *object);
 }
 
