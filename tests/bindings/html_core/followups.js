@@ -154,7 +154,10 @@ test(function() {
 }, 'HTMLInputElement.valueAsDate converts Date objects');
 
 test(function() {
-  assert_true('onclick' in document); assert_true('onpointerdown' in document); assert_true('ontouchstart' in document);
+  assert_true('onclick' in document); assert_true('onpointerdown' in document);
+  // Chrome (desktop) has no touch handler attributes: `'ontouchstart' in document` is the usual touch check.
+  assert_false('ontouchstart' in document); assert_false('ontouchstart' in document.documentElement);
+  assert_false('ontouchend' in document); assert_false('ontouchmove' in document.body); assert_false('ontouchcancel' in document);
   assert_true('onanimationend' in document); assert_true('ontransitionend' in document); assert_true('onselectstart' in document);
   assert_equals(document.onclick, null);
   var n = 0;
@@ -175,7 +178,8 @@ test(function() {
   var t = new Touch({identifier: 7, target: document});
   var e = new TouchEvent('touchmove', {touches: [t], ctrlKey: true});
   assert_true(e instanceof UIEvent); assert_equals(e.touches[0], t); assert_true(e.ctrlKey);
-  assert_true(e.getModifierState('Control')); assert_false(e.getModifierState('Shift'));
+  assert_equals(e.getModifierState, undefined, 'Chrome has no getModifierState on TouchEvent');
+  assert_equals(e.foo, undefined);
 }, 'TouchEvent');
 
 test(function() {
@@ -242,3 +246,21 @@ test(function() {
   var p = document.createElement('p'); d.appendChild(p); p.replaceWith();
   assert_false(d.contains(p), 'replaceWith() with no arguments removes the node');
 }, 'DOMTokenList.replace and Node.replaceWith() edge cases');
+
+test(function() {
+  var i = document.createElement('input'); i.type = 'date';
+  var d = new Date(86400000); d.valueOf = function() { throw new Error('valueOf ran'); };
+  d[Symbol.toPrimitive] = function() { throw new Error('toPrimitive ran'); };
+  i.valueAsDate = d;
+  assert_equals(i.value, '1970-01-02', 'the internal time value is read, no script runs');
+}, 'valueAsDate does not run script on the Date');
+
+test(function() {
+  var v = document.createElement('video');
+  assert_equals(v.srcObject, null);
+  v.srcObject = null;
+  var t = document.createElement('input');
+  assert_equals(t.files, null);
+  t.type = 'file';
+  assert_true(t.files instanceof FileList); assert_equals(t.files.length, 0);
+}, 'HTMLMediaElement.srcObject and HTMLInputElement.files do not throw');

@@ -21,7 +21,8 @@
     "resize": "-internal-textarea-auto",
     "color": "-internal-quirk-inherit",
     "background-color": "-internal-inactive-list-box-selection",
-    "text-decoration-color": "-internal-spelling-error-color | -internal-grammar-error-color"
+    "text-decoration-color": "-internal-spelling-error-color | -internal-grammar-error-color",
+    "line-break": "after-white-space"
   },
   "productions": {
     "<transform-function>": "<matrix()> | <translate()> | <translateX()> | <translateY()> | <scale()> | <scaleX()> | <scaleY()> | <rotate()> | <skew()> | <skewX()> | <skewY()> | <matrix3d()> | <translate3d()> | <translateZ()> | <scale3d()> | <scaleZ()> | <rotate3d()> | <rotateX()> | <rotateY()> | <rotateZ()> | <perspective()>",

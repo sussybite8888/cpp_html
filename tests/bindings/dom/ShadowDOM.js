@@ -41,12 +41,15 @@ test(function() {
 }, 'ShadowRootInit options');
 
 // DOM section 4.9 also requires the HTML namespace for a valid shadow host name, but Chrome 156 checks the local name only
-// (an element of another namespace named div may host: behaviors.chrome.json shadowHosts.svg), and Chrome parity wins.
+// for the fixed list (an element of another namespace named div may host: behaviors.chrome.json shadowHosts.svg), and
+// Chrome parity wins; a custom element name does need the HTML namespace.
 test(function() {
   var other = document.createElementNS('urn:other', 'div');
   assert_equals(other.attachShadow({mode: 'open'}).host, other, 'Chrome: the namespace is not checked');
   var custom = document.createElementNS('urn:other', 'a-b');
-  assert_equals(custom.attachShadow({mode: 'open'}).host, custom);
+  assert_throws_dom('NotSupportedError', function() { custom.attachShadow({mode: 'open'}); }, 'a custom element name needs the HTML namespace');
+  var html = document.createElement('a-b');
+  assert_equals(html.attachShadow({mode: 'open'}).host, html);
   assert_throws_dom('NotSupportedError', function() { document.createElementNS('urn:other', 'input').attachShadow({mode: 'open'}); });
   assert_throws_dom('NotSupportedError', function() { document.createElementNS('urn:other', 'a').attachShadow({mode: 'open'}); });
 }, 'attachShadow host names (Chrome parity)');

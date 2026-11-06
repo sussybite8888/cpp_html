@@ -485,14 +485,14 @@ void Element::insertAdjacentText(const String& where, const String& data, Except
 // --- shadow DOM --------------------------------------------------------------------------------
 
 bool Element::isValidShadowHost() const {
-  // DOM §4.9 "valid shadow host name". Chrome 155 and 156 check only the local name
-  // (an SVG-namespace <div> may host a shadow root; the spec also requires
-  // the HTML namespace): behaviors.chrome.json "shadowHosts.svg".
+  // DOM §4.9 "valid shadow host name". Chrome 156 checks only the local name of the fixed list (an SVG-namespace
+  // <div> may host a shadow root: behaviors.chrome.json "shadowHosts.svg"), but a valid custom element name needs the
+  // HTML namespace (`createElementNS('urn:other', 'a-b').attachShadow()` throws NotSupportedError).
   static const char* const kNames[] = {"article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6",
                                        "header", "main", "nav", "p", "section", "span"};
   for (const char* n : kNames)
     if (localName() == n) return true;
-  return CustomElementRegistry::isValidCustomElementName(localName());
+  return isHTMLElement() && CustomElementRegistry::isValidCustomElementName(localName());
 }
 
 RefPtr<ShadowRoot> Element::attachShadow(const ShadowRootInit& init, ExceptionState& es) { return attachShadowRoot(init, false, es); }

@@ -101,8 +101,8 @@ test(function() {
   assert_throws_js(TypeError, function() { new PointerEvent('x', {coalescedEvents: [1]}); });
 }, 'PointerEvent');
 
-// touch-events.idl declares `getter boolean getModifierState(DOMString)` on TouchEvent (a named getter with no supported
-// names); dom::TouchEvent carries both members the generated code calls.
+// touch-events.idl declares `getter boolean getModifierState(DOMString)` on TouchEvent; Chrome has neither, so the
+// manifest hides it.
 test(function() {
   var t = new Touch({identifier: 7, target: document, clientX: 3});
   var e = new TouchEvent('touchmove', {touches: [t], changedTouches: [t], ctrlKey: true, bubbles: true});
@@ -113,5 +113,9 @@ test(function() {
   assert_equals(e.touches.item(0).identifier, 7);
   assert_array_equals([...e.changedTouches], [t]);
   assert_equals(e.targetTouches.length, 0);
+  // Chrome has no named getter (and no getModifierState) on TouchEvent.
+  assert_equals(e.foo, undefined);
+  assert_false('foo' in e);
+  assert_false('getModifierState' in e);
   assert_throws_js(TypeError, function() { new TouchEvent(); });
 }, 'TouchEvent constructor and TouchList');

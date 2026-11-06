@@ -53,6 +53,9 @@ bool internalsCheckValidity(dom::ElementInternals& internals, ExceptionState& es
 bool internalsReportValidity(dom::ElementInternals& internals, ExceptionState& es);
 RefPtr<dom::NodeList> internalsLabels(dom::ElementInternals& internals, ExceptionState& es);
 void internalsSetFormValue(dom::ElementInternals& internals, const std::optional<String>& value, ExceptionState& es);
+// setFormValue(File | FormData): the webapi glue (bindings/custom) builds the entries. With `nameFromAttribute` (a File
+// value) every entry takes the host's name attribute and an empty name contributes nothing (HTML §4.13.7.3).
+void internalsSetFormEntries(dom::ElementInternals& internals, std::vector<FormDataEntry> entries, bool nameFromAttribute, ExceptionState& es);
 // setFormValue(value, state): the optional restore state is accepted and not kept (no form restoration, HTML §4.13.7.1).
 inline void internalsSetFormValue(dom::ElementInternals& internals, const std::optional<String>& value, const std::optional<String>&,
                                   ExceptionState& es) {

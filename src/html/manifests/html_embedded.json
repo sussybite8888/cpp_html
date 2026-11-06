@@ -7,7 +7,7 @@
     "HTMLFrameElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_frame_elements.h", "class": "web::html::HTMLFrameElement"},
     "HTMLEmbedElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_embedded_object.h", "class": "web::html::HTMLEmbedElement"},
     "HTMLObjectElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_embedded_object.h", "class": "web::html::HTMLObjectElement", "members": {"form": {"impl": "web::html::formOwnerOfElement"}, "validity": {"impl": "web::html::validityOfElement"}}},
-    "HTMLMediaElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLMediaElement", "active": true, "members": {"srcObject": {"unimplemented": true}, "getStartDate": {"unimplemented": true}}},
+    "HTMLMediaElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLMediaElement", "active": true, "members": {"srcObject": {"custom": true}, "getStartDate": {"unimplemented": true}}},
     "HTMLVideoElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLVideoElement"},
     "HTMLAudioElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLAudioElement"},
     "HTMLTrackElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_media_element.h", "class": "web::html::HTMLTrackElement"},

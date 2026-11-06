@@ -117,8 +117,11 @@ class CSSStyleRule final : public CSSGroupingRule {      // selectorText, style,
  public:
   static RefPtr<CSSStyleRule> create(RefPtr<const SelectorList>, RefPtr<CSSPropertyValueSet>);
   const SelectorList& selectors() const { return *selectors_; }
-  String selectorText() const { return selectors_->serialize(); }
+  String selectorText() const;
   void setSelectorText(const String&);
+  // A rule directly in a @scope body whose selectors begin with a combinator (`> .c`): the parser prefixed `&`, which
+  // is not serialized (Chrome keeps the written form).
+  void markWrittenRelative() { writtenRelative_ = true; }
   CSSPropertyValueSet& properties() const { return *properties_; }
   CSSStyleDeclaration* style();
   String cssText() const override;
@@ -129,6 +132,7 @@ class CSSStyleRule final : public CSSGroupingRule {      // selectorText, style,
   RefPtr<const SelectorList> selectors_;
   RefPtr<CSSPropertyValueSet> properties_;
   RefPtr<PropertySetCSSStyleDeclaration> style_;
+  bool writtenRelative_ = false;
 };
 
 // Internal base (no IDL interface) of rules whose body is one property declaration block.
@@ -251,10 +255,13 @@ class CSSScopeRule final : public CSSGroupingRule {
       : CSSGroupingRule(Type::Scope), start_(std::move(start)), end_(std::move(end)) {}
   const SelectorList* start() const { return start_.get(); }   // null: the scoping root is the owner's parent
   const SelectorList* end() const { return end_.get(); }
+  // The prelude was written with a leading combinator (`(> .r)`): serialized as written, without the parser's `&`.
+  void markWrittenRelative(bool start, bool end) { startRelative_ = start, endRelative_ = end; }
   String cssText() const override;
 
  private:
   RefPtr<const SelectorList> start_, end_;
+  bool startRelative_ = false, endRelative_ = false;
 };
 
 class CSSStartingStyleRule final : public CSSGroupingRule {

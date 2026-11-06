@@ -42,6 +42,7 @@ bool samePropertyAs(const CSSPropertyValue& a, PropertyId id, const AtomicString
 // The name CSSOM exposes: Chrome 155 still spells font-width (the CSS Fonts 4 name) font-stretch.
 std::string_view cssomPropertyName(PropertyId id) {
   std::string_view name = propertyName(id);
+  if (name == "text-align-all") return "text-align";   // Chrome's text-align is a longhand; ours is a one-longhand shorthand
   return name == "font-width" ? std::string_view("font-stretch") : name;
 }
 

@@ -4,7 +4,7 @@
     "HTMLFormControlsCollection": {"idl": ["html.idl"], "header": "html/elements/forms/html_form_element.h", "class": "web::html::HTMLFormControlsCollection"},
     "RadioNodeList": {"idl": ["html.idl"], "header": "html/elements/forms/html_form_element.h", "class": "web::html::RadioNodeList"},
     "HTMLLabelElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLLabelElement"},
-    "HTMLInputElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_input_element.h", "class": "web::html::HTMLInputElement", "members": {"valueAsDate": {"custom": true}, "size": {"get": "size", "set": "setSize"}}, "unimplemented": ["files"]},
+    "HTMLInputElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_input_element.h", "class": "web::html::HTMLInputElement", "members": {"valueAsDate": {"custom": true}, "files": {"custom": true}, "size": {"get": "size", "set": "setSize"}}},
     "HTMLButtonElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_controls.h", "class": "web::html::HTMLButtonElement"},
     "HTMLSelectElement": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLSelectElement"},
     "HTMLOptionsCollection": {"idl": ["html.idl"], "header": "html/elements/forms/html_select_element.h", "class": "web::html::HTMLOptionsCollection"},
@@ -23,7 +23,7 @@
       "form": {"impl": "web::html::internalsForm"}, "willValidate": {"impl": "web::html::internalsWillValidate"},
       "validity": {"impl": "web::html::internalsValidity"}, "validationMessage": {"impl": "web::html::internalsValidationMessage"},
       "checkValidity": {"impl": "web::html::internalsCheckValidity"}, "reportValidity": {"impl": "web::html::internalsReportValidity"},
-      "labels": {"impl": "web::html::internalsLabels"}, "setFormValue": {"impl": "web::html::internalsSetFormValue"},
+      "labels": {"impl": "web::html::internalsLabels"}, "setFormValue": {"custom": true},
       "setValidity": {"impl": "web::html::internalsSetValidity"}}}
   },
   "dictionaries": {

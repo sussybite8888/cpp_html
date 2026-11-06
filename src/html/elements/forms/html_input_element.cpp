@@ -618,7 +618,7 @@ void HTMLInputElement::activationBehavior(dom::Event& event) {
       break;
     default: break;
   }
-  // HTML §4.10.5.1.? button states: the popover target attribute activation behavior (HTML §6.12.3) follows the form action.
+  // HTML §4.10.5.1.21 Button state, §4.10.5.1.18-20 (submit, image, reset): the popover target attribute activation behavior (HTML §6.12.3) follows the form action.
   if (type_ == InputType::Button || type_ == InputType::Submit || type_ == InputType::Reset || type_ == InputType::Image)
     runPopoverTargetActivation(*this, event.target());
 }

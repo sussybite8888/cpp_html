@@ -168,6 +168,12 @@ String ComputedStyleDeclaration::valueFor(css::PropertyId id, const String& name
     RefPtr<css::CSSPropertyValueSet> set = css::CSSPropertyValueSet::create(css::ParserMode::Standards);
     for (css::PropertyId longhand : css::longhandsOf(id)) {
       String text = valueFor(longhand, String::fromUtf8(css::propertyName(longhand)), style);
+      // Chrome omits a text-decoration-color that is currentcolor from the shorthand (it resolves to a color only in
+      // the longhand's own value).
+      if (id == css::PropertyId::TextDecoration && longhand == css::PropertyId::TextDecorationColor &&
+          style.textDecorationColor().isCurrentColor()) {
+        text = String("currentcolor");
+      }
       css::CSSPropertyValue v;
       v.id = longhand;
       RefPtr<const css::TokenizedText> tokens = css::TokenizedText::tokenize(text.view());
@@ -177,7 +183,18 @@ String ComputedStyleDeclaration::valueFor(css::PropertyId id, const String& name
       if (!v.value) return String::emptyString();
       set->setValue(std::move(v));
     }
-    return css::serializeShorthandValue(id, *set);
+    String serialized = css::serializeShorthandValue(id, *set);
+    // The declaration-block serializer omits the initial pair (auto, 0px); the computed value of vertical-align is
+    // `baseline` there (alignment-baseline auto/baseline with a zero baseline-shift).
+    if (serialized.isEmpty() && id == css::PropertyId::VerticalAlign) {
+      const css::CSSPropertyValue* shift = set->find(css::PropertyId::BaselineShift);
+      const css::CSSPropertyValue* base = set->find(css::PropertyId::AlignmentBaseline);
+      if (shift && base && shift->value && base->value && shift->value->cssText() == String("0px") &&
+          (base->value->isKeyword(css::Keyword::Auto) || base->value->isKeyword(css::Keyword::Baseline))) {
+        return String("baseline");
+      }
+    }
+    return serialized;
   }
   if (ResolvedValueProvider* provider = resolvedValueProvider()) {
     if (auto resolved = provider->resolvedValue(*element_, pseudo_, id, style)) return *resolved;

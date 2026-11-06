@@ -33,7 +33,7 @@
   "PageRevealEvent": {"idl": ["html.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::PageRevealEvent", "members": {"constructor": {"custom": true}, "viewTransition": {"custom": true}}},
   "Touch": {"idl": ["touch-events.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::Touch", "members": {"constructor": {"impl": "web::bindings::domglue::createTouch"}, "altitudeAngle": {"impl": "web::bindings::domglue::touchAltitudeAngle"}, "azimuthAngle": {"impl": "web::bindings::domglue::touchAzimuthAngle"}, "touchType": {"impl": "web::bindings::domglue::touchType"}}},
   "TouchList": {"idl": ["touch-events.idl"], "header": "dom/events/more_events.h", "class": "web::dom::TouchList"},
-  "TouchEvent": {"idl": ["touch-events.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::TouchEvent", "members": {"constructor": {"impl": "web::bindings::domglue::construct<web::dom::TouchEvent>"}}},
+  "TouchEvent": {"idl": ["touch-events.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::dom::TouchEvent", "members": {"constructor": {"impl": "web::bindings::domglue::construct<web::dom::TouchEvent>"}, "getModifierState": {"hidden": true}}},
   "InputDeviceCapabilities": {"idl": ["input-device-capabilities.idl"], "header": "bindings/custom/dom/dom_glue.h", "class": "web::bindings::domglue::InputDeviceCapabilities"}
  },
  "dictionaries": {

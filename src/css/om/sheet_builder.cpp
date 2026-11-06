@@ -47,6 +47,19 @@ std::optional<AtomicString> consumeLayerName(TokenRange& r) {
   return AtomicString(b.releaseString());
 }
 
+// True when a comma-separated selector list has an item that starts with a combinator (`> .a`, `+ b`, `~ c`).
+bool hasLeadingCombinator(TokenRange r) {
+  r = r.trimmed();
+  bool itemStart = true;
+  while (!r.atEnd()) {
+    if (itemStart && (r.peek().isDelim('>') || r.peek().isDelim('+') || r.peek().isDelim('~'))) return true;
+    itemStart = r.peek().type == TokenType::Comma;
+    r.consumeComponentValue();
+    r.consumeWhitespace();
+  }
+  return false;
+}
+
 class SheetBuilder final : public ParserHandler {
  public:
   enum class Kind : uint8_t { Root, Group, Style, Keyframes, Declarations, Descriptors, Page, FontFeatureValues, Function, Ignored };
@@ -129,11 +142,17 @@ class SheetBuilder final : public ParserHandler {
     if (parent.kind != Kind::Root && parent.kind != Kind::Group && parent.kind != Kind::Style && parent.kind != Kind::Function)
       return drop(prelude, u"rule");
     bool nested = parent.inStyle || parent.kind == Kind::Style;
-    SelectorParserContext sc{ctx_.mode, ctx_.namespaces, nested, false, false, true};
+    // Directly in a @scope body a leading combinator is relative to the scoping root (`> .c` is `:scope > .c`); the
+    // parser reads it as nested (`& > .c`), which RuleSet treats as :scope there.
+    const bool writtenRelative = !nested && parent.kind == Kind::Group && parent.rule && parent.rule->type() == CSSRule::Type::Scope &&
+                                 hasLeadingCombinator(prelude);
+    SelectorParserContext sc{ctx_.mode, ctx_.namespaces, nested || writtenRelative, false, false, true};
     RefPtr<const SelectorList> selectors = parseSelectorList(prelude, sc);
     if (!selectors) return drop(prelude, u"selector");
     auto props = CSSPropertyValueSet::create(ctx_.mode);
-    frames_.push_back(Frame{.kind = Kind::Style, .rule = CSSStyleRule::create(std::move(selectors), props), .props = props, .inStyle = true});
+    auto styleRule = CSSStyleRule::create(std::move(selectors), props);
+    if (writtenRelative) styleRule->markWrittenRelative();
+    frames_.push_back(Frame{.kind = Kind::Style, .rule = std::move(styleRule), .props = props, .inStyle = true});
     return true;
   }
 
@@ -582,24 +601,29 @@ class SheetBuilder final : public ParserHandler {
     // Inside a style rule the scope selectors are relative to it: `@scope (.b)` serializes as `@scope (& .b)`. Inside an
     // outer @scope (outside style rules) only a selector with a leading combinator is relative, to the outer root:
     // Chrome reads `@scope (.s) { @scope (> .r) {} }` as `:scope > .r`.
-    auto selectors = [&](TokenRange block) {
-      TokenRange t = block.trimmed();
-      const bool leading = inScope && !t.atEnd() && (t.peek().isDelim('>') || t.peek().isDelim('+') || t.peek().isDelim('~'));
+    // <scope-end> is relative to the scope's own root, so a leading combinator is always allowed there.
+    bool startRelative = false, endRelative = false;
+    auto selectors = [&](TokenRange block, bool isEnd) {
+      const bool leading = (inScope || isEnd) && hasLeadingCombinator(block);
+      (isEnd ? endRelative : startRelative) = leading;
       SelectorParserContext sc{ctx_.mode, ctx_.namespaces, nested || leading, false, false, false};
       return parseSelectorList(block, sc);
     };
     RefPtr<const SelectorList> start, end;
     if (p.peek().type == TokenType::LeftParen) {
-      if (!(start = selectors(p.consumeBlock()))) return nullptr;
+      if (!(start = selectors(p.consumeBlock(), false))) return nullptr;
       p.consumeWhitespace();
     }
     if (isIdent(p.peek(), "to")) {
       p.consumeIncludingWhitespace();
       if (p.peek().type != TokenType::LeftParen) return nullptr;
-      if (!(end = selectors(p.consumeBlock()))) return nullptr;
+      if (!(end = selectors(p.consumeBlock(), true))) return nullptr;
       p.consumeWhitespace();
     }
-    return p.atEnd() ? makeRef<CSSScopeRule>(std::move(start), std::move(end)) : nullptr;
+    if (!p.atEnd()) return nullptr;
+    auto rule = makeRef<CSSScopeRule>(std::move(start), std::move(end));
+    rule->markWrittenRelative(startRelative && !nested, endRelative && !nested);
+    return rule;
   }
 
   // @function <dashed-function> [<function-parameter>#]? ) [returns <css-type>]? (CSS Mixins 1 §2.1).

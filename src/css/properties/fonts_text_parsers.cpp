@@ -72,7 +72,7 @@ WEB_GRAMMAR_PARSER(TextWrapMode, "wrap | nowrap")
 WEB_GRAMMAR_PARSER(RubyPosition, "over | under")
 WEB_GRAMMAR_PARSER(DominantBaseline,
                    "auto | alphabetic | middle | central | mathematical | ideographic | hanging | text-before-edge | "
-                   "text-after-edge")
+                   "text-after-edge | use-script | no-change | reset-size")
 WEB_GRAMMAR_PARSER(TextDecorationThickness, "auto | from-font | <length-percentage>")
 WEB_GRAMMAR_PARSER(TabSize, "<number [0,\xe2\x88\x9e]> | <length [0,\xe2\x88\x9e]>")
 WEB_GRAMMAR_PARSER(TextSizeAdjust, "auto | none | <percentage [0,\xe2\x88\x9e]>")

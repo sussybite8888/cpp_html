@@ -109,6 +109,22 @@ bool containsSubstitutionFunction(TokenRange r) {
   return false;
 }
 
+// attr(ns|name) (a namespaced attribute name) is invalid at parse time, as in Chrome: the declaration is dropped.
+static bool hasNamespacedAttr(TokenRange r) {
+  for (const Token* t = r.begin(); t < r.end(); ++t) {
+    if (t->type != TokenType::Function || !identEquals(t->value, "attr")) continue;
+    int depth = 0;
+    for (const Token* a = t + 1; a < r.end(); ++a) {
+      if (a->opensBlock()) ++depth;
+      else if (a->type == TokenType::RightParen || a->type == TokenType::RightBracket || a->type == TokenType::RightBrace) {
+        if (depth-- == 0) break;
+      } else if (depth == 0 && a->type == TokenType::Comma) break;
+      else if (depth == 0 && a->isDelim('|')) return true;
+    }
+  }
+  return false;
+}
+
 namespace {
 
 RefPtr<const CSSValue> unparsed(TokenRange r, const ParserContext& ctx, bool refs) {
@@ -187,7 +203,7 @@ RefPtr<const CSSValue> parseLonghandValue(PropertyId id, TokenRange value, const
   if (r.size() == 1 && r.peek().type == TokenType::Ident) {
     if (auto wide = cssWideKeywordFromName(r.peek().value)) return RefPtr<const CSSValue>(&CSSWideKeywordValue::get(*wide));
   }
-  if (containsSubstitutionFunction(r)) return unparsed(r, ctx, true);
+  if (containsSubstitutionFunction(r)) return hasNamespacedAttr(r) ? nullptr : unparsed(r, ctx, true);
   // `__qem` (the quirky em of UA sheets' `0__qem` margins) is rejected outside UA mode, as Chrome does
   // (CSSParserContext::IsUASheetBehavior gate in the CSS parser), so CSS.supports('margin-left', '1__qem') is false.
   if (!ctx.isUA()) {
@@ -270,6 +286,7 @@ bool parseDeclarationValue(PropertyId id, const AtomicString& customName, TokenR
     if (auto wide = cssWideKeywordFromName(r.peek().value)) all = RefPtr<const CSSValue>(&CSSWideKeywordValue::get(*wide));
   }
   if (!all && containsSubstitutionFunction(r)) {
+    if (hasNamespacedAttr(r)) return false;
     auto pending = CSSUnparsedValue::create(TokenizedText::owning(r), r, true, ctx.baseURL);
     all = CSSPendingSubstitutionValue::create(id, std::move(pending));
   }

@@ -1685,6 +1685,9 @@ TEST(FollowupsStyle, AttrFunctionStringKeywordAndNamespaces) {
   EXPECT_EQ(p.value("b", "content", "::before"), "\"\"") << "the fallback of a missing attribute";
   EXPECT_EQ(p.value("a", "content", "::after"), "\"hello\"");
   EXPECT_EQ(p.value("b", "content", "::after"), "none") << "attr(ns|name) is not accepted";
+  // Chrome rejects attr(ns|name) while parsing, so the earlier declaration stays.
+  Page q(u"<!DOCTYPE html><style>#a::before { content: \"a\"; content: attr(foo|bar) }</style><div id=a></div>");
+  EXPECT_EQ(q.value("a", "content", "::before"), "\"a\"");
 }
 
 TEST(FollowupsStyle, TransformCreatesAStackingContextOnlyWhenItIsNotNone) {
@@ -1702,6 +1705,37 @@ TEST(FollowupsStyle, ScopeBodiesTakeDeclarationsAndLeadingCombinators) {
   EXPECT_EQ(p.value("b", "margin-top"), "7px") << "@scope (> .r) is :scope > .r";
   EXPECT_EQ(p.value("c", "margin-top"), "0px") << "a grandchild is not a child of the root";
   EXPECT_EQ(p.value("d", "margin-top"), "0px");
+}
+
+TEST(FollowupsStyle, ScopeEndAndBodyRulesTakeLeadingCombinators) {
+  // `to (> .b)` is relative to the scope root; a rule `> .c` in the body is `:scope > .c`. Both keep their written form.
+  Page p(u"<!DOCTYPE html><style>@scope (.a) to (> .b) { .c { margin-left: 3px } > .d { margin-top: 4px } }</style>"
+         u"<div class=a><div class=c id=c1></div><div class=d id=d1></div><div class=b><div class=c id=c2></div></div></div>");
+  EXPECT_EQ(p.value("c1", "margin-left"), "3px");
+  EXPECT_EQ(p.value("c2", "margin-left"), "0px") << "below the scope limit";
+  EXPECT_EQ(p.value("d1", "margin-top"), "4px") << "the body rule `> .d` is :scope > .d";
+  ExceptionState es;
+  css::CSSRuleList* rules = p.engine->styleSheetsFor(*p.doc).item(0)->cssRules(es);
+  ASSERT_EQ(rules->length(), 1u);
+  EXPECT_EQ(rules->item(0)->cssText().toUtf8(), "@scope (.a) to (> .b) {\n  .c { margin-left: 3px; }\n  > .d { margin-top: 4px; }\n}");
+}
+
+TEST(FollowupsStyle, ComputedVerticalAlignAndTextDecorationShorthands) {
+  Page p(u"<!DOCTYPE html><div id=a></div><a id=b href=x>l</a><div id=c style='text-decoration: underline red; vertical-align: super'></div>");
+  EXPECT_EQ(p.value("a", "vertical-align"), "baseline");
+  EXPECT_EQ(p.value("a", "text-decoration"), "none");
+  EXPECT_EQ(p.value("b", "text-decoration"), "underline") << "currentcolor is omitted";
+  EXPECT_EQ(p.value("c", "text-decoration"), "underline rgb(255, 0, 0)");
+  EXPECT_EQ(p.value("c", "vertical-align"), "super");
+}
+
+TEST(FollowupsStyle, TextAlignSerializesAsTextAlign) {
+  css::ParserContext ctx;
+  RefPtr<css::CSSPropertyValueSet> set = css::CSSPropertyValueSet::parseDeclarations(u"text-align: center; color: red", ctx);
+  EXPECT_EQ(set->cssText().toUtf8(), "text-align: center; color: red;");
+  set = css::CSSPropertyValueSet::parseDeclarations(u"text-align: inherit", ctx);
+  EXPECT_EQ(set->cssText().toUtf8(), "text-align: inherit;");
+  EXPECT_EQ(css::cssomPropertyName(css::PropertyId::TextAlignAll), "text-align");
 }
 
 TEST(FollowupsStyle, IntegersPrintInFullAndRatiosKeepMathFunctions) {

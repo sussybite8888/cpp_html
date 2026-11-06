@@ -111,6 +111,16 @@ RefPtr<dom::NodeList> internalsLabels(dom::ElementInternals& i, ExceptionState& 
 void internalsSetFormValue(dom::ElementInternals& i, const std::optional<String>& value, ExceptionState& es) {
   if (FormAssociatedData* d = checked(i, es)) d->setSubmissionValue(value);
 }
+void internalsSetFormEntries(dom::ElementInternals& i, std::vector<FormDataEntry> entries, bool nameFromAttribute, ExceptionState& es) {
+  FormAssociatedData* d = checked(i, es);
+  if (!d) return;
+  if (nameFromAttribute) {
+    String name = attrString(d->listedHost(), attr_names::kName);
+    if (name.isEmpty()) entries.clear();
+    for (FormDataEntry& e : entries) e.name = name;
+  }
+  d->setSubmissionEntries(std::move(entries));
+}
 void internalsSetValidity(dom::ElementInternals& i, const ValidityStateFlags& flags, const std::optional<String>& message, dom::Element* anchor,
                           ExceptionState& es) {
   if (FormAssociatedData* d = checked(i, es)) d->setValidity(flags, message, anchor, es);

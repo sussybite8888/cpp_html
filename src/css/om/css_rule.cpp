@@ -187,6 +187,30 @@ RefPtr<CSSStyleRule> CSSStyleRule::create(RefPtr<const SelectorList> s, RefPtr<C
   return r;
 }
 
+// `list` serialized without the `& ` the parser put before a leading combinator (`& > .c` -> `> .c`).
+static String serializeWrittenRelative(const SelectorList& list) {
+  String text = list.serialize();
+  StringView v = text.view();
+  StringBuilder b;
+  int depth = 0;
+  bool itemStart = true;
+  for (size_t i = 0; i < v.length(); ++i) {
+    char16_t c = v[i];
+    if (itemStart && c == u'&' && i + 2 < v.length() && v[i + 1] == u' ' && (v[i + 2] == u'>' || v[i + 2] == u'+' || v[i + 2] == u'~')) {
+      ++i;
+      itemStart = false;
+      continue;
+    }
+    if (c == u'(') ++depth;
+    if (c == u')' && depth) --depth;
+    itemStart = depth == 0 && (c == u',' || (itemStart && c == u' '));
+    b.append(c);
+  }
+  return b.releaseString();
+}
+
+String CSSStyleRule::selectorText() const { return writtenRelative_ ? serializeWrittenRelative(*selectors_) : selectors_->serialize(); }
+
 void CSSStyleRule::setSelectorText(const String& text) {
   RefPtr<const TokenizedText> tokens = TokenizedText::tokenize(text.view());
   CSSStyleSheet* sheet = parentStyleSheet();
@@ -194,6 +218,7 @@ void CSSStyleRule::setSelectorText(const String& text) {
                             parentRule() && parentRule()->type() == Type::Style, false, false, true};
   if (auto list = parseSelectorList(tokens->range(), ctx)) {
     selectors_ = std::move(list);
+    writtenRelative_ = false;
     didMutate();
   }
 }
@@ -467,12 +492,12 @@ String CSSScopeRule::cssText() const {
   b.append("@scope");
   if (start_) {
     b.append(" (");
-    b.append(start_->serialize());
+    b.append(startRelative_ ? serializeWrittenRelative(*start_) : start_->serialize());
     b.append(u')');
   }
   if (end_) {
     b.append(" to (");
-    b.append(end_->serialize());
+    b.append(endRelative_ ? serializeWrittenRelative(*end_) : end_->serialize());
     b.append(u')');
   }
   b.append(childrenText());
