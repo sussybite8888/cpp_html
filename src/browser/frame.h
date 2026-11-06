@@ -140,6 +140,11 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   // html::FormSubmitHost (HTML §4.10.21.3 "plan to navigate"): the frame loader takes the finished submission.
   void submitForm(dom::Document& document, html::FormSubmission submission) override;
 
+  // Called when a child frame was added (src/bindings/custom/browser defines window[i], which needs QuickJS: HTML §7.2.2.3
+  // "document-tree child navigables" are indexed properties of the WindowProxy).
+  using ChildFrameHook = void (*)(Frame& parent);
+  static void setChildFrameHook(ChildFrameHook hook);
+
   // The Window and realm of the current and earlier documents of a frame being destroyed (Page::retireFrame).
   using WindowAndRealm = std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>;
   void takeWindows(std::vector<WindowAndRealm>& out);

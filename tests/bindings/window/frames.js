@@ -12,6 +12,9 @@ promise_test(async function() {
   const f = await addFrame({name: 'kid', srcdoc: '<p>x'});
   assert_equals(length, 1);
   const w = f.contentWindow;
+  assert_equals(window[0], w, 'indexed access');
+  assert_equals(frames[0], w);
+  assert_equals(window[1], undefined);
   assert_equals(w.parent, window);
   assert_equals(w.top, window);
   assert_equals(w.frameElement, f);
@@ -23,6 +26,7 @@ promise_test(async function() {
   assert_equals(open('', 'kid'), w, 'window.open finds a named frame');
   f.remove();
   assert_equals(length, 0);
+  assert_equals(window[0], undefined);
   assert_equals(w.closed, true);
   assert_equals(window.kid, undefined);
 }, 'a same-origin srcdoc frame');

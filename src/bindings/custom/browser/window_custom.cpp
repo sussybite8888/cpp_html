@@ -148,8 +148,34 @@ JSValue childAt(js::Realm& window, js::Realm& accessing, size_t index) {
 }
 
 const js::WindowNamedFrames kNamedFrames = {&childNames, &childByName, &childCount, &childAt};
+
+// HTML §7.2.2.3: window[i] is the i-th child navigable. There is no WindowProxy to answer it, so the global gets an own
+// getter per index when a child is added; the getter reads the current list, so a removal needs no JS work (it runs inside
+// a DOM mutation) and an index past the end reads undefined.
+JSValue indexedFrameGetter(JSContext* ctx, JSValueConst, int, JSValueConst*, int, JSValue* data) {
+  js::Realm* realm = js::realmFor(ctx);
+  if (!realm) return JS_UNDEFINED;
+  int32_t index = 0;
+  JS_ToInt32(ctx, &index, data[0]);
+  return childAt(*realm, *realm, static_cast<size_t>(index));
+}
+
+void childFrameAdded(browser::Frame& parent) {
+  js::Realm* realm = parent.realm();
+  if (!realm || !realm->isAlive()) return;
+  JSContext* ctx = js::context(*realm);
+  uint32_t index = static_cast<uint32_t>(parent.children().size()) - 1;
+  JSAtom atom = JS_NewAtomUInt32(ctx, index);
+  if (JS_GetOwnProperty(ctx, nullptr, js::global(*realm), atom) == 0) {
+    JSValue number = JS_NewInt32(ctx, static_cast<int32_t>(index));
+    JSValue getter = JS_NewCFunctionData(ctx, &indexedFrameGetter, 0, 0, 1, &number);
+    JS_DefinePropertyGetSet(ctx, js::global(*realm), atom, getter, JS_UNDEFINED, JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE);
+  }
+  JS_FreeAtom(ctx, atom);
+}
+
 // The first use of a Window member (the generated Window.cpp references this file's functions) installs them.
-[[maybe_unused]] const bool kNamedFramesInstalled = (js::setWindowNamedFrames(&kNamedFrames), true);
+[[maybe_unused]] const bool kFramesInstalled = (js::setWindowNamedFrames(&kNamedFrames), browser::Frame::setChildFrameHook(&childFrameAdded), true);
 
 // --- performance.memory: Chrome's non-standard MemoryInfo, with fixed values (ARCHITECTURE.md §19) -----------------
 

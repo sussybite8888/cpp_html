@@ -36,7 +36,10 @@ const char kDeterministicScript[] =
     "{ let a = 0x9E3779B9; Math.random = () => { a = (a + 0x6D2B79F5) | 0;\n"
     "  let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;\n"
     "  return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }";
+Frame::ChildFrameHook g_childFrameHook = nullptr;
 }  // namespace
+
+void Frame::setChildFrameHook(ChildFrameHook hook) { g_childFrameHook = hook; }
 
 Frame::Frame(Page& page, Frame* parent, html::HTMLFrameOwnerElement* owner)
     : page_(page),
@@ -460,6 +463,7 @@ void Frame::frameOwnerInserted(html::HTMLFrameOwnerElement& owner) {
   children_.back()->name_ = owner.getAttribute(dom::QualifiedName::attribute(AtomicString("name"))).string();
   if (children_.back()->name_.isNull()) children_.back()->name_ = String::emptyString();
   children_.back()->loader().loadInitialEmptyDocument();
+  if (g_childFrameHook) g_childFrameHook(*this);
 }
 
 // HTML §7.3.1 "destroy a child navigable". This runs inside a DOM removal, so the frame is only detached here and

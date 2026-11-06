@@ -361,7 +361,7 @@ Window* Window::open(const String& urlString, const String& target, const String
 // HTML §7.2.2.3 close(): only script-closable contexts close, and no window here was opened by script. Chrome logs a
 // warning and does nothing.
 void Window::close() {
-  if (frame_ && frame_->page().client())
+  if (frame_ && !frame_->page().settings().headless && frame_->page().client())
     frame_->page().client()->consoleMessage(1, "Scripts may close only the windows that were opened by them.");
 }
 
