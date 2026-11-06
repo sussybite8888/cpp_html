@@ -12,9 +12,10 @@ namespace web::style {
 
 namespace {
 
+// Blink ComputedStyle::IsDisplayFlexibleOrGridBox: -webkit-box (the deprecated flexbox) is not one, so its children keep
+// `inline`, `table-cell`, `ruby` and so on (Chrome 156 probes, props-box-display).
 bool isFlexOrGridContainer(EDisplay d) {
-  return d == EDisplay::Flex || d == EDisplay::InlineFlex || d == EDisplay::Grid || d == EDisplay::InlineGrid ||
-         d == EDisplay::WebkitBox || d == EDisplay::WebkitInlineBox;
+  return d == EDisplay::Flex || d == EDisplay::InlineFlex || d == EDisplay::Grid || d == EDisplay::InlineGrid;
 }
 
 const AtomicString& svgNamespace() {
@@ -330,11 +331,11 @@ void adjustComputedStyle(StyleResolverState& state) {
   if (pseudo.isNone() && b.display() != EDisplay::None) adjustForTheme(state, element);
 
   // CSS Overflow 3 §3.1: visible/clip become auto/hidden when the other axis scrolls.
+  // Chrome 156 deviation (probe: `overflow-x: hidden; overflow-y: clip` computes to `hidden clip`): clip stays clip, only
+  // visible is promoted, to auto.
   auto scrolls = [](EOverflow o) { return o != EOverflow::Visible && o != EOverflow::Clip; };
   if (scrolls(b.overflowX()) != scrolls(b.overflowY())) {
-    auto promote = [](EOverflow o) {
-      return o == EOverflow::Visible ? EOverflow::Auto : o == EOverflow::Clip ? EOverflow::Hidden : o;
-    };
+    auto promote = [](EOverflow o) { return o == EOverflow::Visible ? EOverflow::Auto : o; };
     b.setOverflowX(promote(b.overflowX()));
     b.setOverflowY(promote(b.overflowY()));
   }

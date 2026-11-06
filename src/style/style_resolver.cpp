@@ -58,6 +58,14 @@ css::PseudoElement cssPseudoElementFor(dom::PseudoId id) {
     case D::ViewTransitionImagePair: return P::ViewTransitionImagePair;
     case D::ViewTransitionOld: return P::ViewTransitionOld;
     case D::ViewTransitionNew: return P::ViewTransitionNew;
+    case D::WebkitScrollbar: return P::WebkitScrollbar;
+    case D::WebkitScrollbarThumb: return P::WebkitScrollbarThumb;
+    case D::WebkitScrollbarTrack: return P::WebkitScrollbarTrack;
+    case D::WebkitScrollbarTrackPiece: return P::WebkitScrollbarTrackPiece;
+    case D::WebkitScrollbarButton: return P::WebkitScrollbarButton;
+    case D::WebkitScrollbarCorner: return P::WebkitScrollbarCorner;
+    case D::WebkitResizer: return P::WebkitResizer;
+    case D::SearchText: return P::SearchText;
     default: return P::Unknown;
   }
 }

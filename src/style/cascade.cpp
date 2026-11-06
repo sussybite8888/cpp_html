@@ -714,8 +714,11 @@ RefPtr<const css::CSSValue> StyleCascade::Impl::resolvePending(css::PropertyId i
     }
     it = pendingCache_.emplace(&pending, std::move(out)).first;
   }
+  // A flow-relative shorthand (`border-block: var(--x, red)`) re-parses into logical longhands while the candidate was
+  // already mapped to its physical id, so compare in physical terms (CSS Logical 1 §4).
+  const WritingDirectionMode wm = state_.style().style().writingDirection();
   for (const css::CSSPropertyValue& v : it->second) {
-    if (v.id == id && v.value) {
+    if ((v.id == id || logicalToPhysical(v.id, wm) == id) && v.value) {
       if (v.value->kind() == css::CSSValue::Kind::PendingSubstitution) return nullptr;
       return v.value;
     }
@@ -1125,11 +1128,8 @@ bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, 
   args.consumeWhitespace();
   if (args.peek().type != TokenType::Ident) return false;
   AtomicString attrName(args.consume().value);
-  if (args.peek().isDelim('|')) {  // [ <ident>? | ]? <ident>: namespaced names are not matched (no namespace map)
-    args.consume();
-    if (args.peek().type != TokenType::Ident) return false;
-    attrName = AtomicString(args.consume().value);
-  }
+  // Chrome 156 does not accept the namespace syntax `attr(ns|name)`: the declaration is invalid.
+  if (args.peek().isDelim('|')) return false;
   args.consumeWhitespace();
   enum class Kind { String, RawString, Typed, Unit } kind = Kind::String;
   String syntax, unit;
@@ -1141,6 +1141,8 @@ bool StyleCascade::Impl::substituteAttr(TokenRange args, const SubstContext& c, 
   } else if (args.peek().type == TokenType::Ident && css::identEquals(args.peek().value, "raw-string")) {
     args.consumeIncludingWhitespace();
     kind = Kind::RawString;
+  } else if (args.peek().type == TokenType::Ident && css::identEquals(args.peek().value, "string")) {
+    args.consumeIncludingWhitespace();  // the legacy <attr-type> keyword: the attribute value as a CSS string, as no type
   } else if (args.peek().type == TokenType::Ident && css::unitFromName(args.peek().value) &&
              css::categoryOf(*css::unitFromName(args.peek().value)) != css::UnitCategory::Number) {
     unit = String(args.consumeIncludingWhitespace().value).toLowerASCII();

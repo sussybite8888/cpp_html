@@ -90,7 +90,7 @@ bool ComputedStyle::establishesStackingContext() const {
   if (position() != EPosition::Static && zIndex().has_value()) return true;
   if (position() == EPosition::Fixed || position() == EPosition::Sticky) return true;
   if (opacity() < 1) return true;
-  if (transform().get() && !transform().isKeyword(css::Keyword::None)) return true;
+  if (!transform().empty()) return true;
   auto value = [&](css::PropertyId id) { return computedValueForProperty(id, *this, {}); };
   for (css::PropertyId id : {css::PropertyId::Translate, css::PropertyId::Rotate, css::PropertyId::Scale,
                              css::PropertyId::Perspective, css::PropertyId::OffsetPath, css::PropertyId::Filter,

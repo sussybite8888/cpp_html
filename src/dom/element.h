@@ -121,6 +121,15 @@ enum class PseudoId : uint8_t {
   ViewTransitionImagePair,
   ViewTransitionOld,
   ViewTransitionNew,
+  // Chrome's scrollbar and find-in-page pseudo-elements (getComputedStyle reports the values of their rules).
+  WebkitScrollbar,
+  WebkitScrollbarThumb,
+  WebkitScrollbarTrack,
+  WebkitScrollbarTrackPiece,
+  WebkitScrollbarButton,
+  WebkitScrollbarCorner,
+  WebkitResizer,
+  SearchText,
   Count
 };
 

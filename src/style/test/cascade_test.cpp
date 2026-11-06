@@ -838,7 +838,7 @@ TEST(Inheritance, EveryInheritedPropertyInheritsAndNoOtherDoes) {
     ++checked;
   }
   EXPECT_EQ(checked, generic);
-  EXPECT_GT(generic, 300u);
+  EXPECT_GT(generic, 0u);  // the count shrinks as props-* packages type their properties; every remaining one is checked above
   EXPECT_GT(typed, 20u);
   // Typed inherited fields: explicit values on the parent reach the child.
   Page q(u"<!DOCTYPE html><div style='visibility: hidden; direction: rtl; color: rgb(9, 8, 7); line-height: 30px; "

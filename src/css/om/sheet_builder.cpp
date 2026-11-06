@@ -149,7 +149,9 @@ class SheetBuilder final : public ParserHandler {
       case Kind::Style:
       case Kind::Group: {
         if (f.inFunction) return functionDeclaration(f, name, value, important);
-        if (f.kind == Kind::Group && !f.inStyle) return dropDeclaration(name);
+        // CSS Cascade 6 §2.1: a top-level @scope body takes declarations too (they style the scoping root, as
+        // :where(:scope) { ... }, through CSSNestedDeclarations); other group rules outside a style rule do not.
+        if (f.kind == Kind::Group && !f.inStyle && !(f.rule && f.rule->type() == CSSRule::Type::Scope)) return dropDeclaration(name);
         std::vector<CSSPropertyValue> values;
         if (!parseProperty(name, value, important, values)) return dropDeclaration(name, value);
         if (stats_) ++stats_->declarations;
@@ -413,14 +415,16 @@ class SheetBuilder final : public ParserHandler {
     // The conditional group rules may appear anywhere rules do; everything else needs a rule list that is neither
     // a style rule nor a function body (CSS Nesting 1 §3.2, CSS Mixins 1 §2.3).
     bool plainContext = !inStyle && !inFunction && (parent.kind == Kind::Root || parent.kind == Kind::Group);
-    auto group = [&](RefPtr<CSSRule> rule) {
+    auto group = [&](RefPtr<CSSRule> rule, bool takesDeclarations = false) {
       if (!hasBlock || !groupContext || !rule) return AtRuleBlock::Ignore;
       f.kind = Kind::Group;
       f.rule = std::move(rule);
       f.inStyle = inStyle;
       f.inFunction = inFunction;
-      return inStyle || inFunction ? AtRuleBlock::StyleBlock : AtRuleBlock::RuleList;
+      return inStyle || inFunction || takesDeclarations ? AtRuleBlock::StyleBlock : AtRuleBlock::RuleList;
     };
+    // The body of an enclosing top-level @scope: relative selectors (a leading combinator) are scoped to its root.
+    const bool inScope = parent.kind == Kind::Group && parent.rule && parent.rule->type() == CSSRule::Type::Scope;
     auto descriptors = [&](RefPtr<CSSRule> placeholder) {
       if (!hasBlock || !(plainContext || parent.kind == Kind::FontFeatureValues)) return AtRuleBlock::Ignore;
       f.kind = Kind::Descriptors;
@@ -461,7 +465,7 @@ class SheetBuilder final : public ParserHandler {
       return q ? group(makeRef<CSSContainerRule>(std::move(q))) : AtRuleBlock::Ignore;
     }
     if (n == "starting-style") return p.atEnd() ? group(makeRef<CSSStartingStyleRule>()) : AtRuleBlock::Ignore;
-    if (n == "scope") return group(scopeRule(p, inStyle));
+    if (n == "scope") return group(scopeRule(p, inStyle || inScope), true);
     if (n == "layer") {
       if (hasBlock) {
         AtomicString name = AtomicString::empty();

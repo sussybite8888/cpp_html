@@ -50,8 +50,10 @@ double CSSToLengthConversionData::lengthToPx(double v, css::Unit unit) const {
     case U::Ric: usedRem_ = true; resolveMetrics(true); return v * fontSizes_.ric;
     case U::Cap: usedFont_ = true; resolveMetrics(false); return v * fontSizes_.cap;
     case U::Rcap: usedRem_ = true; resolveMetrics(true); return v * fontSizes_.rcap;
-    case U::Lh: usedFont_ = usedLh_ = true; return v * fontSizes_.lh;
-    case U::Rlh: usedRem_ = true; return v * fontSizes_.rlh;
+    // CSS Values 4 §6.1.1: lh / rlh are the (root) element's computed line-height, which in the font-size and line-height
+    // declarations themselves is the parent's (Chrome: 1lh = 30px under a 30px line-height); the provider fills them.
+    case U::Lh: usedFont_ = usedLh_ = true; resolveMetrics(false); return v * fontSizes_.lh;
+    case U::Rlh: usedRem_ = true; resolveMetrics(true); return v * fontSizes_.rlh;
     case U::Vw: case U::Svw: case U::Lvw: case U::Dvw: return vw(1);
     case U::Vh: case U::Svh: case U::Lvh: case U::Dvh: return vh(1);
     case U::Vi: case U::Svi: case U::Lvi: case U::Dvi: return horizontal ? vw(1) : vh(1);
