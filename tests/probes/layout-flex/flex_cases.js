@@ -701,7 +701,7 @@ for (const c of cases) {
     const b = e.getBoundingClientRect();
     r[e.id] = [b.x, b.y, b.width, b.height];
   }
-  out.push({c, r});
+  out.push(JSON.stringify({c, r}));  // one line per case in the captured file
 }
 document.body.innerHTML = '';
 return out;

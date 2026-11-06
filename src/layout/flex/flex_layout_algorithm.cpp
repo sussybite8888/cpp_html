@@ -161,7 +161,7 @@ LayoutUnit initialContentOffset(LayoutUnit free, const ContentAlign& a, size_t c
   const LayoutUnit flexStart = reversed ? free : LayoutUnit();
   switch (a.distribution) {
     case ContentDistribution::SpaceBetween: case ContentDistribution::Stretch:
-      return overflowing || a.distribution == ContentDistribution::SpaceBetween ? (overflowing ? flexStart : LayoutUnit()) : LayoutUnit();
+      return overflowing ? flexStart : LayoutUnit();
     case ContentDistribution::SpaceAround:
       return count && !overflowing ? free / static_cast<int>(2 * count) : LayoutUnit();
     case ContentDistribution::SpaceEvenly:
@@ -1309,20 +1309,13 @@ void FlexLayoutAlgorithm::addOutOfFlowCandidates(const std::vector<LayoutBox*>& 
 void FlexLayoutAlgorithm::computeReversedScrollableOverflow(LayoutUnit totalBlockSize) {
   const bool clipsX = style_.overflowX() != style::EOverflow::Visible, clipsY = style_.overflowY() != style::EOverflow::Visible;
   if ((!clipsX && !clipsY) || box_->isView() || overflowPropagatesToViewport(*box_)) return;
-  const bool columnOrWrapAlongInline = isReverse_ == !isColumn_ ? isReverse_ && !isColumn_ : isColumn_ && isWrapReverse_;
-  const bool rowOrWrapAlongBlock = (isColumn_ && isReverse_) || (!isColumn_ && isWrapReverse_);
-  const bool ltr = wd_.isLtr();
-  bool hasLeft, hasTop;
-  if (wd_.isHorizontal()) {
-    hasLeft = ltr == columnOrWrapAlongInline;
-    hasTop = rowOrWrapAlongBlock;
-  } else {
-    hasTop = ltr == columnOrWrapAlongInline;
-    hasLeft = (wd_.mode == WritingMode::VerticalLr || wd_.mode == WritingMode::SidewaysLr) == rowOrWrapAlongBlock;
-  }
-  const bool defaultLeft = wd_.isHorizontal() ? !ltr : wd_.isFlippedBlocks();
-  const bool defaultTop = !wd_.isHorizontal() && wd_.isInlineReversedPhysically();
-  if (hasLeft == defaultLeft && hasTop == defaultTop) return;
+  const bool flipsInline = (!isColumn_ && isReverse_) || (isColumn_ && isWrapReverse_);
+  const bool flipsBlock = (isColumn_ && isReverse_) || (!isColumn_ && isWrapReverse_);
+  if (!flipsInline && !flipsBlock) return;
+  bool hasLeft = wd_.isHorizontal() ? !wd_.isLtr() : wd_.isFlippedBlocks();
+  bool hasTop = !wd_.isHorizontal() && wd_.isInlineReversedPhysically();
+  if (flipsInline) (wd_.isHorizontal() ? hasLeft : hasTop) ^= true;
+  if (flipsBlock) (wd_.isHorizontal() ? hasTop : hasLeft) ^= true;
 
   const PhysicalSize size = toPhysicalSize({inlineSize_, totalBlockSize}, wd_.mode);
   const WritingModeConverter converter(wd_, size);

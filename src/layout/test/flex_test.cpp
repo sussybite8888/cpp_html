@@ -99,12 +99,34 @@ struct Page {
     EXPECT_NEAR(r_.height, static_cast<double>(H), 0.004);         \
   } while (false)
 
-std::optional<JsonValue> readProbe(const std::string& name) {
+// A captured probe is an array of strings, one case per line of the file (the line budget counts them): {c: markup, r: {id: rect}}.
+std::vector<JsonValue> readProbe(const std::string& name) {
   std::ifstream in(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/layout-flex/" + name);
   std::stringstream buffer;
   buffer << in.rdbuf();
   std::string error;
-  return JsonValue::parse(buffer.str(), &error);
+  std::vector<JsonValue> cases;
+  const std::optional<JsonValue> probe = JsonValue::parse(buffer.str(), &error);
+  if (!probe) return cases;
+  for (const JsonValue& line : probe->asArray()) {
+    if (const std::optional<JsonValue> entry = JsonValue::parse(line.asString(), &error)) cases.push_back(*entry);
+  }
+  return cases;
+}
+
+void expectProbeCase(const JsonValue& entry) {
+  Page page(entry["c"].asString());
+  for (const auto& [id, rect] : entry["r"].asObject()) {
+    const JsonValue::Array& r = rect.asArray();
+    const gfx::DoubleRect ours = page.rect(id.c_str());
+    const bool same = std::abs(ours.x - r[0].asNumber()) < 0.004 && std::abs(ours.y - r[1].asNumber()) < 0.004 &&
+                      std::abs(ours.width - r[2].asNumber()) < 0.004 && std::abs(ours.height - r[3].asNumber()) < 0.004;
+    if (!same) {
+      printf("%s: %s ours [%g %g %g %g] chrome [%g %g %g %g]\n", entry["c"].asString().c_str(), id.c_str(), ours.x, ours.y, ours.width, ours.height,
+             r[0].asNumber(), r[1].asNumber(), r[2].asNumber(), r[3].asNumber());
+    }
+    EXPECT_TRUE(same);
+  }
 }
 
 }  // namespace
@@ -112,23 +134,9 @@ std::optional<JsonValue> readProbe(const std::string& name) {
 // --- Everything in tests/probes/layout-flex/flex_cases, to the 1/64 px ------------------------------------------------------
 
 TEST(FlexProbe, CasesAsChrome) {
-  const std::optional<JsonValue> probe = readProbe("flex_cases.chrome.json");
-  ASSERT_OR_RETURN(probe.has_value());
-  EXPECT_GT(probe->asArray().size(), 600u);
-  for (const JsonValue& entry : probe->asArray()) {
-    Page p(entry["c"].asString());
-    for (const auto& [id, rect] : entry["r"].asObject()) {
-      const JsonValue::Array& r = rect.asArray();
-      const gfx::DoubleRect ours = p.rect(id.c_str());
-      const bool same = std::abs(ours.x - r[0].asNumber()) < 0.004 && std::abs(ours.y - r[1].asNumber()) < 0.004 &&
-                        std::abs(ours.width - r[2].asNumber()) < 0.004 && std::abs(ours.height - r[3].asNumber()) < 0.004;
-      if (!same) {
-        printf("%s: %s ours [%g %g %g %g] chrome [%g %g %g %g]\n", entry["c"].asString().c_str(), id.c_str(), ours.x, ours.y, ours.width,
-               ours.height, r[0].asNumber(), r[1].asNumber(), r[2].asNumber(), r[3].asNumber());
-      }
-      EXPECT_TRUE(same);
-    }
-  }
+  const std::vector<JsonValue> cases = readProbe("flex_cases.chrome.json");
+  EXPECT_GT(cases.size(), 600u);
+  for (const JsonValue& entry : cases) expectProbeCase(entry);
 }
 
 // --- §9.7 Resolving flexible lengths ---------------------------------------------------------------------------------------
@@ -429,6 +437,9 @@ TEST(FlexStaticPosition, TheBoxGoesWhereTheEdgeSays) {
   EXPECT_RECT(p.rect("o"), 130, 30, 40, 40);
   Page end("<div style='display:flex;position:relative;width:300px;height:100px;justify-content:flex-end;align-items:flex-end'><div id=o style='position:absolute;width:40px;height:40px;margin:5px'></div></div>");
   EXPECT_RECT(end.rect("o"), 255, 55, 40, 40);
+  const std::vector<JsonValue> cases = readProbe("flex_static_cases.chrome.json");
+  EXPECT_GT(cases.size(), 200u);
+  for (const JsonValue& entry : cases) expectProbeCase(entry);
 }
 
 // --- Scrollable overflow ----------------------------------------------------------------------------------------------------------
