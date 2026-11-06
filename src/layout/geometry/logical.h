@@ -67,6 +67,9 @@ struct BoxStrut {
   LayoutUnit inlineSum() const { return inlineStart + inlineEnd; }
   LayoutUnit blockSum() const { return blockStart + blockEnd; }
   LogicalOffset startOffset() const { return {inlineStart, blockStart}; }
+  // Line-left and line-right (CSS Writing Modes 4 §6.2): the inline axis with the direction taken out.
+  LayoutUnit lineLeft(TextDirection d) const { return d == TextDirection::Ltr ? inlineStart : inlineEnd; }
+  LayoutUnit lineRight(TextDirection d) const { return d == TextDirection::Ltr ? inlineEnd : inlineStart; }
   BoxStrut operator+(const BoxStrut& o) const {
     return {inlineStart + o.inlineStart, inlineEnd + o.inlineEnd, blockStart + o.blockStart, blockEnd + o.blockEnd};
   }
@@ -114,24 +117,30 @@ struct BfcOffset {
   constexpr bool operator==(const BfcOffset&) const = default;
 };
 
-// Collapsing margins (CSS 2.1 §8.3.1): the largest positive and the most negative margin seen so far.
+// Collapsing margins (CSS 2.1 §8.3.1): the largest positive and the most negative margin seen so far (LayoutNG's
+// MarginStrut). Quirky margins (`__qem` UA margins, quirks mode) are kept apart: a quirky container ignores them at its
+// start and leaves them out of what its end margins add to its size.
 struct MarginStrut {
   LayoutUnit positiveMargin, negativeMargin, quirkyPositiveMargin;
+  bool isQuirkyContainerStart = false;
   bool discardMargins = false;
   constexpr bool operator==(const MarginStrut&) const = default;
-  // Quirky margins (`0__qem` UA margins, quirks mode) only count when no non-quirky positive margin follows.
   void append(LayoutUnit margin, bool isQuirky) {
-    if (discardMargins) return;
-    if (isQuirky) quirkyPositiveMargin = gfx::layoutMax(quirkyPositiveMargin, margin);
-    else if (margin < LayoutUnit()) negativeMargin = gfx::layoutMin(negativeMargin, margin);
+    if (isQuirkyContainerStart && isQuirky) return;
+    if (margin < LayoutUnit()) negativeMargin = gfx::layoutMin(negativeMargin, margin);
+    else if (isQuirky) quirkyPositiveMargin = gfx::layoutMax(quirkyPositiveMargin, margin);
     else positiveMargin = gfx::layoutMax(positiveMargin, margin);
   }
   LayoutUnit sum() const {
     if (discardMargins) return LayoutUnit();
     return gfx::layoutMax(positiveMargin, quirkyPositiveMargin) + negativeMargin;
   }
-  bool isEmpty() const { return positiveMargin == LayoutUnit() && negativeMargin == LayoutUnit() &&
-                                quirkyPositiveMargin == LayoutUnit(); }
+  // What the block-end margins add to the size of a quirky container (quirks mode <body> and <td>).
+  LayoutUnit quirkyContainerSum() const { return discardMargins ? LayoutUnit() : positiveMargin + negativeMargin; }
+  bool isEmpty() const {
+    return discardMargins || (positiveMargin == LayoutUnit() && negativeMargin == LayoutUnit() &&
+                              quirkyPositiveMargin == LayoutUnit());
+  }
 };
 
 struct MinMaxSizes {

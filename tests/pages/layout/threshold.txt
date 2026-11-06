@@ -1,4 +1,24 @@
-layout_pages >= 0.37
-node_rate >= 0.78
-text_rate >= 0.61
+# Floors of the whole area, raised by layout-block-sizing. What still fails is in other packages' hands: tables
+# (layout-table), `box` of pseudo-elements and scrollWidth to the left (layout-cssom-view-json), scrollTop bindings.
+layout_pages >= 0.87
+node_rate >= 0.96
+text_rate >= 0.92
+style_rate >= 0.97
+
+[block-*]
+layout_pages >= 1
+node_rate >= 1
+text_rate >= 1
+style_rate >= 0.97
+
+[float-*]
+layout_pages >= 0.95
+node_rate >= 0.99
+text_rate >= 0.97
+style_rate >= 0.98
+
+[margin-*]
+layout_pages >= 1
+node_rate >= 1
+text_rate >= 1
 style_rate >= 0.97

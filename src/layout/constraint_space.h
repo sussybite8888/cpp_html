@@ -16,6 +16,16 @@ class AnchorQuery;
 enum class AutoSizeBehavior : uint8_t { FitContent, StretchImplicit, StretchExplicit };
 enum class FragmentationType : uint8_t { None, Columns, Pages };
 enum class CacheSlot : uint8_t { Layout, Measure };
+// What collapses through a box whose BFC block offset is not known yet: floats placed at the expected offset, and
+// out-of-flow boxes whose static position depends on floats (LayoutNG's AdjoiningObjectTypes). A BFC offset that turns
+// out differently means a relayout.
+enum AdjoiningObjectTypes : uint8_t {
+  kAdjoiningNone = 0,
+  kAdjoiningFloatLeft = 1,
+  kAdjoiningFloatRight = 2,
+  kAdjoiningFloatBoth = 3,
+  kAdjoiningInlineOutOfFlow = 4,
+};
 
 class ConstraintSpace {
  public:
@@ -23,6 +33,12 @@ class ConstraintSpace {
   LogicalSize availableSize() const { return availableSize_; }  // in the parent's writing mode, converted to ours
   LogicalSize percentageResolutionSize() const { return percentageResolutionSize_; }
   LayoutUnit replacedPercentageResolutionBlockSize() const { return replacedPercentageBlockSize_; }
+  // CSS Box 3 §4: percentage margins and padding resolve against the inline size of the containing block, in its own
+  // writing mode. That is the block axis of an orthogonal flow root's own space.
+  LayoutUnit marginPaddingPercentageBase() const {
+    const LayoutUnit base = isOrthogonal_ ? percentageResolutionSize_.blockSize : percentageResolutionSize_.inlineSize;
+    return base.clampNegativeToZero();
+  }
   WritingDirectionMode writingDirection() const { return writingDirection_; }  // of this box
   bool isOrthogonalWritingModeRoot() const { return isOrthogonal_; }
   bool isFixedInlineSize() const { return isFixedInlineSize_; }
@@ -30,6 +46,7 @@ class ConstraintSpace {
   bool isInitialBlockSizeIndefinite() const { return isInitialBlockSizeIndefinite_; }
   AutoSizeBehavior inlineAutoBehavior() const { return inlineAutoBehavior_; }
   AutoSizeBehavior blockAutoBehavior() const { return blockAutoBehavior_; }
+  bool isBlockAutoBehaviorStretch() const { return blockAutoBehavior_ != AutoSizeBehavior::FitContent; }
   bool isNewFormattingContext() const { return isNewFormattingContext_; }
   bool isAnonymous() const { return isAnonymous_; }
   bool isPaintedAtomically() const { return isPaintedAtomically_; }
@@ -39,10 +56,23 @@ class ConstraintSpace {
   BfcOffset bfcOffset() const { return bfcOffset_; }
   std::optional<LayoutUnit> forcedBfcBlockOffset() const { return forcedBfcBlockOffset_; }
   std::optional<LayoutUnit> optimisticBfcBlockOffset() const { return optimisticBfcBlockOffset_; }
+  // Where the box is believed to start in the BFC while its offset is not known: what floats go by until then.
+  LayoutUnit expectedBfcBlockOffset() const {
+    if (forcedBfcBlockOffset_) return *forcedBfcBlockOffset_;
+    return optimisticBfcBlockOffset_ ? *optimisticBfcBlockOffset_ : bfcOffset_.blockOffset + marginStrut_.sum();
+  }
   LayoutUnit clearanceOffset() const { return clearanceOffset_; }
+  bool hasClearanceOffset() const { return clearanceOffset_ != LayoutUnit::min(); }
   const MarginStrut& marginStrut() const { return marginStrut_; }
   const ExclusionSpace& exclusionSpace() const { return exclusionSpace_; }
+  bool hasFloats() const { return exclusionSpace_.hasFloats(); }
+  uint8_t adjoiningObjectTypes() const { return adjoiningObjectTypes_; }
   bool ancestorHasClearancePastAdjoiningFloats() const { return ancestorHasClearancePastAdjoiningFloats_; }
+  // The caller is a block flow that relays out a box returning LayoutResult::Status::BfcBlockOffsetResolved. Anyone else
+  // gets a finished result: BlockNode::layout relays out for them.
+  bool allowsBfcAbort() const { return allowsBfcAbort_; }
+  // After enough passes a block flow takes the position it has, right or wrong, so that a result comes out in any case.
+  bool bfcAbortForbidden() const { return bfcAbortForbidden_; }
   FragmentationType fragmentationType() const { return fragmentationType_; }
   LayoutUnit fragmentainerBlockSize() const { return fragmentainerBlockSize_; }
   LayoutUnit fragmentainerOffset() const { return fragmentainerOffset_; }
@@ -51,8 +81,34 @@ class ConstraintSpace {
   BaselineAlgorithmType baselineAlgorithmType() const { return baselineAlgorithmType_; }
   CacheSlot cacheSlot() const { return cacheSlot_; }
   std::optional<int> lineClampCount() const { return lineClampCount_; }
+  bool isHiddenForPaint() const { return isHiddenForPaint_; }  // past a line-clamp point
+  // CSS Inline 3 §6.3 text-box-trim: the first or last formatted line of this box is at a trimming ancestor's edge.
+  bool shouldTextBoxTrimStart() const { return textBoxTrimStart_; }
+  bool shouldTextBoxTrimEnd() const { return textBoxTrimEnd_; }
+  // CSS Sizing 4 §7.1: `height: stretch` leaves room for margins except those adjoining a parent that does not separate
+  // them (no border or padding on that side, not a formatting context root).
+  bool stretchIgnoresBlockStartMargin() const { return stretchIgnoresBlockStartMargin_; }
+  bool stretchIgnoresBlockEndMargin() const { return stretchIgnoresBlockEndMargin_; }
   const AnchorQuery* anchorQueryForChildren() const { return anchorQuery_.query; }
   bool operator==(const ConstraintSpace&) const = default;  // cache key
+  // Equal apart from where the box is in its BFC, and with `ignoringBlockSize` what it is told of the block size around
+  // it (BlockNode::layout decides whether a result survives those).
+  bool equalsIgnoringBfcPosition(const ConstraintSpace&, bool ignoringBlockSize) const;
+  ConstraintSpace withoutBfcAbort() const {
+    ConstraintSpace space = *this;
+    space.allowsBfcAbort_ = false;
+    return space;
+  }
+  ConstraintSpace withBfcAbortForbidden() const {
+    ConstraintSpace space = *this;
+    space.bfcAbortForbidden_ = true;
+    return space;
+  }
+  ConstraintSpace withForcedBfcBlockOffset(LayoutUnit offset) const {
+    ConstraintSpace space = *this;
+    space.forcedBfcBlockOffset_ = offset;
+    return space;
+  }
 
  private:
   friend class ConstraintSpaceBuilder;
@@ -63,7 +119,11 @@ class ConstraintSpace {
        isInitialBlockSizeIndefinite_ = false, isNewFormattingContext_ = false, isAnonymous_ = false,
        isPaintedAtomically_ = false, isTableCell_ = false, hideTableCellIfEmpty_ = false,
        ancestorHasClearancePastAdjoiningFloats_ = false, isInsideBalancedColumns_ = false,
-       shouldPropagateChildBreakValues_ = false;
+       shouldPropagateChildBreakValues_ = false, allowsBfcAbort_ = false, bfcAbortForbidden_ = false,
+       isHiddenForPaint_ = false,
+       textBoxTrimStart_ = false, textBoxTrimEnd_ = false, stretchIgnoresBlockStartMargin_ = false,
+       stretchIgnoresBlockEndMargin_ = false;
+  uint8_t adjoiningObjectTypes_ = kAdjoiningNone;
   AutoSizeBehavior inlineAutoBehavior_ = AutoSizeBehavior::FitContent;
   AutoSizeBehavior blockAutoBehavior_ = AutoSizeBehavior::FitContent;
   PhysicalBoxStrut tableCellBorders_;
@@ -109,7 +169,9 @@ class ConstraintSpaceBuilder {
   void setClearanceOffset(LayoutUnit v) { space_.clearanceOffset_ = v; }
   void setMarginStrut(const MarginStrut& v) { space_.marginStrut_ = v; }
   void setExclusionSpace(const ExclusionSpace& v) { space_.exclusionSpace_ = v; }
+  void setAdjoiningObjectTypes(uint8_t v) { space_.adjoiningObjectTypes_ = v; }
   void setAncestorHasClearancePastAdjoiningFloats(bool v) { space_.ancestorHasClearancePastAdjoiningFloats_ = v; }
+  void setAllowsBfcAbort(bool v) { space_.allowsBfcAbort_ = v; }
   void setFragmentationType(FragmentationType v) { space_.fragmentationType_ = v; }
   void setFragmentainerBlockSize(LayoutUnit v) { space_.fragmentainerBlockSize_ = v; }
   void setFragmentainerOffset(LayoutUnit v) { space_.fragmentainerOffset_ = v; }
@@ -118,13 +180,23 @@ class ConstraintSpaceBuilder {
   void setBaselineAlgorithmType(BaselineAlgorithmType v) { space_.baselineAlgorithmType_ = v; }
   void setCacheSlot(CacheSlot v) { space_.cacheSlot_ = v; }
   void setLineClampCount(std::optional<int> v) { space_.lineClampCount_ = v; }
+  void setIsHiddenForPaint(bool v) { space_.isHiddenForPaint_ = v; }
+  void setShouldTextBoxTrim(bool start, bool end) { space_.textBoxTrimStart_ = start; space_.textBoxTrimEnd_ = end; }
+  void setStretchIgnoresBlockMargins(bool start, bool end) {
+    space_.stretchIgnoresBlockStartMargin_ = start;
+    space_.stretchIgnoresBlockEndMargin_ = end;
+  }
+  // CSS Writing Modes 4 §7.3: what an orthogonal flow root's inline axis gets when its containing block's size in that
+  // axis is indefinite (the smaller of a definite parent limit and the initial containing block).
+  void setOrthogonalFallbackInlineSize(LayoutUnit v) { orthogonalFallback_ = v; }
   // Anchors available to out-of-flow descendants.
   void setAnchorQueryForChildren(const AnchorQuery* q) { space_.anchorQuery_.query = q; }
-  ConstraintSpace toConstraintSpace() const { return space_; }
+  ConstraintSpace toConstraintSpace() const;
 
  private:
   bool orthogonal() const { return space_.isOrthogonal_; }
   ConstraintSpace space_;
+  std::optional<LayoutUnit> orthogonalFallback_;
 };
 
 }  // namespace web::layout

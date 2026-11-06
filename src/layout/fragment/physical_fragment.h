@@ -69,7 +69,7 @@ class PhysicalBoxFragment final : public PhysicalFragment {
     PhysicalRect scrollableOverflow, inkOverflow;
     RefPtr<const BlockBreakToken> breakToken;
     bool isFirstForNode = true, isLastForNode = true, hasLayer = false, isFormattingContextRoot = false,
-         isMonolithic = false, isFirstLineStyle = false;
+         isMonolithic = false, isFirstLineStyle = false, isHiddenForPaint = false;
     std::unique_ptr<AnchorQuery> anchorQuery;
     std::unique_ptr<FragmentExtensionData> extensionData;
   };
@@ -90,6 +90,8 @@ class PhysicalBoxFragment final : public PhysicalFragment {
   bool hasLayer() const { return d_.hasLayer; }
   bool isFormattingContextRoot() const { return d_.isFormattingContextRoot; }
   bool isMonolithic() const { return d_.isMonolithic; }
+  // Past a `-webkit-line-clamp` point (CSS Overflow 4 §5): laid out for the scrollable overflow, not painted.
+  bool isHiddenForPaint() const { return d_.isHiddenForPaint; }
   const AnchorQuery* anchorQuery() const { return d_.anchorQuery.get(); }  // anchors in this subtree (§6.2)
   const FragmentExtensionData* extensionData() const { return d_.extensionData.get(); }
   bool isInlineBox() const { return d_.boxType == BoxType::InlineBox; }

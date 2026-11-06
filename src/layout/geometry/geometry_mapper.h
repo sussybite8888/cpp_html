@@ -12,19 +12,31 @@
 #include "gfx/matrix.h"
 #include "layout/geometry/physical.h"
 
+namespace web::dom {
+class Element;
+}
+
 namespace web::layout {
 
+class LayoutView;
 class LayoutBox;
 class LayoutObject;
 class LayoutText;
 class PhysicalFragment;
 struct InlineFragmentRef;
 
+// kIncludeChildFrameOffset goes on from a frame's viewport to the element that holds the frame, which only the browser
+// layer knows (layout does not depend on it): it installs this at startup. Without it the walk ends at the viewport.
+using FrameOwnerLookup = dom::Element* (*)(const LayoutView&);
+void setFrameOwnerLookup(FrameOwnerLookup);
+
 // Transform of a box's fragment in its own local space (origin at its border-box top-left; the caller adds the
-// fragment offset). Wave 0: `transform` about `transform-origin` with the border box as reference box; translate,
-// rotate, scale, offset-path, transform-box, the containing block's perspective and zoom come with
-// props-effects-animation / layout-block-sizing. Identity when none apply.
+// fragment offset): CSS Transforms 2 §6 `translate`, `rotate`, `scale`, offset-* (Motion Path 1 §4), `transform` about
+// `transform-origin` in the `transform-box`, with the perspective of the box containing it (zoom is in the computed
+// values). Identity when none apply.
 gfx::Transform transformForBox(const LayoutBox&, size_t fragmentIndex = 0);
+// The same for a border box of the given size, for a fragment the box does not have yet.
+gfx::Transform transformForBoxOfSize(const LayoutBox&, PhysicalSize);
 
 enum MapFlags : uint32_t { kIncludeScroll = 1, kIncludeSticky = 2, kIncludeAnchorScroll = 4, kApplyClips = 8,
   kStopAtFrameRoot = 16, kIncludeChildFrameOffset = 32, kUseBorderBox = 0, kUseContentBox = 64, kUsePaddingBox = 128 };

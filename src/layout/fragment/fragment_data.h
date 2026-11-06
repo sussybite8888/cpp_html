@@ -78,23 +78,25 @@ struct AnchorReference {
 };
 
 // Blink's PhysicalAnchorQuery: anchor-name -> nearest valid anchor (tree order, anchor-scope), propagated by every
-// algorithm (BoxFragmentBuilder::propagateAnchorQuery).
+// algorithm (BoxFragmentBuilder::propagateAnchorQuery). An in-flow anchor hides what comes before it in tree order, an
+// out-of-flow one may not be acceptable to the box that asks (CSS Anchor Positioning 1 §2.4), so earlier entries stay
+// behind it: candidates() lists them in tree order and find() answers with the last.
 class AnchorQuery {
  public:
   const AnchorReference* find(const AtomicString& anchorName) const;
+  const std::vector<AnchorReference>* candidates(const AtomicString& anchorName) const;
   const AnchorReference* findImplicit(const LayoutObject& anchor) const;  // popover, position-anchor: auto
+  // The pieces of one anchor (a split inline) unite. `scope` is what an anchor-scope on the anchor itself said: it is
+  // applied by the caller, entries here are past it.
   void set(const AtomicString& name, AnchorReference, const style::AnchorScope*);
   void setImplicit(AnchorReference);
   bool isEmpty() const { return named_.empty() && implicit_.empty(); }
-  // Copies every entry of `child` translated by `offset` (child entries lose to existing earlier-tree-order ones).
-  void merge(const AnchorQuery& child, PhysicalOffset offset);
+  // Copies every entry of `child` translated by `offset`. With a scope (CSS Anchor Positioning 1 §2.3 anchor-scope on the
+  // box the child query belongs to) the names it covers stay behind.
+  void merge(const AnchorQuery& child, PhysicalOffset offset, const style::AnchorScope* scope = nullptr);
 
  private:
-  struct Entry {
-    AnchorReference ref;
-    const style::AnchorScope* scope = nullptr;
-  };
-  std::map<AtomicString, Entry> named_;
+  std::map<AtomicString, std::vector<AnchorReference>> named_;
   std::vector<AnchorReference> implicit_;
 };
 

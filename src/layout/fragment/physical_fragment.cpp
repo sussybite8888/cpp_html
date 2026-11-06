@@ -2,8 +2,11 @@
 // afterwards by layout-block-sizing (StickyConstraints::computeOffset by layout-positioned).
 #include "layout/fragment/physical_fragment.h"
 
+#include <algorithm>
+
 #include "layout/fragment/fragment_data.h"
 #include "layout/layout_object.h"
+#include "style/types/anchor.h"
 
 namespace web::layout {
 
@@ -60,9 +63,39 @@ StringView PhysicalTextFragment::text() const {
 
 // --- AnchorQuery (CSS Anchor Positioning 1 §2: the last anchor in tree order wins, within anchor-scope) ---------
 
+namespace {
+
+// Pre-order position of two objects of one tree, by the first ancestors that differ.
+bool isBeforeInTreeOrder(const LayoutObject* a, const LayoutObject* b) {
+  if (a == b || !a || !b) return false;
+  std::vector<const LayoutObject*> chainA, chainB;
+  for (const LayoutObject* o = a; o; o = o->parent()) chainA.push_back(o);
+  for (const LayoutObject* o = b; o; o = o->parent()) chainB.push_back(o);
+  int i = static_cast<int>(chainA.size()) - 1, j = static_cast<int>(chainB.size()) - 1;
+  while (i >= 0 && j >= 0 && chainA[i] == chainB[j]) { --i; --j; }
+  if (i < 0) return true;   // a is an ancestor of b
+  if (j < 0) return false;  // b is an ancestor of a
+  for (const LayoutObject* o = chainA[i]->nextSibling(); o; o = o->nextSibling())
+    if (o == chainB[j]) return true;
+  return false;
+}
+
+bool scopeCovers(const style::AnchorScope* scope, const AtomicString& name) {
+  if (!scope || scope->mode == style::AnchorScope::Mode::None) return false;
+  if (scope->mode == style::AnchorScope::Mode::All) return true;
+  return std::find(scope->names.begin(), scope->names.end(), name) != scope->names.end();
+}
+
+}  // namespace
+
+const std::vector<AnchorReference>* AnchorQuery::candidates(const AtomicString& name) const {
+  auto it = named_.find(name);
+  return it == named_.end() ? nullptr : &it->second;
+}
+
 const AnchorReference* AnchorQuery::find(const AtomicString& name) const {
   auto it = named_.find(name);
-  return it == named_.end() ? nullptr : &it->second.ref;
+  return it == named_.end() || it->second.empty() ? nullptr : &it->second.back();
 }
 
 const AnchorReference* AnchorQuery::findImplicit(const LayoutObject& anchor) const {
@@ -71,22 +104,39 @@ const AnchorReference* AnchorQuery::findImplicit(const LayoutObject& anchor) con
   return nullptr;
 }
 
-void AnchorQuery::set(const AtomicString& name, AnchorReference ref, const style::AnchorScope* scope) {
-  auto it = named_.find(name);
-  if (it == named_.end() || it->second.ref.treeOrder <= ref.treeOrder) named_[name] = Entry{ref, scope};
+void AnchorQuery::set(const AtomicString& name, AnchorReference ref, const style::AnchorScope*) {
+  std::vector<AnchorReference>& list = named_[name];
+  for (AnchorReference& r : list) {
+    if (r.anchor != ref.anchor) continue;
+    r.rect.uniteEvenIfEmpty(ref.rect);
+    return;
+  }
+  const auto before = [&](const AnchorReference& r) {
+    return r.treeOrder != ref.treeOrder ? r.treeOrder < ref.treeOrder : isBeforeInTreeOrder(r.anchor, ref.anchor);
+  };
+  auto at = list.begin();
+  while (at != list.end() && before(*at)) ++at;
+  // An in-flow anchor is acceptable to everything that could also accept one before it.
+  if (!ref.isOutOfFlow) at = list.erase(list.begin(), at);
+  list.insert(at, ref);
 }
 
 void AnchorQuery::setImplicit(AnchorReference ref) {
-  for (AnchorReference& r : implicit_)
-    if (r.anchor == ref.anchor) { r = ref; return; }
+  for (AnchorReference& r : implicit_) {
+    if (r.anchor != ref.anchor) continue;
+    r.rect.uniteEvenIfEmpty(ref.rect);
+    return;
+  }
   implicit_.push_back(ref);
 }
 
-void AnchorQuery::merge(const AnchorQuery& child, PhysicalOffset offset) {
-  for (const auto& [name, e] : child.named_) {
-    AnchorReference r = e.ref;
-    r.rect = r.rect.moved(offset);
-    set(name, r, e.scope);
+void AnchorQuery::merge(const AnchorQuery& child, PhysicalOffset offset, const style::AnchorScope* scope) {
+  for (const auto& [name, list] : child.named_) {
+    if (scopeCovers(scope, name)) continue;
+    for (AnchorReference r : list) {
+      r.rect = r.rect.moved(offset);
+      set(name, r, nullptr);
+    }
   }
   for (AnchorReference r : child.implicit_) {
     r.rect = r.rect.moved(offset);
@@ -94,8 +144,37 @@ void AnchorQuery::merge(const AnchorQuery& child, PhysicalOffset offset) {
   }
 }
 
-// CSS Position 3 §3.4 sticky offset. Wave-0 stub (sticky adjustments are zero, layout.md §15); layout-positioned
-// implements it together with the constraints it computes.
-PhysicalOffset StickyConstraints::computeOffset(gfx::Point) const { return {}; }
+// CSS Position 3 §3.4: how far a sticky box moves to stay inside the scrollport minus its insets, without leaving its
+// containing block. Top wins over bottom and left over right, in that the side checked last has the last word.
+PhysicalOffset StickyConstraints::computeOffset(gfx::Point scrollOffset) const {
+  const PhysicalRect constraining =
+      constrainingRect.moved({LayoutUnit(scrollOffset.x), LayoutUnit(scrollOffset.y)});
+  PhysicalOffset delta;
+  if (right) {
+    const LayoutUnit moved = constraining.right() - *right - stickyBoxRect.right();
+    delta.left = gfx::layoutMax(gfx::layoutMin(moved, LayoutUnit()), containingBlockRect.x() - stickyBoxRect.x());
+    delta.left = gfx::layoutMin(delta.left, LayoutUnit());
+  }
+  if (left) {
+    const LayoutUnit moved = constraining.x() + *left - stickyBoxRect.x();
+    if (moved > delta.left) {
+      delta.left = gfx::layoutMin(moved, containingBlockRect.right() - stickyBoxRect.right());
+      delta.left = gfx::layoutMax(delta.left, LayoutUnit());
+    }
+  }
+  if (bottom) {
+    const LayoutUnit moved = constraining.bottom() - *bottom - stickyBoxRect.bottom();
+    delta.top = gfx::layoutMax(gfx::layoutMin(moved, LayoutUnit()), containingBlockRect.y() - stickyBoxRect.y());
+    delta.top = gfx::layoutMin(delta.top, LayoutUnit());
+  }
+  if (top) {
+    const LayoutUnit moved = constraining.y() + *top - stickyBoxRect.y();
+    if (moved > delta.top) {
+      delta.top = gfx::layoutMin(moved, containingBlockRect.bottom() - stickyBoxRect.bottom());
+      delta.top = gfx::layoutMax(delta.top, LayoutUnit());
+    }
+  }
+  return delta;
+}
 
 }  // namespace web::layout
