@@ -20,6 +20,8 @@ struct TableCellInlineConstraint {
   LayoutUnit minInline, maxInline;
   std::optional<float> percent;
   bool isConstrained = false;
+  // In a table with fixed layout a percentage width of a content-box cell leaves out its borders and padding (as measured).
+  LayoutUnit percentBorderPadding;
   // CSS Tables 3 §5.2: "A column is constrained if any of the cells spanning only that column has a computed width that is
   // not auto and not a percentage": a constrained cell's maximum wins over the others'.
   void encompass(const TableCellInlineConstraint&);
@@ -33,6 +35,7 @@ struct TableColspanCell {
 struct TableColumn {
   std::optional<LayoutUnit> minInline, maxInline;
   std::optional<float> percent;
+  LayoutUnit percentBorderPadding;
   bool isConstrained = false, isCollapsed = false, isTableFixed = false;
   // A column no cell starts in and that specifies nothing: it takes no space and no border spacing (CSS Tables 3 §3.2 "track
   // merging").
@@ -59,8 +62,10 @@ void applyCellConstraintsToColumns(const std::vector<std::optional<TableCellInli
 // CSS Tables 3 §5.1: what is not for the columns: border and padding of the table and the border spacing between them.
 LayoutUnit tableUndistributableInlineSpace(const TableColumns&, LayoutUnit borderPaddingSum, LayoutUnit inlineSpacing);
 // CSS Tables 3 §5.1 GRIDMIN, GRIDMAX. With `isFixedPercentWidth` (table-layout: fixed and a percentage width, in a size
-// computation) the table wants all it can get.
-MinMaxSizes tableGridInlineMinMax(const TableColumns&, LayoutUnit undistributable, bool isFixedLayout, bool isFixedPercentWidth);
+// computation) the table wants all it can get. Without `usesPercentContributions` (width: max-content, as measured) GRIDMAX is the
+// sum of the columns' maximums.
+MinMaxSizes tableGridInlineMinMax(const TableColumns&, LayoutUnit undistributable, bool isFixedLayout, bool isFixedPercentWidth,
+                                  bool usesPercentContributions = true);
 // CSS Tables 3 §5.3 and §5.2 (CSS 2.1 §17.5.2.1 for fixed layout): the used widths of the columns for a grid of this size.
 std::vector<LayoutUnit> distributeTableInlineSize(LayoutUnit target, bool isFixedLayout, const TableColumns&);
 

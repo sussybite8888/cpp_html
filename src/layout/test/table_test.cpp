@@ -1,6 +1,6 @@
 // Tests of table layout (WORKPLAN.md layout-table): the anonymous table fixup, the column and row distribution, collapsed
 // borders and what paint gets of them, caches, hostile input. Expected boxes marked "Chrome" were read from Chrome 156 on the same
-// markup with tools/chrome/chrome_ref.mjs; tests/probes/layout-table/cases.chrome.json has the boxes of 538 more.
+// markup with tools/chrome/chrome_ref.mjs; tests/probes/layout-table/cases.chrome.json has the boxes of the cases there.
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -222,7 +222,7 @@ TEST(LayoutTableProbes, Cases) {
   // What depends on packages not on main yet, or on a contract change requested from another owner.
   const std::map<std::string, std::string> skipped = {
       {"flex-table", "layout-flex"}, {"flexbl", "layout-flex"}, {"x-tab-in-flex-col", "layout-flex"}, {"rm-flex-cell", "layout-flex"},
-      {"r-flexchild", "layout-flex"}, {"grid-table", "layout-grid"}, {"abs-table", "layout-positioned"},
+      {"r-flexchild", "layout-flex"}, {"grid-table", "layout-grid"}, {"abs-table", "layout-positioned"}, {"s64", "layout-positioned"},
       {"img-pct", "layout-replaced-forms"}, {"rm-select-in-cell", "layout-replaced-forms"},
       {"anon-inline-parent", "layout-tree: isBlockInInline of an anonymous inline-table"},
       {"rule-attrs2", "html-elements-core: rules makes the table border-collapse: collapse"},
@@ -613,6 +613,19 @@ TEST(TableQuirks, CellHeightIsBorderBoxAndNowrapMinimum) {
     Page p("<div id=d><table style=height:100% id=t><tr><td>x</td></tr></table></div>", true);
     EXPECT_RECT(p.rect("t"), 0, 0, 12, 720);
   }
+}
+
+TEST(TableQuirks, CollapsingTable) {
+  // Chrome, quirks mode: c1, c2, c6, c7, c9: the height of a table without row groups is not there. A row group is enough to have it.
+  const auto heightOf = [](const std::string& markup, bool quirks) {
+    Page p(markup, quirks);
+    return p.rect("t").height;
+  };
+  EXPECT_NEAR(heightOf("<table id=t style=height:50px></table>", true), 0, 0.01);
+  EXPECT_NEAR(heightOf("<table id=t style=height:50px><tbody></tbody></table>", true), 50, 0.01);
+  EXPECT_NEAR(heightOf("<table id=t style=height:50px><caption>x</caption></table>", true), 18, 0.01);
+  EXPECT_NEAR(heightOf("<div id=t style=display:table;height:50px></div>", true), 0, 0.01);
+  EXPECT_NEAR(heightOf("<table id=t style=height:50px></table>", false), 50, 0.01);
 }
 
 TEST(TableCollapsed, BordersAndWinners) {

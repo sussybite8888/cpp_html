@@ -341,12 +341,15 @@ void TableCellInlineConstraint::encompass(const TableCellInlineConstraint& other
   else if (other.isConstrained) maxInline = other.maxInline;
   minInline = gfx::layoutMax(minInline, other.minInline);
   maxInline = gfx::layoutMax(maxInline, minInline);
-  if (other.percent && (!percent || *other.percent > *percent)) percent = other.percent;
+  if (other.percent && (!percent || *other.percent > *percent)) {
+    percent = other.percent;
+    percentBorderPadding = other.percentBorderPadding;
+  }
   isConstrained = isConstrained || other.isConstrained;
 }
 
 LayoutUnit TableColumn::resolvePercent(LayoutUnit percentBase) const {
-  return gfx::layoutMax(minInline.value_or(LayoutUnit()), percentOf(*percent, percentBase));
+  return gfx::layoutMax(minInline.value_or(LayoutUnit()), percentOf(*percent, percentBase) + percentBorderPadding);
 }
 
 void TableColumn::encompass(const TableCellInlineConstraint& cell) {
@@ -368,7 +371,10 @@ void TableColumn::encompass(const TableCellInlineConstraint& cell) {
     maxInline = cell.maxInline;
   }
   if (minInline) maxInline = gfx::layoutMax(*minInline, maxInline.value_or(LayoutUnit()));
-  if (cell.percent && (!percent || *cell.percent > *percent)) percent = cell.percent;
+  if (cell.percent && (!percent || *cell.percent > *percent)) {
+    percent = cell.percent;
+    percentBorderPadding = cell.percentBorderPadding;
+  }
   isConstrained = isConstrained || cell.isConstrained;
 }
 
@@ -465,17 +471,19 @@ LayoutUnit tableUndistributableInlineSpace(const TableColumns& columns, LayoutUn
 }
 
 MinMaxSizes tableGridInlineMinMax(const TableColumns& columns, LayoutUnit undistributable, bool isFixedLayout,
-                                  bool isFixedPercentWidth) {
+                                  bool isFixedPercentWidth, bool usesPercentContributions) {
   MinMaxSizes sizes;
-  LayoutUnit percentEstimate, nonPercentMax;
+  LayoutUnit percentEstimate, nonPercentMax, maxSum;
   float percentSum = 0;
   for (const TableColumn& c : columns) {
     const LayoutUnit minSize = c.minInline.value_or(LayoutUnit());
     const LayoutUnit maxSize = c.maxInline.value_or(LayoutUnit());
     // In fixed layout a constrained column has its size whatever is in it.
     sizes.minSize += isFixedLayout && c.isFixed() ? maxSize : minSize;
+    maxSum += maxSize;
     if (c.percent && *c.percent > 0) {
-      if (maxSize > LayoutUnit()) percentEstimate = gfx::layoutMax(percentEstimate, LayoutUnit(maxSize.toDouble() * 100 / *c.percent));
+      if (maxSize > LayoutUnit())
+        percentEstimate = gfx::layoutMax(percentEstimate, LayoutUnit((maxSize - c.percentBorderPadding).toDouble() * 100 / *c.percent));
       percentSum += *c.percent;
     } else {
       nonPercentMax += maxSize;
@@ -491,7 +499,7 @@ MinMaxSizes tableGridInlineMinMax(const TableColumns& columns, LayoutUnit undist
     }
   }
   percentEstimate = gfx::layoutMin(percentEstimate, kTableMaxInlineSize);
-  sizes.maxSize = gfx::layoutMax(sizes.minSize, percentEstimate);
+  sizes.maxSize = gfx::layoutMax(sizes.minSize, usesPercentContributions ? percentEstimate : maxSum);
   sizes += undistributable;
   if (isFixedPercentWidth) sizes.maxSize = kTableMaxInlineSize;
   return sizes;

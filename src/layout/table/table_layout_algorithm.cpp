@@ -30,16 +30,20 @@ using style::EDisplay;
 
 // --- Reading style -------------------------------------------------------------------------------------------------------
 
-// CSS Tables 3 §6 table-layout: `fixed` applies when the table's inline size is not auto.
+// CSS Tables 3 §6 table-layout: `fixed` applies when the table's inline size is not auto, and as measured not max-content either.
 bool isFixedTableLayout(const style::ComputedStyle& s) {
-  return s.tableLayout() == style::ETableLayout::Fixed && !logicalWidthLength(s, LengthKind::Main).isAuto();
+  if (s.tableLayout() != style::ETableLayout::Fixed) return false;
+  const style::Length& width = logicalWidthLength(s, LengthKind::Main);
+  using T = style::Length::Type;
+  return width.isSpecified() || width.type() == T::FitContent || width.type() == T::MinContent || width.type() == T::MinIntrinsic;
 }
 
 // border-spacing in the table's writing mode (CSS 2.1 §17.6.1), none with collapsed borders (§17.6.2).
 LogicalSize tableBorderSpacing(const style::ComputedStyle& s) {
   if (s.borderCollapse() == style::EBorderCollapse::Collapse) return {};
   const style::LengthSize& spacing = s.borderSpacing();
-  const LayoutUnit horizontal(spacing.width.value()), vertical(spacing.height.value());
+  // As measured, whole pixels: Blink keeps it in a short.
+  const LayoutUnit horizontal(static_cast<int>(spacing.width.value())), vertical(static_cast<int>(spacing.height.value()));
   return s.isHorizontalWritingMode() ? LogicalSize{horizontal, vertical} : LogicalSize{vertical, horizontal};
 }
 
@@ -149,6 +153,7 @@ TableCellInlineConstraint cellInlineConstraint(const TableCellSlot& cell, const 
   }
   constraint.maxInline = gfx::layoutMax(contentMax, constraint.minInline);
   constraint.percent = css.percent;
+  if (css.percent && isFixedLayout && s.boxSizing() == style::EBoxSizing::ContentBox) constraint.percentBorderPadding = bp;
   constraint.isConstrained = css.inlineSize.has_value();
   return constraint;
 }
@@ -194,7 +199,8 @@ MinMaxSizes tableMinMaxInlineSizes(const TableAlgorithmData& data, const BlockNo
   const LogicalSize spacing = tableBorderSpacing(s);
   const LayoutUnit undistributable = tableUndistributableInlineSpace(data.columns, bp, spacing.inlineSize);
   const bool isFixedPercentWidth = forSizeOfContainer && data.isFixedLayout && logicalWidthLength(s, LengthKind::Main).hasPercent();
-  MinMaxSizes sizes = tableGridInlineMinMax(data.columns, undistributable, data.isFixedLayout, isFixedPercentWidth);
+  const bool usesPercentContributions = logicalWidthLength(s, LengthKind::Main).type() != style::Length::Type::MaxContent;
+  MinMaxSizes sizes = tableGridInlineMinMax(data.columns, undistributable, data.isFixedLayout, isFixedPercentWidth, usesPercentContributions);
   sizes.encompass({data.captionMinInlineSize, data.captionMinInlineSize});
   return sizes;
 }
@@ -540,7 +546,8 @@ ConstraintSpace TableLayouter::cellSpace(const TableCellSlot& cell, LayoutUnit b
   }
   const LayoutUnit inlineSize = cellInlineSize(cell);
   b.setAvailableSize({inlineSize, blockSize});
-  b.setPercentageResolutionSize({gridInlineSize_, blockSize});
+  // As measured, a percentage of padding on a cell is of the grid without the border spacing at its ends.
+  b.setPercentageResolutionSize({gridContentInlineSize_, blockSize});
   b.setIsFixedInlineSize(true);
   if (blockSize != kIndefiniteSize) b.setIsFixedBlockSize(true);
   // As measured: what is in a cell is measured with its percentages of nothing. At the cell's final size they go by that size if
@@ -693,6 +700,8 @@ void TableLayouter::distributeTableBlockSize() {
   LayoutUnit wanted;
   if (space_.isFixedBlockSize()) {
     wanted = space_.availableSize().blockSize - topCaptionsSize_ - bottomCaptionsSize_ - bp_.blockSum();
+  } else if (grid_.sections.empty() && box_.view().document().inQuirksMode()) {
+    return;  // Quirks §3.10 "the collapsing table quirk": a table without row groups does not have the height it says.
   } else {
     wanted = computeBlockSizeForFragment(space_, node_, bp_, minimalGrid + bp_.blockSum(), tableInlineSize_) - bp_.blockSum();
   }
@@ -883,10 +892,8 @@ void TableLayouter::addColumnFragments(LayoutUnit gridBlockStart, LayoutUnit gri
       const uint32_t end = std::min(slot.start + slot.span, count);
       inlineSize = locations_[end - 1].end() - locations_[slot.start].offset;
       offset.inlineOffset = locations_[slot.start].offset;
-      if (inlineSize == LayoutUnit()) {
-        blockSize = LayoutUnit();
-        offset.blockOffset = LayoutUnit();  // as measured
-      }
+      if (inlineSize == LayoutUnit()) blockSize = LayoutUnit();
+      if (blockSize == LayoutUnit()) offset.blockOffset = LayoutUnit();  // as measured: nothing to place in the block direction
     }
     buildColumnFragment(slot, inlineSize, blockSize, &builder_, offset);
   }
