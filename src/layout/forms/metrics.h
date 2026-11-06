@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "html/forms/input_types.h"
 #include "layout/geometry/logical.h"
 #include "layout/layout_object.h"
 
@@ -23,6 +24,7 @@ inline constexpr float kRangeWidth = 129;        // LayoutSlider default track l
 inline constexpr float kRangeHeight = 16;        // thumb height
 // input[type=color]: 50x27 border box = 1px border + 1px 2px padding around a 44x23 swatch button.
 inline constexpr float kColorWidth = 50, kColorHeight = 27;
+inline constexpr float kColorBaselineFromBottom = 6;  // the swatch's text baseline: 21 px from the top of the 27px box
 // input[type=file]: the "Choose File" button, 4px, and the file name label at the default width, 253x21 at 13.3333px;
 // scales with the font size (FileUploadControlIntrinsicInlineSize).
 inline constexpr float kFileInputWidth = 253, kFileInputHeight = 21, kFileInputFontSize = 13.333333f;
@@ -33,14 +35,35 @@ inline constexpr float kMenuListInlinePadding = 20, kMenuListBlockPadding = 4;  
 inline constexpr float kScrollbarThickness = 15;
 // input[type=number]: the inner spin button's width, reserved in the field (LayoutTheme spin button).
 inline constexpr float kSpinButtonWidth = 15;
-// Date and time fields: each field has 1px of padding on each side and a 1px gap; fitted to Chrome's 104x24 time input.
-inline constexpr float kDateTimeFieldExtra = 11.3f;
+// Date and time fields (border-box sizes at the default 13.3333px monospace; the content scales with the font size):
+// time 104x24 and the others 21.33 high. The editor's field layout is Chrome's own, so these are measured, not derived.
+struct DateTimeSize {
+  html::forms::InputType type;
+  float width, height;
+};
+inline constexpr DateTimeSize kDateTimeSizes[] = {
+    {html::forms::InputType::Date, 125.328125f, 21.328125f},          {html::forms::InputType::Month, 155.328125f, 21.328125f},
+    {html::forms::InputType::Week, 147.328125f, 21.328125f},          {html::forms::InputType::DatetimeLocal, 211.328125f, 21.328125f},
+    {html::forms::InputType::Time, 104.f, 24.f}};
+inline constexpr float kDateTimeFontSize = 13.333333f;
 
-// Fields below this font size are wider than hhea's advanceWidthMax predicts (CoreText's bounding box is larger at
-// small ppem). Fitted: Arial 13.3333px gives 145, Arial 13px 145 and sizes from 16px match the unadjusted formula.
-// metrics.chrome.json rows: (1,20) (3,41) (7,82) (9,103) (13,145) (16,166).
-inline constexpr float kSmallSizeLimit = 14.5f;
-inline constexpr float kSmallSizeBonusNear = 6.2f, kSmallSizeBonusFar = 9.4f;
+// Text fields (LayoutTextControl::PreferredContentLogicalWidth), measured with tests/probes/layout-replaced-forms/
+// textfield*.js: Chrome on macOS takes the average character width to be the advance of "x" (CoreText hints Arial's to
+// whole pixels, so Arial's is rounded) and the maximum character width from the font's glyph bounds, which no font table
+// gives; the table lists the maximum in em for the families measured, kDefaultMaxCharWidthEm stands for the others.
+// Families on Blink's exclusion list (Helvetica, Times, Courier, Geneva, Gill Sans, ...) use the advance of "0" and no
+// maximum (fonts::ScaledMetrics::hasValidAvgCharWidth).
+struct MaxCharWidthEm {
+  const char* family;
+  float em;
+};
+inline constexpr MaxCharWidthEm kMaxCharWidthEm[] = {
+    {"arial", 0.905f}, {"verdana", 1.01f}, {"georgia", 0.92f}, {"tahoma", 1.0f}, {"trebuchet ms", 0.94f}, {"menlo", 0.93f},
+    {"monospace", 0.9f}, {"courier new", 0.83f}, {"avenir", 1.0f}, {"futura", 1.04f}, {"optima", 0.92f},
+    {"palatino", 0.82f}, {"skia", 0.78f}, {"times new roman", 0.89f}, {"impact", 1.01f}, {"helvetica neue", 0.95f},
+    {"system-ui", 0.97f}, {"-apple-system", 0.97f}, {"blinkmacsystemfont", 0.97f}, {"comic sans ms", 1.1f},
+    {"baskerville", 0.9f}, {"didot", 0.94f}};
+inline constexpr float kDefaultMaxCharWidthEm = 0.95f;
 
 }  // namespace formmetrics
 

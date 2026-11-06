@@ -106,21 +106,24 @@ RefPtr<const LayoutResult> layoutFieldset(const BlockNode& node, const Constrain
       offset += alignment == 1 ? free / 2 : alignment == 2 ? free : LayoutUnit();
     }
     legendInlineOffset = borders.inlineStart + padding.inlineStart + offset;
-    const LayoutUnit marginBox = legendMargins.blockStart + legendSize.blockSize + legendMargins.blockEnd;
-    if (marginBox > borders.blockStart) {
+    // Measured in Chrome 156: the legend's block-start margin is not applied, and its block-end margin only pushes the
+    // content when the legend is taller than the border.
+    const LayoutUnit extent = legendSize.blockSize + legendMargins.blockEnd;
+    if (extent > borders.blockStart) {
       // Taller than the border: the legend starts at the top and the padding starts below its margin box.
-      contentStartEdge = marginBox;
-      legendBlockOffset = legendMargins.blockStart;
-      borderOffset = (marginBox - borders.blockStart) / 2;
+      contentStartEdge = extent;
+      legendBlockOffset = LayoutUnit();
+      borderOffset = (legendSize.blockSize - borders.blockStart) / 2;
     } else {
-      legendBlockOffset = (borders.blockStart - marginBox) / 2 + legendMargins.blockStart;
+      legendBlockOffset = (borders.blockStart - legendSize.blockSize) / 2;
     }
   }
 
-  // The content box, inside the padding. A definite block size (a specified height) is the content box's fixed size.
+  // The content box, inside the padding. A definite block size (a specified height, which counts the legend's overhang
+  // as part of the border box) is the content box's fixed size.
   BoxStrut effective = bp;
   effective.blockStart = contentStartEdge + padding.blockStart;
-  const LayoutUnit definiteBlock = computeBlockSizeForFragment(space, node, effective, kIndefiniteSize, inlineSize);
+  const LayoutUnit definiteBlock = computeBlockSizeForFragment(space, node, bp, kIndefiniteSize, inlineSize);
   RefPtr<const LayoutResult> contentResult;
   LayoutUnit contentBlock;
   if (parts.content) {
@@ -136,8 +139,10 @@ RefPtr<const LayoutResult> layoutFieldset(const BlockNode& node, const Constrain
     contentBlock = toLogicalSize(contentResult->fragment().size(), wd.mode).blockSize;
   }
   const LayoutUnit intrinsicBlock = effective.blockSum() + contentBlock;
-  LayoutUnit blockSize = computeBlockSizeForFragment(space, node, effective, intrinsicBlock, inlineSize);
-  if (blockSize == kIndefiniteSize) blockSize = intrinsicBlock;
+  // The sizes of CSS (height, min-height, ...) are those of the real border box; the legend only grows an auto height.
+  const LayoutUnit specified = computeBlockSizeForFragment(space, node, bp, intrinsicBlock - bp.blockSum() + bp.blockSum(), inlineSize);
+  LayoutUnit blockSize = specified == kIndefiniteSize ? intrinsicBlock : specified;
+  if (definiteBlock == kIndefiniteSize) blockSize = gfx::layoutMax(blockSize, intrinsicBlock);
   builder.setFragmentBlockSize(blockSize);
   builder.setIntrinsicBlockSize(intrinsicBlock);
 

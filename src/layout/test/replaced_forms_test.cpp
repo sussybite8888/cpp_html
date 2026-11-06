@@ -2,6 +2,7 @@
 // (WORKPLAN.md layout-replaced-forms). Expected boxes marked "Chrome" were read from Chrome 156 (tests/pages/forms and
 // tests/pages/images references, tests/probes/layout-replaced-forms).
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -249,12 +250,16 @@ TEST(Forms, TextFieldWidthFollowsSizeAndFont) {
          "<input id=c size=5 style='display:block'><input id=d style='display:block;font:20px Arial'>");
   EXPECT_NEAR(p.w("a"), 153.0, 1.0);  // Chrome: 145px content + 2 * (2 + 2)
   EXPECT_NEAR(p.h("a"), 21.0, 0.01);
-  EXPECT_GT(p.w("b"), p.w("a"));
-  EXPECT_LT(p.w("c"), p.w("a"));
+  EXPECT_NEAR(p.w("b"), 285.0 + 8, 1.0);  // size=40
+  EXPECT_NEAR(p.w("c"), 40.0 + 8, 1.0);   // size=5
   EXPECT_GT(p.w("d"), p.w("a"));
   const style::ComputedStyle& s = p.box("a")->style();
   EXPECT_NEAR(textFieldContentWidth(s, 20), 145.0, 1.0);
-  EXPECT_NEAR(textFieldContentWidth(s, 40) - textFieldContentWidth(s, 20), 20 * s.primaryFontMetrics().avgCharWidth, 1.0);
+  // Chrome (tests/probes/layout-replaced-forms/textfield.chrome.json, Arial 13.3333px): 7px per character + 5px.
+  EXPECT_EQ(textFieldContentWidth(s, 1), 12.f);
+  EXPECT_EQ(textFieldContentWidth(s, 10), 75.f);
+  EXPECT_EQ(textFieldContentWidth(s, 40), 285.f);
+  EXPECT_EQ(textFieldContentWidth(s, 100), 705.f);
 }
 
 TEST(Forms, EmptyTextFieldKeepsOneLine) {
@@ -300,6 +305,12 @@ TEST(Forms, TextAreaFromColsAndRows) {
   Page p("<textarea id=a style='display:block'></textarea><textarea id=b rows=2 cols=10 style='display:block'></textarea>"
          "<textarea id=c rows=3 cols=10 style='display:block;overflow-y:hidden'></textarea>"
          "<textarea id=d style='display:block;width:200px;height:60px'></textarea>");
+  // Chrome probe textfield.chrome.json (monospace 13.3333px, Menlo): cols 1, 10, 40, 100 give 24, 96, 337, 818.
+  const style::ComputedStyle& ta = p.box("a")->style();
+  EXPECT_EQ(textAreaContentWidth(ta, 1), 24.f);
+  EXPECT_EQ(textAreaContentWidth(ta, 10), 96.f);
+  EXPECT_EQ(textAreaContentWidth(ta, 40), 337.f);
+  EXPECT_EQ(textAreaContentWidth(ta, 100), 818.f);
   EXPECT_NEAR(p.w("a"), 182.0, 1.0);  // Chrome: 20 cols (Menlo 8.03px) + 15px scrollbar + 4 padding + 2 border
   EXPECT_NEAR(p.h("a"), 36.0, 0.01);  // 2 rows of 15px + 4 + 2
   EXPECT_NEAR(p.w("b"), 102.0, 1.0);
@@ -353,6 +364,52 @@ TEST(Forms, DateTimeFieldsGetAWidthAndHeight) {
   EXPECT_GT(p.w("d"), p.w("t"));
 }
 
+// Chrome (tests/pages: inl-01..03 of the replaced-forms session): inline controls share a line with text by baseline.
+TEST(Forms, ControlsAlignOnTheTextBaselineInALine) {
+  Page p("<p>Name <input id=i> Email <input type=email size=10> <button id=b>Go</button> <select id=s><option>One<option>Three words</select> text after</p>"
+         "<p><label><input id=c type=checkbox> check</label> <input id=g type=range> <input id=k type=color> <input id=n type=number value=3></p>"
+         "<p>Text <textarea id=t rows=3 cols=20>hi</textarea> after <input id=u type=submit value=Send> <input id=f type=file></p>");
+  // One line: every control's text baseline is the line's, so the tops differ only by the baseline offsets.
+  EXPECT_NEAR(p.rect("b").y, p.rect("i").y, 0.01);
+  EXPECT_NEAR(p.rect("s").y - p.rect("i").y, 1.0, 0.01);  // Chrome: select 15, input 14
+  EXPECT_NEAR(p.h("s"), 19.0, 0.01);
+  // Checkbox, slider and color well sit on / above the baseline by their own rules; the line is 27px tall (color well).
+  EXPECT_NEAR(p.rect("c").y + 13, p.rect("g").y + 16, 0.01);
+  EXPECT_NEAR(p.rect("k").y + 21, p.rect("g").y + 16, 0.01);
+  EXPECT_NEAR(p.w("n"), 153.0, 1.0);  // no room for a spin button
+  // A textarea is a scroll container: its bottom edge is on the baseline.
+  EXPECT_NEAR(p.rect("t").y + p.h("t"), p.rect("u").y + 15, 0.5);
+  // Input buttons are as wide as their label: 31.14px "Send" at 13.3333px Arial + 12px padding + 4px border.
+  EXPECT_NEAR(p.w("u"), 47.14, 0.1);
+  EXPECT_NEAR(p.h("u"), 21.0, 0.01);
+}
+
+TEST(Forms, SelectAndInputButtonsDefaultLabels) {
+  Page p("<input id=a type=submit style='display:block'><input id=b type=reset style='display:block'><input id=c type=button style='display:block'>"
+         "<input id=d type=button value='A longer button' style='display:block'>");
+  EXPECT_NEAR(p.w("a"), 4 + 12 + 40.0, 6.0);  // "Submit"
+  EXPECT_LT(p.w("b"), p.w("a"));              // "Reset"
+  EXPECT_NEAR(p.w("c"), 16.0, 0.01);          // no label: padding and border only
+  EXPECT_NEAR(p.w("d"), 105.69, 0.1);
+}
+
+TEST(Forms, DateTimeSizesAreChromes) {
+  Page p("<input id=d type=date style='display:block'><input id=m type=month style='display:block'><input id=w type=week style='display:block'>"
+         "<input id=l type=datetime-local style='display:block'><input id=t type=time style='display:block'>");
+  EXPECT_NEAR(p.w("d"), 125.33, 0.1);
+  EXPECT_NEAR(p.h("d"), 21.33, 0.1);
+  EXPECT_NEAR(p.w("m"), 155.33, 0.1);
+  EXPECT_NEAR(p.w("w"), 147.33, 0.1);
+  EXPECT_NEAR(p.w("l"), 211.33, 0.1);
+  EXPECT_NEAR(p.w("t"), 104.0, 0.1);
+  EXPECT_NEAR(p.h("t"), 24.0, 0.1);
+}
+
+TEST(Forms, SelectUsesNormalLineHeight) {
+  Page p("<style>select{font:14px/30px Helvetica}</style><select id=a style='display:block'><option>x</select>");
+  EXPECT_NEAR(p.h("a"), 16 + 4, 0.01);  // the menulist ignores the element's line-height (Chrome: 20 for 14px Helvetica)
+}
+
 TEST(Forms, ControlsAreNewFormattingContextsAndInlineBlocks) {
   Page p("<p>a <input id=a> b <button id=b>x</button> c <select id=c><option>s</select> d</p>");
   for (const char* id : {"a", "b", "c"}) {
@@ -379,7 +436,7 @@ TEST(Fieldset, LegendOverTheBorderAndContentBelow) {
 TEST(Fieldset, ThinLegendIsCenteredOnTheBorder) {
   Page p("<fieldset id=f style='border-top-width:20px;padding:0'><legend id=l style='padding:0;line-height:10px'>x</legend><div id=d>content</div></fieldset>");
   const gfx::DoubleRect f = p.rect("f"), l = p.rect("l"), d = p.rect("d");
-  EXPECT_NEAR(l.y - f.y, (20 - 10) / 2.0, 0.01);
+  EXPECT_NEAR(l.y - f.y, (20 - l.height) / 2.0, 0.01);
   EXPECT_NEAR(d.y - f.y, 20.0, 0.01);  // the border is thicker: the content starts below it
 }
 
@@ -425,6 +482,16 @@ TEST(Fieldset, RemovingTheRenderedLegendPromotesTheNextOne) {
   EXPECT_TRUE(p.box("f")->firstChild() == p.box("l2"));
 }
 
+TEST(Fieldset, LegendMarginsFollowChrome) {
+  // Chrome (f1-07): a tall legend with margin 5px 15px and padding 10px sits at the very top (the block-start margin is
+  // not applied); its block-end margin pushes the content down.
+  Page p("<fieldset id=f style='padding:20px;border:5px solid red'><legend id=l style='margin:5px 15px;padding:10px'>Big</legend>content</fieldset>");
+  const gfx::DoubleRect f = p.rect("f"), l = p.rect("l");
+  EXPECT_NEAR(l.y, f.y, 0.01);
+  EXPECT_NEAR(l.x - f.x, 5 + 20 + 15, 0.01);
+  EXPECT_NEAR(f.height, (l.height + 5) + 20 + 18.1875 + 20 + 5, 0.1);
+}
+
 TEST(Fieldset, EmptyFieldsetAndDynamicContent) {
   Page p("<fieldset id=f></fieldset><fieldset id=g><legend>only</legend></fieldset>");
   EXPECT_NEAR(p.h("f"), 4.9 + 8.75 + 4, 0.2);  // padding-block 0.35em 0.625em at 14px + 2 * 2px border
@@ -446,8 +513,9 @@ TEST(Fieldset, EmptyFieldsetAndDynamicContent) {
 TEST(Fieldset, HeightWidthAndFloats) {
   Page p("<fieldset id=f style='height:100px;width:200px'><legend>l</legend><div id=d style='float:left;width:50px;height:30px'></div>"
          "<div id=e style='height:10px'></div></fieldset>");
-  // 100px of content below the legend (18.19px, taller than the 2px border), 0.35em + 0.625em of padding, the 2px border.
-  EXPECT_NEAR(p.h("f"), 100.0 + 18.1875 + 4.9 + 8.75 + 2.0, 0.1);
+  // Chrome: height is the content height of the border box as styled (padding 0.35em + 0.625em, 2px borders); the
+  // legend, taller than the border, takes from the content box instead of adding to it.
+  EXPECT_NEAR(p.h("f"), 100.0 + 4.9 + 8.75 + 4.0, 0.1);
   EXPECT_NEAR(p.w("f"), 200.0 + 4 + 21, 0.1);
   EXPECT_NEAR(p.w("e"), 200.0, 0.1);  // content box inline size
   EXPECT_NEAR(p.w("d"), 50.0, 0.01);
