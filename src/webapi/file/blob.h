@@ -124,7 +124,9 @@ class FileReader final : public dom::EventTarget {
   uint16_t readyState() const { return static_cast<uint16_t>(readyState_); }
   // `(DOMString or ArrayBuffer)?`
   std::optional<std::variant<String, Bytes>> result() const;
+#if CPP_HTML_ENABLE_JS
   RefPtr<js::DOMException> error() const;  // always null: in-memory blobs are always readable
+#endif
   dom::ExecutionContext& context() const { return *context_; }
 
   // Event handler IDL attributes (onloadstart, onprogress, onload, onabort, onerror, onloadend).
@@ -155,7 +157,9 @@ class FileReader final : public dom::EventTarget {
   dom::ExecutionContext* context_;
   ReadyState readyState_ = ReadyState::Empty;
   std::optional<std::variant<String, Bytes>> result_;
+#if CPP_HTML_ENABLE_JS
   RefPtr<js::DOMException> error_;
+#endif
   // The read in progress.
   RefPtr<SharedBuffer> source_;
   String sourceType_, encodingLabel_;

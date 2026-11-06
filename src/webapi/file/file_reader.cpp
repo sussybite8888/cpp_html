@@ -54,7 +54,9 @@ RefPtr<FileReader> FileReader::create(dom::ExecutionContext& context, ExceptionS
 }
 
 std::optional<std::variant<String, Bytes>> FileReader::result() const { return result_; }
+#if CPP_HTML_ENABLE_JS
 RefPtr<js::DOMException> FileReader::error() const { return error_; }
+#endif
 
 // §6.2 "readAsX" methods: "If fr's state is loading, throw an InvalidStateError DOMException"; otherwise the
 // state becomes loading and the read is queued as a task on the file reading task source.
@@ -66,7 +68,9 @@ void FileReader::start(Blob& blob, Kind kind, const std::optional<String>& encod
   }
   readyState_ = ReadyState::Loading;
   result_.reset();
+#if CPP_HTML_ENABLE_JS
   error_ = nullptr;
+#endif
   source_ = blob.data() ? blob.data() : SharedBuffer::create(Bytes());
   sourceType_ = blob.type();
   encodingLabel_ = encoding ? *encoding : String();
