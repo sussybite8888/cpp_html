@@ -9,6 +9,7 @@
     {"name": "affectedByFocusWithin", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "affectedByFocusVisible", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "affectedByDrag", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "affectedByHas", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "childrenAffectedByFirstChild", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "childrenAffectedByLastChild", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "childrenAffectedByNth", "type": "bool", "initial": "false", "internal": true, "diff": "none"},

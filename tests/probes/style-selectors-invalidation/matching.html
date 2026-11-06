@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html id="r" lang="en"><head id="hd"><title id="ttl">probe</title><meta id="mt" charset="utf-8"><link id="lk" rel="stylesheet" href="data:text/css,"></head>
+<body id="bd" class="ctx">
+<!-- tree-structural: comments and text never count as siblings -->
+<section id="s1" class="tree">
+  <!-- c --><p id="s1p1" class="x y">one</p>
+  text
+  <span id="s1s1">two</span>
+  <p id="s1p2" class="x">three</p>
+  <div id="s1d1" class="y"><em id="e1"></em><em id="e2"> </em><em id="e3"><!-- c --></em><em id="e4"><b id="e4b"></b></em><em id="e5">t</em></div>
+  <p id="s1p3" class="z">four</p>
+  <span id="s1s2" class="x z">five</span>
+</section>
+<ul id="l1"><li id="li1" class="a">1</li><li id="li2" class="b">2</li><li id="li3" class="a">3</li><li id="li4" class="b">4</li><li id="li5" class="a b">5</li><li id="li6">6</li><li id="li7" class="a">7</li></ul>
+<div id="only1"><i id="only1i"></i></div>
+<div id="mix1"><u id="m1"></u><a id="m2"></a><u id="m3"></u><s id="m4"></s><u id="m5"></u></div>
+<div id="dupa"><p id="dup" class="d1"></p><p id="dup" class="d2"></p></div>
+<!-- attributes -->
+<div id="at1" data-a="foo bar baz" data-b="en-US" data-c="Hello" data-e="" title="hello-world"></div>
+<div id="at2" data-a="bar" data-b="en" data-c="HELLO" align="CENTER" foo="BAR"></div>
+<div id="at3" data-a="FOO" data-b="english" data-c="xHellox" dir="ltr" align="center" foo="bar"></div>
+<form id="legacy" method="POST"><input id="lt1" type="TEXT"><input id="lt2" type="text" disabled="DISABLED"><a id="lt3" rel="NOFOLLOW" href="#x" hreflang="EN" target="_BLANK"></a></form>
+<!-- links -->
+<div id="links"><a id="ln1" href="#top">a</a><a id="ln2">no href</a><area id="ln3" href="#a"><area id="ln4"><map id="ln5"></map>
+<svg id="sv" viewBox="0 0 1 1" xmlns:xlink="http://www.w3.org/1999/xlink"><a id="ln6" href="#s"><circle id="svc" r="1"></circle></a><a id="ln7" xlink:href="#t"></a><foreignObject id="fo"><div id="fodiv"></div></foreignObject><linearGradient id="lg"></linearGradient></svg>
+<math id="mth"><mi id="mi">x</mi></math></div>
+<!-- :target -->
+<div id="tga"><div id="tgb"><div id="tgt"><span id="tgc"></span></div></div></div>
+<!-- :lang -->
+<div id="lg1" lang="de-DE"><span id="lg1a"></span><span id="lg1b" lang="de-Latn-DE"></span><span id="lg1c" lang="de-DE-1996"></span><span id="lg1d" lang=""><b id="lg1dd"></b></span><span id="lg1e" lang="DE"></span><span id="lg1f" lang="de"></span><span id="lg1g" lang="deutsch"></span><span id="lg1h" lang="zh-Hant-TW"></span><span id="lg1i" lang="EN-us"></span><span id="lg1j" xml:lang="fr"></span><svg id="lg1k" xml:lang="fr"></svg></div>
+<!-- :dir -->
+<div id="dr1" dir="rtl"><span id="dr1a"></span><span id="dr1b" dir="ltr"><b id="dr1bb"></b></span><span id="dr1c" dir="foo"></span><svg id="dr1s"></svg></div>
+<div id="dr2" dir="auto">&#x5d0;&#x5d1;<span id="dr2a"></span></div><div id="dr3" dir="auto">abc</div><div id="dr4" dir="auto"></div><bdi id="dr5">&#x5d0;</bdi><bdi id="dr6">a</bdi><input id="dr7" dir="auto" value="&#x5d0;"><textarea id="dr8" dir="auto">&#x5d0;</textarea><div id="dr9" dir="AUTO"><span id="dr9a" dir="rtl">&#x5d0;</span>abc</div><div id="dr10" dir="RTL"></div>
+<!-- custom elements -->
+<x-undefined id="ce1"></x-undefined><x-defined id="ce2"></x-defined><x-other id="ce3"></x-other><foo id="ce4"></foo>
+<!-- forms -->
+<form id="forms">
+<fieldset id="fs1"><legend id="lgd"><input id="inlg"></legend><input id="in1"><button id="bt1">b</button><select id="sl1"><option id="op1">o</option></select><textarea id="ta1"></textarea></fieldset>
+<fieldset id="fs2" disabled><legend id="lgd2"><input id="inlg2"></legend><legend id="lgd3"><input id="inlg3"></legend><input id="in2"><div id="fsd"><button id="bt2">b</button></div><select id="sl2"><optgroup id="og1"><option id="op2">o</option></optgroup></select><textarea id="ta2"></textarea><output id="ot1"></output><object id="obj1"></object></fieldset>
+<input id="in3" disabled><input id="in4" readonly><input id="in5" required><input id="in6" required value="v"><input id="in7" placeholder="p"><input id="in8" placeholder="p" value="v"><input id="in9" placeholder=""><textarea id="ta3" placeholder="p"></textarea><textarea id="ta4" readonly></textarea><textarea id="ta5" required></textarea>
+<input id="cb1" type="checkbox" checked><input id="cb2" type="checkbox"><input id="cbi" type="checkbox"><input id="cb3" type="checkbox" disabled required>
+<input id="ra1" type="radio" name="g" checked><input id="ra2" type="radio" name="g"><input id="ra3" type="radio" name="h"><input id="ra4" type="radio" name="h">
+<input id="rn1" type="number" min="1" max="5" value="3"><input id="rn2" type="number" min="1" max="5" value="9"><input id="rn3" type="number"><input id="rn4" type="range" min="1" max="5"><input id="rn5" type="date" min="2020-01-01" value="2000-01-01"><input id="rn6" type="number" min="1" max="5" value="9" readonly>
+<input id="hd1" type="hidden"><input id="bt3" type="submit"><input id="bt4" type="submit"><button id="bt5"></button><button id="bt6" type="button"></button><button id="bt7" type="reset"></button><input id="im1" type="image"><input id="em1" type="email" value="bad"><input id="ur1" type="url" value="http://x/"><input id="pt1" pattern="a+" value="b">
+<select id="sl3" multiple><option id="op3" selected>a</option><option id="op4">b</option><option id="op5" disabled>c</option></select><select id="sl4"><option id="op6">a</option><option id="op7" selected>b</option></select><select id="sl5" size="3" required><option id="op8" value="">e</option></select>
+<progress id="pg1"></progress><progress id="pg2" value="1"></progress><meter id="mt1" value="1"></meter>
+<div id="ced" contenteditable><span id="cedin"></span></div><div id="cef" contenteditable="false"></div><span id="cep" contenteditable="plaintext-only"></span>
+<fieldset id="fs3"><input id="in10" required></fieldset><fieldset id="fs4"><input id="in11"></fieldset>
+</form>
+<form id="forms2"><input id="in12" required></form>
+<select id="sl6" disabled><option id="op10">a</option><optgroup id="og2"><option id="op11">b</option></optgroup></select><fieldset id="fs5" disabled><select id="sl7"><option id="op12">a</option><optgroup id="og3" disabled><option id="op13">b</option></optgroup></select></fieldset><select id="sl8"><optgroup id="og4" disabled><option id="op14">b</option></optgroup></select>
+<a id="nf" href="#"></a><label id="lb1" for="in1"></label><datalist id="dl1"><option id="op9"></option></datalist><input id="in13" list="dl1"><input id="in14" type="range" list="dl1">
+<!-- display state -->
+<details id="dt1"><summary id="sm1"></summary></details><details id="dt2" open><summary id="sm2"></summary></details>
+<dialog id="dlg1"></dialog><dialog id="dlg2"></dialog><dialog id="dlg3"></dialog><dialog id="dlg4" open></dialog>
+<div id="pop1" popover></div><div id="pop2" popover></div><div id="pop3" popover="manual"></div><div id="pop4"></div>
+<video id="vd" muted></video><audio id="ad"></audio>
+<!-- user action -->
+<div id="fa"><div id="fb"><input id="fcs"></div></div>
+<!-- shadow DOM -->
+<div id="ctxa" class="ctx2"><div id="h1" class="hc"><template shadowrootmode="open"><span id="h1a" class="in" part="p1 p2"><slot id="h1s"></slot></span><div id="h1b" class="in2" part="p3"><slot id="h1t" name="t"><i id="h1f"></i></slot></div><x-inner id="h1n" exportparts="ip1, ip2: fwd"><template shadowrootmode="open"><u id="h2a" part="ip1"></u><u id="h2b" part="ip2"></u><u id="h2c" part="ip3"></u><slot id="h2s"></slot></template><q id="h1q" class="in3"></q></x-inner></template><b id="lc1" class="lc"><i id="lc1i"></i></b><b id="lc2" slot="t"></b><b id="lc3" slot="nope"></b></div></div>
+<div id="h3"><template shadowrootmode="open"><slot id="h3s"></slot></template><div id="h3l"><template shadowrootmode="open"><slot id="h3ss"></slot></template><p id="h3p"></p></div></div>
+<!-- pseudo-elements -->
+<div id="pe1"></div><ol id="pe2"><li id="pe2a"></li></ol><input id="pe3" placeholder="x"><input id="pe4" type="file"><details id="pe5"></details>
+<script id="sc"></script><noscript id="ns"></noscript><template id="tpl"><p id="inTpl"></p></template>
+</body></html>
