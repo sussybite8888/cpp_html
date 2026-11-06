@@ -192,7 +192,8 @@ uint32_t BreakOpportunities::previous(uint32_t offset, uint32_t min) const {
 std::shared_ptr<const BreakOpportunities> breakOpportunitiesFor(const InlineItemsData& d, LineBreakType type,
                                                                 style::ELineBreak strictness, bool afterEverySpace,
                                                                 const style::ComputedStyle& s) {
-  const char* language = breakLanguage(s.fontDescription().locale);
+  // The language only matters for `line-break` values other than auto. Of the block when the style does not say.
+  const char* language = breakLanguage(!s.fontDescription().locale.isEmpty() ? s.fontDescription().locale : d.language);
   const uint64_t key = static_cast<uint64_t>(type) | (static_cast<uint64_t>(strictness) << 4) |
                        (static_cast<uint64_t>(afterEverySpace) << 8) | (static_cast<uint64_t>(language ? language[0] : 0) << 9);
   std::shared_ptr<const BreakOpportunities>& slot = d.breakOpportunities[key];

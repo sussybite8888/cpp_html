@@ -6,9 +6,7 @@
 #include <unordered_map>
 
 #include "base/utf.h"
-#include "fonts/shaping/emoji.h"
 #include "layout/layout_object.h"
-#include "layout/counters/counter_style.h"
 #include "style/computed_style.h"
 #include "unicode/properties.h"
 
@@ -27,11 +25,24 @@ bool treatAsZeroWidthSpace(char16_t c) {
          c == 0xFEFF || c == 0xFFFC;
 }
 
+// Far past any line, so that sums over a text stay finite whatever the style says.
+float clampSpacing(float v) {
+  constexpr float kLimit = 1 << 24;
+  return v != v ? 0 : std::clamp(v, -kLimit, kLimit);
+}
+
 float resolveAgainstFontSize(const style::Length& l, const ComputedStyle& s) {
   if (l.isFixed()) return l.value();
   if (l.isPercent()) return l.value() * s.computedFontSize() / 100;
   if (l.isCalculated()) return l.calculation().evaluate(s.computedFontSize());
   return 0;
+}
+
+// Chrome's initial value of text-autospace is no-autospace (getComputedStyle says so), while style/fields declares `normal`
+// (reported as a contract change): as long as they differ, `normal` here is the initial value, not an author's choice.
+bool usesAutoSpace(const ComputedStyle& s) {
+  static const style::ETextAutospace initial = ComputedStyle::initialStyle()->textAutospace();
+  return s.textAutospace() == style::ETextAutospace::Normal && initial != style::ETextAutospace::Normal;
 }
 
 // CSS Text 4 §4.3 text-autospace: normal, as Blink's InlineTextAutoSpace: 1/8 em between an ideograph (Unified or
@@ -59,15 +70,12 @@ AutoSpaceType autoSpaceType(uint32_t c) {
 
 // Adds spacing to the last glyph (in glyph order) of every cluster, as Blink's ShapeResult::ApplySpacing: `at` gets the
 // spacing of the character at the cluster's logical start. Also text-autospace, inserted before the cluster on its side.
-void applySpacing(fonts::ShapeResult& r, StringView text, const ComputedStyle& s, gfx::TextDirection dir, uint32_t start,
-                  uint32_t end) {
+void applySpacing(fonts::ShapeResult& r, StringView text, const ComputedStyle& s, uint32_t start, uint32_t end) {
   const float letter = usedLetterSpacing(s), word = usedWordSpacing(s);
-  const bool autoSpace = s.textAutospace() == style::ETextAutospace::Normal &&
-                         !(!isHorizontalMode(s) && s.textOrientation() == style::ETextOrientation::Upright);
+  const bool autoSpace = usesAutoSpace(s) && !(!isHorizontalMode(s) && s.textOrientation() == style::ETextOrientation::Upright);
   const float autoSpaceWidth = autoSpace ? s.computedFontSize() / 8 : 0;
   if (!letter && !word && !autoSpace) return;
   float added = 0;
-  const bool rtl = dir == gfx::TextDirection::Rtl;
   // Text-autospace compares a cluster with the character before it in logical order: only text with both kinds.
   bool needAutoSpace = false;
   if (autoSpace) {
@@ -95,7 +103,7 @@ void applySpacing(fonts::ShapeResult& r, StringView text, const ComputedStyle& s
     float spacing = 0;
     if (letter && !treatAsZeroWidthSpace(c) && c != 0x200C && c != 0x200D) spacing += letter;
     if (word && space && (at || c == 0xA0)) spacing += word;
-    if (needAutoSpace && word >= -1e30f) {
+    if (needAutoSpace) {
       // Blink adds the space after the character on the left of the boundary (logical order for LTR text).
       size_t next = at;
       const AutoSpaceType here = autoSpaceType(decodeUtf16(text, next));
@@ -113,7 +121,6 @@ void applySpacing(fonts::ShapeResult& r, StringView text, const ComputedStyle& s
     }
   }
   r.width += added;
-  (void)rtl;
 }
 
 // --- Cache ----------------------------------------------------------------------------------------------------------
@@ -127,7 +134,7 @@ struct CacheKey {
   uint32_t rangeStart = 0, rangeLength = 0;
   uint32_t segmentHash = 0;
   float letterSpacing = 0, wordSpacing = 0;
-  uint8_t flags = 0;
+  uint16_t flags = 0;
   bool operator==(const CacheKey& o) const {
     return fonts == o.fonts && rangeStart == o.rangeStart && rangeLength == o.rangeLength && segmentHash == o.segmentHash &&
            letterSpacing == o.letterSpacing && wordSpacing == o.wordSpacing && flags == o.flags && text == o.text;
@@ -215,7 +222,7 @@ unicode::Script scriptAt(const InlineItemsData& d, uint32_t offset, uint32_t& se
 }
 
 ShapedText shapeUncached(const InlineItemsData& d, const ComputedStyle& s, gfx::TextDirection dir, uint32_t start,
-                         uint32_t end) {
+                         uint32_t end, bool startsLine) {
   const StringView text = d.textContent.view();
   auto result = std::make_shared<fonts::ShapeResult>();
   result->direction = dir;
@@ -231,6 +238,7 @@ ShapedText shapeUncached(const InlineItemsData& d, const ComputedStyle& s, gfx::
   itemize.textOrientation = s.writingMode() == gfx::WritingMode::SidewaysRl || s.writingMode() == gfx::WritingMode::SidewaysLr
                                 ? gfx::TextOrientation::Sideways
                                 : static_cast<gfx::TextOrientation>(s.textOrientation());
+  itemize.smallCaps = fonts::shapeOptionsFor(desc, unicode::Script::Common, dir, fonts::GlyphOrientation{}).smallCaps;
   itemize.emoji = desc.variantEmoji;
   itemize.locale = desc.locale;
   const std::vector<fonts::Run> runs = fonts::itemize(piece, levels, fonts, itemize);
@@ -257,8 +265,11 @@ ShapedText shapeUncached(const InlineItemsData& d, const ComputedStyle& s, gfx::
       fonts::ShapeOptions options = fonts::shapeOptionsFor(desc, scripts[index], dir, run.orientation);
       options.letterSpacing = usedLetterSpacing(s) != 0;
       options.textSpacingTrim = s.textSpacingTrim() != style::ETextSpacingTrim::SpaceAll;
-      fonts::ShapeResult shaped = fonts::shape(*font, text, parts[index].first, parts[index].second, options);
+      // Nothing before the start of a line takes part in contextual spacing: the shaper does not see it.
+      const uint32_t base = startsLine ? start : 0;
+      fonts::ShapeResult shaped = fonts::shape(*font, text.substr(base), parts[index].first - base, parts[index].second - base, options);
       if (shaped.glyphs.empty()) continue;
+      for (fonts::ShapedGlyph& g : shaped.glyphs) g.cluster += base;
       if (!result->font) result->font = font;
       else if (font != result->font && std::find(result->extraFonts.begin(), result->extraFonts.end(), font) == result->extraFonts.end())
         result->extraFonts.push_back(font);
@@ -270,10 +281,9 @@ ShapedText shapeUncached(const InlineItemsData& d, const ComputedStyle& s, gfx::
       result->glyphs.insert(result->glyphs.end(), shaped.glyphs.begin(), shaped.glyphs.end());
       result->width += shaped.width;
     }
-    (void)k;
   }
   if (!result->font) result->font = RefPtr<fonts::Font>(const_cast<fonts::Font*>(&fonts.primaryFont()));
-  applySpacing(*result, text, s, dir, start, end);
+  applySpacing(*result, text, s, start, end);
   std::shared_ptr<const GlyphFontRuns> runsOut;
   if (fontRuns.size() > 1) runsOut = std::make_shared<const GlyphFontRuns>(std::move(fontRuns));
   return {std::move(result), std::move(runsOut)};
@@ -327,19 +337,18 @@ void assignSlice(InlineItem& item, const ShapedText& shaped) {
   item.positions = TextPositions::create(*item.shapeResult, item.startOffset, item.endOffset);
 }
 
-void assignSymbolMarker(InlineItem& item, const InlineItemsData& d) {
+void assignSymbolMarker(InlineItem& item) {
   // Blink's ShapeResult::CreateForSpaces: a run of one space glyph per code unit, the first with all of the width.
   const ComputedStyle& s = *item.style;
   auto result = std::make_shared<fonts::ShapeResult>();
   result->direction = item.direction();
   result->textStart = item.startOffset;
   result->textEnd = item.endOffset;
-  (void)d;
   if (!s.fontList().fonts().empty()) {
     const fonts::Font& font = s.fontList().primaryFont();
     result->font = RefPtr<fonts::Font>(const_cast<fonts::Font*>(&font));
     const fonts::GlyphId space = font.data().glyphForCodePoint(' ');
-    const float width = symbolMarkerWidth(s);
+    const float width = symbolMarkerAdvance(s);
     for (uint32_t i = item.startOffset; i < item.endOffset; ++i) {
       fonts::ShapedGlyph g{};
       g.glyph = space;
@@ -357,8 +366,8 @@ void assignSymbolMarker(InlineItem& item, const InlineItemsData& d) {
 
 }  // namespace
 
-float usedLetterSpacing(const ComputedStyle& s) { return resolveAgainstFontSize(s.letterSpacing(), s); }
-float usedWordSpacing(const ComputedStyle& s) { return resolveAgainstFontSize(s.wordSpacing(), s); }
+float usedLetterSpacing(const ComputedStyle& s) { return clampSpacing(resolveAgainstFontSize(s.letterSpacing(), s)); }
+float usedWordSpacing(const ComputedStyle& s) { return clampSpacing(resolveAgainstFontSize(s.wordSpacing(), s)); }
 
 void computeScriptSegments(InlineItemsData& d, fonts::FontList& blockFonts) {
   const StringView text = d.textContent.view();
@@ -374,7 +383,7 @@ void computeScriptSegments(InlineItemsData& d, fonts::FontList& blockFonts) {
 }
 
 ShapedText shapeTextRange(const InlineItemsData& d, const ComputedStyle& s, gfx::TextDirection dir, uint32_t start,
-                          uint32_t end) {
+                          uint32_t end, bool startsLine) {
   const StringView text = d.textContent.view();
   end = std::min<uint32_t>(end, static_cast<uint32_t>(text.size()));
   start = std::min(start, end);
@@ -397,12 +406,12 @@ ShapedText shapeTextRange(const InlineItemsData& d, const ComputedStyle& s, gfx:
   key.segmentHash = segmentHash;
   key.letterSpacing = usedLetterSpacing(s);
   key.wordSpacing = usedWordSpacing(s);
-  key.flags = (dir == gfx::TextDirection::Rtl ? 1 : 0) | (s.textAutospace() == style::ETextAutospace::Normal ? 2 : 0) |
-              (s.textSpacingTrim() == style::ETextSpacingTrim::SpaceAll ? 4 : 0) |
-              (static_cast<uint8_t>(s.writingMode()) << 3) | (static_cast<uint8_t>(s.textOrientation()) << 6);
+  key.flags = static_cast<uint16_t>((dir == gfx::TextDirection::Rtl ? 1 : 0) | (s.textAutospace() == style::ETextAutospace::Normal ? 2 : 0) |
+                                    (s.textSpacingTrim() == style::ETextSpacingTrim::SpaceAll ? 4 : 0) | (startsLine ? 512 : 0) |
+                                    (static_cast<uint8_t>(s.writingMode()) << 3) | (static_cast<uint8_t>(s.textOrientation()) << 6));
   ShapeCache& cache = ShapeCache::instance();
   if (const CacheEntry* hit = cache.find(key)) return rebased(hit->value, hit->textStart, start);
-  ShapedText shaped = shapeUncached(d, s, dir, start, end);
+  ShapedText shaped = shapeUncached(d, s, dir, start, end, startsLine);
   cache.insert(std::move(key), shaped, start);
   return shaped;
 }
@@ -448,7 +457,7 @@ void shapeItems(InlineItemsData& d) {
       continue;
     }
     if (first.isSymbolMarker) {
-      assignSymbolMarker(first, d);
+      assignSymbolMarker(first);
       ++index;
       continue;
     }
@@ -490,7 +499,8 @@ void shapeItems(InlineItemsData& d) {
   }
 }
 
-ShapedText shapeTabs(const ComputedStyle& s, gfx::TextDirection dir, uint32_t start, uint32_t length, float position) {
+ShapedText shapeTabs(const ComputedStyle& s, const ComputedStyle& lineStyle, gfx::TextDirection dir, uint32_t start,
+                     uint32_t length, float position) {
   auto result = std::make_shared<fonts::ShapeResult>();
   result->direction = dir;
   result->textStart = start;
@@ -498,11 +508,12 @@ ShapedText shapeTabs(const ComputedStyle& s, gfx::TextDirection dir, uint32_t st
   if (s.fontList().fonts().empty()) return {result, nullptr};
   const fonts::Font& font = s.fontList().primaryFont();
   result->font = RefPtr<fonts::Font>(const_cast<fonts::Font*>(&font));
-  const float space = font.metrics().spaceAdvance;
+  // As measured, the spaces tab-size counts are those of the block's font, also for a tab inside an inline of another size.
+  const float space = lineStyle.fontList().fonts().empty() ? font.metrics().spaceAdvance : lineStyle.fontList().primaryFont().metrics().spaceAdvance;
   const float letter = usedLetterSpacing(s);
   const style::TabSize& tab = s.tabSize();
   // CSS Text 3 §4.2: a tab stop every tab-size; a number counts spaces with their letter-spacing and word-spacing.
-  const float base = tab.isLength ? tab.value : tab.value * (space + letter + usedWordSpacing(s));
+  const float base = clampSpacing(tab.isLength ? tab.value : tab.value * (space + letter + usedWordSpacing(s)));
   const fonts::GlyphId glyph = font.data().glyphForCodePoint(' ');
   float at = position;
   for (uint32_t i = 0; i < length; ++i) {
@@ -535,15 +546,27 @@ ShapedText shapeGeneratedText(const ComputedStyle& s, gfx::TextDirection dir, St
   return shapeTextRange(d, s, dir, 0, static_cast<uint32_t>(text.size()));
 }
 
+namespace {
+bool isDisclosureMarker(const ComputedStyle& s) {
+  const style::ListStyleType& type = s.listStyleType();
+  return type.kind == style::ListStyleType::Kind::CounterStyle && (type.name == "disclosure-open" || type.name == "disclosure-closed");
+}
+float floorToLayoutUnit(float v) { return std::floor(v * 64) / 64; }
+}  // namespace
+
 float symbolMarkerWidth(const ComputedStyle& s) {
   if (s.fontList().fonts().empty()) return 0;
-  const style::ListStyleType& type = s.listStyleType();
-  if (type.kind == style::ListStyleType::Kind::CounterStyle &&
-      (type.name == "disclosure-open" || type.name == "disclosure-closed")) {
-    return std::round(s.computedFontSize() * 0.75f * 64) / 64;
-  }
-  const int ascent = static_cast<int>(s.fontList().primaryFont().metrics().ascent);
+  const float size = s.computedFontSize();
+  if (!size) return 0.3f;
+  if (isDisclosureMarker(s)) return floorToLayoutUnit(size * 0.66f);
+  const int ascent = static_cast<int>(std::lround(s.fontList().primaryFont().metrics().ascent));
   return static_cast<float>((ascent * 2 / 3 + 1) / 2 + 2);
+}
+
+float symbolMarkerAdvance(const ComputedStyle& s) {
+  const float width = symbolMarkerWidth(s), size = s.computedFontSize();
+  if (s.fontList().fonts().empty() || !size) return width;
+  return isDisclosureMarker(s) ? width + floorToLayoutUnit(size * 0.4f) : width - 1 + size;
 }
 
 void clearInlineShapeCache() { ShapeCache::instance().clear(); }

@@ -14,7 +14,7 @@
 
 #include "base/utf.h"
 #include "dom/document.h"
-#include "layout/counters/counter_style.h"
+#include "dom/element.h"
 #include "layout/layout_object.h"
 #include "layout/length_utils.h"
 #include "style/computed_style.h"
@@ -401,11 +401,11 @@ void InlineItemsBuilder::appendForcedBreakCollapseWhitespace(LayoutObject& o) {
   appendForcedBreak(o);
 }
 
-// <wbr>: an opportunity whatever the white-space (HTML §15.3.3).
+// <wbr>: an opportunity whatever the white-space (HTML §15.3.3). It makes a line box as measured.
 void InlineItemsBuilder::appendBreakOpportunity(LayoutObject& o) {
   InlineItem& item = appendOpaque(Type::Control, kZeroWidthSpace, &o);
   item.isGeneratedBreak = true;
-  item.isEmptyItem = true;
+  item.isEmptyItem = false;
 }
 
 void InlineItemsBuilder::appendGeneratedBreakOpportunity(LayoutObject& o) {
@@ -415,10 +415,22 @@ void InlineItemsBuilder::appendGeneratedBreakOpportunity(LayoutObject& o) {
 }
 
 // CSS Text 3 §2.1 and the (non-standard) -webkit-text-security, which masks one grapheme cluster with one character.
+String languageOf(const LayoutObject& object) {
+  const String& locale = object.style().fontDescription().locale;
+  if (!locale.isEmpty()) return locale;
+  for (const LayoutObject* o = &object; o; o = o->parent()) {
+    if (const dom::Node* node = o->node()) {
+      const dom::Element* element = node->isElementNode() ? static_cast<const dom::Element*>(node) : node->parentElement();
+      return element ? element->computeInheritedLanguage().string() : String();
+    }
+  }
+  return String();
+}
+
 void InlineItemsBuilder::applyTextTransformAndSecurity(const LayoutText& t, String& text,
                                                        std::vector<VariableUnit>& variables) const {
   const ComputedStyle& s = t.style();
-  const String& lang = s.fontDescription().locale;
+  const String lang = languageOf(t);
   const StringView original = text.view();
   // Each code point on its own, so a length change is a unit; a language rule that only works in context (final sigma,
   // Lithuanian dots) keeps the length of its parts, or the whole text becomes one unit.

@@ -52,7 +52,8 @@ struct InlineItem {
   uint8_t endCollapseType = NotCollapsible;
   bool isEndCollapsibleNewline = false;  // the collapsible space run at the end held a segment break
   bool isForcedBreak = false;            // a preserved line feed or <br>: Control item holding U+000A
-  bool isGeneratedBreak = false;         // the U+200B of a <wbr>
+  // U+200B: a <wbr> (isEmptyItem false), or an opportunity that collapsing a space would lose (isEmptyItem true).
+  bool isGeneratedBreak = false;
   uint32_t length() const { return endOffset - startOffset; }
   gfx::TextDirection direction() const { return bidiLevel & 1 ? gfx::TextDirection::Rtl : gfx::TextDirection::Ltr; }
 };
@@ -120,6 +121,7 @@ struct InlineItemsData final : RefCounted<InlineItemsData> {  // immutable once 
     unicode::Script script;
   };
   std::vector<ScriptSegment> scriptSegments;
+  String language;                                             // of the block, for line-break (see languageOf)
   gfx::TextDirection baseDirection = gfx::TextDirection::Ltr;  // of the first paragraph (the block's, or P2/P3)
   bool isBidiEnabled = false;  // some item is not at the paragraph level, or the paragraph is RTL
   bool hasUnicodeBidiPlainText = false;

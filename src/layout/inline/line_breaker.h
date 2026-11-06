@@ -9,7 +9,9 @@
 //     LineInfo::width counts both.
 //   * A collapsible space at the line end is out of the result (Blink's phase II): endOffset stops before it and
 //     trailingSpaceWidth says what it measured. Preserved trailing spaces are a result of their own with
-//     hasOnlyTrailingSpaces, hasHangingTrailingSpace and the paragraph's bidiLevel; LineInfo::hangWidth sums them.
+//     hasOnlyTrailingSpaces, hasHangingTrailingSpace and the paragraph's bidiLevel, unless they reach the end of an item
+//     that fits or has no opportunity before that (then they are in its result). LineInfo::hangWidth sums what is at the
+//     end of the line either way; min-content leaves it out always, text-align as measured only when !isLastLine.
 //   * Atomic inlines come with layoutResult laid out in Content mode; inlineSize includes their margins, also given in
 //     marginInlineStart/End. Blocks in inlines come alone on a line (isBlockInInline) and are left to the caller.
 //   * Open and close tags come with borders, padding and margins per box-decoration-break; shape is only for text and
@@ -48,6 +50,7 @@ class BreakOpportunities;
 class LineBreaker {
  public:
   enum class Mode : uint8_t { Content, MinContent, MaxContent };
+  // The exclusion space is the block flow's business (LineFloatHandler below): the parameter is there for the contract.
   LineBreaker(InlineNode, Mode, const ConstraintSpace&, const LineLayoutOpportunity&, const InlineBreakToken*,
               ExclusionSpace*);
   ~LineBreaker();
@@ -74,14 +77,14 @@ class LineBreaker {
     uint32_t breakOffset = 0;
     bool isHyphenated = false, isOverflow = false;
     ShapeResultView shape;
-    bool hasShape = false;
   };
 
   void prepareNextLine(LineInfo&);
   void breakLine(LineInfo&);
   void finishLine(LineInfo&);
   void setCurrentStyle(const style::ComputedStyle&);
-  LayoutUnit availableWidth() const;
+  LayoutUnit availableWidth() const;      // to fit: narrower with text-wrap: balance or pretty
+  LayoutUnit lineAvailableWidth() const;  // to align in: what the block offers
   LayoutUnit availableWidthToFit() const { return availableWidth() + LayoutUnit::epsilon(); }
   LayoutUnit remainingAvailableWidth() const { return availableWidthToFit() - position_; }
   const InlineItem& currentItem() const { return data_->items[itemIndex_]; }
@@ -134,7 +137,6 @@ class LineBreaker {
   Mode mode_;
   const ConstraintSpace& space_;
   LineLayoutOpportunity opportunity_;
-  ExclusionSpace* exclusionSpace_;
   LineFloatHandler* floatHandler_ = nullptr;
   RefPtr<const InlineItemsData> data_;
   uint32_t itemIndex_ = 0, textOffset_ = 0;

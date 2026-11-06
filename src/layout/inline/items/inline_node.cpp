@@ -248,6 +248,7 @@ void setItemRanges(InlineItemsData& d) {
 RefPtr<const InlineItemsData> buildItems(LayoutBox& block, LayoutObject* first, LayoutObject* end) {
   auto data = adoptRef(new InlineItemsData());
   data->blockStyle = block.styleRef();
+  data->language = languageOf(block);
   collectItems(*data, block, first, end);
   segmentBidi(*data, block.style());
   fonts::FontList& fonts = block.style().fontList();
@@ -332,6 +333,7 @@ RefPtr<const InlineItemsData> buildFirstLineItems(LayoutBox& block, const Inline
   data->hasForcedBreak = base.hasForcedBreak;
   data->hasBlockInInline = base.hasBlockInInline;
   data->hasClonedDecorations = base.hasClonedDecorations;
+  data->language = base.language;
   data->blockStyle = blockFirstLine;
   data->styles.push_back(blockFirstLine);
   data->items = base.items;
@@ -485,7 +487,8 @@ MinMaxSizesResult InlineNode::computeMinMaxSizes(WritingMode mode, const Constra
         (leftSide ? floatsLeft : floatsRight) += child.sizes.maxSize + margins;
       }
       floats = floatsLeft + floatsRight;
-      result = gfx::layoutMax(result, line.width + floats);
+      // What hangs at the end of a line takes no room in min-content (CSS Text 3 §4.1.3); max-content has no such end.
+      result = gfx::layoutMax(result, (breakerMode == LineBreaker::Mode::MinContent ? line.width - line.hangWidth : line.width) + floats);
       result = gfx::layoutMax(result, floatsBefore);
       if (line.hasForcedBreak) {
         // A forced break ends the row of floats beside this line.
