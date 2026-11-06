@@ -206,6 +206,17 @@ void updatePositionedBoxesAfterLayout(LayoutView& view) {
   });
 }
 
+void recordLastSuccessfulPositionOptions(LayoutView& view) {
+  forEachBox(view, [](LayoutBox& box) {
+    const AnchorScrollData* data = box.anchorScrollData();
+    if (!data || (data->chosenOption == data->rememberedOption && data->rememberedFallbacks == box.style().positionTryFallbacks())) return;
+    auto updated = std::make_unique<AnchorScrollData>(*data);
+    updated->rememberedOption = data->chosenOption;
+    updated->rememberedFallbacks = box.style().positionTryFallbacks();
+    box.setAnchorScrollData(std::move(updated));
+  });
+}
+
 void updateAnchorScrollOffsets(LayoutView& view) {
   // Anchors may be gone until the next layout, which does all of this anyway.
   if (view.selfOrDescendantNeedsLayout()) return;

@@ -1,8 +1,11 @@
 // AnchorEvaluator: anchor() and anchor-size() (CSS Anchor Positioning 1 §3.2-§4.1) for one out-of-flow box.
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
 #include "css/values/css_value.h"
+#include "dom/element.h"
+#include "dom/shadow_root.h"
 #include "layout/fragment/fragment_data.h"
 #include "layout/layout_object.h"
 #include "layout/positioned/out_of_flow_layout_part.h"
@@ -51,11 +54,44 @@ bool isBefore(const LayoutObject* a, const LayoutObject* b) {
   return false;
 }
 
+// §2.3 anchor-scope: the nearest box around (or at) this one that scopes the name; both sides of a lookup have to have the same
+// one (Blink's AnchorScopedName). `display:contents` has no box to go by here.
+const LayoutObject* anchorScopeRoot(const LayoutObject& object, const AtomicString& name) {
+  for (const LayoutObject* o = &object; o; o = o->parent()) {
+    const style::AnchorScope& scope = o->style().anchorScope();
+    if (scope.mode == style::AnchorScope::Mode::All) return o;
+    if (scope.mode == style::AnchorScope::Mode::Names && std::find(scope.names.begin(), scope.names.end(), name) != scope.names.end()) return o;
+  }
+  return nullptr;
+}
+
+const dom::Node* nodeOf(const LayoutObject& object) {
+  for (const LayoutObject* o = &object; o; o = o->parent())
+    if (o->node()) return o->node();
+  return nullptr;
+}
+
+// §2.1 tree-scoped names, as measured: a reference finds a name of its own tree only, not of the trees around it either. The computed
+// value does not say what tree a name came from (a contract change request), so it goes by the anchor's own tree, or by the tree inside
+// it for a shadow host (`:host{anchor-name}`, which is what a host's name mostly is), or around it for an element with a `part`
+// (`::part(x){anchor-name}`). A host's or part's name from its own tree is thus seen from one tree too many.
+bool isNameVisibleFrom(const LayoutObject& anchor, const dom::TreeScope& boxTree) {
+  const dom::Node* node = nodeOf(anchor);
+  if (!node || &node->treeScope() == &boxTree) return true;
+  if (!node->isElementNode()) return false;
+  const auto& element = *static_cast<const dom::Element*>(node);
+  if (const dom::ShadowRoot* root = element.authorShadowRoot(); root && &root->treeScope() == &boxTree) return true;
+  if (element.getAttribute(AtomicString("part")).isNull()) return false;
+  for (const dom::TreeScope* t = node->treeScope().parentTreeScope(); t; t = t->parentTreeScope())
+    if (t == &boxTree) return true;
+  return false;
+}
+
 }  // namespace
 
 AnchorEvaluator::AnchorEvaluator(const AnchorQuery& query, const LayoutBox& box, const LayoutBox& cb, PhysicalRect cbRect,
-                                 WritingDirectionMode wd)
-    : query_(query), box_(box), containingBlock_(cb), containingBlockRect_(cbRect), writingDirection_(wd),
+                                 WritingDirectionMode wd, AnchorLookupHost& host)
+    : query_(query), host_(host), box_(box), containingBlock_(cb), containingBlockRect_(cbRect), writingDirection_(wd),
       selfWritingDirection_(box.style().writingDirection()) {}
 
 void AnchorEvaluator::setProperty(PropertyKind kind, PhysicalSide side, LayoutUnit percentBase) {
@@ -75,16 +111,39 @@ std::optional<double> AnchorEvaluator::percentageBase() const { return percentBa
 // on the anchor's way up to the box's: if that one is out of flow as well, it has to come before the box (it is not laid out
 // yet otherwise, Blink's AnchorQuery says the same with is_out_of_flow). In flow it is laid out by now in any case.
 const AnchorReference* AnchorEvaluator::findAnchor(const AtomicString& name) const {
-  const std::vector<AnchorReference>* list = query_.candidates(name);
-  if (!list) return nullptr;
-  for (auto it = list->rbegin(); it != list->rend(); ++it) {
-    const LayoutObject* last = it->anchor;
+  // §2.3: inside the box itself there is nothing it can have.
+  const LayoutObject* scope = anchorScopeRoot(box_, name);
+  if (scope == &box_) return nullptr;
+  const dom::Node* boxNode = nodeOf(box_);
+  const auto inScope = [&](const AnchorReference& r) {
+    return anchorScopeRoot(*r.anchor, name) == scope && (!boxNode || isNameVisibleFrom(*r.anchor, boxNode->treeScope()));
+  };
+  const auto acceptable = [&](const AnchorReference& r) {
+    const LayoutObject* last = r.anchor;
     int depth = 0;
     while (last && last != &box_ && last->containingBlock() != &containingBlock_ && ++depth < 100000) last = last->containingBlock();
-    if (!last || last == &box_) continue;
-    if (!(last->isOutOfFlowPositioned() && !last->isListMarker()) || isBefore(last, &box_)) return &*it;
+    if (!last || last == &box_) return false;
+    return !(last->isOutOfFlowPositioned() && !last->isListMarker()) || isBefore(last, &box_);
+  };
+  const AnchorReference* best = nullptr;
+  bool rejected = false;
+  if (const std::vector<AnchorReference>* list = query_.candidates(name)) {
+    for (auto it = list->rbegin(); it != list->rend(); ++it) {
+      if (!inScope(*it)) {
+        rejected = true;
+      } else if (acceptable(*it)) {
+        best = &*it;
+        break;
+      }
+    }
   }
-  return nullptr;
+  if (const std::vector<AnchorReference>* more = host_.anchorsBeyondQuery(scope, name, rejected)) {
+    // In the order of the fragments, which have what is out of flow last.
+    for (const AnchorReference& r : *more) {
+      if (inScope(r) && acceptable(r) && (!best || isBefore(best->anchor, r.anchor))) best = &r;
+    }
+  }
+  return best ? host_.withTransforms(*best) : nullptr;
 }
 
 const AnchorReference* AnchorEvaluator::referenceFor(const css::CalcNode& n) const {

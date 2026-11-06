@@ -1,0 +1,28 @@
+<!doctype html><html><meta charset=utf-8><style>
+body{margin:0;font:16px/20px Helvetica}
+.c{position:relative;width:200px;height:100px;margin:4px 0 4px 4px;outline:1px solid #ccc}
+.k{display:block;width:40px;height:10px;background:#9bd}
+.w{display:block;width:90px;height:10px;background:#9bd}
+.q{position:absolute;background:#f88;min-width:1px;min-height:1px}
+.a{position:absolute;anchor-name:--a;left:60px;top:40px;width:30px;height:20px;background:#8c8}
+
+</style><body>
+<div class=c style="anchor-scope:--r"><div class=a id=a1 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q1 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a2 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q2 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a3 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q3 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a4 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q4 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a5 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q5 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a6 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q6 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-inline,flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a7 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:40px"></div><div class=q id=q7 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a8 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q8 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a9 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q9 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a10 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q10 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a11 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q11 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div><div class=c style="anchor-scope:--r"><div class=a id=a12 style="position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;left:60px;top:85px"></div><div class=q id=q12 style="left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;position-try-fallbacks:flip-block"></div></div>
+<script>
+const set = (id, v) => document.getElementById(id).style.cssText += ';' + v;
+// A forced layout in the first task: nothing of it counts as a frame's.
+set('a7', 'left:60px;top:85px'); document.body.offsetTop; set('a7', 'left:60px;top:40px');
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  set('a1', 'left:60px;top:40px');
+  set('a2', 'left:60px;top:5px');
+  set('a3', 'left:150px;top:40px;width:10px;height:90px');
+  set('a4', 'left:60px;top:40px'); set('q4', 'position-try-fallbacks:flip-inline,flip-block');
+  set('a5', 'left:60px;top:40px'); set('q5', 'left:calc(anchor(--r right) + 1px)');
+  set('a6', 'left:60px;top:40px');
+  set('a8', 'left:60px;top:40px'); document.body.offsetTop; set('a8', 'left:60px;top:5px'); document.body.offsetTop; set('a8', 'left:60px;top:40px');
+  set('a9', 'left:60px;top:40px'); set('q9', 'margin-left:1px');
+  set('a10', 'left:60px;top:40px'); set('q10', 'position-try-order:most-height');
+  set('a11', 'left:60px;top:40px'); set('q11', 'position-area:bottom right;left:auto;top:auto');
+  set('a12', 'left:60px;top:40px'); set('q12', 'width:61px;align-self:start');
+}));
+</script>

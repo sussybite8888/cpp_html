@@ -11,11 +11,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "dom/element.h"
 #include "html/elements/interactive/popover.h"
 #include "layout/fragment/box_fragment_builder.h"
+#include "layout/geometry/geometry_mapper.h"
 #include "layout/geometry/writing_mode_converter.h"
 #include "layout/inline/lines/logical_line_builder.h"
 #include "layout/layout_object.h"
@@ -108,14 +112,27 @@ bool sameSizing(const style::ComputedStyle& a, const style::ComputedStyle& b) {
          a.marginBottom() == b.marginBottom();
 }
 
-class CandidateLayout {
+// The anchors found so far by one run of the part, for all of its candidates.
+struct PartAnchors {
+  AnchorQuery query;
+  size_t childrenSeen = 0;
+  // Walks of fragments the query has no answer from: by what was walked, the name, and what the builder had at the time (a fragment
+  // below the builder stays what it is). A map's values stay where they are.
+  std::map<std::tuple<const LayoutObject*, AtomicString, size_t>, std::vector<AnchorReference>> walked;
+  // A hostile page has boxes in the thousands ask for the anchors of as big a subtree: such an anchor goes unfound.
+  int walkBudget = 2000000;
+};
+
+class CandidateLayout final : public AnchorLookupHost {
  public:
-  CandidateLayout(BoxFragmentBuilder& builder, const ConstraintSpace& space, const OutOfFlowCandidate& c, AnchorQuery& query,
-                  size_t& anchorsSeen)
-      : builder_(builder), space_(space), candidate_(c), box_(c.node.box()), query_(query), anchorsSeen_(anchorsSeen),
+  CandidateLayout(BoxFragmentBuilder& builder, const ConstraintSpace& space, const OutOfFlowCandidate& c, PartAnchors& anchors)
+      : builder_(builder), space_(space), candidate_(c), box_(c.node.box()), anchors_(anchors), query_(anchors.query),
         wd_(builder.writingDirection()), converter_(wd_, builder.physicalSize()), baseStyle_(box_->styleRef()) {}
 
   void run();
+
+  const std::vector<AnchorReference>* anchorsBeyondQuery(const LayoutObject* scope, const AtomicString& name, bool queryRejected) override;
+  const AnchorReference* withTransforms(const AnchorReference&) override;
 
  private:
   struct Attempt {
@@ -148,20 +165,21 @@ class CandidateLayout {
     return !box_->isFixedPositioned() && (c->isView() || isScrollContainerAfterPropagation(*c));
   }
   void setStaticRect(OutOfFlowAxisInput&, Axis) const;
-  void commit(const Attempt&);
+  void commit(const Attempt&, int chosenOption);
   PhysicalRect scrollableContents() const;
 
   BoxFragmentBuilder& builder_;
   const ConstraintSpace& space_;
   const OutOfFlowCandidate& candidate_;
   LayoutBox* box_;
+  PartAnchors& anchors_;
   AnchorQuery& query_;
-  size_t& anchorsSeen_;
   WritingDirectionMode wd_;
   WritingModeConverter converter_;
   std::shared_ptr<const style::ComputedStyle> baseStyle_;
   PhysicalRect originalContainingRect_;
   AnchorReference implicitReference_;
+  std::map<const LayoutObject*, AnchorReference> transformed_;
   std::shared_ptr<const style::ComputedStyle> lastLaidOut_;
   bool needsOverflowCheck_ = false;
 };
@@ -238,8 +256,8 @@ std::optional<PhysicalRect> CandidateLayout::inlineContainingBlockRect(const Lay
 // have them at the end. The list grows as candidates are laid out, so each child is looked at once.
 void CandidateLayout::updateAnchorQuery() {
   auto& children = childrenOf(builder_);
-  for (; anchorsSeen_ < children.size(); ++anchorsSeen_) {
-    const auto& child = children[anchorsSeen_];
+  for (size_t& seen = anchors_.childrenSeen; seen < children.size(); ++seen) {
+    const auto& child = children[seen];
     AnchorQuery* q = &query_;
     const PhysicalOffset offset = converter_.toPhysical(child.offset, child.fragment->size());
     std::vector<std::pair<const PhysicalFragment*, PhysicalOffset>> pending{{child.fragment.get(), offset}};
@@ -266,6 +284,105 @@ void CandidateLayout::updateAnchorQuery() {
       }
     }
   }
+}
+
+// §2.3: a query stops at the scope of a name, so a box inside that scope with its containing block outside finds what is there in the
+// fragments below the scope. So does a lookup whose query entries may have hidden others of its scope or tree.
+const std::vector<AnchorReference>* CandidateLayout::anchorsBeyondQuery(const LayoutObject* scope, const AtomicString& name, bool queryRejected) {
+  const LayoutBox* container = builder_.node().box();
+  const LayoutObject* below = scope && scope != container ? scope->parent() : nullptr;
+  while (below && below != container) below = below->parent();
+  if (!below && !queryRejected) return nullptr;  // The query has everything from below the containing block.
+  const LayoutObject* start = below ? scope : container;
+  while (start && !start->isBox()) start = start->parent();
+  if (!start) return nullptr;
+  const auto& startBox = static_cast<const LayoutBox&>(*start);
+  auto& children = childrenOf(builder_);
+  const bool fromBuilder = &startBox == container;
+  auto [entry, isNew] = anchors_.walked.try_emplace({start, name, fromBuilder ? children.size() : 0});
+  std::vector<AnchorReference>& found = entry->second;
+  if (!isNew) return &found;
+
+  std::vector<std::pair<const PhysicalFragment*, PhysicalOffset>> pending;
+  if (fromBuilder) {
+    for (auto it = children.rbegin(); it != children.rend(); ++it)
+      pending.emplace_back(it->fragment.get(), converter_.toPhysical(it->offset, it->fragment->size()));
+  } else {
+    const PhysicalBoxFragment* fragment = startBox.firstFragment();
+    const std::optional<PhysicalOffset> offset = offsetInBuilder(startBox);
+    if (!fragment || !offset) return &found;
+    pending.emplace_back(fragment, *offset);
+  }
+  std::unordered_map<const LayoutObject*, size_t> at;
+  while (!pending.empty() && anchors_.walkBudget-- > 0) {
+    auto [fragment, offset] = pending.back();
+    pending.pop_back();
+    const std::vector<PhysicalFragmentLink>* links = nullptr;
+    if (fragment->isLineBox()) {
+      links = &static_cast<const PhysicalLineBoxFragment*>(fragment)->children();
+    } else if (fragment->isBox()) {
+      const auto& b = *static_cast<const PhysicalBoxFragment*>(fragment);
+      links = &b.children();
+      const LayoutObject* object = b.layoutObject();
+      const std::vector<AtomicString>* names = object ? &object->style().anchorName() : nullptr;
+      if (names && std::find(names->begin(), names->end(), name) != names->end()) {
+        const PhysicalRect rect{offset, b.size()};
+        const auto [known, added] = at.try_emplace(object, found.size());
+        if (added) found.push_back({object, rect, 0, object->isOutOfFlowPositioned() && !object->isListMarker()});
+        else found[known->second].rect.uniteEvenIfEmpty(rect);
+      }
+    }
+    if (!links) continue;
+    for (auto it = links->rbegin(); it != links->rend(); ++it) pending.emplace_back(it->fragment.get(), offset + it->offset);
+  }
+  return &found;
+}
+
+// §2.4 and as measured: the rectangle of an anchor is its bounding box after the transforms of the anchor and of what is around it, up
+// to the containing block, whose own transform moves the box with it. The box's own offset was all that the fragments had.
+const AnchorReference* CandidateLayout::withTransforms(const AnchorReference& reference) {
+  const LayoutBox* container = builder_.node().box();
+  const LayoutObject* first = reference.anchor;
+  while (first && !first->isBox()) first = first->parent();
+  if (!first) return &reference;
+  const auto hasTransform = [](const LayoutBox& b) {
+    const style::ComputedStyle& s = b.style();
+    return !s.transform().empty() || s.translate() || s.rotate() || s.scale() || s.offsetPath().kind != style::ShapeSource::Kind::None;
+  };
+  // The boxes below the fragment being built know where they are; what is in it so far, offsetInBuilder() finds.
+  bool any = false;
+  const LayoutBox* top = nullptr;
+  for (const LayoutBox* b = static_cast<const LayoutBox*>(first); b && b != container; b = b->fragmentContainer()) {
+    any = any || hasTransform(*b);
+    top = b;
+  }
+  if (!any) return &reference;
+  const auto known = transformed_.find(reference.anchor);
+  if (known != transformed_.end()) return &known->second;
+  const std::optional<PhysicalOffset> topOffset = offsetInBuilder(*top);
+  if (!topOffset) return &reference;
+  // For a box its own space, for an inline that of the box it is in.
+  PhysicalRect local = reference.rect;
+  if (reference.anchor->isBox()) {
+    local.offset = {};
+  } else {
+    const std::optional<PhysicalOffset> offset = offsetInBuilder(*static_cast<const LayoutBox*>(first));
+    if (!offset) return &reference;
+    local.offset -= *offset;
+  }
+  gfx::DoubleQuad quad = mapLocalRectToAncestor(*reference.anchor, local, top, 0);
+  const gfx::Transform topTransform = transformForBox(*top);
+  for (gfx::DoublePoint* point : {&quad.p1, &quad.p2, &quad.p3, &quad.p4}) {
+    if (const auto moved = topTransform.mapPoint(*point)) *point = *moved;
+    point->x += topOffset->left.toDouble();
+    point->y += topOffset->top.toDouble();
+  }
+  const gfx::DoubleRect mapped = quad.boundingBox();
+  AnchorReference result = reference;
+  // In Blink too the rectangle encloses the quad.
+  const LayoutUnit x = LayoutUnit::fromFloatFloor(static_cast<float>(mapped.x)), y = LayoutUnit::fromFloatFloor(static_cast<float>(mapped.y));
+  result.rect = {{x, y}, {LayoutUnit::fromFloatCeil(static_cast<float>(mapped.right())) - x, LayoutUnit::fromFloatCeil(static_cast<float>(mapped.bottom())) - y}};
+  return &transformed_.emplace(reference.anchor, result).first->second;
 }
 
 // CSS Anchor Positioning 1 §3.3: the element the box has as its implicit anchor: for a pseudo-element its originating
@@ -320,7 +437,7 @@ const AnchorReference* CandidateLayout::defaultAnchor(const style::ComputedStyle
       std::optional<PhysicalRect> rect = rectOfDescendant(*anchor);
       if (!rect) return nullptr;
       implicitReference_ = {anchor, *rect, 0, anchor->isOutOfFlowPositioned()};
-      return &implicitReference_;
+      return withTransforms(implicitReference_);
     }
   }
   return nullptr;
@@ -550,7 +667,7 @@ bool CandidateLayout::prepare(const TryOption& option, Attempt& a) {
   a.style = positionTryStyle(*box_, baseStyle_, option);
   if (!a.style) return false;
   const style::ComputedStyle& s = *a.style;
-  AnchorEvaluator evaluator(query_, *box_, *builder_.node().box(), originalContainingRect_, wd_);
+  AnchorEvaluator evaluator(query_, *box_, *builder_.node().box(), originalContainingRect_, wd_, *this);
   evaluator.setSelfWritingDirection(s.writingDirection());
   evaluator.setTransforms(option.transform, option.anchorTransform);
   const style::PositionArea area = option.area.isNone() ? s.positionArea() : option.area;
@@ -738,7 +855,7 @@ PhysicalRect CandidateLayout::scrollableContents() const {
   return area;
 }
 
-void CandidateLayout::commit(const Attempt& a) {
+void CandidateLayout::commit(const Attempt& a, int chosenOption) {
   const bool layoutSlot = space_.cacheSlot() == CacheSlot::Layout;
   box_->setStaticPosition(candidate_.staticPosition);
   builder_.addResult(*a.result, converter_.toLogical(a.offset, a.result->fragment().size()));
@@ -748,8 +865,14 @@ void CandidateLayout::commit(const Attempt& a) {
   const bool anchored = (a.usesAnchorX || a.usesAnchorY) && a.defaultAnchor && a.defaultAnchor->anchor->isBox();
   const bool changedStyle = a.style != baseStyle_;
   const bool hiddenByOverflow = (a.style->positionVisibility() & style::kPositionVisibilityNoOverflow) && a.overflows;
-  if (!anchored && !changedStyle && !hiddenByOverflow && !box_->anchorScrollData()) return;
+  const AnchorScrollData* previous = box_->anchorScrollData();
+  if (!anchored && !changedStyle && !hiddenByOverflow && !previous && chosenOption == 0) return;
   auto data = std::make_unique<AnchorScrollData>();
+  data->chosenOption = chosenOption;
+  if (previous) {
+    data->rememberedOption = previous->rememberedOption;
+    data->rememberedFallbacks = previous->rememberedFallbacks;
+  }
   data->container = builder_.node().box();
   data->hiddenByOverflow = (a.style->positionVisibility() & style::kPositionVisibilityNoOverflow) && a.overflows;
   data->watchesAnchorVisibility = (a.style->positionVisibility() & style::kPositionVisibilityAnchorsVisible) != 0;
@@ -800,7 +923,18 @@ void CandidateLayout::run() {
     };
     std::stable_sort(order.begin(), order.end(), [&](size_t l, size_t r) { return sizeOf(l) > sizeOf(r); });
   }
-  // §5: the first that does not overflow; if all do, the base style.
+  // §5: the last successful option goes first, and stays if nothing fits. Otherwise the first that does not overflow; if all do,
+  // the base style.
+  std::optional<size_t> remembered;
+  if (const AnchorScrollData* data = box_->anchorScrollData()) {
+    if (data->rememberedOption > 0 && data->rememberedFallbacks == fallbacks) {
+      const auto at = std::find(order.begin(), order.end(), static_cast<size_t>(data->rememberedOption));
+      if (at != order.end()) {
+        std::rotate(order.begin(), at, at + 1);
+        remembered = *order.begin();
+      }
+    }
+  }
   std::optional<size_t> chosen;
   size_t lastDone = order.front();
   for (const size_t i : order) {
@@ -811,13 +945,13 @@ void CandidateLayout::run() {
       break;
     }
   }
-  const size_t selected = chosen ? *chosen : 0;
+  const size_t selected = chosen ? *chosen : remembered.value_or(0);
   Attempt& a = prepared[selected];
   if (!a.result) layoutAndPlace(a, false);
   const bool hidden = space_.cacheSlot() == CacheSlot::Layout && isHiddenByPositionVisibility(a);
   // The last layout of the box has to be the one that counts: its children have their places from that.
   if (hidden || lastDone != selected) layoutAndPlace(a, hidden);
-  commit(a);
+  commit(a, static_cast<int>(selected));
   if (mayUseAnchors && !hasExtensionData(builder_) && builder_.node().box()->formattingContextKind() == FormattingContextKind::Block)
     builder_.setExtensionData(std::make_unique<HasAnchoredChildrenData>());
 }
@@ -835,8 +969,7 @@ void OutOfFlowLayoutPart::run() {
     RunScope() { if (gRunDepth++ == 0) gAttemptsLeft = kMaxAttemptsPerRun; }
     ~RunScope() { --gRunDepth; }
   } scope;
-  AnchorQuery query;
-  size_t anchorsSeen = 0;
+  PartAnchors anchors;
   // Laying a candidate out may adopt its own out-of-flow descendants into the builder, so loop until drained.
   while (!builder_.outOfFlowCandidates().empty()) {
     std::vector<OutOfFlowCandidate> batch = std::move(builder_.outOfFlowCandidates());
@@ -844,7 +977,7 @@ void OutOfFlowLayoutPart::run() {
     for (const OutOfFlowCandidate& c : batch) {
       // The view takes every candidate that reached it (its containing block may have been skipped).
       if (container && (container->isView() || c.node.box()->containingBlock() == container))
-        CandidateLayout(builder_, space_, c, query, anchorsSeen).run();
+        CandidateLayout(builder_, space_, c, anchors).run();
       else
         remaining.push_back(c);
     }

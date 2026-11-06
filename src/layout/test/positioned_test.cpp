@@ -11,6 +11,7 @@
 #include "base/utf.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/shadow_root.h"
 #include "framework/test.h"
 #include "html/elements/html_element.h"
 #include "html/parser/html_parser.h"
@@ -52,7 +53,14 @@ struct Page {
   explicit Page(const std::string& markup, int width = 1280, int height = 720) {
     html::registerHTMLElements();
     const std::u16string wide = toUtf16(markup);
-    doc = html::parseHTMLString(String(StringView(wide)), url::URL::parse(std::string_view("about:blank")));
+    // As a page's own load does, with declarative shadow roots (parseHTMLString does not have them).
+    dom::Document::Init init;
+    init.url = url::URL::parse(std::string_view("about:blank"));
+    init.inertScripting = true;
+    doc = dom::Document::create(init);
+    html::DocumentParseOptions parseOptions;
+    parseOptions.allowDeclarativeShadowRoots = true;
+    html::parseDocument(*doc, StringView(wide), parseOptions);
     engine = std::make_unique<style::StyleEngine>(*doc);
     doc->setRenderingHost(engine.get());
     doc->setSelectorEngine(engine.get());
@@ -190,6 +198,83 @@ TEST(PositionedProbe, StaticPositionInARelativeInlineAndAtTheEndOfAWrappedLine) 
   expectLikeChrome("containing-blocks", {"]/span[1]@"});
 }
 TEST(PositionedProbe, AnchorFunctions) { expectLikeChrome("anchor-functions"); }
+TEST(PositionedProbe, AnchorScopes) {
+  // The case in a flex container waits for flex layout.
+  expectLikeChrome("scopes", {"/div[39]/"});
+}
+TEST(PositionedProbe, AnchorScopesInFlexItems) {
+  TEST_SKIP_UNTIL("layout-flex");
+  expectLikeChrome("scopes");
+}
+TEST(PositionedProbe, TreeScopedAnchorNames) {
+  // /div[14]: the name from :host is seen from outside as well, see isNameVisibleFrom().
+  expectLikeChrome("tree-scopes", {"/div[14]/div[2]@"});
+  std::string error;
+  const std::optional<JsonValue> expected = JsonValue::parse(readFile(probePath("tree-scopes.chrome.json")), &error);
+  ASSERT_TRUE(expected.has_value());
+  Page page(readFile(probePath("tree-scopes.html")));
+  size_t seen = 0;
+  // The hosts are children of the case's containers.
+  for (dom::Node* c = page.doc->body()->firstChild(); c; c = c->nextSibling()) for (dom::Node* n = c->firstChild(); n; n = n->nextSibling()) {
+    if (!n->isElementNode()) continue;
+    auto& host = static_cast<dom::Element&>(*n);
+    dom::ShadowRoot* root = host.authorShadowRoot();
+    if (!root) continue;
+    for (const auto& [id, e] : expected->asObject()) {
+      dom::Element* box = root->treeScope().getElementById(AtomicString::fromUtf8(id));
+      if (!box) continue;
+      ++seen;
+      const std::vector<gfx::DoubleQuad> ours = mapLocalQuadsToViewport(*box->layoutObject());
+      const std::vector<gfx::DoubleQuad> around = mapLocalQuadsToViewport(*host.parentElement()->layoutObject());
+      ASSERT_FALSE(ours.empty());
+      const gfx::DoubleRect r = ours[0].boundingBox(), c = around[0].boundingBox();
+      EXPECT_NEAR(r.x - c.x, e[0].asNumber(), 0.1) << id;
+      EXPECT_NEAR(r.y - c.y, e[1].asNumber(), 0.1) << id;
+    }
+  }
+  EXPECT_EQ(seen, expected->asObject().size());
+}
+TEST(PositionedProbe, AnchorsUnderTransforms) { expectLikeChrome("anchor-transforms"); }
+// What the script at the end of the page does, with the frames it waits for. No script runs here.
+TEST(PositionedProbe, LastSuccessfulPositionOption) {
+  constexpr const char* kMid = "left:60px;top:40px", *kHigh = "left:60px;top:5px", *kLow = "left:60px;top:85px";
+  constexpr const char* kNone = "left:150px;top:40px;width:10px;height:90px";
+  const auto compare = [&](Page& p) {
+    const auto set = [&](const std::string& id, const std::string& v) {
+      dom::Element& e = p.el(id.c_str());
+      ExceptionState es;
+      e.setAttribute(AtomicString("style"), String::fromUtf8(e.getAttribute(AtomicString("style")).toUtf8() + ";" + v), es);
+    };
+    set("a7", kLow);
+    p.relayout();
+    set("a7", kMid);
+    p.relayout();
+    recordLastSuccessfulPositionOptions(*p.view);
+    set("a1", kMid);
+    set("a2", kHigh);
+    set("a3", kNone);
+    set("a4", kMid);
+    set("q4", "position-try-fallbacks:flip-inline,flip-block");
+    set("a5", kMid);
+    set("q5", "left:calc(anchor(--r right) + 1px)");
+    set("a6", kMid);
+    set("a8", kMid);
+    p.relayout();
+    set("a8", kHigh);
+    p.relayout();
+    set("a8", kMid);
+    set("a9", kMid);
+    set("q9", "margin-left:1px");
+    set("a10", kMid);
+    set("q10", "position-try-order:most-height");
+    set("a11", kMid);
+    set("q11", "position-area:bottom right;left:auto;top:auto");
+    set("a12", kMid);
+    set("q12", "width:61px;align-self:start");
+    p.relayout();
+  };
+  for (const std::string& d : compareWithChrome("remembered", {}, compare)) ADD_FAILURE() << d;
+}
 TEST(PositionedProbe, PositionArea) { expectLikeChrome("position-area"); }
 TEST(PositionedProbe, Fallbacks) { expectLikeChrome("fallbacks"); }
 TEST(PositionedProbe, AutoSizesInAnchoredRanges) { expectLikeChrome("anchor-sizing"); }
@@ -665,4 +750,57 @@ TEST(PositionVisibility, InAMeasuringPassNothingIsDecided) {
          "<div id=q style='position:absolute;left:anchor(--a right);width:anchor-size(--a width,5px);position-try-fallbacks:flip-inline;writing-mode:vertical-rl'></div>"
          "<div style='width:50px;height:50px;writing-mode:vertical-rl'></div></div>");
   EXPECT_NEAR(p.rect("q").x, 5, 0.02);
+}
+
+TEST(PositionedAnchors, ScopedAnchorsFollowChangesBelowTheScope) {
+  Page p(std::string(kHead) + ".s{anchor-scope:--b}.q{position:absolute;left:anchor(--b right,1px);top:anchor(--b top,2px);width:5px;height:5px}</style>"
+         "<div style='position:relative'><div class=s id=s1><div id=a1 style='anchor-name:--b;width:10px;height:10px'></div><div class=q id=q1></div></div>"
+         "<div class=s id=s2><div id=a2 style='anchor-name:--b;width:10px;height:10px;margin-left:20px'></div><div class=q id=q2></div></div></div>");
+  EXPECT_NEAR(p.rect("q1").x, 10, 0.02);
+  EXPECT_NEAR(p.rect("q2").x, 30, 0.02);
+  EXPECT_NEAR(p.rect("q2").y, 10, 0.02);
+  p.setStyle("a1", "anchor-name:--b;width:40px;height:10px");
+  EXPECT_NEAR(p.rect("q1").x, 40, 0.02);
+  EXPECT_NEAR(p.rect("q2").x, 30, 0.02);
+  // Out of the scope: then neither sees the other's, and the box outside does not have it either.
+  p.setStyle("s2", "anchor-scope:none");
+  EXPECT_NEAR(p.rect("q1").x, 40, 0.02);
+  EXPECT_NEAR(p.rect("q2").x, 30, 0.02);
+  p.setStyle("a2", "");
+  EXPECT_NEAR(p.rect("q2").x, 1, 0.02);
+  p.setStyle("s1", "display:none");
+  p.setStyle("s1", "anchor-scope:all");
+  EXPECT_NEAR(p.rect("q1").x, 40, 0.02);
+}
+
+TEST(PositionedAnchors, TransformOfTheAnchorMovesTheBox) {
+  Page p(std::string(kHead) + "</style><div style='position:relative'><div id=a style='anchor-name:--a;width:10px;height:10px'></div>"
+         "<div id=q style='position:absolute;left:anchor(--a right);top:0'></div></div>");
+  EXPECT_NEAR(p.rect("q").x, 10, 0.02);
+  p.setStyle("a", "anchor-name:--a;width:10px;height:10px;transform:translateX(100px)");
+  EXPECT_NEAR(p.rect("q").x, 110, 0.02);
+}
+
+TEST(PositionedAnchors, ChangedTransformOfTheAnchorMovesTheBox) {
+  // A change from one transform to another is no layout (LayoutObject::setStyle): see the contract change request in the report.
+  TEST_SKIP_UNTIL("proto2-followups");
+  Page p(std::string(kHead) + "</style><div style='position:relative'><div id=a style='anchor-name:--a;width:10px;height:10px;transform:translateX(100px)'></div>"
+         "<div id=q style='position:absolute;left:anchor(--a right);top:0'></div></div>");
+  EXPECT_NEAR(p.rect("q").x, 110, 0.02);
+  p.setStyle("a", "anchor-name:--a;width:10px;height:10px;transform:translateX(50px)");
+  EXPECT_NEAR(p.rect("q").x, 60, 0.02);
+  p.setStyle("a", "anchor-name:--a;width:10px;height:10px;translate:5px");
+  EXPECT_NEAR(p.rect("q").x, 15, 0.02);
+}
+
+// Each box looks below its own scope, and those of other scopes on the way cost one walk of a run's budget.
+TEST(PositionedHostile, ManyScopesAndNamesOfOtherTrees) {
+  std::string markup = std::string(kHead) + ".s{anchor-scope:--b}.a{anchor-name:--b;width:9px;height:2px}"
+                       ".q{position:absolute;left:anchor(--b right,1px);top:anchor(--b top,2px);width:1px;height:1px}</style><div style='position:relative'>";
+  for (int i = 0; i < 1500; ++i) markup += "<div class=s><div class=a></div><div class=q></div></div>";
+  markup += "<div class=a></div>";
+  for (int i = 0; i < 300; ++i) markup += "<div><template shadowrootmode=open><div style='anchor-name:--b;height:1px'></div></template></div><div class=q></div>";
+  markup += "<div class=q id=last></div></div>";
+  Page p(markup);
+  EXPECT_NEAR(p.rect("last").x, 9, 0.02);
 }

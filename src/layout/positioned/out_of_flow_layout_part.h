@@ -6,11 +6,14 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
+#include "base/atomic_string.h"
 #include "css/values/calc.h"
 #include "layout/geometry/logical.h"
 #include "layout/layout_input_node.h"
 #include "layout/layout_types.h"
+#include "style/types/anchor.h"
 
 namespace web::style {
 class ComputedStyle;
@@ -22,6 +25,7 @@ class AnchorQuery;
 struct AnchorReference;
 class BoxFragmentBuilder;
 class LayoutInline;
+class LayoutObject;
 class LayoutView;
 
 struct OutOfFlowCandidate {
@@ -78,6 +82,21 @@ struct TryTransform {
   }
 };
 
+// What a lookup of an anchor needs beyond the AnchorQuery of the containing block; the part being run answers.
+class AnchorLookupHost {
+ public:
+  // The anchors of that name the query cannot have: a query stops at the scope a name is scoped to (CSS Anchor Positioning 1 §2.3),
+  // and its in-flow entries hide what comes before them whatever scope or tree that was in. `queryRejected`: the query's entries
+  // included some of another scope, which may have hidden others. Null for nothing to add; the list lives as long as the host.
+  virtual const std::vector<AnchorReference>* anchorsBeyondQuery(const LayoutObject* scope, const AtomicString& name, bool queryRejected) = 0;
+  // The reference with its rectangle under the transforms between the anchor and the containing block (§2.4 "its border box, with
+  // transforms"), as measured. Lives as long as the host.
+  virtual const AnchorReference* withTransforms(const AnchorReference&) = 0;
+
+ protected:
+  ~AnchorLookupHost() = default;
+};
+
 // anchor() / anchor-size() for one out-of-flow box (CSS Anchor Positioning 1 §3-§4).
 class AnchorEvaluator final : public css::CalcResolver {
  public:
@@ -86,7 +105,7 @@ class AnchorEvaluator final : public css::CalcResolver {
 
   // `containingBlockRect` and every anchor rectangle are in the coordinates of the fragment that holds `query`.
   AnchorEvaluator(const AnchorQuery&, const LayoutBox& outOfFlowBox, const LayoutBox& containingBlock,
-                  PhysicalRect containingBlockRect, WritingDirectionMode);
+                  PhysicalRect containingBlockRect, WritingDirectionMode, AnchorLookupHost&);
   std::optional<double> anchor(const css::CalcNode&) const override;
   double lengthToPx(double, css::Unit) const override;
   std::optional<double> percentageBase() const override;
@@ -118,6 +137,7 @@ class AnchorEvaluator final : public css::CalcResolver {
   std::optional<double> anchorSize(const css::CalcNode&) const;
 
   const AnchorQuery& query_;
+  AnchorLookupHost& host_;
   const LayoutBox& box_;
   const LayoutBox& containingBlock_;
   PhysicalRect containingBlockRect_;
@@ -143,6 +163,10 @@ struct AnchorScrollData {
   // The style of the box's last layout when a fallback or an anchor function changed it: a cached result of the box is
   // only as good as the sizes that went into it.
   std::shared_ptr<const style::ComputedStyle> lastLayoutStyle;
+  // §5: the option of the last layout (0 is the base style), and the one a frame ended with, which goes first while the box's
+  // position-try-fallbacks stay what they were then (as measured, no other property makes Chrome forget it).
+  int chosenOption = 0, rememberedOption = 0;
+  std::vector<style::PositionTryFallback> rememberedFallbacks;
 };
 
 // Runs once the document's fragment tree is complete (and needs to run only then): the sticky constraints of every sticky
@@ -153,5 +177,9 @@ void updatePositionedBoxesAfterLayout(LayoutView&);
 // A scroll without layout: the snapshot follows (CSS Anchor Positioning 1 §3.5). Called with the scroll by the owner of
 // scrolling (a contract change request as well).
 void updateAnchorScrollOffsets(LayoutView&);
+// CSS Anchor Positioning 1 §5: a rendering update remembers the option each box ended up with. A forced layout does not, so this
+// is not part of layout: the owner of the frame's lifecycle is to call it after layout, where ResizeObservers go (a contract change
+// request as well). Without the call a box starts from its base style every time.
+void recordLastSuccessfulPositionOptions(LayoutView&);
 
 }  // namespace web::layout

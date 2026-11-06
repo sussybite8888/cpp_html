@@ -422,3 +422,174 @@ for q in ["left:0", "right:0", "right:10px", "top:0"]:
 page("sticky", "", cases)
 with open("sticky.html", "a") as f:
     f.write(extra_js)
+
+# anchor-scope (CSS Anchor Positioning 1 §2.3): a lookup goes by the nearest scope around the box and the one around the anchor, which
+# have to be one. The containing block is outside the scope in most of these: a component repeated in a list.
+A = 'anchor-name:--b;width:10px;height:10px;background:#8c8'
+AA = A + ';position:absolute;left:50px;top:20px'
+Q = 'left:anchor(--b right,1px);top:anchor(--b top,2px)'
+SCOPED = 'anchor-scope:--b;margin:3px;height:30px'
+cases = []
+def scoped(*parts):
+    cases.append(f'<div class=c>{"".join(parts)}</div>')
+q = f'<div class=q style="{Q}"></div>'
+# The component: anchor and box in each of a repeated scope, the containing block around all of them.
+scoped(f'<div style="{SCOPED}"><div style="{A}"></div>{q}</div>', f'<div style="{SCOPED}"><div style="{A};margin-left:20px"></div>{q}</div>')
+scoped(f'<ul style="margin:0;padding:0;list-style:none"><li style="{SCOPED}"><span style="anchor-name:--b">x</span>{q}</li><li style="{SCOPED}"><span style="anchor-name:--b;margin-left:30px">y</span>{q}</li></ul>')
+scoped(f'<div style="{SCOPED};anchor-scope:all"><div style="{A}"></div>{q}</div>')
+scoped(f'<div style="{SCOPED};anchor-scope:--x,--b"><div><div style="{A}"></div></div><div>{q}</div></div>')
+# An out-of-flow anchor in the scope, seen from outside it, and from inside.
+scoped(f'<div style="{SCOPED}"><div style="{AA}"></div></div>{q}')
+scoped(f'<div style="{SCOPED}"><div style="{AA}"></div>{q}</div>')
+scoped(f'<div style="{SCOPED};anchor-scope:all"><div style="{AA}"></div></div>{q}')
+# A box in a scope does not see the anchor of that name outside it.
+scoped(f'<div style="{A}"></div><div style="{SCOPED}">{q}</div>')
+scoped(f'<div style="{AA}"></div><div style="{SCOPED}">{q}</div>')
+scoped(f'<div style="{A}"></div><div style="{SCOPED};anchor-scope:--x"><div class=q style="{Q}"></div></div>')
+scoped(f'<div style="{A}"></div><div class=q style="{Q};anchor-scope:--b"></div>')
+scoped(f'<div style="{A}"></div><div class=q style="{Q};anchor-scope:all"></div>')
+scoped(f'<div style="{A}"></div><div class=q style="{Q};anchor-scope:--x"></div>')
+scoped(f'<div class=q style="{Q};anchor-scope:--b;width:50px;height:50px"><div style="{A}"></div></div>')
+# The box of the scope as the anchor.
+scoped(f'<div style="{SCOPED};{A};margin-left:30px">{q}</div>')
+scoped(f'<div style="{SCOPED};{A};margin-left:30px"></div>{q}')
+scoped(f'<div style="{SCOPED};{A};position:relative;margin-left:30px">{q}</div>')
+scoped(f'<div style="{SCOPED};{AA}">{q}</div>')
+# The scope is the containing block, or outside it.
+scoped(f'<div style="{SCOPED};position:relative"><div style="{A}"></div>{q}</div>')
+scoped(f'<div style="{SCOPED}"><div style="position:relative;margin:1px;height:20px"><div style="{A}"></div>{q}</div></div>')
+scoped(f'<div style="{SCOPED}"><div style="{A}"></div><div style="position:relative;margin:1px;height:20px">{q}</div></div>')
+# Scopes within scopes: only the nearest one that covers the name counts.
+scoped(f'<div style="{SCOPED};height:60px"><div style="{A}"></div><div style="{SCOPED}">{q}</div></div>')
+scoped(f'<div style="{SCOPED};height:60px"><div style="{SCOPED}"><div style="{A}"></div></div>{q}</div>')
+scoped(f'<div style="{SCOPED};height:60px"><div style="{A}"></div><div style="{SCOPED}"><div style="{A};margin-left:25px"></div>{q}</div></div>')
+scoped(f'<div style="{SCOPED};height:60px"><div style="{A}"></div><div style="{SCOPED};anchor-scope:--x"><div style="{A};margin-left:25px"></div>{q}</div></div>')
+scoped(f'<div style="{SCOPED};height:60px"><div style="{SCOPED}"><div style="{AA}"></div></div>{q}</div>')
+# An inline as the scope; the last anchor in tree order of a scope; out-of-flow and in-flow in one scope.
+scoped(f'<span style="anchor-scope:--b"><span style="anchor-name:--b">x</span>{q}</span><span style="anchor-scope:--b"><span style="anchor-name:--b;margin-left:30px">y</span>{q}</span>')
+scoped(f'<div style="{SCOPED}"><div style="{A}"></div><div style="{A};margin-left:25px"></div>{q}</div>')
+scoped(f'<div style="{SCOPED}"><div style="{A}"></div><div style="{AA}"></div>{q}</div>')
+scoped(f'<div style="{SCOPED}"><div style="{AA}"></div><div style="{A}"></div>{q}</div>')
+scoped(f'<div style="{SCOPED}"><div style="{A}"></div>{q}<div style="{AA}"></div></div>')
+# A later anchor in another scope, or none, does not hide the one that counts.
+scoped(f'<div style="{A}"></div><div style="{SCOPED}"><div style="{A};margin-left:25px"></div></div>{q}')
+scoped(f'<div style="{SCOPED}"><div style="{AA}"></div>{q}</div><div style="{A};margin-left:25px"></div>')
+scoped(f'<div style="{AA}"></div><div style="{SCOPED}"><div style="{A};margin-left:25px"></div>{q}</div>')
+# position-anchor and position-area go the same way; a fallback too.
+PA = 'position-anchor:--b;'
+scoped(f'<div style="{SCOPED}"><div style="{A}"></div><div class=q style="{PA}left:anchor(right,1px);top:anchor(top,2px)"></div></div>', f'<div style="{SCOPED}"><div style="{A};margin-left:25px"></div><div class=q style="{PA}position-area:bottom right"></div></div>')
+scoped(f'<div style="{A}"></div><div style="{SCOPED}"><div class=q style="{PA}position-area:bottom right;left:1px;top:2px"></div></div>')
+scoped(f'<div style="{SCOPED}"><div style="{A}"></div><div class=q style="{PA}left:anchor(right);top:anchor(bottom);width:anchor-size(width);height:anchor-size(height,7px)"></div></div>')
+scoped(f'<div style="{SCOPED}"><div style="{A};margin-left:190px"></div><div class=q style="{PA}left:anchor(right);top:anchor(bottom);width:20px;height:20px;position-try-fallbacks:flip-inline"></div></div>')
+# Inside a flex item and a positioned box that is not the containing block.
+scoped(f'<div style="display:flex"><div style="{SCOPED}"><div style="{A}"></div>{q}</div><div style="{SCOPED}"><div style="{A};margin-left:5px"></div>{q}</div></div>')
+scoped(f'<div style="{SCOPED}"><div style="position:absolute;left:30px;top:40px;width:50px;height:30px;anchor-scope:--x"><div style="{A}"></div></div>{q}</div>')
+page("scopes", "", cases)
+
+# Tree-scoped names (CSS Anchor Positioning 1 §2.1): an anchor in a shadow tree is nothing to a box outside it.
+SH = lambda body, css="": f'<div><template shadowrootmode=open><style>{css}</style>{body}</template></div>'
+cases = []
+scoped(SH(f'<div style="{A}"></div>'), q)
+scoped(SH(f'<div style="{AA}"></div>'), q)
+scoped(f'<div style="{A}"></div>', SH(f'<div style="{A};margin-left:25px"></div>'), q)
+scoped(SH(f'<div style="{A};margin-left:25px"></div>'), f'<div style="{A}"></div>', q)
+scoped(f'<div style="{A}"></div>', SH(f'<div style="{AA}"></div>'), q)
+scoped(SH(f'<div style="{A}"></div>'), SH(f'<div class=q style="position:absolute;background:#f88;width:5px;height:5px;{Q}"></div>'), f'<div class=q style="left:5px;top:5px"></div>')
+# Boxes inside shadow trees: the layout JSON has no rectangles for those, tree-scopes.js gets them (positioned_test.cpp compares).
+SQ = lambda i, name='--b': f'<div class=sq id=s{i} style="position:absolute;width:5px;height:5px;left:anchor({name} right,1px);top:anchor({name} top,2px)"></div>'
+SH2 = lambda body, css="": f'<div class=host><template shadowrootmode=open><style>{css}</style>{body}</template></div>'
+scoped(f'<div style="{A}"></div>', SH2(SQ(7)))
+scoped(SH2(f'<div style="{A}"></div>' + SQ(8)))
+scoped(f'<div style="{A}"></div>', SH2(f'<div style="{A};margin-left:25px"></div>' + SQ(9)))
+scoped(SH2(f'<div style="{A};margin-left:25px"></div>' + SQ(10)), f'<div style="{A}"></div>')
+scoped(SH2(f'<div style="{A}"></div>'), SH2(SQ(11)))
+scoped(f'<div class=host><template shadowrootmode=open><slot></slot>{SQ(12)}</template><div style="{A}"></div></div>')
+scoped(SH2(SQ(13), ":host{anchor-name:--b;display:block;height:10px;margin-left:15px}"))
+scoped(SH2(SQ(14), ":host{anchor-name:--b;display:block;height:10px;margin-left:15px}"), q)
+scoped(SH2(f'<div part=p style="width:10px;height:10px"></div>'), f'<div class=q style="left:anchor(--pt right,1px);top:anchor(--pt top,2px)"></div>')
+scoped(SH2(f'<div style="{AA}"></div>' + SQ(16)))
+page("tree-scopes", ".host::part(p){anchor-name:--pt}", cases)
+
+# The anchor's box under transforms.
+T = 'width:30px;height:20px;background:#8c8;anchor-name:--b;margin-left:20px'
+TQ = 'left:anchor(--b right,1px);top:anchor(--b top,2px);width:anchor-size(--b width,3px);height:anchor-size(--b height,4px)'
+tq = f'<div class=q style="{TQ}"></div>'
+cases = []
+for t in ["translateX(10px)", "translate(10px,5px)", "rotate(45deg)", "rotate(45deg) scale(2)", "scale(2)", "rotate(90deg)", "none", "skewX(30deg)", "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,7,9,0,1)", "perspective(100px) rotateY(30deg)"]:
+    scoped(f'<div style="{T};transform:{t}"></div>', tq)
+    scoped(f'<div style="{T};transform:{t};position:absolute;top:30px"></div>', tq)
+    scoped(f'<div style="margin:5px;height:40px;transform:{t}"><div style="{T}"></div></div>', tq)
+# The other transform properties, the origin, relative offsets with them, several levels, 3D and hidden backfaces.
+scoped(f'<div style="{T};translate:10px 5px"></div>', tq)
+scoped(f'<div style="{T};rotate:45deg"></div>', tq)
+scoped(f'<div style="{T};scale:2"></div>', tq)
+scoped(f'<div style="{T};transform:rotate(45deg);transform-origin:0 0"></div>', tq)
+scoped(f'<div style="{T};transform:scale(2);transform-origin:100% 100%"></div>', tq)
+scoped(f'<div style="{T};transform:translateX(10px);position:relative;left:5px"></div>', tq)
+scoped(f'<div style="margin:5px;transform:translateX(10px)"><div style="margin:5px;transform:translateY(7px)"><div style="{T};transform:scale(2)"></div></div></div>', tq)
+scoped(f'<div style="margin:5px;position:relative;transform:translateX(10px)"><div style="{T};position:absolute;transform:translateY(7px)"></div></div>', tq)
+# A transform on the containing block is not part of it, nor on what is outside.
+scoped(f'<div style="position:relative;transform:translateX(10px);height:50px"><div style="{T}"></div>{tq}</div>')
+scoped(f'<div style="position:relative;transform:rotate(30deg);height:50px"><div style="{T};transform:translateX(10px)"></div>{tq}</div>')
+scoped(f'<div style="transform:translateX(10px);height:50px"><div style="{T}"></div>{tq}</div>')
+# position-area, anchor-center, fallbacks, and an inline anchor in a transformed block.
+scoped(f'<div style="{T};transform:translateX(10px)"></div><div class=q style="position-anchor:--b;position-area:bottom right;width:5px;height:5px"></div>')
+scoped(f'<div style="{T};transform:translateX(10px)"></div><div class=q style="position-anchor:--b;justify-self:anchor-center;left:0;top:0;bottom:0;right:0;width:6px;height:6px"></div>')
+scoped(f'<div style="{T};transform:translateX(150px)"></div><div class=q style="left:anchor(--b right);top:anchor(--b top);width:50px;height:5px;position-try-fallbacks:flip-inline"></div>')
+scoped(f'<div style="margin:5px;transform:translateX(10px)"><span style="anchor-name:--b">x</span></div>{tq}')
+scoped(f'<div style="margin:5px;"><span style="anchor-name:--b;display:inline-block;transform:translateX(10px)">x</span></div>{tq}')
+# Fixed boxes, each with a name of its own: a fixed box finds the last of a name in the document. (The fixed case in anchor-functions finds another anchor.)
+def fixed(i, wrap):
+    t = T.replace("--b", f"--f{i}")
+    scoped(wrap(t), f'<div class=q style="position:fixed;left:anchor(--f{i} right,1px);top:anchor(--f{i} top,2px);width:anchor-size(--f{i} width,3px);height:anchor-size(--f{i} height,4px)"></div>')
+fixed(1, lambda t: f'<div style="{t};transform:translateX(10px)"></div>')
+fixed(2, lambda t: f'<div style="{t};transform:rotate(45deg) scale(2)"></div>')
+fixed(3, lambda t: f'<div style="margin:5px;height:40px;transform:translateX(10px)"><div style="{t}"></div></div>')
+fixed(4, lambda t: f'<div style="margin:5px;height:40px;position:relative;left:9px"><div style="{t};position:absolute;transform:translateX(10px)"></div></div>')
+fixed(5, lambda t: f'<div style="{t}"></div>')
+page("anchor-transforms", "", cases)
+
+# §5 last successful position option: what a frame ended with goes first in the next layouts, until a property it depends on changes. The script
+# moves things two frames in; a forced layout before the first frame is nothing to remember. positioned_test.cpp makes the same changes.
+FB = 'left:anchor(--r right);top:anchor(--r bottom);width:60px;height:30px;position-anchor:--r;'
+AR = 'position:absolute;anchor-name:--r;width:30px;height:20px;background:#8c8;'
+LOW = 'left:60px;top:85px'    # only flip-block fits
+MID = 'left:60px;top:40px'    # base and flip-block fit
+HIGH = 'left:60px;top:5px'    # only base fits
+NONE = 'left:150px;top:40px;width:10px;height:90px'  # neither fits in the block axis nor, with its height, flipped
+cases = []
+def rem(i, a, q=""):
+    cases.append(f'<div class=c style="anchor-scope:--r"><div class=a id=a{i} style="{AR}{a}"></div><div class=q id=q{i} style="{FB}{q}"></div></div>')
+rem(1, LOW, "position-try-fallbacks:flip-block")
+rem(2, LOW, "position-try-fallbacks:flip-block")
+rem(3, LOW, "position-try-fallbacks:flip-block")
+rem(4, LOW, "position-try-fallbacks:flip-block")
+rem(5, LOW, "position-try-fallbacks:flip-block")
+rem(6, LOW, "position-try-fallbacks:flip-inline,flip-block")
+rem(7, MID, "position-try-fallbacks:flip-block")
+rem(8, LOW, "position-try-fallbacks:flip-block")
+rem(9, LOW, "position-try-fallbacks:flip-block")
+rem(10, LOW, "position-try-fallbacks:flip-block")
+rem(11, LOW, "position-try-fallbacks:flip-block")
+rem(12, LOW, "position-try-fallbacks:flip-block")
+page("remembered", "", cases)
+with open("remembered.html", "a") as f:
+    f.write(f"""<script>
+const set = (id, v) => document.getElementById(id).style.cssText += ';' + v;
+// A forced layout in the first task: nothing of it counts as a frame's.
+set('a7', '{LOW}'); document.body.offsetTop; set('a7', '{MID}');
+requestAnimationFrame(() => requestAnimationFrame(() => {{
+  set('a1', '{MID}');
+  set('a2', '{HIGH}');
+  set('a3', '{NONE}');
+  set('a4', '{MID}'); set('q4', 'position-try-fallbacks:flip-inline,flip-block');
+  set('a5', '{MID}'); set('q5', 'left:calc(anchor(--r right) + 1px)');
+  set('a6', '{MID}');
+  set('a8', '{MID}'); document.body.offsetTop; set('a8', '{HIGH}'); document.body.offsetTop; set('a8', '{MID}');
+  set('a9', '{MID}'); set('q9', 'margin-left:1px');
+  set('a10', '{MID}'); set('q10', 'position-try-order:most-height');
+  set('a11', '{MID}'); set('q11', 'position-area:bottom right;left:auto;top:auto');
+  set('a12', '{MID}'); set('q12', 'width:61px;align-self:start');
+}}));
+</script>
+""")
