@@ -1,0 +1,23 @@
+{
+ "interfaces": {
+  "FontFace": {"idl": ["css-font-loading.idl"], "header": "style/fonts/font_face.h", "class": "web::style::FontFace",
+   "unimplemented": ["features", "variations", "palettes"]},
+  "FontFaceSet": {"idl": ["css-font-loading.idl"], "header": "style/fonts/font_face_set.h", "class": "web::style::FontFaceSet",
+   "members": {"delete": {"impl": "deleteFace"}}},
+  "FontFaceSetLoadEvent": {"idl": ["css-font-loading.idl"], "header": "style/fonts/font_face_set.h", "class": "web::style::FontFaceSetLoadEvent"}
+ },
+ "partials": {
+  "FontFaceSource": {"idl": ["css-font-loading.idl"], "header": "style/fonts/font_loading_glue.h", "freeFunctions": "web::style",
+   "members": {"fonts": {"get": "documentFonts"}}}
+ },
+ "dictionaries": {
+  "FontFaceDescriptors": {"header": "style/fonts/font_face.h", "struct": "web::style::FontFaceDescriptors"},
+  "FontFaceSetLoadEventInit": {"header": "style/fonts/font_face_set.h", "struct": "web::style::FontFaceSetLoadEventInit"}
+ },
+ "enums": {
+  "FontFaceLoadStatus": {"header": "style/fonts/font_face.h", "enum": "web::style::FontFace::Status",
+   "values": {"unloaded": "Unloaded", "loading": "Loading", "loaded": "Loaded", "error": "Error"}},
+  "FontFaceSetLoadStatus": {"header": "style/fonts/font_face_set.h", "enum": "web::style::FontFaceSet::LoadStatus",
+   "values": {"loading": "Loading", "loaded": "Loaded"}}
+ }
+}
