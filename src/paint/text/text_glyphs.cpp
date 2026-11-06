@@ -11,6 +11,7 @@
 #include "layout/layout_view.h"
 #include "paint/text/text_internal.h"
 #include "style/fonts/font_palette.h"
+#include "style/style_engine.h"
 
 namespace web::paint::text {
 
@@ -131,7 +132,7 @@ bool renderLayeredGlyph(const fonts::Font& font, fonts::GlyphId id, gfx::Color f
 // stroke of w - 0.45 px for w >= 1.5 and of about half of w below 0.5 (ink ratios in the table below, fitted so the
 // engine's ink matches Chrome's: tests/probes/paint-text/stroke.html). A stroke thinner than a pixel renders at roughly
 // half its width, the same way Chrome's does.
-float effectiveStrokeWidth(float w) {
+float effectiveStrokeWidth(float w) {  // device px
   struct Knot { float w, eff; };
   static constexpr Knot kKnots[] = {{0, 0}, {0.25f, 0.12f}, {0.5f, 0.26f}, {1, 0.62f}, {1.5f, 1.06f}, {2, 1.54f}, {3, 2.55f}, {4, 3.55f}};
   if (!(w > 0)) return 0;
@@ -148,39 +149,63 @@ float effectiveStrokeWidth(float w) {
 // text 6, 10, 14, 19, 22, 23, 25 percent at 12, 14, 16, 20, 24, 32 and 40 px, which a stroke of 0.05 to 0.7 px
 // reproduces; measured with tests/probes/paint-text/bold.html on a static instance of Geist and on Monaco). The
 // emboldened text is also drawn without the coverage-contrast boost (its ink is below the regular text's at 12 px).
-float effectiveBoldExtra(const fonts::Font& font) { return std::max(0.0f, font.syntheticBoldExtra() - 0.43f); }
+float effectiveBoldExtra(const fonts::Font& font, float dsf) {
+  // Font::syntheticBoldExtra at the device size, where Skia applies it.
+  const float size = font.size() * dsf;
+  const float t = std::clamp((size - 9.0f) / (36.0f - 9.0f), 0.0f, 1.0f);
+  const float extra = size * (1.0f / 24.0f + (1.0f / 32.0f - 1.0f / 24.0f) * t);
+  return std::max(0.0f, extra - 0.43f) / dsf;
+}
+
+// What shaper.cpp applyCoreTextAdvances measured: CoreText draws Apple Color Emoji larger at small sizes, by the rounded
+// advance of one em over the em. It goes by the device size: a 16 px emoji on a 2x screen is a 32 px glyph, not stretched.
+float appleEmojiStretch(float ppem) {
+  const float em = ppem <= 16 ? ppem * 1.25f : ppem < 24 ? (ppem + 24) / 2 : ppem;
+  return ppem > 0 ? std::floor(em + 0.5f) / ppem : 1.0f;
+}
 
 }  // namespace
+
+float deviceScale(const layout::LayoutView& view) {
+  const style::StyleEngine* engine = view.styleEngine();
+  const double dpr = engine ? engine->mediaEnvironment().devicePixelRatio : 1;
+  return dpr > 0 && std::isfinite(dpr) ? static_cast<float>(dpr) : 1.0f;
+}
 
 bool fontHasColorGlyphs(const fonts::Font& font) { return font.data().colorGlyphs() || font.data().bitmapGlyphs(); }
 
 bool emitColorGlyph(PaintContext& ctx, const layout::PhysicalTextFragment& f, const fonts::Font& font, fonts::GlyphId id,
-                    gfx::Point pos, float advance, const GlyphPaintSpec& spec, gfx::Point shift) {
+                    gfx::Point pos, const GlyphPaintSpec& spec, gfx::Point shift) {
   const fonts::FontData& data = font.data();
   gfx::Color foreground = spec.fill;
   foreground.a = 1;   // the text color's alpha is applied to the whole glyph (drawColorBitmap)
   // sbix / CBDT bitmap strikes (Apple Color Emoji, Noto Color Emoji): one bitmap at the strike's scale.
   if (const fonts::opentype::BitmapGlyphs* bitmaps = data.bitmapGlyphs()) {
+    const float dsf = deviceScale(ctx.view());
+    const float ppem = font.size() * dsf;
     if (bitmaps->hasGlyph(id)) {
-      if (auto glyph = bitmaps->glyph(id, font.size()); glyph && glyph->bitmap && glyph->scale > 0) {
+      if (auto glyph = bitmaps->glyph(id, ppem); glyph && glyph->bitmap && glyph->scale > 0) {
         // Chrome 156 on macOS draws an sbix image `advance / em` times larger than ppem scaling gives (Apple Color
         // Emoji: 1.245, a 16 px emoji spans 20 px; measured on tests/pages/text/emoji-01.ref.png), anchored at the
         // image's left edge (the glyph's shaped advance over the em). CBDT strikes (advance in the bitmap metrics) are
         // drawn at their scale. Vertically CoreText sets the image's bottom edge below the baseline by 0.11 em plus
         // 0.56 of the stretch's excess (and up to 0.8 px more from 16 to 24 px) (measured on tests/probes/paint-text/emoji-sizes.html at 11 to 64 px, every
         // strike: the stretched small sizes reach 0.25 em below the baseline, the large ones 0.11 em), not by the
-        // strike's origin offset scaled with the stretch.
+        // strike's origin offset scaled with the stretch. All of it holds at the device size, emoji-sizes.dpr2.ref.png.
         const bool sbix = glyph->advance <= 0;
-        float stretch = !sbix || font.size() <= 0 ? 1.0f : std::clamp(advance / font.size(), 1.0f, 1.5f);
-        float scale = glyph->scale * stretch;
-        float w = static_cast<float>(glyph->bitmap->width()) * scale, h = static_cast<float>(glyph->bitmap->height()) * scale;
-        float top = pos.y + shift.y + glyph->offset.y * glyph->scale;
+        const fonts::FontStyleInfo& info = data.styleInfo();
+        const bool apple = info.postScriptName == String("AppleColorEmoji") || info.postScriptName == String(".AppleColorEmojiUI");
+        float stretch = 1;
+        if (sbix && font.size() > 0) stretch = std::clamp(apple ? appleEmojiStretch(ppem) : font.advance(id) / font.size(), 1.0f, 1.5f);
+        const float scale = glyph->scale / dsf;
+        float w = static_cast<float>(glyph->bitmap->width()) * scale * stretch, h = static_cast<float>(glyph->bitmap->height()) * scale * stretch;
+        float top = pos.y + shift.y + glyph->offset.y * scale;
         if (sbix) {
-          const float bottom = pos.y + shift.y + (glyph->offset.y + static_cast<float>(glyph->bitmap->height())) * glyph->scale +
-                               font.size() * (0.11f + 0.56f * (stretch - 1.0f)) + 0.8f * std::clamp((font.size() - 16.0f) / 8.0f, 0.0f, 1.0f);
+          const float below = ppem * (0.11f + 0.56f * (stretch - 1.0f)) + 0.8f * std::clamp((ppem - 16.0f) / 8.0f, 0.0f, 1.0f);
+          const float bottom = pos.y + shift.y + (glyph->offset.y + static_cast<float>(glyph->bitmap->height())) * scale + below / dsf;
           top = bottom - h;
         }
-        drawColorBitmap(ctx, glyph->bitmap, gfx::Rect(pos.x + shift.x + glyph->offset.x * glyph->scale, top, w, h), spec);
+        drawColorBitmap(ctx, glyph->bitmap, gfx::Rect(pos.x + shift.x + glyph->offset.x * scale, top, w, h), spec);
         return true;
       }
     }
@@ -222,11 +247,13 @@ void emitGlyphs(PaintContext& ctx, const layout::PhysicalTextFragment& f, const 
                 const GlyphPaintSpec& spec, gfx::Point shift) {
   end = std::min(end, run.glyphs.size());
   const style::ComputedStyle& s = f.style();
+  const float dsf = deviceScale(ctx.view());
   size_t i = begin;
   while (i < end) {
     const uint32_t fontIndex = run.glyphs[i].fontIndex;
+    const bool upright = run.glyphs[i].upright;
     size_t j = i;
-    while (j < end && run.glyphs[j].fontIndex == fontIndex) ++j;
+    while (j < end && run.glyphs[j].fontIndex == fontIndex && run.glyphs[j].upright == upright) ++j;
     const RefPtr<fonts::Font>& font = run.fonts[fontIndex];
     // CSS Fonts 4 §5.3.1 font-display: a font in its block period lays out with its fallback but paints nothing.
     // Blink shapes every character of a run with the invisible stand-in when the web font is the first family, so a
@@ -234,25 +261,31 @@ void emitGlyphs(PaintContext& ctx, const layout::PhysicalTextFragment& f, const 
     // in-order pass skips the stand-in); a stand-in further down the stack hides only the glyphs drawn from it.
     const bool invisible = inBlockPeriod(s, *font);
     const bool colorFont = fontHasColorGlyphs(*font);
+    // CSS Writing Modes 4 §7.1: upright glyphs go through the page's axes inside the rotated line. A shadow's offset turns
+    // with them, as it does in Chrome, where the whole blob is drawn in the turned-back canvas.
+    if (upright) {
+      ctx.builder().save();
+      ctx.builder().transform(lineFromUpright());
+    }
     std::vector<gfx::ExtCanvas::GlyphDraw> draws;
     draws.reserve(j - i);
     for (size_t k = i; k < j; ++k) {
       const PositionedGlyph& g = run.glyphs[k];
-      if (colorFont && spec.drawFill && !invisible && emitColorGlyph(ctx, f, *font, g.id, g.pos, g.advance, spec, shift)) continue;
+      const gfx::Point pos = upright ? uprightFromLine(g.pos) : g.pos;
+      if (colorFont && spec.drawFill && !invisible && emitColorGlyph(ctx, f, *font, g.id, pos, spec, shift)) continue;
       if (spec.colorOnly) continue;
       const gfx::Path& outline = font->glyphPath(g.id);
       if (outline.isEmpty()) continue;
-      draws.push_back({&outline, gfx::Point(g.pos.x + shift.x, g.pos.y + shift.y), font->uniqueId(), g.id});
+      draws.push_back({&outline, gfx::Point(pos.x + shift.x, pos.y + shift.y), font->uniqueId(), g.id});
     }
     i = j;
-    if (draws.empty()) continue;
     auto fill = [&] {
       if (!spec.drawFill) return;
-      const float boldExtra = font->syntheticBold() ? effectiveBoldExtra(*font) : 0.0f;
       if (font->syntheticBold()) {
         // Fake bold is drawn as a path (fill and an outline of the extra width, both in the text color), which keeps the
         // contrast boost of the glyph rasterizer off it as in Chrome.
         if (invisible) return;
+        const float boldExtra = effectiveBoldExtra(*font, dsf);
         gfx::Path path;
         for (const gfx::ExtCanvas::GlyphDraw& d : draws) path.addPath(*d.outline, gfx::AffineTransform::translation(d.position.x, d.position.y));
         if (path.isEmpty()) return;
@@ -278,7 +311,7 @@ void emitGlyphs(PaintContext& ctx, const layout::PhysicalTextFragment& f, const 
       item.font = font;
       item.paint = gfx::Paint::solid(spec.stroke);
       gfx::StrokeStyle style;
-      style.width = effectiveStrokeWidth(spec.strokeWidth);
+      style.width = effectiveStrokeWidth(spec.strokeWidth * dsf) / dsf;
       if (!(style.width > 0)) return;
       style.join = gfx::LineJoin::Miter;
       style.miterLimit = 4;
@@ -286,13 +319,16 @@ void emitGlyphs(PaintContext& ctx, const layout::PhysicalTextFragment& f, const 
       item.invisible = invisible;
       ctx.builder().drawGlyphs(std::move(item));
     };
-    if (spec.strokeFirst) {
-      stroke();
-      fill();
-    } else {
-      fill();
-      stroke();
+    if (!draws.empty()) {
+      if (spec.strokeFirst) {
+        stroke();
+        fill();
+      } else {
+        fill();
+        stroke();
+      }
     }
+    if (upright) ctx.builder().restore();
   }
 }
 
@@ -301,14 +337,17 @@ bool inBlockPeriod(const style::ComputedStyle& s, const fonts::Font& font) {
   return list.isLoadingFallback(font) || list.isLoadingFallback(list.primaryFont());
 }
 
-gfx::Path glyphOutlines(const GlyphRun& run, size_t begin, size_t end, const style::ComputedStyle* style) {
+gfx::Path glyphOutlines(const GlyphRun& run, size_t begin, size_t end, const style::ComputedStyle* style, std::optional<bool> onlyUpright) {
   gfx::Path path;
   end = std::min(end, run.glyphs.size());
   for (size_t k = begin; k < end; ++k) {
     const PositionedGlyph& g = run.glyphs[k];
     if (style && inBlockPeriod(*style, run.font(g))) continue;
+    if (onlyUpright && g.upright != *onlyUpright) continue;
     const gfx::Path& outline = run.font(g).glyphPath(g.id);
-    if (!outline.isEmpty()) path.addPath(outline, gfx::AffineTransform::translation(g.pos.x, g.pos.y));
+    if (outline.isEmpty()) continue;
+    const gfx::AffineTransform at = gfx::AffineTransform::translation(g.pos.x, g.pos.y);
+    path.addPath(outline, g.upright ? at * lineFromUpright() : at);
   }
   return path;
 }

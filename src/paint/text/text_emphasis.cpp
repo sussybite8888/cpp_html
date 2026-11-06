@@ -68,6 +68,11 @@ void paintEmphasisMarks(const layout::PhysicalTextFragment& f, const GlyphRun& r
   const float markBaseline = position.under ? run.baseline + base.metrics().descent + markFont->metrics().ascent
                                             : run.baseline - base.metrics().ascent - markFont->metrics().descent;
   const String& content = f.itemsData()->textContent;
+  // In a vertical line the mark has its own orientation whatever glyph it marks (Blink shapes it as a run of the same
+  // vertical font). An upright mark hangs from its line with its usual bearing and is centered by its bounds along the
+  // glyph (tests/probes/paint-text/vertical.html: 3 to 11 px past the box for the sesame of 24 px Hiragino Sans).
+  const bool markUpright = uprightInVerticalLine(s, cp);
+  const gfx::Rect markBounds = outline.bounds();
   DrawGlyphsItem item;
   item.font = markFont;
   item.paint = gfx::Paint::solid(color);
@@ -81,9 +86,17 @@ void paintEmphasisMarks(const layout::PhysicalTextFragment& f, const GlyphRun& r
     if (g.isHyphen || g.cluster == lastCluster || g.cluster >= content.length() || g.advance <= 0) continue;
     lastCluster = g.cluster;
     if (!takesMark(content[g.cluster])) continue;
-    item.glyphs.push_back({&outline, gfx::Point(g.pen.x + (g.advance - markAdvance) / 2, markBaseline), markFont->uniqueId(), markGlyph});
+    const gfx::Point at = markUpright ? gfx::Point(-markBaseline, g.pen.x + g.advance / 2 - markBounds.y - markBounds.height / 2)
+                                      : gfx::Point(g.pen.x + (g.advance - markAdvance) / 2, markBaseline);
+    item.glyphs.push_back({&outline, at, markFont->uniqueId(), markGlyph});
   }
-  if (!item.glyphs.empty()) ctx.builder().drawGlyphs(std::move(item));
+  if (item.glyphs.empty()) return;
+  if (markUpright) {
+    ctx.builder().save();
+    ctx.builder().transform(lineFromUpright());
+  }
+  ctx.builder().drawGlyphs(std::move(item));
+  if (markUpright) ctx.builder().restore();
 }
 
 }  // namespace web::paint::text

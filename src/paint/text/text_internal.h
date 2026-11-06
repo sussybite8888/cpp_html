@@ -15,6 +15,13 @@
 
 namespace web::paint::text {
 
+// The device pixels per CSS px of the page (ARCHITECTURE.md §8: the display list stays in CSS px). Chrome lays out and
+// paints in device pixels, so everything it rounds and everything calibrated against it works at device size.
+float deviceScale(const layout::LayoutView&);
+// CSS Writing Modes 4 §7.1: a vertical fragment at (left, top) is painted in its line space through this transform;
+// exact right angles, so that upright glyphs come back to a plain translation.
+gfx::AffineTransform lineToPage(const layout::PhysicalTextFragment&, float left, float top);
+
 // ---- resolved text paint style (text_style.cpp) ----------------------------------------------------------------
 
 struct ShadowLayer {
@@ -83,13 +90,15 @@ void emitGlyphs(PaintContext&, const layout::PhysicalTextFragment&, const GlyphR
 // period (Blink Font::ShouldSkipDrawing: the fill, the shadows and the emphasis marks of the run all stay out). A
 // stand-in primary font hides the whole fragment; one further down the stack hides only its own glyphs.
 bool inBlockPeriod(const style::ComputedStyle&, const fonts::Font&);
-// The union of the outlines of glyphs [begin, end) (a blurred text-shadow's shape, background-clip: text); the glyphs
-// in their font's block period are left out when `style` is given.
-gfx::Path glyphOutlines(const GlyphRun&, size_t begin, size_t end, const style::ComputedStyle* style = nullptr);
+// The union of the outlines of glyphs [begin, end) (a blurred text-shadow's shape, background-clip: text) in the run's
+// space; the glyphs in their font's block period are left out when `style` is given. `only` picks the upright or the
+// other glyphs (a shadow's offset turns with the upright ones, see emitGlyphs).
+gfx::Path glyphOutlines(const GlyphRun&, size_t begin, size_t end, const style::ComputedStyle* style = nullptr,
+                        std::optional<bool> onlyUpright = std::nullopt);
 
 // Records a color glyph (sbix/CBDT bitmap or COLR layers) as a bitmap draw; false when `id` has none.
 bool emitColorGlyph(PaintContext&, const layout::PhysicalTextFragment&, const fonts::Font&, fonts::GlyphId, gfx::Point pos,
-                    float advance, const GlyphPaintSpec&, gfx::Point shift);
+                    const GlyphPaintSpec&, gfx::Point shift);
 bool fontHasColorGlyphs(const fonts::Font&);
 
 }  // namespace web::paint::text

@@ -7,7 +7,9 @@
 
 #include "fonts/shaper.h"
 #include "gfx/geometry.h"
+#include "gfx/matrix.h"
 #include "layout/fragment/physical_fragment.h"
+#include "style/computed_style.h"
 
 namespace web::paint::text {
 
@@ -19,6 +21,7 @@ struct PositionedGlyph {
   float advance = 0;
   uint32_t cluster = 0;        // absolute offset in InlineItemsData::textContent (or the hyphen's, past the end)
   bool isHyphen = false;
+  bool upright = false;        // a VerticalUpright glyph: `pos` is in line space, the outline turned back to upright
 };
 
 struct GlyphRun {
@@ -31,11 +34,21 @@ struct GlyphRun {
   const fonts::Font& font(const PositionedGlyph& g) const { return *fonts[g.fontIndex]; }
 };
 
-// CSS Fonts 4 §5 font fallback keeps every font of a text item in one fonts::ShapeResult without recording which
-// glyph came from which font (layout.md §10), so a result with `extraFonts` is re-itemized exactly as layout did
-// (fonts::itemize over the item's text) and the glyph clusters map back to the runs' fonts. Single-font results
-// (the common case) need no such work. CSS Text 4 §6 hyphenation: a hyphenated fragment ends with the
-// style's hyphenate-character, shaped here (the fragment's glyph range stops before it).
+// CSS Writing Modes 4 §7.1: a vertical line is painted in its rotated "line space" (x along the line, y across it, the
+// glyph tops towards -y), so sideways glyphs, decorations and highlights need no change. A VerticalUpright glyph (shaper.h)
+// is the exception: its outline stays upright, drawn through this transform from "upright space" (the page's axes, around
+// the line space's origin) to line space.
+inline gfx::AffineTransform lineFromUpright() { return {0, -1, 1, 0, 0, 0}; }
+inline gfx::Point uprightFromLine(gfx::Point line) { return gfx::Point(-line.y, line.x); }
+
+// CSS Writing Modes 4 §7.1 + UAX #50, as fonts::itemize splits a vertical line: whether `cp` stays upright in a vertical
+// line of this style (false in horizontal text). text-orientation upright and sideways and the sideways-* writing modes
+// fix the answer, mixed takes the character's Vertical_Orientation.
+bool uprightInVerticalLine(const style::ComputedStyle&, uint32_t cp);
+
+// Which font drew each glyph comes from the view's font runs (layout.md §10) and the synthesized small caps rule
+// (shaper.h does not record it, see SmallCapsFonts in glyph_run.cpp). CSS Text 4 §6 hyphenation: a hyphenated fragment
+// ends with the style's hyphenate-character, shaped here (the fragment's glyph range stops before it).
 GlyphRun buildGlyphRun(const layout::PhysicalTextFragment&, float x, float baseline);
 
 // The position (px from the fragment's pen start, visual order, rightwards) of the caret before text-content offset

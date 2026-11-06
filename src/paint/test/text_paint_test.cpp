@@ -333,7 +333,7 @@ TEST(TextDecoration, StylesAndColor) {
   Page dbl("<p style=\"text-decoration:underline double;text-decoration-skip-ink:none\">Decorated</p>", kDeco28);
   auto doubleRects = itemsOf<FillRectItem>(*dbl.paint());
   ASSERT_EQ(doubleRects.size(), 2u);
-  EXPECT_NEAR(doubleRects[1]->rect.y - doubleRects[0]->rect.y, doubleRects[0]->rect.height + 1, 0.001f);
+  EXPECT_NEAR(doubleRects[1]->rect.y - doubleRects[0]->rect.y, 4, 0.001f);   // round(2.8 + 1), Chrome: rows 28-29 and 32-33
 }
 
 TEST(TextDecoration, PropagatesFromTheDecoratingBoxWithItsOwnColor) {
@@ -825,10 +825,6 @@ TEST(TextDecoration, PropagatedLineTakesTheFontOfTheBlockHoldingTheLine) {
   auto rects = itemsOf<FillRectItem>(*nested.paint());
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_NEAR(rects[0]->rect.height, 3, 0.001f);
-  Page link("<a href=\"#\" style=\"text-decoration:underline;text-decoration-skip-ink:none\"><h2 style=\"font-size:32px;margin:0\">Head</h2></a>");
-  auto linkRects = itemsOf<FillRectItem>(*link.paint());
-  ASSERT_EQ(linkRects.size(), 1u);
-  EXPECT_NEAR(linkRects[0]->rect.height, 3, 0.001f);
   // A big block in a small underlined paragraph keeps nothing of the outer font; the reverse gets the thin line.
   Page reverse("<div style=\"font-size:32px;text-decoration:line-through\"><div style=\"font-size:12px\">small</div></div>");
   auto thin = itemsOf<FillRectItem>(*reverse.paint());
@@ -839,6 +835,15 @@ TEST(TextDecoration, PropagatedLineTakesTheFontOfTheBlockHoldingTheLine) {
   auto spanRects = itemsOf<FillRectItem>(*span.paint());
   ASSERT_EQ(spanRects.size(), 1u);
   EXPECT_NEAR(spanRects[0]->rect.height, 3, 0.001f);
+}
+
+TEST(TextDecoration, PropagatedLineThroughABlockInAnInlineTakesTheBlocksFont) {
+  // The block-in-inline placement of the line layout stub drops the heading's text.
+  TEST_SKIP_UNTIL("layout-inline-lines");
+  Page link("<a href=\"#\" style=\"text-decoration:underline;text-decoration-skip-ink:none\"><h2 style=\"font-size:32px;margin:0\">Head</h2></a>");
+  auto linkRects = itemsOf<FillRectItem>(*link.paint());
+  ASSERT_EQ(linkRects.size(), 1u);
+  EXPECT_NEAR(linkRects[0]->rect.height, 3, 0.001f);
 }
 
 TEST(TextDecoration, OverlineSitsAboveTheBoxAndLineThroughFollowsTheBox) {
@@ -1031,4 +1036,350 @@ TEST(TextHighlight, VerticalTextSelectionBackgroundIsPaintedInTheRotatedSpace) {
     EXPECT_GT(r->rect.height, 12);  // across it: the full ascent + descent
   }
   EXPECT_TRUE(found);
+}
+
+// --- verifier round 2: glyph fonts, vertical orientation, device scale ----------------------------------------------
+
+namespace {
+
+// The glyph items of a list with the transform they are drawn under.
+struct PlacedGlyphs {
+  const DrawGlyphsItem* item;
+  gfx::AffineTransform transform;
+  gfx::Point origin(size_t glyph = 0) const { return transform.map(item->glyphs[glyph].position); }
+  bool upright() const { return transform.a == 1 && transform.b == 0 && transform.c == 0 && transform.d == 1; }
+  bool sideways() const { return transform.a == 0 && transform.b == 1 && transform.c == -1 && transform.d == 0; }
+};
+std::vector<PlacedGlyphs> placedGlyphs(const DisplayList& list) {
+  std::vector<PlacedGlyphs> out;
+  std::vector<gfx::AffineTransform> stack;
+  gfx::AffineTransform current;
+  for (const DisplayItem& i : list.items()) {
+    if (std::holds_alternative<SaveItem>(i)) stack.push_back(current);
+    else if (std::holds_alternative<RestoreItem>(i)) {
+      if (!stack.empty()) {
+        current = stack.back();
+        stack.pop_back();
+      }
+    } else if (const auto* t = std::get_if<TransformItem>(&i)) current = current * t->transform;
+    else if (const auto* g = std::get_if<DrawGlyphsItem>(&i)) out.push_back({g, current});
+  }
+  return out;
+}
+
+// The page as seen at a device scale factor (the browser sets it on the style engine with the other media features).
+void setDeviceScale(Page& page, double dsf) {
+  css::MediaEnvironment env = page.engine->mediaEnvironment();
+  env.devicePixelRatio = dsf;
+  page.engine->setMediaEnvironment(env);
+}
+
+}  // namespace
+
+TEST(SmallCaps, CaseChangedGlyphsAreDrawnWithTheSynthesizedFont) {
+  // CSS Fonts 4 §6.3 / Blink: Helvetica has no smcp, so the lowercase goes uppercase at lround(0.7 * 20) = 14 px.
+  auto sizes = [](Page& page) {
+    std::vector<float> out;
+    for (const DrawGlyphsItem* i : glyphItems(*page.paint()))
+      for (size_t k = 0; k < i->glyphs.size(); ++k) out.push_back(i->font->size());
+    return out;
+  };
+  Page small("<p style=\"font:20px Helvetica;font-variant:small-caps\">Ab1</p>");
+  EXPECT_EQ(sizes(small), (std::vector<float>{20, 14, 20}));
+  Page all("<p style=\"font:20px Helvetica;font-variant-caps:all-small-caps\">Ab1</p>");
+  EXPECT_EQ(sizes(all), (std::vector<float>{14, 14, 14}));
+  Page unicase("<p style=\"font:20px Helvetica;font-variant-caps:unicase\">Ab</p>");
+  EXPECT_EQ(sizes(unicase), (std::vector<float>{14, 20}));
+  Page none("<p style=\"font:20px Helvetica;font-variant:small-caps;font-synthesis:none\">Ab</p>");
+  EXPECT_EQ(sizes(none), (std::vector<float>{20, 20}));
+  Page plain("<p style=\"font:20px Helvetica\">Ab</p>");
+  EXPECT_EQ(sizes(plain), (std::vector<float>{20, 20}));
+}
+
+TEST(SmallCaps, SurvivesLineCutsAndFontFallback) {
+  // A cut line (whose result may be its own, without the shaper's extra fonts) and a run with a fallback font still paint
+  // the small font, whose advances are what layout placed.
+  Page wrapped("<p style=\"font:24px Helvetica;font-variant:small-caps;letter-spacing:1px;width:120px\">wrapping small caps over lines</p>");
+  size_t small = 0, full = 0;
+  for (const DrawGlyphsItem* i : glyphItems(*wrapped.paint())) (i->font->size() == 17 ? small : full) += i->glyphs.size();
+  EXPECT_GE(small, 20u);
+  EXPECT_EQ(full, 0u);
+  Page mixed("<p style=\"font:24px Helvetica;font-variant:small-caps\">a\xe6\x97\xa5\xe6\x9c\xac" "b</p>");
+  auto items = glyphItems(*mixed.paint());
+  ASSERT_GE(items.size(), 3u);
+  EXPECT_EQ(items.front()->font->size(), 17.0f);
+  EXPECT_EQ(items.back()->font->size(), 17.0f);
+  EXPECT_EQ(items[1]->font->size(), 24.0f);   // ideographs do not change case
+}
+
+TEST(VerticalText, UprightRunsRecordNoRotationSidewaysRunsDo) {
+  // shaper.h GlyphOrientation: mixed text keeps the ideographs upright and turns Latin 90 degrees clockwise.
+  Page mixed("<div style=\"position:absolute;left:0;top:0;height:200px;writing-mode:vertical-rl;font:20px Helvetica;line-height:40px\">\xe6\x97\xa5\xe6\x9c\xac" "ab</div>");
+  auto runs = placedGlyphs(*mixed.paint());
+  ASSERT_EQ(runs.size(), 2u);
+  EXPECT_TRUE(runs[0].upright());
+  ASSERT_EQ(runs[0].item->glyphs.size(), 2u);
+  EXPECT_TRUE(runs[1].sideways());
+  // Down the line: the second ideograph a vertical advance below the first, on the same x, and the Latin below them.
+  EXPECT_NEAR(runs[0].origin(0).x, runs[0].origin(1).x, 0.01f);
+  EXPECT_GT(runs[0].origin(1).y, runs[0].origin(0).y + 15);
+  EXPECT_GT(runs[1].origin(0).y, runs[0].origin(1).y);
+  // text-orientation fixes it for every character.
+  Page upright("<div style=\"position:absolute;left:0;top:0;height:200px;writing-mode:vertical-rl;text-orientation:upright;font:20px Helvetica\">ab</div>");
+  auto up = placedGlyphs(*upright.paint());
+  ASSERT_EQ(up.size(), 1u);
+  EXPECT_TRUE(up[0].upright());
+  EXPECT_GT(up[0].origin(1).y, up[0].origin(0).y);
+  Page sideways("<div style=\"position:absolute;left:0;top:0;height:200px;writing-mode:vertical-rl;text-orientation:sideways;font:20px Helvetica\">\xe6\x97\xa5</div>");
+  auto side = placedGlyphs(*sideways.paint());
+  ASSERT_EQ(side.size(), 1u);
+  EXPECT_TRUE(side[0].sideways());
+  Page sidewaysRl("<div style=\"position:absolute;left:0;top:0;height:200px;writing-mode:sideways-rl;font:20px Helvetica\">\xe6\x97\xa5</div>");
+  auto sideRl = placedGlyphs(*sidewaysRl.paint());
+  ASSERT_EQ(sideRl.size(), 1u);
+  EXPECT_TRUE(sideRl[0].sideways());
+}
+
+TEST(VerticalText, UprightGlyphIsCenteredOnTheLine) {
+  // Chrome 156 (tests/probes/paint-text/vertical.html): a full-width ideograph fills the box from side to side.
+  Page page("<div style=\"position:absolute;left:10px;top:30px;writing-mode:vertical-rl;font:24px 'Hiragino Sans';line-height:40px\">\xe6\x97\xa5</div>");
+  auto runs = placedGlyphs(*page.paint());
+  ASSERT_EQ(runs.size(), 1u);
+  EXPECT_NEAR(runs[0].origin().x, 10 + 8, 0.5f);   // (40 - 24) / 2: the glyph's origin on the box's left edge
+  const gfx::Rect ink = runs[0].item->glyphs[0].outline->bounds();
+  EXPECT_NEAR(runs[0].origin().x + ink.x + ink.width / 2, 10 + 20, 1.0f);
+  EXPECT_NEAR(runs[0].origin().y + ink.y + ink.height / 2, 30 + 12, 1.5f);
+}
+
+TEST(VerticalText, ShadowsTurnWithTheirGlyphs) {
+  // Chrome 156: the offset of an upright glyph's shadow is on the page's axes, that of a sideways glyph in the line's.
+  Page page("<div style=\"position:absolute;left:0;top:0;height:200px;writing-mode:vertical-rl;font:20px Helvetica;text-shadow:3px 2px 0 #f00\">\xe6\x97\xa5" "a</div>");
+  auto runs = placedGlyphs(*page.paint());
+  ASSERT_EQ(runs.size(), 4u);
+  EXPECT_TRUE(runs[0].upright());
+  EXPECT_NEAR(runs[0].origin().x - runs[2].origin().x, 3, 0.01f);
+  EXPECT_NEAR(runs[0].origin().y - runs[2].origin().y, 2, 0.01f);
+  EXPECT_TRUE(runs[1].sideways());
+  EXPECT_NEAR(runs[1].origin().x - runs[3].origin().x, -2, 0.01f);
+  EXPECT_NEAR(runs[1].origin().y - runs[3].origin().y, 3, 0.01f);
+  Page blurred("<div style=\"position:absolute;left:0;top:0;height:200px;writing-mode:vertical-rl;font:20px Helvetica;text-shadow:3px 2px 2px #f00\">\xe6\x97\xa5</div>");
+  auto shadows = itemsOf<DrawPathShadowItem>(*blurred.paint());
+  ASSERT_GE(shadows.size(), 1u);
+  EXPECT_NEAR(shadows[0]->shadow.offset.x, 2, 0.01f);    // (y, -x) in line space
+  EXPECT_NEAR(shadows[0]->shadow.offset.y, -3, 0.01f);
+  EXPECT_FALSE(shadows[0]->path.isEmpty());
+}
+
+TEST(VerticalText, DecorationsAndMarksStayInTheLineSpace) {
+  // Chrome 156 (vertical-decoration.html): with the central baseline an underline sits a pixel outside the box, on its
+  // left in general and on its right in Japanese.
+  auto underlineX = [](const std::string& attributes) {
+    Page page("<div " + attributes + " style=\"position:absolute;left:100px;top:0;height:100px;writing-mode:vertical-rl;font:24px 'Hiragino Sans';line-height:40px;"
+              "text-decoration:underline;text-decoration-skip-ink:none\">\xe6\x97\xa5</div>");
+    auto list = page.paint();
+    std::vector<gfx::AffineTransform> stack;
+    gfx::AffineTransform current;
+    for (const DisplayItem& i : list->items()) {
+      if (std::holds_alternative<SaveItem>(i)) stack.push_back(current);
+      else if (std::holds_alternative<RestoreItem>(i) && !stack.empty()) {
+        current = stack.back();
+        stack.pop_back();
+      } else if (const auto* t = std::get_if<TransformItem>(&i)) current = current * t->transform;
+      else if (const auto* r = std::get_if<FillRectItem>(&i)) return current.mapRect(r->rect);
+    }
+    return gfx::Rect();
+  };
+  EXPECT_EQ(underlineX(""), gfx::Rect(105, 0, 2, 24));
+  EXPECT_EQ(underlineX("lang=ja"), gfx::Rect(133, 0, 2, 24));
+  // The marks of the emphasis stay upright on sideways and upright glyphs alike (they are full-width symbols).
+  Page marks("<div style=\"position:absolute;left:0;top:0;height:200px;writing-mode:vertical-rl;font:20px Helvetica;text-emphasis:filled sesame\">\xe6\x97\xa5" "a</div>");
+  auto runs = placedGlyphs(*marks.paint());
+  ASSERT_EQ(runs.size(), 3u);
+  EXPECT_TRUE(runs[2].upright());
+  ASSERT_EQ(runs[2].item->glyphs.size(), 2u);
+  EXPECT_NEAR(runs[2].origin(0).x, runs[2].origin(1).x, 0.01f);
+  EXPECT_GT(runs[2].origin(1).y, runs[2].origin(0).y);
+}
+
+TEST(VerticalText, OutlineAndCaretAreOnThePage) {
+  Page page("<div id=t style=\"position:absolute;left:100px;top:50px;writing-mode:vertical-rl;font:20px Helvetica;line-height:40px\">\xe6\x97\xa5\xe6\x9c\xac</div>");
+  page.paint();
+  const auto* box = static_cast<const layout::LayoutBox*>(page.el("t").layoutObject());
+  ASSERT_TRUE(box != nullptr && box->firstFragment() != nullptr);
+  const layout::PhysicalTextFragment* fragment = nullptr;
+  layout::PhysicalOffset offset{gfx::LayoutUnit(100), gfx::LayoutUnit(50)};
+  for (const auto& link : box->firstFragment()->children())
+    if (link.fragment->isLineBox())
+      for (const auto& child : static_cast<const layout::PhysicalLineBoxFragment&>(*link.fragment).children())
+        if (child.fragment->isText()) {
+          fragment = static_cast<const layout::PhysicalTextFragment*>(child.fragment.get());
+          offset = offset + link.offset + child.offset;
+        }
+  ASSERT_TRUE(fragment != nullptr);
+  const gfx::Rect outline = TextPainterTools::glyphOutline(*fragment, offset).bounds();
+  EXPECT_GE(outline.x, 100);
+  EXPECT_LE(outline.right(), 140);
+  EXPECT_GE(outline.y, 50);
+  EXPECT_LE(outline.bottom(), 95);
+  auto caret = TextPainterTools::caretRect(*fragment, offset, fragment->startOffset() + 1);
+  ASSERT_TRUE(caret.has_value());
+  EXPECT_EQ(caret->x, offset.left.toFloat());
+  EXPECT_NEAR(caret->y, 50 + fragment->size().height.toFloat() / 2, 0.51f);
+  EXPECT_EQ(caret->width, fragment->size().width.toFloat());
+  EXPECT_EQ(caret->height, 1);
+}
+
+TEST(DeviceScale, BaselineSnapsToDevicePixels) {
+  // paint.md §4; Chrome --dpr 2: top 10.25 px draws its baseline on device row 49, top 40.5 px on row 109 (ascent 14).
+  const char* page = "<div style=\"position:absolute;top:10.25px\">x</div><div style=\"position:absolute;top:40.5px\">x</div>";
+  Page one(page);
+  auto at1 = glyphItems(*one.paint());
+  ASSERT_EQ(at1.size(), 2u);
+  EXPECT_EQ(baselineOf(*at1[0]), 24);
+  EXPECT_EQ(baselineOf(*at1[1]), 55);
+  Page two(page);
+  setDeviceScale(two, 2);
+  auto at2 = glyphItems(*two.paint());
+  ASSERT_EQ(at2.size(), 2u);
+  EXPECT_EQ(baselineOf(*at2[0]), 24.5f);
+  EXPECT_EQ(baselineOf(*at2[1]), 54.5f);
+}
+
+TEST(DeviceScale, DecorationsAreDrawnOnDeviceRows) {
+  // Chrome --dpr 2 (decoration-styles.dpr2.ref.png): a 16 px font has a 3.2 device px line: 3 rows, not 2.
+  auto heights = [](const char* style, double dsf) {
+    Page page(std::string("<p style=\"font:16px Helvetica;text-decoration-skip-ink:none;text-decoration:") + style + "\">x</p>");
+    setDeviceScale(page, dsf);
+    std::vector<gfx::Rect> out;
+    for (const FillRectItem* r : itemsOf<FillRectItem>(*page.paint())) out.push_back(r->rect);
+    return out;
+  };
+  auto underline = heights("underline", 2);
+  ASSERT_EQ(underline.size(), 1u);
+  EXPECT_EQ(underline[0].height, 1.5f);
+  // 2 device px below the baseline (ceil(3.2 / 2)), where a CSS pixel scale would give 2 CSS px.
+  auto underline1 = heights("underline", 1);
+  ASSERT_EQ(underline1.size(), 1u);
+  EXPECT_EQ(underline1[0].height, 1.0f);
+  EXPECT_EQ(underline[0].y, underline1[0].y);
+  auto through = heights("line-through", 2);
+  ASSERT_EQ(through.size(), 1u);
+  EXPECT_EQ(through[0].height, 1.5f);
+  // The two lines of `double` are round(t + 1) rows apart: 4 at 2x, 3 at 1x (t = 1.6).
+  auto double2 = heights("underline double", 2);
+  ASSERT_EQ(double2.size(), 2u);
+  EXPECT_EQ(double2[1].y - double2[0].y, 2.0f);
+  auto double1 = heights("underline double", 1);
+  ASSERT_EQ(double1.size(), 2u);
+  EXPECT_EQ(double1[1].y - double1[0].y, 3.0f);
+}
+
+TEST(DeviceScale, WavyDottedAndDashedLinesScale) {
+  auto wave = [](double dsf) {
+    Page page("<p style=\"font:40px Helvetica;text-decoration:underline wavy;text-decoration-thickness:1px;text-decoration-skip-ink:none\">x</p>");
+    setDeviceScale(page, dsf);
+    auto strokes = itemsOf<StrokePathItem>(*page.paint());
+    return strokes.empty() ? StrokePathItem{} : *strokes[0];
+  };
+  // A 1 px thickness is 2 device px at 2x: Chrome's stroke of 2 device px, 1 CSS px, without the thin-line correction.
+  EXPECT_NEAR(wave(1).stroke.width, 0.88f, 0.001f);
+  EXPECT_NEAR(wave(2).stroke.width, 1.0f, 0.001f);
+  auto dots = [](double dsf) {
+    Page page("<p style=\"font:16px Helvetica;text-decoration:underline dotted;text-decoration-skip-ink:none\">xxxx</p>");
+    setDeviceScale(page, dsf);
+    auto paths = itemsOf<FillPathItem>(*page.paint());
+    return paths.empty() ? gfx::Rect() : paths[0]->path.bounds();
+  };
+  EXPECT_EQ(dots(1).height, 2.0f);     // round(1.6)
+  EXPECT_EQ(dots(2).height, 1.5f);     // round(3.2) device px
+}
+
+TEST(WavyLine, ShapeFollowsTheThicknessInHalfPixels) {
+  // Chrome 156: the sweep of auto thicknesses has periods of 11 px at 2 to 2.4 px (24 px font) and 9 px at 1.6 px.
+  auto periodOf = [](int fontSize) {
+    Page page("<p style=\"font:" + std::to_string(fontSize) + "px Helvetica;text-decoration:underline wavy;text-decoration-skip-ink:none\">xxxxxxxxxx</p>", "", 800);
+    auto strokes = itemsOf<StrokePathItem>(*page.paint());
+    if (strokes.empty()) return 0.0f;
+    std::vector<std::vector<gfx::Point>> polys = strokes[0]->path.flatten(0.05f);
+    if (polys.empty()) return 0.0f;
+    // Rising crossings of the center line.
+    const float center = polys[0].front().y;
+    std::vector<float> crossings;
+    for (size_t i = 1; i < polys[0].size(); ++i)
+      if (polys[0][i - 1].y > center && polys[0][i].y <= center) crossings.push_back(polys[0][i].x);
+    return crossings.size() < 2 ? 0.0f : (crossings.back() - crossings.front()) / static_cast<float>(crossings.size() - 1);
+  };
+  EXPECT_NEAR(periodOf(24), 11, 0.1f);
+  EXPECT_NEAR(periodOf(16), 9, 0.1f);
+  EXPECT_NEAR(periodOf(40), 19, 0.1f);
+}
+
+TEST(DeviceScale, StrokeBoldAndShadowCalibrationsWorkAtDeviceSize) {
+  auto strokeWidth = [](const char* w, double dsf) {
+    Page page(std::string("<p style=\"font:40px Helvetica;color:transparent;-webkit-text-stroke:") + w + " #000\">H</p>");
+    setDeviceScale(page, dsf);
+    auto items = glyphItems(*page.paint());
+    return items.empty() || !items[0]->stroke ? 0.0f : items[0]->stroke->width;
+  };
+  EXPECT_NEAR(strokeWidth("1px", 1), 0.62f, 0.001f);
+  EXPECT_NEAR(strokeWidth("1px", 2), 1.54f / 2, 0.001f);       // Chrome's width for 2 device px, in CSS px
+  EXPECT_NEAR(strokeWidth("0.5px", 2), 0.62f / 2, 0.001f);
+}
+
+TEST(DeviceScale, EmojiStretchGoesByTheDeviceSize) {
+  // Chrome --dpr 2 (emoji-sizes.dpr2.ref.png): a 16 px emoji is a 32 ppem glyph, which is not stretched (15 CSS px of ink,
+  // not 20); 11 px is 22 ppem, a little (11 CSS px).
+  auto widthOf = [](const char* size, double dsf) {
+    Page page(std::string("<p style=\"font:") + size + " Helvetica\">\xf0\x9f\x98\x80</p>");
+    setDeviceScale(page, dsf);
+    auto bitmaps = itemsOf<DrawCanvasBitmapItem>(*page.paint());
+    return bitmaps.empty() ? 0.0f : bitmaps[0]->dest.width;
+  };
+  EXPECT_NEAR(widthOf("16px", 1), 20, 1.0f);
+  EXPECT_NEAR(widthOf("16px", 2), 16, 1.0f);
+  EXPECT_NEAR(widthOf("11px", 2), 11.5f, 1.0f);
+  EXPECT_NEAR(widthOf("32px", 2), 32, 1.0f);
+}
+
+TEST(DeviceScale, HighlightEdgesAndCaretSnapToDevicePixels) {
+  const std::string body = "<p id=t style=\"margin-left:0.3px\">Selected</p>";
+  Page page(body);
+  setDeviceScale(page, 2);
+  RefPtr<dom::Range> range = selectRange(page, "t", 0, 3);
+  PaintOptions options;
+  options.selection = range.get();
+  auto rects = itemsOf<FillRectItem>(*page.paint(options));
+  ASSERT_GE(rects.size(), 1u);
+  EXPECT_EQ(rects[0]->rect.x * 2, std::round(rects[0]->rect.x * 2));
+  EXPECT_EQ(rects[0]->rect.right() * 2, std::round(rects[0]->rect.right() * 2));
+}
+
+TEST(ListMarker, TextInTheMarkerBoxIsDrawnAsASymbol) {
+  // An inside marker and a summary's triangle are inline ::marker boxes with a text child (the outside ones too).
+  Page inside("<ul style=\"margin:0;padding:0;list-style-position:inside\"><li>a</li></ul>");
+  auto list = inside.paint();
+  EXPECT_EQ(itemsOf<FillPathItem>(*list).size(), 1u);
+  EXPECT_EQ(glyphItems(*list).size(), 1u);    // only "a"
+  Page summary("<details><summary>a</summary></details>");
+  auto triangle = itemsOf<FillPathItem>(*summary.paint());
+  ASSERT_EQ(triangle.size(), 1u);
+  // ::marker with content is text after all.
+  Page content("<ul style=\"margin:0;padding:0;list-style-position:inside\"><li id=l>a</li></ul>", "li::marker{content:'-'}");
+  auto contentList = content.paint();
+  EXPECT_EQ(itemsOf<FillPathItem>(*contentList).size(), 0u);
+  EXPECT_EQ(glyphItems(*contentList).size(), 2u);
+}
+
+TEST(ListMarker, SymbolGeometryIsIntegerAtTheDeviceSize) {
+  auto discOf = [](double dsf) {
+    Page page("<ul style=\"margin:0;padding:0;list-style-position:inside\"><li>a</li></ul>");
+    setDeviceScale(page, dsf);
+    auto paths = itemsOf<FillPathItem>(*page.paint());
+    return paths.empty() ? gfx::Rect() : paths[0]->path.bounds();
+  };
+  EXPECT_NEAR(discOf(1).width, 5, 0.01f);
+  // Ascent 30 at 32 ppem: bullet (20 + 1) / 2 = 10 device px.
+  EXPECT_NEAR(discOf(2).width, 5, 0.01f);
+  const gfx::Rect d = discOf(2);
+  EXPECT_EQ(d.x * 2, std::round(d.x * 2));
 }
