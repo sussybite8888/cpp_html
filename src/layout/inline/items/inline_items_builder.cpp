@@ -541,7 +541,21 @@ void InlineItemsBuilder::appendText(LayoutText& t) {
   } else if (preservesBreaks(s)) {
     appendPreserveNewline(source, t);
   } else {
-    appendCollapseWhitespace(source, 0, static_cast<uint32_t>(text.length()), t);
+    // Combined upright text is a little formatting context of its own (Blink's LayoutTextCombine): its spaces at the
+    // start and the end go, as measured.
+    uint32_t start = 0, end = static_cast<uint32_t>(text.length());
+    if (s.textCombineUpright() == style::ETextCombineUpright::All && !gfx::isHorizontal(s.writingMode())) {
+      const StringView v = text.view();
+      while (start < end && isCollapsibleSpace(v[start])) ++start;
+      while (end > start && isCollapsibleSpace(v[end - 1])) --end;
+      if (start == end) {
+        mapSourceRange(source, 0, end, false);
+        return appendEmptyTextItem(t);
+      }
+      if (start) mapSourceRange(source, 0, start, false);
+    }
+    appendCollapseWhitespace(source, start, end, t);
+    if (end < text.length()) mapSourceRange(source, end, static_cast<uint32_t>(text.length()), false);
   }
 }
 

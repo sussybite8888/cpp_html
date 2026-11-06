@@ -1373,6 +1373,16 @@ TEST(LineBreaking, BidiTrailingSpaces) {
 }
 
 TEST(LineBreaking, TextCombine) {
+  {
+    // Spaces at the ends of combined text go, as measured.
+    Fixture f(block(u"writing-mode:vertical-rl;text-combine-upright:all", u"abc <span>12</span> def"));
+    const auto d = f.data("t");
+    EXPECT_EQ(utf8(d->textContent.view()), "abc12def");
+    const dom::Node& first = *firstTextOf(f, "t");
+    const auto range = d->offsetMapping->textContentRange(*first.layoutObject());
+    EXPECT_EQ(range.second - range.first, 3u);
+    EXPECT_EQ(d->offsetMapping->textContentOffset(first, 4), 3u);
+  }
   Fixture f(block(u"writing-mode:vertical-rl", u"<span style=\"text-combine-upright:all\">123</span>a"));
   const auto lines = breakLines(f.node("t"), 1000);
   ASSERT_OR_RETURN((lines.size()) == (1u));
@@ -1451,6 +1461,9 @@ TEST(IntrinsicSizes, Text) {
   EXPECT_NEAR(intrinsic(tab).minSize.toFloat(), positionIn(*tab.data("t"), 1), 0.05);
   Fixture empty(block(u"", u""));
   EXPECT_EQ(intrinsic(empty).maxSize, LayoutUnit());
+  // A line of only a <wbr> has no results and the text goes on after it.
+  Fixture wbr(block(u"", u"<wbr>aaaa"));
+  EXPECT_NEAR(intrinsic(wbr).minSize.toFloat(), findItem(*wbr.data("t"), Type::Text)->positions->width(), 0.05);
 }
 
 // CSS Text 3 §5.5: `anywhere` counts for min-content, `break-word` does not.

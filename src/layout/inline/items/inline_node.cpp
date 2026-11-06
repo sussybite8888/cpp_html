@@ -468,7 +468,6 @@ MinMaxSizesResult InlineNode::computeMinMaxSizes(WritingMode mode, const Constra
     while (!breaker.isFinished()) {
       LineInfo line;
       breaker.nextLine(&line);
-      if (line.results.empty()) break;
       LayoutUnit floats;
       for (const InlineItemResult& r : line.results) {
         if (r.item->type != Type::Floating) continue;
