@@ -118,6 +118,11 @@ JSValue CSSStyleSheet_constructor(JSContext* ctx, JSValueConst newTarget, int ar
     es.throwTypeError(String("Illegal constructor"));
     return fail(ctx, es, prefix);
   }
+  // CSSOM section 6.1.2 step 2: an unparsable baseURL is a NotAllowedError.
+  if (!baseURL.isNull() && !url::URL::parse(baseURL.view(), &document->baseURL()).isValid()) {
+    es.throwDOMException(DOMExceptionCode::NotAllowedError, String("Failed to construct 'CSSStyleSheet': Invalid base URL"));
+    return fail(ctx, es, "");
+  }
   RefPtr<css::CSSStyleSheet> sheet = css::CSSStyleSheet::createConstructed(*document, baseURL, media, disabled);
   return support::constructed(ctx, newTarget, kCSSStyleSheetWrapperTypeInfo, sheet);
 }

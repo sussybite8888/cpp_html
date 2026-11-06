@@ -209,8 +209,7 @@ test(function() {
   assert_throws_js(Error, function() { new CSSStyleSheet(p); });
   assert_throws_js(TypeError, function() { new CSSStyleSheet({media: Symbol()}); });
   assert_throws_js(TypeError, function() { new CSSStyleSheet({baseURL: Symbol()}); });
-  var s = new CSSStyleSheet({baseURL: '::bad url::'});
-  assert_true(s instanceof CSSStyleSheet);
+  assert_throws_dom('NotAllowedError', function() { new CSSStyleSheet({baseURL: 'http://a b/'}); });
   var sub = Reflect.construct(CSSStyleSheet, [], Object);
   assert_equals(Object.getPrototypeOf(sub), Object.prototype, 'NewTarget decides the prototype');
   assert_throws_js(TypeError, function() { StyleSheet.prototype.type; });

@@ -40,6 +40,11 @@ test(function() {
 }, 'CSSStyleSheetInit member order');
 
 test(function() {
+  assert_throws_dom('NotAllowedError', function() { new CSSStyleSheet({baseURL: 'http://[bad'}); });
+  assert_equals(new CSSStyleSheet({baseURL: 'http://example.com/rel/path/'}).constructor, CSSStyleSheet);
+}, 'an invalid baseURL throws NotAllowedError');
+
+test(function() {
   class Sub extends CSSStyleSheet { hello() { return 1; } }
   var s = new Sub();
   assert_true(s instanceof Sub);
