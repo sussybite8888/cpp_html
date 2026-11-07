@@ -205,7 +205,7 @@ GridNode::ItemBaseline GridNode::baselineOf(const GridItem& item, GridAxis a, co
 GridNode::ItemBaseline GridNode::measuredBaseline(GridSizingItem& si, bool isFinal) {
   RefPtr<const LayoutResult> result;
   if (isFinal) {
-    syncSubgridCache(*si.item);
+    syncSubgridCache(*si.item, m_.space->cacheSlot());
     result = BlockNode(si.item->box).layout(layoutSpace(*si.item, finalAreaSize(*si.item)));
   } else {
     result = measureItem(si);
@@ -320,8 +320,9 @@ ConstraintSpace GridNode::layoutSpace(const GridItem& item, LogicalSize area) co
   return itemSpace(item, m_.space->cacheSlot(), area, {kIndefiniteSize, kIndefiniteSize});
 }
 
-// §9: when the parent's tracks have changed, what a subgrid made of them has too, whatever its space says.
-void GridNode::syncSubgridCache(GridItem& item) {
+// §9: when the parent's tracks have changed, what a subgrid made of them has too, whatever its space says. Only the result about
+// to be asked for goes: a measuring pass must not touch what the fragment tree still holds.
+void GridNode::syncSubgridCache(GridItem& item, CacheSlot slot) {
   GridNode* subgrid = item.subgrid;
   if (!subgrid) return;
   std::vector<LayoutUnit> geometry;
@@ -333,9 +334,11 @@ void GridNode::syncSubgridCache(GridItem& item) {
     geometry.insert(geometry.end(), st.sizes.begin(), st.sizes.end());
   }
   GridBoxData* data = subgrid->boxData_;
-  if (data->lastGeometry == geometry) return;
-  data->lastGeometry = std::move(geometry);
-  item.box->clearLayoutResults();
+  std::vector<LayoutUnit>& last = slot == CacheSlot::Measure ? data->lastMeasureGeometry : data->lastGeometry;
+  if (last == geometry) return;
+  last = std::move(geometry);
+  if (slot == CacheSlot::Measure) item.box->setCachedMeasureResult(nullptr);
+  else item.box->clearLayoutResults();
 }
 
 // --- §12.5 contributions --------------------------------------------------------------------------------------------------
@@ -458,7 +461,7 @@ MinMaxSizes GridNode::itemInlineSizes(GridSizingItem& si) {
 
 RefPtr<const LayoutResult> GridNode::measureItem(GridSizingItem& si) {
   GridItem& item = *si.item;
-  syncSubgridCache(item);
+  syncSubgridCache(item, CacheSlot::Measure);
   const ConstraintSpace space = measureSpace(item, si.ownerAxis, std::nullopt);
   const BlockNode node(item.box);
   if (space.availableSize().inlineSize == kIndefiniteSize) {

@@ -533,7 +533,7 @@ MinMaxSizesResult GridNode::computeIntrinsicSizes() {
   if (columns.isSubgridded()) {
     initAxis(GridAxis::Columns);
     const LayoutUnit size = columns.trackCount ? spanSize(GridAxis::Columns, {0, columns.trackCount}).clampIndefiniteToZero() : LayoutUnit();
-    return {{size + m_.bsp.inlineSum(), size + m_.bsp.inlineSum()}, false};
+    return {{size + m_.bsp.inlineSum(), size + m_.bsp.inlineSum()}, true};  // not for the box to keep: the tracks are the parent's
   }
   initAxis(GridAxis::Rows);
   const auto columnsTotal = [&](GridSizingConstraint constraint) {
@@ -619,7 +619,7 @@ void GridNode::placeItems(BoxFragmentBuilder& builder) {
                               spanSize(GridAxis::Rows, item.area.rows).clampIndefiniteToZero()};
     const LogicalOffset areaOffset{item.area.columns.size() > 0 ? columns.offsets[item.area.columns.start] : m_.bsp.inlineStart,
                                    item.area.rows.size() > 0 ? rows.offsets[item.area.rows.start] : m_.bsp.blockStart};
-    syncSubgridCache(item);
+    syncSubgridCache(item, m_.space->cacheSlot());
     const ConstraintSpace space = layoutSpace(item, area);
     const RefPtr<const LayoutResult> result = BlockNode(item.box).layout(space);
     const PhysicalBoxFragment& fragment = result->fragment();

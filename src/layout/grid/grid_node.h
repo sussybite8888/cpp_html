@@ -207,7 +207,7 @@ class GridNode {
   LogicalSize areaSize(const GridItem&) const;
   LogicalSize finalAreaSize(const GridItem&) const;
   BoxStrut itemMargins(const GridItem&, LayoutUnit inlineBase) const;
-  void syncSubgridCache(GridItem&);
+  void syncSubgridCache(GridItem&, CacheSlot);
   WritingMode baselineModeOf(const GridItem&, GridAxis) const;
   // The axis of this (sub)grid along an axis of its parent, and whether it runs the other way.
   GridAxis axisForParentAxis(GridAxis parentAxis) const;
@@ -240,7 +240,7 @@ class GridNode {
 // one entry that is a miss each time, and the work doubles per level.
 struct GridBoxData final : LayoutAlgorithmData {
   GridNode* subgridNode = nullptr;
-  std::vector<LayoutUnit> lastGeometry;
+  std::vector<LayoutUnit> lastGeometry, lastMeasureGeometry;
   int startOffset[2] = {0, 0};
   int autoRepetitions[2] = {0, 0};
   struct IntrinsicEntry {

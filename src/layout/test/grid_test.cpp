@@ -388,6 +388,21 @@ TEST(GridSubgrid, NewParentTracksReachAnUnchangedSubgrid) {
   EXPECT_RECT(p.rect("b"), 50, 0, 150, 0);
 }
 
+TEST(GridSubgrid, MeasuringWithOtherTracksLeavesTheFragmentTreeAlone) {
+  // A measuring pass of the parent in a flex container or a grid must leave the subgrid's result to what the tree still holds.
+  Page p("<div class=g id=o style='grid-template-columns:auto;grid-template-rows:auto'><div class=g id=g style='grid-template-columns:1fr 1fr'><div class=g id=s style='grid-column:span 2;grid-template-columns:subgrid'><div id=a>x</div><div id=b>y</div></div></div></div>");
+  const gfx::DoubleRect before = p.rect("b");
+  EXPECT_RECT(before, 640, 0, 640, 20);
+  // The inner grid at another width, in the Measure slot.
+  ConstraintSpaceBuilder b(WritingMode::HorizontalTb, WritingDirectionMode(WritingMode::HorizontalTb, TextDirection::Ltr), true);
+  b.setAvailableSize({LayoutUnit(100), kIndefiniteSize});
+  b.setPercentageResolutionSize({LayoutUnit(100), kIndefiniteSize});
+  b.setCacheSlot(CacheSlot::Measure);
+  (void)BlockNode(&p.box("g")).layout(b.toConstraintSpace());
+  EXPECT_TRUE(p.box("s").firstFragment() != nullptr);
+  EXPECT_RECT(p.rect("b"), 640, 0, 640, 20);
+}
+
 TEST(GridSubgrid, MarginBorderPaddingAndGapsCountForTheSharedTracks) {
   Page p("<div class=g id=g style='grid-template-columns:auto auto;width:max-content;column-gap:10px'><div class=g id=s style='grid-column:span 2;grid-template-columns:subgrid;column-gap:30px;padding:0 5px;margin:0 3px'><div id=a style='width:50px'></div><div id=b style='width:60px'></div></div></div>");
   // Track 1: 3 + 5 + 50 + (30 - 10) / 2. Track 2: 10 + 60 + 5 + 3. Gap 10.
