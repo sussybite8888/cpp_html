@@ -1,4 +1,4 @@
-// The grid layout algorithm's working state (CSS Grid 2 §11-§12, after Blink's GridLayoutAlgorithm). One GridNode per grid
+// The grid layout algorithm's working state (CSS Grid 2 §12, after Blink's GridLayoutAlgorithm). One GridNode per grid
 // container; a subgrid has a node in the tree of the grid whose tracks it shares (§9), so that its items take part in
 // sizing those tracks. Used only inside src/layout/grid. Owned by layout-grid.
 #pragma once
@@ -17,8 +17,9 @@ namespace web::layout {
 
 class GridNode;
 struct GridAxisState;
+struct GridBoxData;
 
-// §12.1: what a track's sizing functions say, and the state of the algorithm on it.
+// §12.4: what a track's sizing functions say, and the state of the algorithm on it.
 struct GridTrack {
   using Kind = style::GridTrackBreadth::Kind;
   Kind minKind = Kind::Auto, maxKind = Kind::Auto;
@@ -43,7 +44,7 @@ struct GridTrack {
   }
 };
 
-// §10: alignment of an item in its area in one axis.
+// §11: alignment of an item in its area in one axis.
 enum class GridAxisEdge : uint8_t { Start, Center, End, Baseline };
 enum class GridSizingConstraint : uint8_t { Layout, MinContent, MaxContent };
 // §12.5: the kinds of contribution, in the order the steps use them, and free space for §12.6 and §12.8.
@@ -57,10 +58,15 @@ struct GridItem {
   bool parallel = true;           // its inline axis runs along the grid's inline axis
   bool hasRatio = false;
   GridAxisEdge edge[2] = {GridAxisEdge::Start, GridAxisEdge::Start};
-  bool safe[2] = {false, false};  // §10: overflow alignment; auto margins are safe
+  bool safe[2] = {false, false};  // §11: overflow alignment; auto margins are safe
   AutoSizeBehavior autoBehavior[2] = {AutoSizeBehavior::FitContent, AutoSizeBehavior::FitContent};
   bool lastBaseline[2] = {false, false};
   bool majorBaseline[2] = {true, true};
+  // What it measured in its inline axis, and with which size of its area in the other axis: it does not change while the grid is
+  // being laid out. With min- and max-content sizes that go by the block size a box cannot cache them itself, and each pass of
+  // each level of nesting would ask again.
+  std::optional<MinMaxSizesResult> inlineSizes;
+  LayoutUnit inlineSizesCrossArea = kIndefiniteSize;
   GridNode* subgrid = nullptr;    // set when subgridded in an axis
   bool subgridded[2] = {false, false};  // in the axes of this grid
   const GridSpan& span(GridAxis a) const { return area.span(a); }
@@ -68,13 +74,14 @@ struct GridItem {
   bool isBaselineAligned(GridAxis a) const { return edge[axisIndex(a)] == GridAxisEdge::Baseline; }
 };
 
-// An item taking part in sizing the tracks of an axis: of the grid itself, or of a subgrid sharing that axis (§9).
+// An item taking part in sizing the tracks of an axis: of the grid itself, or of a subgrid sharing that axis (§9). No item is the
+// edge of a subgrid.
 struct GridSizingItem {
   GridNode* owner = nullptr;
   GridItem* item = nullptr;
   GridAxis ownerAxis = GridAxis::Columns;  // the axis in the owner's terms
   GridSpan span;                           // in the sizing grid's tracks
-  LayoutUnit extraStart, extraEnd;         // §9.3: subgrid margin, border, padding and half gap differences
+  LayoutUnit extraStart, extraEnd;         // §9: subgrid margin, border, padding and half gap differences
   bool isReversed = false;                 // the owner's axis runs against the sizing grid's
   bool spansAutoMin = false, spansFlex = false, spansIntrinsic = false;
   bool dependsOnRows = false;              // what it measured along the inline axis went by the rows
@@ -97,7 +104,7 @@ struct GridAxisState {
   LayoutUnit endOffset;              // the end of the last track that takes room
   LayoutUnit fullGutter;             // the gap with what content alignment adds
   std::vector<int> lastIndefinite;   // the last indefinite track at or before each track, -1 when none
-  // Baselines of the tracks (Box Alignment 3 §9.3): the first-baseline group at the start, the last-baseline group at the end.
+  // Baselines of the tracks (Box Alignment 3 §9): the first-baseline group at the start, the last-baseline group at the end.
   std::vector<FontHeight> majorBaselines, minorBaselines;
   bool hasBaselineItems = false;
   bool isSubgridded() const { return definition.subgridded; }
@@ -123,7 +130,7 @@ class GridNode {
     LayoutUnit ascent, descent;
     bool major = true;
   };
-  ItemBaseline measuredBaseline(GridSizingItem&);
+  ItemBaseline measuredBaseline(GridSizingItem&, bool isFinal = false);
   LayoutUnit contribution(GridSizingItem&, GridContribution, GridSizingConstraint, const GridAxisState& sizing);
 
   struct Metrics {
@@ -134,7 +141,6 @@ class GridNode {
   };
   Metrics& metrics() { return m_; }
   LayoutBox* box() const { return node_.box(); }
-  bool isSubgrid() const { return parent_ != nullptr; }
 
  private:
   // grid_layout_algorithm.cpp
@@ -159,6 +165,9 @@ class GridNode {
   void prepareSubgrid(GridItem&);
   void placeItems(BoxFragmentBuilder&);
   void measureContainerBaselines(BoxFragmentBuilder&);
+  LayoutUnit itemOffsetInArea(const GridItem&, GridAxis, LogicalSize area, const PhysicalBoxFragment&, const BoxStrut& margins) const;
+  LayoutUnit containerBaseline(const GridItem&, const PhysicalBoxFragment&, bool isLast) const;
+  LayoutUnit synthesizedBaseline(WritingDirectionMode, LayoutUnit size) const;
   void setContainerBaselines(BoxFragmentBuilder&, std::optional<LayoutUnit> first, std::optional<LayoutUnit> last) const;
   void placeOutOfFlow(BoxFragmentBuilder&);
   LogicalRect outOfFlowArea(const LayoutBox&, LogicalSize borderBoxSize) const;
@@ -180,7 +189,8 @@ class GridNode {
   void maximizeTracks(GridAxis, GridSizingConstraint);
   void expandFlexibleTracks(GridAxis, GridSizingConstraint, std::vector<GridSizingItem>&);
   void stretchAutoTracks(GridAxis, GridSizingConstraint);
-  void computeBaselines(GridAxis, std::vector<GridSizingItem>&);
+  void computeBaselines(GridAxis, std::vector<GridSizingItem>&, bool isFinal);
+  void finalizeBaselines(GridAxis);
 
   // grid_items.cpp
   std::vector<GridSizingItem> collectSizingItems(GridAxis);
@@ -195,6 +205,7 @@ class GridNode {
   ConstraintSpace layoutSpace(const GridItem&, LogicalSize area) const;
   LayoutUnit spanSize(GridAxis, const GridSpan&) const;
   LogicalSize areaSize(const GridItem&) const;
+  LogicalSize finalAreaSize(const GridItem&) const;
   BoxStrut itemMargins(const GridItem&, LayoutUnit inlineBase) const;
   void syncSubgridCache(GridItem&);
   WritingMode baselineModeOf(const GridItem&, GridAxis) const;
@@ -215,24 +226,40 @@ class GridNode {
   std::vector<LayoutBox*> outOfFlow_;
   std::vector<std::unique_ptr<GridNode>> subgrids_;
   GridAxisState axes_[2];
-  bool ignoreChildren_ = false;
+  GridBoxData* boxData_ = nullptr;
   bool built_ = false;
   bool dependsOnBlockConstraints_ = false;
   LayoutUnit blockSize_ = kIndefiniteSize;
 };
 
-// §7.2.3.1 and §9: what a grid passes to a subgrid when it lays it out, kept on the subgrid's box between layouts.
-struct GridSubgridLink final : LayoutAlgorithmData {
-  GridNode* node = nullptr;
+// What a grid keeps on its box between layouts. `subgridNode` is what its parent passes to a subgrid while it lays it out (§9);
+// the rest says what was made of the track lists, for resolved values (§7.2.6).
+//
+// It also holds what a box cannot: min- and max-content sizes that go by the block size, per block size, and more than one result of
+// measuring. Nested grids ask for each with two different spaces at every level (§12.1 runs twice, once with the rows unknown): with
+// one entry that is a miss each time, and the work doubles per level.
+struct GridBoxData final : LayoutAlgorithmData {
+  GridNode* subgridNode = nullptr;
   std::vector<LayoutUnit> lastGeometry;
+  int startOffset[2] = {0, 0};
+  int autoRepetitions[2] = {0, 0};
+  struct IntrinsicEntry {
+    bool valid = false;
+    LayoutUnit availableBlock, percentBlock;
+    bool isFixedBlock = false;
+    AutoSizeBehavior blockAuto = AutoSizeBehavior::FitContent;
+    MinMaxSizesResult contents;  // without borders and padding, as on the box
+  };
+  IntrinsicEntry intrinsic[2];  // with no block size known, and with the last one known
+  RefPtr<const LayoutResult> measures[2];
+  int nextMeasure = 0;
 };
 
 // Grid 2 §9: whether a grid item is a subgrid at all (no independent formatting context forced on it).
 bool canBeSubgrid(const LayoutBox&);
-LogicalSize shrinkSize(LogicalSize, const BoxStrut&);
+GridBoxData* gridBoxData(LayoutBox&);
 struct GridAxisDirection {
   bool horizontal, reversed;
-  bool sameLine(GridAxisDirection o) const { return horizontal == o.horizontal; }
 };
 GridAxisDirection gridAxisDirection(WritingDirectionMode, GridAxis);
 

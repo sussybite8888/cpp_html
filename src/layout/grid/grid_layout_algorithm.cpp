@@ -1,5 +1,5 @@
 // CSS Grid Layout 2 (docs/design/layout.md §11): §6 grid items, §7-§8 the grid and placing items in it, §9 subgrids, §10
-// abspos and alignment, §11 the grid sizing algorithm, after Blink's GridLayoutAlgorithm. Track sizing itself is in
+// abspos, §11 alignment, §12 the layout algorithm, after Blink's GridLayoutAlgorithm. Track sizing itself is in
 // grid_track_sizing.cpp, items and their contributions in grid_items.cpp, placement in grid_placement.cpp.
 //
 // Deliberate deviations from the plain spec, all Chrome's:
@@ -8,8 +8,16 @@
 //   * A subgrid with an indefinite span spans 1 track, whatever its <line-name-list> holds (§9.2 says the list decides).
 //   * justify-self: baseline on an item with no baseline in that axis synthesizes one from the box, at its start in an LTR grid.
 //   * A grid's tracks count for the scrollable overflow of the grid itself when it is a scroll container, and not beyond it.
+//   * §12.1 steps 3 and 4 are run after the block size of the grid is decided, which they do not change; and only for items that
+//     said their size goes by the block size or are orthogonal, not for those in subgrids.
+//   * Rows are sized again with the final block size of the grid only for percentages and flexible tracks (§12.1 step 5 has that
+//     for alignment only; §12.6's "redo" for max-height is not there either).
+//   * In a subgridded axis, lines past the end hold while auto-placing, and lines before the start leave room for auto-placed
+//     items that all end up in the last track; the margin, border and padding of a subgrid raise the base size of its edge tracks
+//     through one hypothetical item each, of just that size (§9 has them take spans and sizes from the items next to them).
+//   * The static position of an out-of-flow child is in the padding box when the grid is its containing block (§10.2: content box).
 //
-// Fragmentation (§11.2): a grid is laid out as one piece until something drives fragmentainers
+// Fragmentation (§13): a grid is laid out as one piece until something drives fragmentainers
 // (layout-multicol-fragmentation); it says so with isMonolithic in a fragmentation context.
 //
 // Owned by layout-grid (replaces the wave-0 block flow fallback).
@@ -66,9 +74,22 @@ const style::GridPosition& placementOf(const style::ComputedStyle& s, GridAxis a
 
 LayoutUnit positiveOrZero(LayoutUnit v) { return v.clampNegativeToZero(); }
 
+// §12.1 steps 3 and 4 lay items out once more. Nested grids that all depend on their rows would multiply that level by level, so
+// from a few levels down it stops: what is that deep gets the sizes of the first pass. Main thread only, as all of layout.
+constexpr int kMaxNestedAdditionalPasses = 3;
+int gAdditionalPassDepth = 0;
+
+bool enterAdditionalPass() {
+  if (gAdditionalPassDepth >= kMaxNestedAdditionalPasses) return false;
+  ++gAdditionalPassDepth;
+  return true;
+}
+
+void leaveAdditionalPass() { --gAdditionalPassDepth; }
+
 LayoutUnit logicalAlong(LogicalSize s, GridAxis a) { return a == GridAxis::Columns ? s.inlineSize : s.blockSize; }
 
-// §10.3: an item's offset in its area.
+// §11.3: an item's offset in its area.
 LayoutUnit alignmentOffset(LayoutUnit areaSize, LayoutUnit size, LayoutUnit marginStart, LayoutUnit marginEnd, GridAxisEdge edge, bool safe,
                            LayoutUnit baselineOffset) {
   const LayoutUnit freeSpace = areaSize - size - marginStart - marginEnd;
@@ -105,27 +126,23 @@ LogicalInsets insetsAlong(const style::ComputedStyle& s, GridAxisDirection d, La
 
 }  // namespace
 
-LogicalSize shrinkSize(LogicalSize size, const BoxStrut& s) {
-  LogicalSize out = size;
-  if (out.inlineSize != kIndefiniteSize) out.inlineSize = positiveOrZero(out.inlineSize - s.inlineSum());
-  if (out.blockSize != kIndefiniteSize) out.blockSize = positiveOrZero(out.blockSize - s.blockSum());
-  return out;
+GridBoxData* gridBoxData(LayoutBox& box) {
+  auto* data = dynamic_cast<GridBoxData*>(box.algorithmData());
+  if (data) return data;
+  auto created = std::make_unique<GridBoxData>();
+  data = created.get();
+  box.setAlgorithmData(std::move(created));
+  return data;
 }
 
 GridNode::GridNode(const BlockNode& node, GridNode* parent, GridItem* parentItem)
     : node_(node), parent_(parent), parentItem_(parentItem), wd_(node.style().writingDirection()) {
-  if (!parent_) return;
-  auto* link = dynamic_cast<GridSubgridLink*>(node_.box()->algorithmData());
-  if (!link) {
-    node_.box()->setAlgorithmData(std::make_unique<GridSubgridLink>());
-    link = static_cast<GridSubgridLink*>(node_.box()->algorithmData());
-  }
-  link->node = this;
+  boxData_ = gridBoxData(*node_.box());
+  if (parent_) boxData_->subgridNode = this;
 }
 
 GridNode::~GridNode() {
-  if (!parent_) return;
-  if (auto* link = dynamic_cast<GridSubgridLink*>(node_.box()->algorithmData())) link->node = nullptr;
+  if (parent_) boxData_->subgridNode = nullptr;
 }
 
 // --- Spaces ----------------------------------------------------------------------------------------------------------------
@@ -286,8 +303,10 @@ void GridNode::initExplicitGrid(GridAxis a) {
   std::vector<std::vector<AtomicString>> lineNames;
   // §9: `subgrid` where there is no parent grid to share with computes as `none`.
   const bool subgridded = list.subgrid && parent_ != nullptr;
+  boxData_->autoRepetitions[axisIndex(a)] = 0;
   if (!list.subgrid || subgridded) {
     const int repetitions = computeAutoRepetitions(a, list);
+    boxData_->autoRepetitions[axisIndex(a)] = repetitions;
     list.expand(static_cast<size_t>(repetitions), subgridded ? nullptr : &d.templateTracks, &lineNames);
     if (!subgridded) {
       int before = 0;
@@ -338,6 +357,7 @@ void GridNode::runPlacement() {
   for (GridAxis a : {GridAxis::Columns, GridAxis::Rows}) {
     GridAxisState& st = axis(a);
     st.startOffset = placed.startOffset[axisIndex(a)];
+    boxData_->startOffset[axisIndex(a)] = st.startOffset;
     st.trackCount = placed.trackCount[axisIndex(a)];
     if (st.definition.autoFit) st.occupied.assign(st.trackCount, 0);
   }
@@ -380,13 +400,13 @@ void GridNode::build() {
   built_ = true;
 }
 
-// --- §11.1 the grid sizing algorithm ---------------------------------------------------------------------------------------
+// --- §12.1 the grid sizing algorithm ---------------------------------------------------------------------------------------
 
 LayoutUnit GridNode::computeGutter(GridAxis a) const {
   const style::Length& gap = a == GridAxis::Columns ? style().columnGap() : style().rowGap();
   if (!gap.isSpecified()) {
-    // §9.3: `normal` in a subgridded axis is the parent's gap; else 0.
-    if (parent_ && axis(a).isSubgridded()) return parent_->axis(parentAxisFor(a)).gutter;
+    // §9: `normal` in a subgridded axis is the parent's gap, with what content alignment adds to it; else 0.
+    if (parent_ && axis(a).isSubgridded()) return parent_->axis(parentAxisFor(a)).fullGutter;
     return LayoutUnit();
   }
   return positiveOrZero(gap.resolve(available(a).clampIndefiniteToZero()));
@@ -432,7 +452,7 @@ void GridNode::completeAxis(GridAxis a, GridSizingConstraint constraint, bool* n
       subgrid.axis(own).gutter = subgrid.computeGutter(own);
       subgrid.completeAxis(own, GridSizingConstraint::Layout, needsAdditionalPass);
     } else if (a == GridAxis::Columns) {
-      // §11.1: a subgrid's own columns are sized in its area before what is in it takes part in sizing the shared rows.
+      // §12.1: a subgrid's own columns are sized in its area before what is in it takes part in sizing the shared rows.
       subgrid.initAxis(own);
       subgrid.completeAxis(own, GridSizingConstraint::Layout, needsAdditionalPass);
     }
@@ -467,34 +487,34 @@ void GridNode::computeGeometry(LayoutUnit* intrinsicBlockSize) {
   initAxis(GridAxis::Rows);
   completeAxis(GridAxis::Columns, GridSizingConstraint::Layout, &needsAdditionalPass);
   completeAxis(GridAxis::Rows, GridSizingConstraint::Layout, nullptr);
-  // §11.1 steps 3 and 4: once with the rows known, for what depends on them.
-  if (needsAdditionalPass) {
-    initAxis(GridAxis::Columns);
-    completeAxis(GridAxis::Columns, GridSizingConstraint::Layout, nullptr);
-    initAxis(GridAxis::Rows);
-    completeAxis(GridAxis::Rows, GridSizingConstraint::Layout, nullptr);
-  }
   const GridAxisState& rows = axis(GridAxis::Rows);
   const LayoutUnit rowsSize = rows.isSubgridded()
       ? (rows.trackCount ? spanSize(GridAxis::Rows, {0, rows.trackCount}).clampIndefiniteToZero() : LayoutUnit())
       : totalTrackSize(rows);
   *intrinsicBlockSize = containedBlockSize ? *containedBlockSize : rowsSize + m_.bsp.blockSum();
+  // §12.1 steps 3 and 4: once more with the rows known, for what depends on them. As in Chrome the size of the grid stays as found
+  // in the first pass, and the tracks may overflow it.
+  if (needsAdditionalPass && enterAdditionalPass()) {
+    initAxis(GridAxis::Columns);
+    completeAxis(GridAxis::Columns, GridSizingConstraint::Layout, nullptr);
+    initAxis(GridAxis::Rows);
+    completeAxis(GridAxis::Rows, GridSizingConstraint::Layout, nullptr);
+    leaveAdditionalPass();
+  }
   blockSize_ = computeBlockSize(*intrinsicBlockSize);
-  // §11.1 step 5: the size of the grid container is known now. Percentages of it, the free space and the alignment of the
-  // rows go by it, unlike in the pass that found it.
+  // §12.1 step 5: the size of the grid container is known now. Percentages of it and flexible tracks go by it (that is what
+  // Chrome sizes the rows again for, nothing else), and the alignment of the rows.
   if (m_.available.blockSize == kIndefiniteSize) {
     const LayoutUnit known = positiveOrZero(blockSize_ - m_.bsp.blockSum());
     m_.available.blockSize = m_.minAvailable.blockSize = m_.maxAvailable.blockSize = known;
     if (!rows.isSubgridded()) {
-      bool hasPercent = style().rowGap().hasPercent();
-      bool isStretchy = false;
-      for (int i = 0; i < rows.trackCount; ++i) {
+      bool dependsOnSize = style().rowGap().hasPercent();
+      for (int i = 0; i < rows.trackCount && !dependsOnSize; ++i) {
         const style::GridTrackSize& def = rows.definition.trackDefinition(i - rows.startOffset);
-        hasPercent = hasPercent || (def.hasFixedMin() && def.min.length.hasPercent()) || (def.hasFixedMax() && def.max.length.hasPercent()) ||
-                     (def.isFitContent() && def.fitContentLimit.hasPercent());
-        isStretchy = isStretchy || def.max.isFlex() || def.max.kind == style::GridTrackBreadth::Kind::Auto || def.hasFixedMax();
+        dependsOnSize = (def.hasFixedMin() && def.min.length.hasPercent()) || (def.hasFixedMax() && def.max.length.hasPercent()) ||
+                        (def.isFitContent() && def.fitContentLimit.hasPercent()) || def.max.isFlex();
       }
-      if (hasPercent || (isStretchy && known != rowsSize)) {
+      if (dependsOnSize) {
         initAxis(GridAxis::Rows);
         completeAxis(GridAxis::Rows, GridSizingConstraint::Layout, nullptr);
       } else {
@@ -520,12 +540,13 @@ MinMaxSizesResult GridNode::computeIntrinsicSizes() {
     bool needsAdditionalPass = false;
     initAxis(GridAxis::Columns);
     completeAxis(GridAxis::Columns, constraint, &needsAdditionalPass);
-    if (needsAdditionalPass) {
+    if (needsAdditionalPass && enterAdditionalPass()) {
       initAxis(GridAxis::Rows);
       completeAxis(GridAxis::Rows, constraint, nullptr);
       initAxis(GridAxis::Columns);
       completeAxis(GridAxis::Columns, constraint, nullptr);
       initAxis(GridAxis::Rows);
+      leaveAdditionalPass();
     }
     return totalTrackSize(columns);
   };
@@ -536,12 +557,12 @@ MinMaxSizesResult GridNode::computeIntrinsicSizes() {
   return {sizes, dependsOnBlockConstraints_};
 }
 
-// --- §10: items in their areas ---------------------------------------------------------------------------------------------
+// --- §11: items in their areas ---------------------------------------------------------------------------------------------
 
 namespace {
 
-// §10.9 baselines of the grid container (after Blink's BaselineAccumulator): those of the first and last row with
-// baseline-aligned items, else of the first and last item in grid order.
+// §11.6 baselines of the grid container (after Blink's BaselineAccumulator): of the baseline-sharing group of the first and last
+// row with items, if they have one; else of the first and last item in grid order.
 class ContainerBaselines {
  public:
   void add(const GridItem& item, std::optional<LayoutUnit> first, std::optional<LayoutUnit> last) {
@@ -554,19 +575,37 @@ class ContainerBaselines {
     };
     if (!firstFallback_ || startsBefore(a, firstFallback_->area)) firstFallback_ = Entry{a, first};
     if (!lastFallback_ || endsAfter(a, lastFallback_->area)) lastFallback_ = Entry{a, last};
-    if (!item.isBaselineAligned(GridAxis::Rows)) return;
-    if (!first_ || startsBefore(a, first_->area)) first_ = Entry{a, first};
-    if (!last_ || endsAfter(a, last_->area)) last_ = Entry{a, last};
+    firstRow_ = firstRow_ < 0 ? a.rows.start : std::min(firstRow_, a.rows.start);
+    lastRow_ = std::max(lastRow_, a.rows.end - 1);
   }
-  std::optional<LayoutUnit> first() const { return first_ ? first_->baseline : firstFallback_ ? firstFallback_->baseline : std::nullopt; }
-  std::optional<LayoutUnit> last() const { return last_ ? last_->baseline : lastFallback_ ? lastFallback_->baseline : std::nullopt; }
+  std::optional<LayoutUnit> first(const GridAxisState& rows) const {
+    if (firstRow_ < 0) return std::nullopt;
+    if (const std::optional<LayoutUnit> major = majorIn(rows, firstRow_)) return major;
+    if (const std::optional<LayoutUnit> minor = minorIn(rows, firstRow_)) return minor;
+    return firstFallback_->baseline;
+  }
+  std::optional<LayoutUnit> last(const GridAxisState& rows) const {
+    if (lastRow_ < 0) return std::nullopt;
+    if (const std::optional<LayoutUnit> minor = minorIn(rows, lastRow_)) return minor;
+    if (const std::optional<LayoutUnit> major = majorIn(rows, lastRow_)) return major;
+    return lastFallback_->baseline;
+  }
 
  private:
+  static std::optional<LayoutUnit> majorIn(const GridAxisState& rows, int row) {
+    if (static_cast<int>(rows.majorBaselines.size()) != rows.trackCount || row >= rows.trackCount || rows.majorBaselines[row].ascent == LayoutUnit::min()) return std::nullopt;
+    return rows.offsets[row] + rows.majorBaselines[row].ascent;
+  }
+  static std::optional<LayoutUnit> minorIn(const GridAxisState& rows, int row) {
+    if (static_cast<int>(rows.minorBaselines.size()) != rows.trackCount || row >= rows.trackCount || rows.minorBaselines[row].descent == LayoutUnit::min()) return std::nullopt;
+    return rows.offsets[row] + rows.sizes[row] - rows.minorBaselines[row].descent;
+  }
   struct Entry {
     GridArea area;
     std::optional<LayoutUnit> baseline;
   };
-  std::optional<Entry> first_, last_, firstFallback_, lastFallback_;
+  std::optional<Entry> firstFallback_, lastFallback_;
+  int firstRow_ = -1, lastRow_ = -1;
 };
 
 }  // namespace
@@ -586,44 +625,47 @@ void GridNode::placeItems(BoxFragmentBuilder& builder) {
     const PhysicalBoxFragment& fragment = result->fragment();
     const LogicalSize size = toLogicalSize(fragment.size(), wd_.mode);
     const BoxStrut margins = itemMargins(item, area.inlineSize);
-    const auto offsetAlong = [&](GridAxis a) {
-      const size_t index = axisIndex(a);
-      const LayoutUnit areaSize = logicalAlong(area, a), itemSize = logicalAlong(size, a);
-      const LayoutUnit marginStart = a == GridAxis::Columns ? margins.inlineStart : margins.blockStart;
-      const LayoutUnit marginEnd = a == GridAxis::Columns ? margins.inlineEnd : margins.blockEnd;
-      LayoutUnit baselineOffset;
-      if (item.edge[index] == GridAxisEdge::Baseline) {
-        const GridAxisState& st = axis(a);
-        const ItemBaseline own = baselineOf(item, a, fragment, margins);
-        if (own.major) {
-          const bool known = static_cast<int>(st.majorBaselines.size()) == st.trackCount && st.majorBaselines[item.span(a).start].ascent != LayoutUnit::min();
-          const LayoutUnit shim = known ? st.majorBaselines[item.span(a).start].ascent - own.ascent : LayoutUnit();
-          baselineOffset = marginStart + shim;
-        } else {
-          const bool known = static_cast<int>(st.minorBaselines.size()) == st.trackCount && st.minorBaselines[item.span(a).end - 1].descent != LayoutUnit::min();
-          const LayoutUnit shim = known ? st.minorBaselines[item.span(a).end - 1].descent - own.descent : LayoutUnit();
-          baselineOffset = areaSize - itemSize - marginEnd - shim;
-        }
-      }
-      return alignmentOffset(areaSize, itemSize, marginStart, marginEnd, item.edge[index], item.safe[index], baselineOffset);
-    };
-    const LogicalOffset offset = areaOffset + LogicalOffset{offsetAlong(GridAxis::Columns), offsetAlong(GridAxis::Rows)};
+    const LogicalOffset offset = areaOffset + LogicalOffset{itemOffsetInArea(item, GridAxis::Columns, area, fragment, margins),
+                                                            itemOffsetInArea(item, GridAxis::Rows, area, fragment, margins)};
     // CSS Position 3 §3.2: relative positioning goes by the grid area, as the item's containing block.
     const LogicalOffset relative = computeRelativeOffset(*item.style, wd_, area);
     builder.addResult(*result, offset + relative, &margins, relative);
-    // §10.9: baselines in this grid's block axis.
-    const auto baselineIn = [&](bool isLast) -> std::optional<LayoutUnit> {
-      const GridAxisDirection own = gridAxisDirection(item.wd, GridAxis::Rows), mine = gridAxisDirection(wd_, GridAxis::Rows);
-      std::optional<LayoutUnit> baseline;
-      if (own.horizontal == mine.horizontal) {
-        baseline = isLast ? fragment.lastBaseline() : fragment.firstBaseline();
-        if (baseline && own.reversed != mine.reversed) baseline = size.blockSize - *baseline;
-      }
-      return offset.blockOffset + baseline.value_or(size.blockSize);
-    };
-    baselines.add(item, baselineIn(false), baselineIn(true));
+    baselines.add(item, offset.blockOffset + containerBaseline(item, fragment, false), offset.blockOffset + containerBaseline(item, fragment, true));
   }
-  setContainerBaselines(builder, baselines.first(), baselines.last());
+  setContainerBaselines(builder, baselines.first(rows), baselines.last(rows));
+}
+
+// §11.3: an item's offset from the start of its area.
+LayoutUnit GridNode::itemOffsetInArea(const GridItem& item, GridAxis a, LogicalSize area, const PhysicalBoxFragment& fragment, const BoxStrut& margins) const {
+  const size_t index = axisIndex(a);
+  const LayoutUnit areaSize = logicalAlong(area, a), itemSize = logicalAlong(toLogicalSize(fragment.size(), wd_.mode), a);
+  const LayoutUnit marginStart = a == GridAxis::Columns ? margins.inlineStart : margins.blockStart;
+  const LayoutUnit marginEnd = a == GridAxis::Columns ? margins.inlineEnd : margins.blockEnd;
+  LayoutUnit baselineOffset;
+  if (item.edge[index] == GridAxisEdge::Baseline) {
+    const GridAxisState& st = axis(a);
+    const ItemBaseline own = baselineOf(item, a, fragment, margins);
+    // Box Alignment 3 §9: the group's baseline, from its side of the area.
+    if (own.major) {
+      const bool known = static_cast<int>(st.majorBaselines.size()) == st.trackCount && st.majorBaselines[item.span(a).start].ascent != LayoutUnit::min();
+      baselineOffset = marginStart + (known ? st.majorBaselines[item.span(a).start].ascent - own.ascent : LayoutUnit());
+    } else {
+      const bool known = static_cast<int>(st.minorBaselines.size()) == st.trackCount && st.minorBaselines[item.span(a).end - 1].descent != LayoutUnit::min();
+      baselineOffset = areaSize - itemSize - marginEnd - (known ? st.minorBaselines[item.span(a).end - 1].descent - own.descent : LayoutUnit());
+    }
+  }
+  return alignmentOffset(areaSize, itemSize, marginStart, marginEnd, item.edge[index], item.safe[index], baselineOffset);
+}
+
+// §11.6: an item's baseline from its start in this grid's block axis, as far as it has one along that; else one from its box.
+LayoutUnit GridNode::containerBaseline(const GridItem& item, const PhysicalBoxFragment& fragment, bool isLast) const {
+  const LayoutUnit size = toLogicalSize(fragment.size(), wd_.mode).blockSize;
+  const GridAxisDirection own = gridAxisDirection(item.wd, GridAxis::Rows), mine = gridAxisDirection(wd_, GridAxis::Rows);
+  if (own.horizontal == mine.horizontal) {
+    if (const std::optional<LayoutUnit> baseline = isLast ? fragment.lastBaseline() : fragment.firstBaseline())
+      return own.reversed != mine.reversed ? size - *baseline : *baseline;
+  }
+  return synthesizedBaseline(wd_, size);
 }
 
 void GridNode::setContainerBaselines(BoxFragmentBuilder& builder, std::optional<LayoutUnit> first, std::optional<LayoutUnit> last) const {
@@ -638,6 +680,7 @@ void GridNode::measureContainerBaselines(BoxFragmentBuilder& builder) {
   if (items_.empty()) return;
   const auto& rows = axis(GridAxis::Rows);
   ContainerBaselines baselines;
+  // Those first in grid order have to come in first, for the fallbacks to be theirs.
   const GridItem* first = nullptr;
   const GridItem* last = nullptr;
   for (const GridItem& item : items_) {
@@ -646,7 +689,11 @@ void GridNode::measureContainerBaselines(BoxFragmentBuilder& builder) {
     if (!last || a.rows.end > last->area.rows.end || (a.rows.end == last->area.rows.end && a.columns.end >= last->area.columns.end)) last = &item;
   }
   for (GridItem& item : items_) {
-    if (&item != first && &item != last && !item.isBaselineAligned(GridAxis::Rows)) continue;
+    if (&item != first && &item != last) {
+      // No fragment to read a baseline from, but the row it is in has to be counted.
+      baselines.add(item, std::nullopt, std::nullopt);
+      continue;
+    }
     GridSizingItem si;
     si.owner = this;
     si.item = &item;
@@ -654,29 +701,26 @@ void GridNode::measureContainerBaselines(BoxFragmentBuilder& builder) {
     si.span = item.area.rows;
     const RefPtr<const LayoutResult> result = measureItem(si);
     const PhysicalBoxFragment& fragment = result->fragment();
-    const LayoutUnit size = toLogicalSize(fragment.size(), wd_.mode).blockSize;
-    const LayoutUnit area = spanSize(GridAxis::Rows, item.area.rows).clampIndefiniteToZero();
-    const BoxStrut margins = itemMargins(item, spanSize(GridAxis::Columns, item.area.columns));
+    const LogicalSize area{spanSize(GridAxis::Columns, item.area.columns).clampIndefiniteToZero(), spanSize(GridAxis::Rows, item.area.rows).clampIndefiniteToZero()};
+    const BoxStrut margins = itemMargins(item, area.inlineSize);
     const LayoutUnit base = item.area.rows.size() > 0 ? rows.offsets[item.area.rows.start] : m_.bsp.blockStart;
-    const LayoutUnit offset = base + alignmentOffset(area, size, margins.blockStart, margins.blockEnd,
-                                                     item.isBaselineAligned(GridAxis::Rows) ? GridAxisEdge::Start : item.edge[1], item.safe[1], LayoutUnit());
-    const GridAxisDirection own = gridAxisDirection(item.wd, GridAxis::Rows), mine = gridAxisDirection(wd_, GridAxis::Rows);
-    const auto baselineIn = [&](bool isLast) -> std::optional<LayoutUnit> {
-      std::optional<LayoutUnit> baseline;
-      if (own.horizontal == mine.horizontal) {
-        baseline = isLast ? fragment.lastBaseline() : fragment.firstBaseline();
-        if (baseline && own.reversed != mine.reversed) baseline = size - *baseline;
-      }
-      return offset + baseline.value_or(size);
+    const LayoutUnit offset = base + itemOffsetInArea(item, GridAxis::Rows, area, fragment, margins);
+    // No baseline in it: one from the box, which is what it will stretch to.
+    const LayoutUnit stretched = (area.blockSize - margins.blockSum()).clampNegativeToZero();
+    const bool stretches = item.autoBehavior[1] != AutoSizeBehavior::FitContent && logicalHeightLength(*item.style, LengthKind::Main).isAuto();
+    const auto baselineOfItem = [&](bool isLast) {
+      if (stretches && !(isLast ? fragment.lastBaseline() : fragment.firstBaseline()) && stretched > toLogicalSize(fragment.size(), wd_.mode).blockSize)
+        return synthesizedBaseline(wd_, stretched);
+      return containerBaseline(item, fragment, isLast);
     };
-    baselines.add(item, baselineIn(false), baselineIn(true));
+    baselines.add(item, offset + baselineOfItem(false), offset + baselineOfItem(true));
   }
-  setContainerBaselines(builder, baselines.first(), baselines.last());
+  setContainerBaselines(builder, baselines.first(rows), baselines.last(rows));
 }
 
 // --- §10.1-§10.2 absolutely positioned boxes --------------------------------------------------------------------------------
 
-// §9.1: the containing block of an out-of-flow box of a grid: its area; lines that are auto or not in the grid give the
+// §10.1: the containing block of an out-of-flow box of a grid: its area; lines that are auto or not in the grid give the
 // padding edges of the grid.
 LogicalRect GridNode::outOfFlowArea(const LayoutBox& child, LogicalSize borderBoxSize) const {
   LogicalRect rect;
@@ -826,7 +870,7 @@ void GridNode::placeOutOfFlow(BoxFragmentBuilder& builder) {
     }
     builder.addOutOfFlowChildCandidate(BlockNode(child), offset, edges);
   }
-  // §9.1: every out-of-flow box that has this grid as its containing block and places itself in it, child or not, is laid out
+  // §10.1: every out-of-flow box that has this grid as its containing block and places itself in it, child or not, is laid out
   // here: OutOfFlowLayoutPart only has the padding box of a container for it. So is one with a static position at an edge
   // other than the start.
   const auto takesItsArea = [&](const OutOfFlowCandidate& c) {
@@ -852,8 +896,13 @@ void GridNode::placeOutOfFlow(BoxFragmentBuilder& builder) {
 std::unique_ptr<GridLayoutData> GridNode::makeLayoutData() const {
   auto data = std::make_unique<GridLayoutData>();
   const GridAxisState& columns = axis(GridAxis::Columns), &rows = axis(GridAxis::Rows);
-  data->columnSizes = columns.sizes;
-  data->rowSizes = rows.sizes;
+  const auto usedSizes = [](const std::vector<LayoutUnit>& sizes) {
+    std::vector<LayoutUnit> used = sizes;
+    for (LayoutUnit& v : used) v = positiveOrZero(v);  // a subgrid's tracks can come out below nothing, with a large gap
+    return used;
+  };
+  data->columnSizes = usedSizes(columns.sizes);
+  data->rowSizes = usedSizes(rows.sizes);
   data->columnPositions = columns.offsets;
   data->rowPositions = rows.offsets;
   data->columnGap = columns.gutter;
@@ -933,6 +982,8 @@ RefPtr<const LayoutResult> GridNode::layout() {
     measureContainerBaselines(builder);
     return builder.toBoxFragment();
   }
+  finalizeBaselines(GridAxis::Columns);
+  finalizeBaselines(GridAxis::Rows);
   placeItems(builder);
   placeOutOfFlow(builder);
   builder.setExtensionData(makeLayoutData());
@@ -942,42 +993,67 @@ RefPtr<const LayoutResult> GridNode::layout() {
 // --- Entry points ----------------------------------------------------------------------------------------------------------
 
 RefPtr<const LayoutResult> layoutGrid(const BlockNode& node, const ConstraintSpace& space, const BlockBreakToken*) {
-  if (auto* link = dynamic_cast<GridSubgridLink*>(node.box()->algorithmData()); link && link->node) {
+  if (GridNode* found = gridBoxData(*node.box())->subgridNode) {
     // A subgrid: its parent's tree holds it, with the tracks it shares (§9).
-    GridNode& subgrid = *link->node;
+    GridNode& subgrid = *found;
     const GridNode::Metrics saved = subgrid.metrics();
     subgrid.setSpace(space, GridNode::SpaceMode::Layout);
     RefPtr<const LayoutResult> result = subgrid.layout();
     subgrid.metrics() = saved;
     return result;
   }
+  GridBoxData* data = gridBoxData(*node.box());
+  const bool measures = space.cacheSlot() == CacheSlot::Measure;
+  if (node.box()->selfOrDescendantNeedsLayout()) {
+    data->measures[0] = data->measures[1] = nullptr;
+  } else if (measures) {
+    for (const RefPtr<const LayoutResult>& entry : data->measures) {
+      if (entry && entry->constraintSpace() == space) return entry;
+    }
+  }
   GridNode root(node, nullptr, nullptr);
   root.setSpace(space, GridNode::SpaceMode::Layout);
   root.build();
-  return root.layout();
+  RefPtr<const LayoutResult> result = root.layout();
+  if (measures && result->status() == LayoutResult::Status::Success) {
+    data->measures[data->nextMeasure] = result;
+    data->nextMeasure = 1 - data->nextMeasure;
+  }
+  return result;
 }
 
-MinMaxSizesResult computeMinMaxSizesGrid(const BlockNode& node, const ConstraintSpace& space, MinMaxSizesType) {
-  // Nothing of this box's inline size is known here: percentages against it are of an indefinite size (CSS Sizing 3 §5.2.1).
-  ConstraintSpaceBuilder b(space, space.writingDirection(), true);
-  b.setAvailableSize({kIndefiniteSize, space.availableSize().blockSize});
-  b.setPercentageResolutionSize({kIndefiniteSize, space.percentageResolutionSize().blockSize});
-  b.setReplacedPercentageResolutionBlockSize(space.replacedPercentageResolutionBlockSize());
-  b.setIsFixedBlockSize(space.isFixedBlockSize());
-  b.setBlockAutoBehavior(space.blockAutoBehavior());
-  const ConstraintSpace own = b.toConstraintSpace();
-  if (auto* link = dynamic_cast<GridSubgridLink*>(node.box()->algorithmData()); link && link->node) {
-    GridNode& subgrid = *link->node;
+MinMaxSizesResult computeMinMaxSizesGrid(const BlockNode& node, const ConstraintSpace& space, MinMaxSizesType type) {
+  if (GridNode* found = gridBoxData(*node.box())->subgridNode) {
+    GridNode& subgrid = *found;
     const GridNode::Metrics saved = subgrid.metrics();
-    subgrid.setSpace(own, GridNode::SpaceMode::Intrinsic);
+    subgrid.setSpace(space, GridNode::SpaceMode::Intrinsic);
     const MinMaxSizesResult result = subgrid.computeIntrinsicSizes();
     subgrid.metrics() = saved;
     return result;
   }
+  // BlockNode keeps what does not go by the block size. An entry here is good as long as the box has any: dirty intrinsic sizes
+  // clear that. Other types than Content are not asked for by anyone here.
+  LayoutBox* box = node.box();
+  GridBoxData* data = gridBoxData(*box);
+  const BoxStrut bp = computeBorders(space, node) + computePadding(space, node.style());
+  const LayoutUnit availableBlock = space.availableSize().blockSize;
+  GridBoxData::IntrinsicEntry& entry = data->intrinsic[availableBlock == kIndefiniteSize ? 0 : 1];
+  if (type == MinMaxSizesType::Content && box->cachedMinMaxSizes(type) && entry.valid && entry.availableBlock == availableBlock &&
+      entry.percentBlock == space.percentageResolutionSize().blockSize && entry.isFixedBlock == space.isFixedBlockSize() &&
+      entry.blockAuto == space.blockAutoBehavior()) {
+    MinMaxSizesResult cached = entry.contents;
+    cached.sizes += bp.inlineSum();
+    return cached;
+  }
   GridNode root(node, nullptr, nullptr);
-  root.setSpace(own, GridNode::SpaceMode::Intrinsic);
+  root.setSpace(space, GridNode::SpaceMode::Intrinsic);
   root.build();
-  return root.computeIntrinsicSizes();
+  const MinMaxSizesResult result = root.computeIntrinsicSizes();
+  if (type == MinMaxSizesType::Content) {
+    entry = {true, availableBlock, space.percentageResolutionSize().blockSize, space.isFixedBlockSize(), space.blockAutoBehavior(), result};
+    entry.contents.sizes += -bp.inlineSum();
+  }
+  return result;
 }
 
 }  // namespace web::layout

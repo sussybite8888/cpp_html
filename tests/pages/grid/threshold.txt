@@ -1,5 +1,5 @@
-# Raised by props-fonts-text (the `font` shorthand parses, FontBuilder resolves real fonts).
-layout_pages >= 0.02
-node_rate >= 0.42
-text_rate >= 0.28
+# Raised by layout-grid. grid-nested-02 waits for layout-flex.
+layout_pages >= 0.97
+node_rate >= 0.98
+text_rate >= 0.99
 style_rate >= 0.96

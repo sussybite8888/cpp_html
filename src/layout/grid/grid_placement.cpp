@@ -67,7 +67,7 @@ int resolveLine(const style::GridPosition& p, Side side, const GridAxisDefinitio
     // §8.3: positive from the start edge of the explicit grid, negative from its end.
     return p.integer > 0 ? clampLine(p.integer - 1) : clampLine(lastLine + p.integer + 1);
   }
-  // §8.3.2: <custom-ident> first looks for the area's implicit line of this side, then for a line of that name, and
+  // §8.3: <custom-ident> first looks for the area's implicit line of this side, then for a line of that name, and
   // otherwise means the first implicit line after the explicit grid.
   const AtomicString implicitName(p.name.string() + (side == Side::Start ? "-start" : "-end"));
   if (const std::vector<int>* lines = axis.names.find(implicitName); lines && !lines->empty()) return lines->front();
@@ -186,17 +186,23 @@ GridPlacementResult placeGridItems(const std::vector<const style::ComputedStyle*
   };
   std::vector<Item> list(items.size());
   int minLine[2] = {0, 0}, maxLine[2] = {columns.explicitTracks, rows.explicitTracks};
+  int negativeLines[2] = {0, 0};
   for (size_t i = 0; i < items.size(); ++i) {
     for (GridAxis axis : {GridAxis::Columns, GridAxis::Rows}) {
       GridResolvedLines lines = resolveGridLines(*items[i], axis, definitionOf(axis));
-      // §9.2: no implicit tracks in a subgridded axis. As in Chrome, lines before the first count as the first, and lines past
-      // the last hold while placing; only then what ended up there goes to the last tracks (see below).
-      if (definitionOf(axis).subgridded && lines.definite) {
+      // §9.2: no implicit tracks in a subgridded axis. What Chrome makes of lines outside it: those before the first count as the
+      // first, but leave that many more tracks to the cursor of auto-placement; the end of what has its place in both axes
+      // stays where it is while placing, as if there were more tracks; all of it goes to the edge tracks in the end (below).
+      const GridAxisDefinition& d = definitionOf(axis);
+      if (d.subgridded && lines.definite) {
+        negativeLines[axisIndex(axis)] = std::max(negativeLines[axisIndex(axis)], -lines.start);
         lines.start = std::max(lines.start, 0);
         lines.end = std::max(lines.end, lines.start + 1);
+      } else if (d.subgridded) {
+        lines.spanSize = std::min(lines.spanSize, std::max(d.explicitTracks, 1));
       }
       list[i].lines[axisIndex(axis)] = lines;
-      if (lines.definite) {
+      if (lines.definite && !d.subgridded) {
         minLine[axisIndex(axis)] = std::min(minLine[axisIndex(axis)], lines.start);
         maxLine[axisIndex(axis)] = std::max(maxLine[axisIndex(axis)], lines.end);
       }
@@ -213,8 +219,17 @@ GridPlacementResult placeGridItems(const std::vector<const style::ComputedStyle*
       item.placed[a] = true;
     }
   }
-  int minorCount = maxLine[minorIndex] + result.startOffset[minorIndex];
+  int minorCount = maxLine[minorIndex] + result.startOffset[minorIndex] + negativeLines[minorIndex];
   int majorCount = maxLine[majorIndex] + result.startOffset[majorIndex];
+  if (minor.subgridded) {
+    // See above: with a place in the minor axis alone, an item is at the edge of the subgrid from the start.
+    for (Item& item : list) {
+      if (!item.placed[minorIndex] || item.placed[majorIndex]) continue;
+      GridSpan& span = item.span[minorIndex];
+      span.start = std::clamp(span.start, 0, std::max(minor.explicitTracks - 1, 0));
+      span.end = std::clamp(span.end, span.start + 1, std::max(minor.explicitTracks, span.start + 1));
+    }
+  }
 
   // Step 1: what is not auto-positioned takes its place.
   Occupancy occupancy;

@@ -63,10 +63,7 @@ LayoutUnit growthPotential(const GridTrack& t, Contribution type, bool enforceIn
       return (t.growthLimit - (t.baseSize + t.itemIncurredIncrease)).clampNegativeToZero();
     case Contribution::IntrinsicMaximums: case Contribution::MaxContentMaximums:
       if (enforceInfinitelyGrowable && t.growthLimit != kIndefiniteSize && !t.infinitelyGrowable) return LayoutUnit();
-      if (t.fitContentLimit != kIndefiniteSize) {
-        const LayoutUnit current = t.growthLimit == kIndefiniteSize ? LayoutUnit() : t.growthLimit;
-        return (t.fitContentLimit - current - t.itemIncurredIncrease).clampNegativeToZero();
-      }
+      if (t.fitContentLimit != kIndefiniteSize) return (t.fitContentLimit - affectedSize(t, type) - t.itemIncurredIncrease).clampNegativeToZero();
       return kIndefiniteSize;
     case Contribution::FreeSpace:
       return (t.growthLimit - t.baseSize).clampNegativeToZero();
@@ -131,7 +128,7 @@ void distributeExtraSpace(LayoutUnit extraSpace, Contribution type, std::vector<
 
 }  // namespace
 
-// --- §12.3 initialize track sizes ------------------------------------------------------------------------------------------
+// --- §12.4 initialize track sizes ------------------------------------------------------------------------------------------
 
 void GridNode::initTracks(GridAxis a) {
   GridAxisState& st = axis(a);
@@ -209,7 +206,7 @@ LayoutUnit GridNode::totalTrackSize(const GridAxisState& st) const {
   return count > 1 ? total + st.gutter * (count - 1) : total;
 }
 
-// §11.1 step 5: the tracks are aligned within the grid container by align-content and justify-content (Box Alignment 3 §5).
+// §12.1 step 5: the tracks are aligned within the grid container by align-content and justify-content (Box Alignment 3 §5).
 void GridNode::cacheFinalGeometry(GridAxis a, GridSizingConstraint constraint) {
   GridAxisState& st = axis(a);
   LayoutUnit start = bspStart(a), distribution;
@@ -264,7 +261,7 @@ void GridNode::cacheFinalGeometry(GridAxis a, GridSizingConstraint constraint) {
   st.endOffset = count > 0 ? position - st.fullGutter : position;
 }
 
-// §9.3: a subgrid's tracks in a subgridded axis are the parent's. Its margin, border and padding take their room at the
+// §9: a subgrid's tracks in a subgridded axis are the parent's. Its margin, border and padding take their room at the
 // edges, the half of a gap difference at the lines inside.
 void GridNode::deriveGeometryFromParent(GridAxis own) {
   GridAxisState& st = axis(own);
@@ -286,23 +283,26 @@ void GridNode::deriveGeometryFromParent(GridAxis own) {
     for (int i = 0; i < n; ++i) st.lastIndefinite[i] = i;
     return;
   }
-  const LayoutUnit halfDelta = (st.gutter - from.gutter) / 2;
+  // The difference goes by the parent's gap as it stands, with what content alignment adds to it.
+  const LayoutUnit halfDelta = (st.gutter - from.fullGutter) / 2;
   const LayoutUnit startEdge = subgridStartEdge(own), endEdge = subgridEndEdge(own);
   const LayoutUnit marginStart = startEdge - bspStart(own);
   const LayoutUnit areaStart = from.offsets[span.start];
-  const LayoutUnit areaEnd = from.offsets[span.end - 1] + (from.sizes[span.end - 1] == kIndefiniteSize ? LayoutUnit() : from.sizes[span.end - 1]);
+  const auto isIndefinite = [&](int track) { return from.lastIndefinite[track] == track; };
+  const LayoutUnit areaEnd = from.offsets[span.end - 1] + (isIndefinite(span.end - 1) ? LayoutUnit() : from.sizes[span.end - 1]);
   int lastIndefinite = -1;
   for (int k = 0; k < n; ++k) {
     const int p = reversed ? span.end - 1 - k : span.start + k;
     const LayoutUnit size = from.sizes[p];
-    if (size == kIndefiniteSize) {
+    if (isIndefinite(p)) {
       lastIndefinite = k;
     } else {
       const LayoutUnit trackStart = reversed ? areaEnd - (from.offsets[p] + size) : from.offsets[p] - areaStart;
       const LayoutUnit start = trackStart + (k == 0 ? startEdge : halfDelta);
       const LayoutUnit end = trackStart + size - (k == n - 1 ? endEdge : halfDelta);
       st.offsets[k] = start - marginStart;
-      st.sizes[k] = (end - start).clampNegativeToZero();
+      // Below nothing when the gap takes more than the track has: a span still comes out as the distance between its lines.
+      st.sizes[k] = end - start;
       if (static_cast<int>(from.majorBaselines.size()) == from.trackCount && from.hasBaselineItems) {
         FontHeight major = reversed ? from.minorBaselines[p] : from.majorBaselines[p];
         FontHeight minor = reversed ? from.majorBaselines[p] : from.minorBaselines[p];
@@ -338,40 +338,44 @@ void GridNode::sizeTracks(GridAxis a, GridSizingConstraint constraint, bool* nee
   std::vector<GridSizingItem> items = collectSizingItems(a);
   GridAxisState& st = axis(a);
   st.hasBaselineItems = false;
-  for (const GridSizingItem& si : items) st.hasBaselineItems = st.hasBaselineItems || si.item->isBaselineAligned(si.ownerAxis);
-  if (st.hasBaselineItems) computeBaselines(a, items);
+  for (const GridSizingItem& si : items) st.hasBaselineItems = st.hasBaselineItems || (si.item && si.item->isBaselineAligned(si.ownerAxis));
+  if (st.hasBaselineItems) computeBaselines(a, items, false);
   resolveIntrinsicTrackSizes(a, constraint, items);
   maximizeTracks(a, constraint);
   expandFlexibleTracks(a, constraint, items);
   stretchAutoTracks(a, constraint);
-  // §11.1 steps 3 and 4: contributions along the inline axis that went by rows not sized yet get measured again.
+  // §12.1 steps 3 and 4: contributions along the inline axis that said they go by the block size get measured again with the rows
+  // known. As in Chrome, not for what is in a subgrid.
   if (needsAdditionalPass && a == GridAxis::Columns) {
     for (const GridSizingItem& si : items) {
-      if (si.dependsOnRows) *needsAdditionalPass = true;
+      if (si.dependsOnRows && si.owner == this) *needsAdditionalPass = true;
     }
   }
 }
 
-// Box Alignment 3 §9.3: baseline-sharing groups, per first and last track of what the items span. Measured before the
+// Box Alignment 3 §9: baseline-sharing groups, per first and last track of what the items span. Measured before the
 // tracks are sized: baseline-aligned items do not stretch in this axis, so the size of the area does not matter to them.
-void GridNode::computeBaselines(GridAxis a, std::vector<GridSizingItem>& items) {
+void GridNode::computeBaselines(GridAxis a, std::vector<GridSizingItem>& items, bool isFinal) {
   GridAxisState& st = axis(a);
   const FontHeight none{LayoutUnit::min(), LayoutUnit::min()};
   st.majorBaselines.assign(st.trackCount, none);
   st.minorBaselines.assign(st.trackCount, none);
   for (GridSizingItem& si : items) {
-    if (!si.item->isBaselineAligned(si.ownerAxis)) continue;
-    const GridNode::ItemBaseline b = si.owner->measuredBaseline(si);
-    if (b.major) {
-      FontHeight& group = st.majorBaselines[si.span.start];
-      group.ascent = gfx::layoutMax(group.ascent, b.ascent);
-      group.descent = gfx::layoutMax(group.descent, b.descent);
-    } else {
-      FontHeight& group = st.minorBaselines[si.span.end - 1];
-      group.ascent = gfx::layoutMax(group.ascent, b.ascent);
-      group.descent = gfx::layoutMax(group.descent, b.descent);
-    }
+    if (!si.item || !si.item->isBaselineAligned(si.ownerAxis)) continue;
+    const GridNode::ItemBaseline b = si.owner->measuredBaseline(si, isFinal);
+    FontHeight& group = b.major ? st.majorBaselines[si.span.start] : st.minorBaselines[si.span.end - 1];
+    group.ascent = gfx::layoutMax(group.ascent, b.ascent);
+    group.descent = gfx::layoutMax(group.descent, b.descent);
   }
+}
+
+// Once the tracks are final items are measured again for their baselines, as they will be laid out: what they do in their area
+// (percentages of it, for one) may have moved them.
+void GridNode::finalizeBaselines(GridAxis a) {
+  GridAxisState& st = axis(a);
+  if (st.isSubgridded() || !st.hasBaselineItems) return;
+  std::vector<GridSizingItem> items = collectSizingItems(a);
+  computeBaselines(a, items, true);
 }
 
 // §12.5.
@@ -421,6 +425,8 @@ void GridNode::accommodateItems(GridAxis a, GridContribution type, GridSizingIte
   std::vector<GridTrackShare> grow;
   for (GridSizingItem** it = begin; it != end; ++it) {
     GridSizingItem& si = **it;
+    // The edge of a subgrid raises base sizes only: its track stays open to what spans it, as one without any item (§12.5.1).
+    if (!si.item && type != Contribution::IntrinsicMinimums) continue;
     grow.clear();
     LayoutUnit spanned = st.gutter * (si.span.size() - 1);
     double flexSum = 0;

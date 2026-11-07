@@ -1,5 +1,5 @@
-// Grid items: their alignment (CSS Grid 2 §10, Box Alignment 3 §6), constraint spaces and size contributions (§11.5, §6.6), and
-// how the items of subgrids take part in sizing the tracks they share (§9.3). Owned by layout-grid.
+// Grid items: their alignment (CSS Grid 2 §11, Box Alignment 3 §6), constraint spaces and size contributions (§12.5, §6.6), and
+// how the items of subgrids take part in sizing the tracks they share (§9). Owned by layout-grid.
 #include <algorithm>
 
 #include "layout/container/container_hook.h"
@@ -78,7 +78,7 @@ BoxStrut GridNode::itemMargins(const GridItem& item, LayoutUnit inlineBase) cons
   return computeMarginsInContainer(*item.style, inlineBase.clampIndefiniteToZero(), wd_);
 }
 
-// §9.3: the margin, border and padding of a subgrid at the edges of the tracks it shares.
+// §9: the margin, border and padding of a subgrid at the edges of the tracks it shares.
 LayoutUnit GridNode::subgridStartEdge(GridAxis own) const {
   const GridAxis p = parentAxisFor(own);
   const BoxStrut margins = parent_->itemMargins(*parentItem_, parent_->spanSize(GridAxis::Columns, parentItem_->area.columns));
@@ -97,7 +97,12 @@ LogicalSize GridNode::areaSize(const GridItem& item) const {
   return {spanSize(GridAxis::Columns, item.area.columns), spanSize(GridAxis::Rows, item.area.rows)};
 }
 
-// §10.3-§10.4 and §6.2: what its alignment properties and auto margins say about an item in each axis. Chrome's rules: a
+LogicalSize GridNode::finalAreaSize(const GridItem& item) const {
+  const LogicalSize area = areaSize(item);
+  return {area.inlineSize.clampIndefiniteToZero(), area.blockSize.clampIndefiniteToZero()};
+}
+
+// §11.2-§11.4 and §6.2: what its alignment properties and auto margins say about an item in each axis. Chrome's rules: a
 // `normal` box stretches (implicitly: an aspect ratio still counts), auto margins take precedence and are safe.
 void GridNode::initItem(GridItem& item) {
   const style::ComputedStyle& s = *item.style;
@@ -176,7 +181,13 @@ WritingMode GridNode::baselineModeOf(const GridItem& item, GridAxis a) const {
   return wd_.isLtr() ? WritingMode::VerticalLr : WritingMode::VerticalRl;
 }
 
-// Box Alignment 3 §9.3: where an item's baseline is in axis `a`, from the start of its margin box and from the end.
+// Box Alignment 3 §9.1: a box without a baseline has one at its under edge, or its middle on the central baseline.
+LayoutUnit GridNode::synthesizedBaseline(WritingDirectionMode wd, LayoutUnit size) const {
+  if (fontBaselineOf(style()) == FontBaseline::Central) return size / 2;
+  return wd.isFlippedLines() ? LayoutUnit() : size;
+}
+
+// Box Alignment 3 §9: where an item's baseline is in axis `a`, from the start of its margin box and from the end.
 GridNode::ItemBaseline GridNode::baselineOf(const GridItem& item, GridAxis a, const PhysicalBoxFragment& fragment, const BoxStrut& margins) const {
   const LogicalSize logical = toLogicalSize(fragment.size(), wd_.mode);
   const LayoutUnit size = a == GridAxis::Columns ? logical.inlineSize : logical.blockSize;
@@ -186,21 +197,20 @@ GridNode::ItemBaseline GridNode::baselineOf(const GridItem& item, GridAxis a, co
   const size_t index = axisIndex(a);
   std::optional<LayoutUnit> real;
   if (mode == item.wd.mode) real = item.lastBaseline[index] ? fragment.lastBaseline() : fragment.firstBaseline();
-  LayoutUnit fromModeStart;
-  if (real) {
-    fromModeStart = *real;
-  } else if (fontBaselineOf(style()) == FontBaseline::Central) {
-    fromModeStart = size / 2;
-  } else {
-    fromModeStart = modeWd.isFlippedLines() ? LayoutUnit() : size;  // the under edge of the box
-  }
+  const LayoutUnit fromModeStart = real ? *real : synthesizedBaseline(modeWd, size);
   const LayoutUnit distance = reversed ? size - fromModeStart : fromModeStart;
   return {along(margins, a, true) + distance, size - distance + along(margins, a, false), item.majorBaseline[index]};
 }
 
-GridNode::ItemBaseline GridNode::measuredBaseline(GridSizingItem& si) {
-  const RefPtr<const LayoutResult> result = measureItem(si);
-  const BoxStrut margins = itemMargins(*si.item, si.ownerAxis == GridAxis::Columns ? LayoutUnit() : spanSize(GridAxis::Columns, si.item->area.columns));
+GridNode::ItemBaseline GridNode::measuredBaseline(GridSizingItem& si, bool isFinal) {
+  RefPtr<const LayoutResult> result;
+  if (isFinal) {
+    syncSubgridCache(*si.item);
+    result = BlockNode(si.item->box).layout(layoutSpace(*si.item, finalAreaSize(*si.item)));
+  } else {
+    result = measureItem(si);
+  }
+  const BoxStrut margins = itemMargins(*si.item, !isFinal && si.ownerAxis == GridAxis::Columns ? LayoutUnit() : spanSize(GridAxis::Columns, si.item->area.columns));
   ItemBaseline b = baselineOf(*si.item, si.ownerAxis, result->fragment(), margins);
   if (si.isReversed) {
     std::swap(b.ascent, b.descent);
@@ -219,21 +229,40 @@ ConstraintSpace GridNode::itemSpace(const GridItem& item, CacheSlot slot, Logica
   b.setIsPaintedAtomically(true);
   const style::ComputedStyle& s = *item.style;
   const BoxStrut margins = itemMargins(item, area.inlineSize);
-  // §9.3: a subgrid's size in a subgridded axis is its area less its margins.
-  if (item.isSubgriddedIn(GridAxis::Columns) && area.inlineSize != kIndefiniteSize)
-    fixed.inlineSize = (area.inlineSize - margins.inlineSum()).clampNegativeToZero();
-  if (item.isSubgriddedIn(GridAxis::Rows) && area.blockSize != kIndefiniteSize)
-    fixed.blockSize = (area.blockSize - margins.blockSum()).clampNegativeToZero();
+  // §9: a subgrid's size in a subgridded axis is its area less its margins, at least its own borders and padding.
+  if (item.subgrid) {
+    const BoxStrut bp = item.box->borderWidths().toLogical(wd_) + computePhysicalPadding(s, area.inlineSize.clampIndefiniteToZero()).toLogical(wd_);
+    if (item.isSubgriddedIn(GridAxis::Columns) && area.inlineSize != kIndefiniteSize)
+      fixed.inlineSize = gfx::layoutMax((area.inlineSize - margins.inlineSum()).clampNegativeToZero(), bp.inlineSum());
+    if (item.isSubgriddedIn(GridAxis::Rows) && area.blockSize != kIndefiniteSize)
+      fixed.blockSize = gfx::layoutMax((area.blockSize - margins.blockSum()).clampNegativeToZero(), bp.blockSum());
+  }
   AutoSizeBehavior inlineAuto = item.autoBehavior[item.parallel ? 0 : 1], blockAuto = item.autoBehavior[item.parallel ? 1 : 0];
   LayoutUnit& ownFixedInline = item.parallel ? fixed.inlineSize : fixed.blockSize;
   LayoutUnit& ownFixedBlock = item.parallel ? fixed.blockSize : fixed.inlineSize;
-  if (item.hasRatio && !item.subgrid) {
-    // CSS Grid 2 §10.3, CSS Sizing 4 §4.1, as Chrome resolves it for a box with an aspect ratio and auto sizes: in the block
+  const LayoutUnit ownAreaInline = item.parallel ? area.inlineSize : area.blockSize, ownAreaBlock = item.parallel ? area.blockSize : area.inlineSize;
+  // CSS Sizing 3 §5.1: a percentage of an indefinite size behaves as auto.
+  const auto behavesAuto = [](const style::Length& l, LayoutUnit base) { return l.isAuto() || (l.hasPercent() && base == kIndefiniteSize); };
+  const bool autoInline = behavesAuto(logicalWidthLength(s, LengthKind::Main), ownAreaInline);
+  const bool autoBlock = behavesAuto(logicalHeightLength(s, LengthKind::Main), ownAreaBlock);
+  const LayoutUnit marginsInline = sumAlong(margins, item.parallel ? GridAxis::Columns : GridAxis::Rows);
+  const LayoutUnit marginsBlock = sumAlong(margins, item.parallel ? GridAxis::Rows : GridAxis::Columns);
+  if (item.box->isReplaced() && autoInline && autoBlock) {
+    // §11.3: only explicit `stretch` stretches a replaced box; the other side goes by the natural ratio, if it has one.
+    const bool stretchInline = inlineAuto == AutoSizeBehavior::StretchExplicit && ownAreaInline != kIndefiniteSize;
+    const bool stretchBlock = blockAuto == AutoSizeBehavior::StretchExplicit && ownAreaBlock != kIndefiniteSize;
+    const gfx::IntrinsicSize natural = static_cast<const LayoutReplaced*>(item.box)->intrinsicSize();
+    std::optional<double> ratio;
+    if (natural.aspectRatio && *natural.aspectRatio > 0) ratio = static_cast<double>(*natural.aspectRatio);
+    else if (natural.width && natural.height && *natural.width > 0 && *natural.height > 0) ratio = static_cast<double>(*natural.width) / *natural.height;
+    if (ratio && !item.wd.isHorizontal()) ratio = 1 / *ratio;
+    if (stretchInline) ownFixedInline = (ownAreaInline - marginsInline).clampNegativeToZero();
+    if (stretchBlock) ownFixedBlock = (ownAreaBlock - marginsBlock).clampNegativeToZero();
+    if (ratio && stretchInline && !stretchBlock) ownFixedBlock = LayoutUnit(ownFixedInline.toDouble() / *ratio);
+    if (ratio && stretchBlock && !stretchInline) ownFixedInline = LayoutUnit(ownFixedBlock.toDouble() * *ratio);
+  } else if (item.hasRatio && !item.subgrid) {
+    // CSS Grid 2 §11.3, CSS Sizing 4 §4.1, as Chrome resolves it for a box with an aspect ratio and auto sizes: in the block
     // axis `normal` stretches only when the inline axis has no stretch of its own; the other side comes from the ratio.
-    const bool autoInline = logicalWidthLength(s, LengthKind::Main).isAuto(), autoBlock = logicalHeightLength(s, LengthKind::Main).isAuto();
-    const LayoutUnit ownAreaInline = item.parallel ? area.inlineSize : area.blockSize, ownAreaBlock = item.parallel ? area.blockSize : area.inlineSize;
-    const LayoutUnit marginsInline = sumAlong(margins, item.parallel ? GridAxis::Columns : GridAxis::Rows);
-    const LayoutUnit marginsBlock = sumAlong(margins, item.parallel ? GridAxis::Rows : GridAxis::Columns);
     if (autoInline && autoBlock && !item.box->isReplaced()) {
       const bool blockFirst = blockAuto == AutoSizeBehavior::StretchExplicit ? inlineAuto != AutoSizeBehavior::StretchExplicit
                                                                              : blockAuto == AutoSizeBehavior::StretchImplicit && inlineAuto == AutoSizeBehavior::FitContent;
@@ -242,6 +271,13 @@ ConstraintSpace GridNode::itemSpace(const GridItem& item, CacheSlot slot, Logica
                             computePhysicalPadding(s, area.inlineSize.clampIndefiniteToZero()).toLogical(item.wd);
         ownFixedBlock = gfx::layoutMax((ownAreaBlock - marginsBlock).clampNegativeToZero(), bp.blockSum());
         ownFixedInline = inlineFromRatio(s, ownFixedBlock, bp);
+        // CSS Sizing 4 §5.1: the automatic minimum size of a box with a ratio is its min-content size, unless it scrolls.
+        if (logicalWidthLength(s, LengthKind::Min).isAuto() && !isScrollContainerAfterPropagation(*item.box)) {
+          ConstraintSpaceBuilder forContent(*m_.space, item.wd, true);
+          forContent.setAvailableSize({kIndefiniteSize, kIndefiniteSize});
+          forContent.setPercentageResolutionSize({kIndefiniteSize, kIndefiniteSize});
+          ownFixedInline = gfx::layoutMax(ownFixedInline, BlockNode(item.box).computeIntrinsicSizes(MinMaxSizesType::Content, forContent.toConstraintSpace()).sizes.minSize);
+        }
       } else if (blockAuto == AutoSizeBehavior::StretchImplicit) {
         blockAuto = AutoSizeBehavior::FitContent;
       }
@@ -270,7 +306,7 @@ ConstraintSpace GridNode::itemSpace(const GridItem& item, CacheSlot slot, Logica
   return b.toConstraintSpace();
 }
 
-// §11.5: an item is measured with nothing known of the axis being sized, and what is known of the other.
+// §12.5: an item is measured with nothing known of the axis being sized, and what is known of the other.
 ConstraintSpace GridNode::measureSpace(const GridItem& item, GridAxis a, std::optional<LayoutUnit> fixedInline) const {
   LogicalSize area = areaSize(item);
   if (a == GridAxis::Columns) area.inlineSize = kIndefiniteSize;
@@ -296,19 +332,19 @@ void GridNode::syncSubgridCache(GridItem& item) {
     geometry.insert(geometry.end(), st.offsets.begin(), st.offsets.end());
     geometry.insert(geometry.end(), st.sizes.begin(), st.sizes.end());
   }
-  auto* link = static_cast<GridSubgridLink*>(item.box->algorithmData());
-  if (link->lastGeometry == geometry) return;
-  link->lastGeometry = std::move(geometry);
+  GridBoxData* data = subgrid->boxData_;
+  if (data->lastGeometry == geometry) return;
+  data->lastGeometry = std::move(geometry);
   item.box->clearLayoutResults();
 }
 
-// --- §11.5, §12.5 contributions --------------------------------------------------------------------------------------------
+// --- §12.5 contributions --------------------------------------------------------------------------------------------------
 
 void GridNode::appendSizingItems(GridAxis a, const GridAxisState& sizing, int offset, bool reversed, LayoutUnit startExtra, LayoutUnit endExtra,
                                  std::vector<GridSizingItem>& out) {
   const GridAxisState& st = axis(a);
   const int n = st.trackCount;
-  // §9.3: a gap difference with the parent is half on each side of a line inside the subgrid.
+  // §9: a gap difference with the parent is half on each side of a line inside the subgrid.
   const LayoutUnit halfDelta = st.isSubgridded() ? (st.gutter - parent_->axis(parentAxisFor(a)).gutter) / 2 : LayoutUnit();
   for (GridItem& item : items_) {
     const GridSpan own = item.span(a);
@@ -318,9 +354,26 @@ void GridNode::appendSizingItems(GridAxis a, const GridAxisState& sizing, int of
       GridNode& subgrid = *item.subgrid;
       const GridAxis childAxis = subgrid.axisForParentAxis(a);
       const bool childReversed = subgrid.isReversedAgainstParent(childAxis);
-      subgrid.appendSizingItems(childAxis, sizing, mapped.start, reversed != childReversed,
-                                subgrid.subgridStartEdge(childAxis) + (childReversed ? itemEnd : itemStart),
-                                subgrid.subgridEndEdge(childAxis) + (childReversed ? itemStart : itemEnd), out);
+      const LayoutUnit edgeStart = subgrid.subgridStartEdge(childAxis) + (childReversed ? itemEnd : itemStart);
+      const LayoutUnit edgeEnd = subgrid.subgridEndEdge(childAxis) + (childReversed ? itemStart : itemEnd);
+      subgrid.appendSizingItems(childAxis, sizing, mapped.start, reversed != childReversed, edgeStart, edgeEnd, out);
+      // §9: the edges of a subgrid make room for its margin, border and padding also where no item is. Chrome has one
+      // hypothetical item in each edge track for that, of that size; the spec's takes its span and sizes from what is next to it.
+      GridSizingItem startEdge, endEdge;
+      startEdge.owner = endEdge.owner = this;
+      startEdge.sizing = endEdge.sizing = &sizing;
+      startEdge.ownerAxis = endEdge.ownerAxis = a;
+      startEdge.span = GridSpan{mapped.start, mapped.start + 1};
+      endEdge.span = GridSpan{mapped.end - 1, mapped.end};
+      startEdge.extraStart = reversed != childReversed ? edgeEnd : edgeStart;
+      endEdge.extraEnd = reversed != childReversed ? edgeStart : edgeEnd;
+      if (mapped.size() == 1) {
+        startEdge.extraEnd = endEdge.extraEnd;
+        out.push_back(std::move(startEdge));
+      } else {
+        out.push_back(std::move(startEdge));
+        out.push_back(std::move(endEdge));
+      }
       continue;
     }
     GridSizingItem si;
@@ -355,14 +408,24 @@ std::vector<GridSizingItem> GridNode::collectSizingItems(GridAxis a) {
 MinMaxSizes GridNode::itemInlineSizes(GridSizingItem& si) {
   if (si.inlineSizes) return *si.inlineSizes;
   GridItem& item = *si.item;
+  const LayoutUnit crossArea = si.ownerAxis == GridAxis::Columns ? spanSize(GridAxis::Rows, item.area.rows) : spanSize(GridAxis::Columns, item.area.columns);
+  if (item.inlineSizes && item.inlineSizesCrossArea == crossArea) {
+    if (item.inlineSizes->dependsOnBlockConstraints) {
+      dependsOnBlockConstraints_ = true;
+      if (si.ownerAxis == GridAxis::Columns) si.dependsOnRows = true;
+    }
+    si.inlineSizes = item.inlineSizes->sizes;
+    return item.inlineSizes->sizes;
+  }
   const ConstraintSpace space = measureSpace(item, si.ownerAxis, std::nullopt);
   const BlockNode node(item.box);
   MinMaxSizesResult result;
   const AutoSizeBehavior blockBehavior = item.autoBehavior[item.parallel ? 1 : 0];
+  const style::Length& mainInline = logicalWidthLength(*item.style, LengthKind::Main);
   if (item.hasRatio && !item.box->isReplaced() && !item.subgrid && blockBehavior != AutoSizeBehavior::FitContent &&
-      logicalWidthLength(*item.style, LengthKind::Main).isAuto() && logicalHeightLength(*item.style, LengthKind::Main).isAuto()) {
+      (mainInline.isAuto() || mainInline.hasPercent()) && logicalHeightLength(*item.style, LengthKind::Main).isAuto()) {
     // CSS Sizing 4 §4.1: an item that may stretch in its block axis goes by the ratio from a block size that is known. Until the
-    // rows are known its content counts; §11.1 measures it again then.
+    // rows are known its content counts; §12.1 measures it again then.
     result.dependsOnBlockConstraints = true;
     const LayoutUnit area = item.parallel ? spanSize(GridAxis::Rows, item.area.rows) : spanSize(GridAxis::Columns, item.area.columns);
     if (area != kIndefiniteSize) {
@@ -388,6 +451,8 @@ MinMaxSizes GridNode::itemInlineSizes(GridSizingItem& si) {
     if (si.ownerAxis == GridAxis::Columns) si.dependsOnRows = true;
   }
   si.inlineSizes = result.sizes;
+  item.inlineSizes = result;
+  item.inlineSizesCrossArea = crossArea;
   return result.sizes;
 }
 
@@ -397,7 +462,7 @@ RefPtr<const LayoutResult> GridNode::measureItem(GridSizingItem& si) {
   const ConstraintSpace space = measureSpace(item, si.ownerAxis, std::nullopt);
   const BlockNode node(item.box);
   if (space.availableSize().inlineSize == kIndefiniteSize) {
-    // §11.5 and CSS Writing Modes 4 §7.3 as Chrome has them: an orthogonal item with nothing known of its inline axis is
+    // §12.5 and CSS Writing Modes 4 §7.3 as Chrome has them: an orthogonal item with nothing known of its inline axis is
     // given its max-content size there.
     return node.layout(measureSpace(item, si.ownerAxis, itemInlineSizes(si).maxSize));
   }
@@ -405,7 +470,7 @@ RefPtr<const LayoutResult> GridNode::measureItem(GridSizingItem& si) {
 }
 
 // The size of an item in its block axis, for the contribution in the axis being sized. A baseline-aligned item counts with its
-// shim (§12.4 step 1): the room baseline alignment makes it take in the track.
+// shim (§12.5 step 1): the room baseline alignment makes it take in the track.
 LayoutUnit GridNode::itemBlockSize(GridSizingItem& si) {
   if (si.blockSize) return *si.blockSize;
   GridItem& item = *si.item;
@@ -413,6 +478,7 @@ LayoutUnit GridNode::itemBlockSize(GridSizingItem& si) {
   const PhysicalBoxFragment& fragment = result->fragment();
   LayoutUnit size = toLogicalSize(fragment.size(), item.wd.mode).blockSize;
   const GridAxis a = si.ownerAxis;
+  // §12.1 step 3: the size in the inline axis of the grid of an orthogonal item goes by the rows, not known in the first pass.
   if (a == GridAxis::Columns && spanSize(GridAxis::Rows, item.area.rows) == kIndefiniteSize) si.dependsOnRows = true;
   if (item.isBaselineAligned(a) && si.sizing && static_cast<int>(si.sizing->majorBaselines.size()) == si.sizing->trackCount) {
     ItemBaseline own = measuredBaseline(si);
@@ -428,9 +494,10 @@ LayoutUnit GridNode::itemBlockSize(GridSizingItem& si) {
   return size;
 }
 
-// §11.5 and §6.6: the outer size an item needs in the axis being sized, by kind of contribution. Under min- and max-content
+// §12.5 and §6.6: the outer size an item needs in the axis being sized, by kind of contribution. Under min- and max-content
 // constraints Chrome takes these same contributions, not the spec's limited ones: only the free space differs (§12.2).
 LayoutUnit GridNode::contribution(GridSizingItem& si, GridContribution type, GridSizingConstraint, const GridAxisState& sizing) {
+  if (!si.item) return si.extraSum();  // the edge of a subgrid
   GridItem& item = *si.item;
   const GridAxis a = si.ownerAxis;
   const bool forColumns = a == GridAxis::Columns;
