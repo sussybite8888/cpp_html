@@ -1005,7 +1005,6 @@ RefPtr<const LayoutResult> GridNode::layout(const BlockBreakToken* token) {
     if (fragmenting) storeFragmentGeometry(intrinsicBlockSize);
   }
   plan_.reset();
-  if (fragmenting) planFragment(token);
   const auto fill = [&](BoxFragmentBuilder& b) {
     b.setBorders(m_.borders);
     b.setPadding(m_.padding);
@@ -1016,7 +1015,7 @@ RefPtr<const LayoutResult> GridNode::layout(const BlockBreakToken* token) {
     b.setBfcLineOffset(space.bfcOffset().lineOffset);
     b.setBfcBlockOffset(space.bfcOffset().blockOffset);
     // CSS Fragmentation 3 §4.4: a grid that does not break (a scroll container, say) is one piece.
-    if (involvedInBlockFragmentation(space) && !plan_) b.setIsMonolithic(true);
+    if (involvedInBlockFragmentation(space) && !fragmenting) b.setIsMonolithic(true);
     const style::ComputedStyle& s = style();
     // Whether another block size around the grid changes this result (BlockNode::layout).
     if (hasPercentOrStretch(logicalHeightLength(s, LengthKind::Main)) || hasPercentOrStretch(logicalHeightLength(s, LengthKind::Min)) ||
@@ -1032,6 +1031,7 @@ RefPtr<const LayoutResult> GridNode::layout(const BlockBreakToken* token) {
   }
   finalizeBaselines(GridAxis::Columns);
   finalizeBaselines(GridAxis::Rows);
+  if (fragmenting) planFragment(token);
   placeItems(builder);
   placeOutOfFlow(builder);
   if (plan_) finishFragment(builder, intrinsicBlockSize);
