@@ -254,7 +254,7 @@ TEST(LayoutTree, WhitespaceOnlyTextSuppression) {
   EXPECT_EQ(p.dump("afterbr"), "Br \"\n\"\nInline b\n  Text \"a\"\n");
   EXPECT_EQ(p.dump("aftertext"), "Text \"a \"\nInline b\n  Text \"c\"\n");
   EXPECT_EQ(p.dump("preserved"), "Box anon\n  Text \"  \"\nBox div\n  Text \"a\"\nBox anon\n  Text \"  \"\n");
-  EXPECT_EQ(p.dump("tbl"), "Box div\n");
+  EXPECT_EQ(p.dump("tbl"), "Box anon\n  Box div\n");
 }
 
 TEST(LayoutTree, WbrIsABreakOpportunityObject) {
@@ -288,10 +288,9 @@ TEST(LayoutTree, ContentImageReplacesElement) {
 }
 
 TEST(LayoutTree, TableAndRubyDoNotGetBlockWrappers) {
-  // The fixups (table_fixup, ruby_fixup) are other packages'; the call sites run and leave text alone until they land.
   Page p(u"<!doctype html><style>.t{display:table}</style><body><div class=t id=t>a<div>b</div></div>"
          u"<ruby id=r>a<rt>b</rt></ruby><span id=s><td>c</td></span>");
-  EXPECT_EQ(p.dump("t"), "Text \"a\"\nBox div\n  Text \"b\"\n");
+  EXPECT_EQ(p.dump("t"), "Box anon\n  Box anon\n    Box anon\n      Text \"a\"\n      Box div\n        Text \"b\"\n");
   p.view->layout();
   EXPECT_TRUE(p.view->rootFragment() != nullptr);
 }
