@@ -371,6 +371,24 @@ TEST(GridAbspos, DescendantInAGridArea) {
   EXPECT_RECT(p.rect("a"), 100, 0, 100, 60);
 }
 
+TEST(GridAnchors, AnchorsInItemsAndAreasReachTheGridFragment) {
+  // CSS Anchor Positioning 1 §2: anchors of the items' subtrees and of out-of-flow boxes the grid places in its areas, in the
+  // grid's coordinates, for OutOfFlowLayoutPart further up.
+  Page p("<div class=g id=g style='position:relative;grid-template-columns:100px 100px;grid-template-rows:60px 60px;padding:5px'>"
+         "<div></div><div style='padding:7px'><span id=x style='display:block;height:4px;anchor-name:--x'></span></div>"
+         "<div id=y style='position:absolute;grid-column:2/3;grid-row:2/3;inset:0;anchor-name:--y'></div></div>");
+  const AnchorQuery* query = fragmentOf(p, "g").anchorQuery();
+  ASSERT_TRUE(query != nullptr);
+  const AnchorReference* x = query->find(AtomicString("--x"));
+  ASSERT_TRUE(x != nullptr);
+  EXPECT_EQ(x->anchor, p.el("x").layoutObject());
+  EXPECT_EQ(x->rect, (PhysicalRect{{LayoutUnit(112), LayoutUnit(12)}, {LayoutUnit(86), LayoutUnit(4)}}));
+  const AnchorReference* y = query->find(AtomicString("--y"));
+  ASSERT_TRUE(y != nullptr);
+  EXPECT_TRUE(y->isOutOfFlow);
+  EXPECT_EQ(y->rect, (PhysicalRect{{LayoutUnit(105), LayoutUnit(65)}, {LayoutUnit(100), LayoutUnit(60)}}));
+}
+
 TEST(GridAbspos, StaticPositionAgainstAnOuterContainingBlock) {
   TEST_SKIP_UNTIL("layout-positioned");  // the wave-0 OutOfFlowLayoutPart does not read StaticPosition::edges
   Page p("<div class=g style='width:300px;height:200px;grid-template-columns:100px;grid-template-rows:60px'><div id=a style='position:absolute;width:10px;height:10px;justify-self:center;align-self:center'></div></div>");

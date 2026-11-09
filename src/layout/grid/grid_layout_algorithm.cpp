@@ -885,9 +885,19 @@ void GridNode::placeOutOfFlow(BoxFragmentBuilder& builder) {
   // §10.1: every out-of-flow box that has this grid as its containing block and places itself in it, child or not, is laid out
   // here: OutOfFlowLayoutPart only has the padding box of a container for it. So is one with a static position at an edge
   // other than the start.
+  // CSS Anchor Positioning 1: what is placed by an anchor goes to OutOfFlowLayoutPart, which resolves anchor() and
+  // anchor-size() (AnchorEvaluator) against the anchors this grid propagates. Where an inset comes from an anchor, the edge
+  // of the containing block it is measured from does not move the box.
+  const auto usesAnchors = [](const style::ComputedStyle& cs) {
+    for (const style::Length* l : {&cs.left(), &cs.right(), &cs.top(), &cs.bottom(), &cs.width(), &cs.height(), &cs.minWidth(),
+                                   &cs.minHeight(), &cs.maxWidth(), &cs.maxHeight()}) {
+      if (l->isCalculated() && l->calculation().hasAnchor()) return true;
+    }
+    return !cs.positionArea().isNone() || cs.positionAnchor().kind == style::PositionAnchor::Kind::Named;
+  };
   const auto takesItsArea = [&](const OutOfFlowCandidate& c) {
     const style::ComputedStyle& cs = c.node.style();
-    if (c.node.box()->containingBlock() != self || !cs.positionArea().isNone() || cs.positionAnchor().kind == style::PositionAnchor::Kind::Named) return false;
+    if (c.node.box()->containingBlock() != self || usesAnchors(cs)) return false;
     return hasGridPlacement(cs) || !(c.staticPosition.edges == StaticPositionEdges());
   };
   std::vector<OutOfFlowCandidate> rest;
