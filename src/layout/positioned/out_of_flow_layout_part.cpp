@@ -482,7 +482,8 @@ void CandidateLayout::setStaticRect(OutOfFlowAxisInput& in, Axis axis) const {
     }
     return;
   }
-  if (isBlockAxisOf(parentWd, axis)) return;
+  // CSS Grid 1 §9.2: in a grid container it is the content box in both axes, as for the sole item of a grid area there.
+  if (isBlockAxisOf(parentWd, axis) && parent.formattingContextKind() != FormattingContextKind::Grid) return;
   PhysicalBoxStrut borders, padding;
   PhysicalSize size;
   PhysicalOffset at;
@@ -545,11 +546,16 @@ void CandidateLayout::fillAxis(Attempt& a, Axis axis, const TryOption& option, s
 
   // Both insets auto: the box goes by its static parent's start and end, not the containing block's (as measured).
   WritingDirectionMode logicalWd = wd_;
+  const LayoutBox* staticParent = nullptr;
   if (bothAuto) {
     const LayoutObject* p = box_->parent();
     while (p && !p->isBox()) p = p->parent();
     if (p) logicalWd = p->style().writingDirection();
+    staticParent = static_cast<const LayoutBox*>(p);
   }
+  // CSS Flexbox 1 §4.1: the static position of a child of a flex container is where flex layout puts it as the sole item, with
+  // align-self in its edges already; justify-self and align-self do nothing more there (as measured).
+  const bool alignedByFlex = staticParent && staticParent->formattingContextKind() == FormattingContextKind::Flex;
   const bool isInlineAxis = wd_.isHorizontal() == (sourceAxis == kX);
   const style::SelfAlignment& self = isInlineAxis ? s.justifySelf() : s.alignSelf();
   const WritingDirectionMode selfWd(s.writingDirection());
@@ -557,7 +563,7 @@ void CandidateLayout::fillAxis(Attempt& a, Axis axis, const TryOption& option, s
   const auto logical = [&](bool isStart, WritingDirectionMode w) {
     return (isStart == startIsLow(w, sourceAxis)) ? AxisAlignment::Start : AxisAlignment::End;
   };
-  switch (self.position) {
+  switch (alignedByFlex ? style::ItemPosition::Normal : self.position) {
     case style::ItemPosition::Legacy: case style::ItemPosition::Auto: case style::ItemPosition::Normal: break;
     case style::ItemPosition::Stretch: alignment = bothAuto ? logical(true, logicalWd) : AxisAlignment::Stretch; break;
     case style::ItemPosition::Baseline: case style::ItemPosition::Start: case style::ItemPosition::FlexStart:

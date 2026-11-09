@@ -76,11 +76,8 @@ struct Page {
     doc->setRenderingHost(nullptr);
     doc->setSelectorEngine(nullptr);
   }
-  // What a document's layout comes to (LayoutView::layout() is to call the second one itself, see the header).
-  void layout() {
-    view->layout();
-    updatePositionedBoxesAfterLayout(*view);
-  }
+  // LayoutView::layout() runs updatePositionedBoxesAfterLayout() itself: the sticky tests below check that it does.
+  void layout() { view->layout(); }
   dom::Element& el(const char* id) { return *doc->getElementById(AtomicString(id)); }
   LayoutBox& box(const char* id) { return static_cast<LayoutBox&>(*el(id).layoutObject()); }
   gfx::DoubleRect rect(const char* id, uint32_t flags = kIncludeScroll | kIncludeSticky | kIncludeAnchorScroll) {
@@ -333,6 +330,23 @@ TEST(PositionedProbe, Tables) {
 TEST(PositionedProbe, StaticPositionInFlexAndGrid) {
   TEST_SKIP_UNTIL("layout-flex");
   expectLikeChrome("static-flex-grid");
+}
+// The parts of static-flex-grid that are this package's (the rest waits for flex and grid layout).
+TEST(PositionedStatic, FlexChildIgnoresSelfAlignmentGridChildAlignsInTheContentBox) {
+  Page p(std::string(kHead) +
+         ".c{position:relative;width:200px;height:100px}.q{position:absolute;width:40px;height:10px}</style>"
+         "<div class=c style='display:flex'><div id=f class=q style='justify-self:end;align-self:end'></div></div>"
+         "<div class=c style='display:flex;flex-wrap:wrap-reverse'><div id=w class=q style='align-self:flex-end;justify-self:center'></div></div>"
+         "<div class=c style='display:grid'><div id=g class=q style='align-self:end;justify-self:center'></div></div>"
+         "<div class=c><div id=b class=q style='align-self:end;justify-self:end'></div></div>");
+  const gfx::DoubleRect f = p.rect("f"), w = p.rect("w"), g = p.rect("g"), b = p.rect("b");
+  EXPECT_EQ(f.x, 0);   // Chrome: justify-self does nothing for a child of a flex container
+  EXPECT_EQ(f.y, 0);   // nor does align-self beyond the static position flex layout gives
+  EXPECT_EQ(w.x, 0);
+  EXPECT_EQ(g.x, 80);  // a grid container's child aligns in its content box in both axes
+  EXPECT_EQ(g.y, 200 + 90);
+  EXPECT_EQ(b.x, 160);  // a block container's: its content box in its inline axis only,
+  EXPECT_EQ(b.y, 290);  // the static position itself in its block axis
 }
 TEST(PositionedProbe, ScrolledAnchors) {
   for (const std::string& d : compareWithChrome("anchor-scroll", {}, scrollAsTheProbeScriptDoes)) ADD_FAILURE() << d;

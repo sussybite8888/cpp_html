@@ -622,7 +622,7 @@ TEST(PaintScroll, StickyOffsetComesFromLayout) {
   PaintPropertyTreeBuilder().update(*p.view, layers, trees);
   const BoxPaintProperties* props = trees.propertiesFor(p.box("s"));
   ASSERT_TRUE(props);
-  if (props->ownSticky == 0) TEST_SKIP_UNTIL("layout-positioned");   // StickyConstraints are not computed yet
+  ASSERT_TRUE(props->ownSticky != 0);   // layout filled the StickyConstraints
   EXPECT_PIXEL(px, 10, 10, kBlue);
 }
 

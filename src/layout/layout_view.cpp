@@ -9,6 +9,7 @@
 #include "layout/layout_input_node.h"
 #include "layout/layout_result.h"
 #include "layout/layout_tree_builder.h"
+#include "layout/positioned/out_of_flow_layout_part.h"
 #include "layout/scroll/scrollable_area.h"
 #include "style/animation/scroll_timeline_source.h"
 #include "style/style_engine.h"
@@ -81,6 +82,9 @@ void LayoutView::layout() {
   BlockNode(this).layout(space);
   // Keep the viewport scroll offset valid for the new document size (CSSOM View §6 "clamped" scroll position).
   viewportScroller().setScrollOffset(viewportScroller().scrollOffset(), ScrollType::Clamping);
+  // Sticky constraints and anchor scroll snapshots need the whole fragment tree (CSS Position 3 §3.4, CSS Anchor
+  // Positioning 1 §3.5); the snapshot also needs the clamped scroll offset.
+  updatePositionedBoxesAfterLayout(*this);
 }
 
 // CSSOM View §6.1 scrolling area of the viewport: the ICB united with the root's scrollable overflow, clipped at the

@@ -777,7 +777,6 @@ TEST(HeadlessRenderer, ScrollToScrollsAPageWithAStickyBox) {
 // CSS Position 3 §3.4, end to end through html_render's pipeline: layout-positioned fills StickyData and computeOffset,
 // paint-core applies the offset. Until both land the bar scrolls out of view (pos-sticky-01, -04 and -08 fail their images).
 TEST(HeadlessRenderer, StickyBoxStaysInViewAfterScrollTo) {
-  TEST_SKIP_UNTIL("paint-core");
   useBindings();
   std::string path = tempFile("sticky_scroll.html", kStickyScrollPage);
   HeadlessOptions options;
