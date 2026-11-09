@@ -755,7 +755,6 @@ TEST(Robustness, NavigationsToNonsense) {
 // the target's own wrapper, whose traceJS then walks the vector in the middle of the erase and crashes (contract request: destroy them
 // after the erase). The awaiting function is gone by then, having finished in the microtask checkpoint after the listener.
 TEST(Robustness, AOnceListenerDestroyedAfterTheDispatchOutlivesTheElementsWrapper) {
-  TEST_SKIP_UNTIL("proto2-followups");
   useBindings();
   HeadlessRenderer r{HeadlessOptions()};
   std::string error;

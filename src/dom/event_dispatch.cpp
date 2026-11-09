@@ -159,7 +159,12 @@ void EventTarget::removeListenerAt(size_t index) {
     l.signal->removeAlgorithm(l.abortHandle);
     l.abortHandle = 0;
   }
-  if (dispatchDepth_ == 0) listeners_.erase(listeners_.begin() + static_cast<long>(index));
+  if (dispatchDepth_ == 0) {
+    // Move the entry out before erasing: dropping its callback can finalize this target's own wrapper (a closure holding the
+    // last reference), whose traceJS walks listeners_, so the vector must be consistent when the destructor runs.
+    RegisteredListener dead = std::move(listeners_[index]);
+    listeners_.erase(listeners_.begin() + static_cast<long>(index));
+  }
 }
 
 void EventTarget::removeEventListener(const AtomicString& type, const EventListener& listener, bool capture) {
@@ -350,9 +355,21 @@ class EventDispatcher {
       }
       for (const auto& item : path) {
         EventTarget& t = *item.invocationTarget;
-        if (--t.dispatchDepth_ == 0)
-          t.listeners_.erase(std::remove_if(t.listeners_.begin(), t.listeners_.end(), [](const RegisteredListener& l) { return l.removed; }),
-                             t.listeners_.end());
+        if (--t.dispatchDepth_ == 0) {
+          // Removed entries are moved out and destroyed after the vector is consistent again (see removeListenerAt).
+          std::vector<RegisteredListener> dead;
+          size_t keep = 0;
+          for (size_t r = 0; r < t.listeners_.size(); ++r) {
+            if (t.listeners_[r].removed) {
+              dead.push_back(std::move(t.listeners_[r]));
+            } else {
+              if (keep != r) t.listeners_[keep] = std::move(t.listeners_[r]);
+              ++keep;
+            }
+          }
+          t.listeners_.erase(t.listeners_.begin() + static_cast<long>(keep), t.listeners_.end());
+          dead.clear();
+        }
       }
     }
     std::vector<Event::PathItem> keepPath = std::move(event.path());  // targets stay alive until the end

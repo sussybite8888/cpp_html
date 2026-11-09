@@ -433,6 +433,23 @@ TEST(EffectsChrome, ManyCrossingEdgesTerminate) {
   EXPECT_GT(pixelAt(*got, 32, 32).a, 0);
 }
 
+// walkConvex ends at a sentinel edge that starts at row 32768 (kMaxS32 in 16.16): a coverage region taller than that must still end.
+TEST(EffectsChrome, ConvexCoverageBeyondTheSentinelRowTerminates) {
+  Path quad;  // not an axis-aligned rectangle, so it goes through the convex walker
+  quad.moveTo(Point(0, 0));
+  quad.lineTo(Point(8, 0));
+  quad.lineTo(Point(6, 33000));
+  quad.lineTo(Point(2, 33000));
+  quad.close();
+  Shadow s = kShadow;
+  s.blurSigma = 0;
+  s.offset = Point(0, 0);
+  auto got = render([&](ExtCanvas& e) { e.drawPathShadow(quad, s); }, 8, 33200);
+  EXPECT_GT(pixelAt(*got, 4, 100).a, 0);
+  EXPECT_GT(pixelAt(*got, 4, 32900).a, 0);
+  EXPECT_EQ(pixelAt(*got, 4, 33150).a, 0);
+}
+
 // filter: blur(L) with a one pixel box window (L up to 0.7) leaves the image unchanged in Chrome.
 TEST(EffectsChrome, SmallFilterBlur) {
   for (const auto& [key, sample] : reference()["smallBlur"].asObject()) {

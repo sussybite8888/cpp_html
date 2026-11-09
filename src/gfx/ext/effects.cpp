@@ -843,6 +843,9 @@ inline int mulLow(Fx a, Fx b) { return static_cast<int>((a >> 8) * (b >> 8)); }
 void walkConvex(AlphaPlane& pl, std::vector<AEdge*>& list, int stopY, Fx leftBound, Fx riteBound) {
   // list ends with sentinel edges that start below every row, so `at` never runs off the end.
   auto at = [&](size_t i) -> AEdge* { return list[std::min(i, list.size() - 1)]; };
+  // The sentinel starts at kMaxS32 (row 32768 in 16.16); a region taller than that must still stop at it instead of spinning on
+  // an edge that never ends.
+  auto pastEnd = [&](const AEdge* e) { return e->upperY() >= kMaxS32 || fxFloor(e->upperY()) >= stopY; };
   size_t next = 2;
   AEdge* leftE = list[0];
   AEdge* riteE = list[1];
@@ -851,14 +854,14 @@ void walkConvex(AlphaPlane& pl, std::vector<AEdge*>& list, int stopY, Fx leftBou
   for (;;) {
     while (leftE->lowerY() <= y) {
       if (!leftE->update()) {
-        if (fxFloor(currE->upperY()) >= stopY) return;
+        if (pastEnd(currE)) return;
         leftE = currE;
         currE = at(++next);
       }
     }
     while (riteE->lowerY() <= y) {
       if (!riteE->update()) {
-        if (fxFloor(currE->upperY()) >= stopY) return;
+        if (pastEnd(currE)) return;
         riteE = currE;
         currE = at(++next);
       }
