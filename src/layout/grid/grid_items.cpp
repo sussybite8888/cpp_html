@@ -223,10 +223,19 @@ GridNode::ItemBaseline GridNode::measuredBaseline(GridSizingItem& si, bool isFin
 
 // --- Constraint spaces -----------------------------------------------------------------------------------------------------
 
-ConstraintSpace GridNode::itemSpace(const GridItem& item, CacheSlot slot, LogicalSize area, LogicalSize fixed) const {
+ConstraintSpace GridNode::itemSpace(const GridItem& item, CacheSlot slot, LogicalSize area, LogicalSize fixed,
+                                    std::optional<LayoutUnit> fragmentainerOffset) const {
   ConstraintSpaceBuilder b(*m_.space, item.wd, true);
   b.setCacheSlot(slot);
   b.setIsPaintedAtomically(true);
+  // CSS Fragmentation 3 §2: measuring and sizing the tracks take the grid as unfragmented (§13); only the items of a fragment
+  // are laid out in the fragmentainer, from where they are in it.
+  if (fragmentainerOffset) {
+    b.setFragmentainerOffset(*fragmentainerOffset);
+  } else {
+    b.setFragmentationType(FragmentationType::None);
+    b.setFragmentainerBlockSize(kIndefiniteSize);
+  }
   const style::ComputedStyle& s = *item.style;
   const BoxStrut margins = itemMargins(item, area.inlineSize);
   // §9: a subgrid's size in a subgridded axis is its area less its margins, at least its own borders and padding.

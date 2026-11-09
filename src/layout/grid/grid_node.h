@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "layout/fragment/box_fragment_builder.h"
+#include "layout/fragment/break_token.h"
 #include "layout/grid/grid_placement.h"
 #include "layout/layout_object.h"
 #include "layout/layout_result.h"
@@ -111,6 +112,22 @@ struct GridAxisState {
   bool hasGeometry() const { return static_cast<int>(sizes.size()) == trackCount; }
 };
 
+// CSS Grid 2 §13 and CSS Fragmentation 3: the part of a grid one fragment holds. Offsets "in the flow" run through the
+// fragments one after another (fragment n begins at `consumed`); a row is in the flow at its offset in the unfragmented grid
+// plus `adjust`, which breaks change: a row pushed to the next fragmentainer, a gap cut off at a break.
+struct GridFragmentPlan {
+  unsigned index = 0;
+  LayoutUnit consumed, adjust;
+  LayoutUnit end;                 // the end of the fragmentainer, in the flow
+  int firstRow = 0, endRow = 0;   // the rows that start in this fragment
+  LayoutUnit nextAdjust;          // `adjust` for the rows from endRow on
+  bool forcedBreak = false;
+  std::vector<std::pair<GridItem*, RefPtr<const BlockBreakToken>>> resumed;  // items going on from the fragment before
+  std::vector<RefPtr<const RefCountedBase>> itemTokens;                       // items going on in the next one
+  LayoutUnit toLocal(LayoutUnit unfragmented) const { return unfragmented + adjust - consumed; }
+  bool holdsRow(int row) const { return row >= firstRow && row < endRow; }
+};
+
 class GridNode {
  public:
   GridNode(const BlockNode&, GridNode* parent, GridItem* parentItem);
@@ -122,7 +139,7 @@ class GridNode {
   enum class SpaceMode : uint8_t { Layout, Intrinsic, Provisional };
   void setSpace(const ConstraintSpace&, SpaceMode);
   void build();
-  RefPtr<const LayoutResult> layout();
+  RefPtr<const LayoutResult> layout(const BlockBreakToken* = nullptr);
   MinMaxSizesResult computeIntrinsicSizes();
 
   // Where an item's baseline is in the axis of its sizing grid, margins and the extra of subgrids in.
@@ -175,6 +192,15 @@ class GridNode {
   RefPtr<const LayoutResult> finishResult(BoxFragmentBuilder&, const std::function<void(BoxFragmentBuilder&)>& fill);
   std::unique_ptr<GridLayoutData> makeLayoutData() const;
 
+  // grid_fragmentation.cpp (§13)
+  bool fragments() const;
+  void planFragment(const BlockBreakToken*);
+  LayoutUnit monolithicEnd(GridItem&, LayoutUnit rowStart);
+  bool forcedBreakBefore(int row) const;
+  bool outOfFlowInThisFragment(const LayoutBox&) const;
+  std::optional<LayoutUnit> itemFragmentainerOffset(const GridItem&, LayoutUnit localBlockOffset) const;
+  void finishFragment(BoxFragmentBuilder&, LayoutUnit intrinsicBlockSize);
+
   // grid_track_sizing.cpp (§12)
   void initTracks(GridAxis);
   void cacheInitialGeometry(GridAxis);
@@ -200,7 +226,9 @@ class GridNode {
   LayoutUnit itemBlockSize(GridSizingItem&);
   RefPtr<const LayoutResult> measureItem(GridSizingItem&);
   ItemBaseline baselineOf(const GridItem&, GridAxis, const PhysicalBoxFragment&, const BoxStrut& margins) const;
-  ConstraintSpace itemSpace(const GridItem&, CacheSlot, LogicalSize area, LogicalSize fixed) const;
+  // Without a fragmentainer offset the item is laid out as one piece; with one, in the fragmentation context of the grid.
+  ConstraintSpace itemSpace(const GridItem&, CacheSlot, LogicalSize area, LogicalSize fixed,
+                            std::optional<LayoutUnit> fragmentainerOffset = std::nullopt) const;
   ConstraintSpace measureSpace(const GridItem&, GridAxis, std::optional<LayoutUnit> fixedInline) const;
   ConstraintSpace layoutSpace(const GridItem&, LogicalSize area) const;
   LayoutUnit spanSize(GridAxis, const GridSpan&) const;
@@ -230,6 +258,7 @@ class GridNode {
   bool built_ = false;
   bool dependsOnBlockConstraints_ = false;
   LayoutUnit blockSize_ = kIndefiniteSize;
+  std::optional<GridFragmentPlan> plan_;  // laid out in pieces (§13)
 };
 
 // What a grid keeps on its box between layouts. `subgridNode` is what its parent passes to a subgrid while it lays it out (§9);
@@ -253,6 +282,14 @@ struct GridBoxData final : LayoutAlgorithmData {
   IntrinsicEntry intrinsic[2];  // with no block size known, and with the last one known
   RefPtr<const LayoutResult> measures[2];
   int nextMeasure = 0;
+  // §13: where the fragment after each of the last few break tokens of the grid begins. A BlockBreakToken has no room for
+  // what an algorithm needs to go on (Blink's BlockBreakTokenData); its own child tokens are the items that broke.
+  struct Resume {
+    RefPtr<const BlockBreakToken> token;
+    int row = 0;
+    LayoutUnit adjust;
+  };
+  std::vector<Resume> resumes;
 };
 
 // Grid 2 §9: whether a grid item is a subgrid at all (no independent formatting context forced on it).

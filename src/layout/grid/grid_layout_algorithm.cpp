@@ -17,8 +17,7 @@
 //     through one hypothetical item each, of just that size (§9 has them take spans and sizes from the items next to them).
 //   * The static position of an out-of-flow child is in the padding box when the grid is its containing block (§10.2: content box).
 //
-// Fragmentation (§13): a grid is laid out as one piece until something drives fragmentainers
-// (layout-multicol-fragmentation); it says so with isMonolithic in a fragmentation context.
+// Fragmentation (§13) is in grid_fragmentation.cpp.
 //
 // Owned by layout-grid (replaces the wave-0 block flow fallback).
 #include <algorithm>
@@ -578,16 +577,17 @@ class ContainerBaselines {
     firstRow_ = firstRow_ < 0 ? a.rows.start : std::min(firstRow_, a.rows.start);
     lastRow_ = std::max(lastRow_, a.rows.end - 1);
   }
-  std::optional<LayoutUnit> first(const GridAxisState& rows) const {
+  // `shift` takes the rows to where they are in this fragment.
+  std::optional<LayoutUnit> first(const GridAxisState& rows, LayoutUnit shift) const {
     if (firstRow_ < 0) return std::nullopt;
-    if (const std::optional<LayoutUnit> major = majorIn(rows, firstRow_)) return major;
-    if (const std::optional<LayoutUnit> minor = minorIn(rows, firstRow_)) return minor;
+    if (const std::optional<LayoutUnit> major = majorIn(rows, firstRow_)) return *major + shift;
+    if (const std::optional<LayoutUnit> minor = minorIn(rows, firstRow_)) return *minor + shift;
     return firstFallback_->baseline;
   }
-  std::optional<LayoutUnit> last(const GridAxisState& rows) const {
+  std::optional<LayoutUnit> last(const GridAxisState& rows, LayoutUnit shift) const {
     if (lastRow_ < 0) return std::nullopt;
-    if (const std::optional<LayoutUnit> minor = minorIn(rows, lastRow_)) return minor;
-    if (const std::optional<LayoutUnit> major = majorIn(rows, lastRow_)) return major;
+    if (const std::optional<LayoutUnit> minor = minorIn(rows, lastRow_)) return *minor + shift;
+    if (const std::optional<LayoutUnit> major = majorIn(rows, lastRow_)) return *major + shift;
     return lastFallback_->baseline;
   }
 
@@ -614,25 +614,36 @@ void GridNode::placeItems(BoxFragmentBuilder& builder) {
   ContainerBaselines baselines;
   const auto& columns = axis(GridAxis::Columns);
   const auto& rows = axis(GridAxis::Rows);
+  // §13: in a fragment, the items of the rows that start in it, and those that broke in the fragment before.
+  const LayoutUnit shift = plan_ ? plan_->adjust - plan_->consumed : LayoutUnit();
   for (GridItem& item : items_) {
+    const BlockBreakToken* token = nullptr;
+    if (plan_) {
+      const auto resumed = std::find_if(plan_->resumed.begin(), plan_->resumed.end(), [&](const auto& r) { return r.first == &item; });
+      if (resumed != plan_->resumed.end()) token = resumed->second.get();
+      else if (!plan_->holdsRow(item.area.rows.start)) continue;
+    }
     const LogicalSize area = {spanSize(GridAxis::Columns, item.area.columns).clampIndefiniteToZero(),
                               spanSize(GridAxis::Rows, item.area.rows).clampIndefiniteToZero()};
+    // What goes on from a break starts at the top of the fragment.
     const LogicalOffset areaOffset{item.area.columns.size() > 0 ? columns.offsets[item.area.columns.start] : m_.bsp.inlineStart,
-                                   item.area.rows.size() > 0 ? rows.offsets[item.area.rows.start] : m_.bsp.blockStart};
+                                   token ? LayoutUnit() : item.area.rows.size() > 0 ? rows.offsets[item.area.rows.start] + shift : m_.bsp.blockStart};
     syncSubgridCache(item, m_.space->cacheSlot());
-    const ConstraintSpace space = layoutSpace(item, area);
-    const RefPtr<const LayoutResult> result = BlockNode(item.box).layout(space);
-    const PhysicalBoxFragment& fragment = result->fragment();
-    const LogicalSize size = toLogicalSize(fragment.size(), wd_.mode);
     const BoxStrut margins = itemMargins(item, area.inlineSize);
+    const std::optional<LayoutUnit> fragmentainerOffset =
+        itemFragmentainerOffset(item, areaOffset.blockOffset + (token ? LayoutUnit() : margins.blockStart));
+    const ConstraintSpace space = itemSpace(item, m_.space->cacheSlot(), area, {kIndefiniteSize, kIndefiniteSize}, fragmentainerOffset);
+    const RefPtr<const LayoutResult> result = BlockNode(item.box).layout(space, token);
+    const PhysicalBoxFragment& fragment = result->fragment();
+    if (plan_ && fragment.breakToken()) plan_->itemTokens.emplace_back(fragment.breakToken());
     const LogicalOffset offset = areaOffset + LogicalOffset{itemOffsetInArea(item, GridAxis::Columns, area, fragment, margins),
-                                                            itemOffsetInArea(item, GridAxis::Rows, area, fragment, margins)};
+                                                            token ? LayoutUnit() : itemOffsetInArea(item, GridAxis::Rows, area, fragment, margins)};
     // CSS Position 3 §3.2: relative positioning goes by the grid area, as the item's containing block.
     const LogicalOffset relative = computeRelativeOffset(*item.style, wd_, area);
     builder.addResult(*result, offset + relative, &margins, relative);
     baselines.add(item, offset.blockOffset + containerBaseline(item, fragment, false), offset.blockOffset + containerBaseline(item, fragment, true));
   }
-  setContainerBaselines(builder, baselines.first(rows), baselines.last(rows));
+  setContainerBaselines(builder, baselines.first(rows, shift), baselines.last(rows, shift));
 }
 
 // §11.3: an item's offset from the start of its area.
@@ -715,7 +726,7 @@ void GridNode::measureContainerBaselines(BoxFragmentBuilder& builder) {
     };
     baselines.add(item, offset + baselineOfItem(false), offset + baselineOfItem(true));
   }
-  setContainerBaselines(builder, baselines.first(rows), baselines.last(rows));
+  setContainerBaselines(builder, baselines.first(rows, LayoutUnit()), baselines.last(rows, LayoutUnit()));
 }
 
 // --- §10.1-§10.2 absolutely positioned boxes --------------------------------------------------------------------------------
@@ -743,7 +754,7 @@ LogicalRect GridNode::outOfFlowArea(const LayoutBox& child, LogicalSize borderBo
     }
     const LayoutUnit size = positiveOrZero(end - start);
     if (isColumns) rect.offset.inlineOffset = start, rect.size.inlineSize = size;
-    else rect.offset.blockOffset = start, rect.size.blockSize = size;
+    else rect.offset.blockOffset = plan_ ? plan_->toLocal(start) : start, rect.size.blockSize = size;
   }
   return rect;
 }
@@ -832,6 +843,7 @@ void GridNode::placeOutOfFlow(BoxFragmentBuilder& builder) {
   const LogicalSize borderBox{m_.inlineSize, blockSize_};
   const LayoutBox* self = box();
   for (LayoutBox* child : outOfFlow_) {
+    if (!outOfFlowInThisFragment(*child)) continue;
     const style::ComputedStyle& s = child->style();
     // §10.2: the static position is in the grid's content box. As in Chrome, when the grid is the containing block it is in the
     // containing block instead, the padding box if the box does not place itself.
@@ -905,6 +917,9 @@ std::unique_ptr<GridLayoutData> GridNode::makeLayoutData() const {
   data->rowSizes = usedSizes(rows.sizes);
   data->columnPositions = columns.offsets;
   data->rowPositions = rows.offsets;
+  if (plan_) {
+    for (LayoutUnit& v : data->rowPositions) v = plan_->toLocal(v);
+  }
   data->columnGap = columns.gutter;
   data->rowGap = rows.gutter;
   data->itemAreas.reserve(items_.size());
@@ -955,10 +970,12 @@ RefPtr<const LayoutResult> GridNode::finishResult(BoxFragmentBuilder& builder, c
   return LayoutResult::cloneWithFragment(*result, *fresh, result->outOfFlowDescendants());
 }
 
-RefPtr<const LayoutResult> GridNode::layout() {
+RefPtr<const LayoutResult> GridNode::layout(const BlockBreakToken* token) {
   const ConstraintSpace& space = *m_.space;
   LayoutUnit intrinsicBlockSize;
   computeGeometry(&intrinsicBlockSize);
+  plan_.reset();
+  if (fragments()) planFragment(token);
   const auto fill = [&](BoxFragmentBuilder& b) {
     b.setBorders(m_.borders);
     b.setPadding(m_.padding);
@@ -968,7 +985,8 @@ RefPtr<const LayoutResult> GridNode::layout() {
     b.setIntrinsicBlockSize(intrinsicBlockSize);
     b.setBfcLineOffset(space.bfcOffset().lineOffset);
     b.setBfcBlockOffset(space.bfcOffset().blockOffset);
-    if (involvedInBlockFragmentation(space)) b.setIsMonolithic(true);
+    // CSS Fragmentation 3 §4.4: a grid that does not break (a scroll container, say) is one piece.
+    if (involvedInBlockFragmentation(space) && !plan_) b.setIsMonolithic(true);
     const style::ComputedStyle& s = style();
     // Whether another block size around the grid changes this result (BlockNode::layout).
     if (hasPercentOrStretch(logicalHeightLength(s, LengthKind::Main)) || hasPercentOrStretch(logicalHeightLength(s, LengthKind::Min)) ||
@@ -986,13 +1004,14 @@ RefPtr<const LayoutResult> GridNode::layout() {
   finalizeBaselines(GridAxis::Rows);
   placeItems(builder);
   placeOutOfFlow(builder);
+  if (plan_) finishFragment(builder, intrinsicBlockSize);
   builder.setExtensionData(makeLayoutData());
   return finishResult(builder, fill);
 }
 
 // --- Entry points ----------------------------------------------------------------------------------------------------------
 
-RefPtr<const LayoutResult> layoutGrid(const BlockNode& node, const ConstraintSpace& space, const BlockBreakToken*) {
+RefPtr<const LayoutResult> layoutGrid(const BlockNode& node, const ConstraintSpace& space, const BlockBreakToken* token) {
   if (GridNode* found = gridBoxData(*node.box())->subgridNode) {
     // A subgrid: its parent's tree holds it, with the tracks it shares (§9).
     GridNode& subgrid = *found;
@@ -1014,7 +1033,7 @@ RefPtr<const LayoutResult> layoutGrid(const BlockNode& node, const ConstraintSpa
   GridNode root(node, nullptr, nullptr);
   root.setSpace(space, GridNode::SpaceMode::Layout);
   root.build();
-  RefPtr<const LayoutResult> result = root.layout();
+  RefPtr<const LayoutResult> result = root.layout(token);
   if (measures && result->status() == LayoutResult::Status::Success) {
     data->measures[data->nextMeasure] = result;
     data->nextMeasure = 1 - data->nextMeasure;

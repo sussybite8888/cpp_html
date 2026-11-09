@@ -613,23 +613,233 @@ TEST(GridHostile, SubgridsTakingTurnsInTheirAxes) {
   EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 20.0);
 }
 
-// --- What other packages have to finish --------------------------------------------------------------------------------------
+// --- Fragmentation (§13) -------------------------------------------------------------------------------------------------
 
-TEST(GridSeams, InAFragmentationContextAGridIsOnePiece) {
-  Page p("<div class=g id=g style='grid-template-columns:100px'><div>x</div></div>");
-  ConstraintSpaceBuilder b(WritingMode::HorizontalTb, WritingDirectionMode(WritingMode::HorizontalTb, TextDirection::Ltr), true);
-  b.setAvailableSize({LayoutUnit(500), LayoutUnit(500)});
-  b.setPercentageResolutionSize({LayoutUnit(500), LayoutUnit(500)});
-  b.setFragmentationType(FragmentationType::Columns);
-  b.setFragmentainerBlockSize(LayoutUnit(5));
-  const RefPtr<const LayoutResult> result = BlockNode(&p.box("g")).layout(b.toConstraintSpace());
-  EXPECT_TRUE(result->fragment().isMonolithic());
+namespace {
+
+struct FragmentCase {
+  std::string markup;
+  bool needsBlockBreaks = false;  // '!': block items break inside in Chrome
+  std::vector<std::vector<double>> fragments;
+  std::vector<std::pair<std::string, std::vector<std::vector<double>>>> items;
+};
+
+std::vector<FragmentCase> readFragmentCases() {
+  std::string error;
+  const std::optional<JsonValue> probe = JsonValue::parse(readProbe("grid_fragmentation.chrome.json"), &error);
+  std::vector<FragmentCase> out;
+  if (!probe) return out;
+  for (const JsonValue& entry : probe->asArray()) {
+    const std::vector<std::string> lines = split(entry.asString(), '\n');
+    if (lines.size() != 3) continue;
+    FragmentCase c;
+    c.needsBlockBreaks = !lines[0].empty() && lines[0][0] == '!';
+    c.markup = c.needsBlockBreaks ? lines[0].substr(1) : lines[0];
+    for (const std::string& rect : split(lines[1], ';')) c.fragments.push_back(parseNumbers(rect));
+    for (const std::string& item : split(lines[2], ';')) {
+      const size_t equals = item.find('=');
+      if (equals == std::string::npos) continue;
+      std::vector<std::vector<double>> rects;
+      for (const std::string& rect : split(item.substr(equals + 1), '/')) rects.push_back(parseNumbers(rect));
+      c.items.emplace_back(item.substr(0, equals), std::move(rects));
+    }
+    out.push_back(std::move(c));
+  }
+  return out;
 }
 
-TEST(GridSeams, BreaksInsideRowsAcrossFragmentainers) {
-  TEST_SKIP_UNTIL("layout-multicol-fragmentation");  // nothing drives fragmentainers yet: a grid breaks between its rows then
-  Page p("<div style='columns:2;height:50px;width:200px'><div class=g id=g style='grid-template-rows:40px 40px'><div id=a></div><div id=b></div></div></div>");
-  EXPECT_RECT(p.rect("b"), 100, 0, 95, 40);
+ConstraintSpace columnSpace(LayoutUnit offset, FragmentationType type = FragmentationType::Columns, LayoutUnit fragmentainer = LayoutUnit(50),
+                            CacheSlot slot = CacheSlot::Layout) {
+  ConstraintSpaceBuilder b(WritingMode::HorizontalTb, WritingDirectionMode(WritingMode::HorizontalTb, TextDirection::Ltr), true);
+  b.setAvailableSize({LayoutUnit(100), kIndefiniteSize});
+  b.setPercentageResolutionSize({LayoutUnit(100), kIndefiniteSize});
+  b.setInlineAutoBehavior(AutoSizeBehavior::StretchImplicit);
+  b.setFragmentationType(type);
+  b.setFragmentainerBlockSize(fragmentainer);
+  b.setFragmentainerOffset(offset);
+  b.setCacheSlot(slot);
+  return b.toConstraintSpace();
+}
+
+// What a multicol container of 100px wide columns would do with the grid: lay it out once per column until it is done, the
+// first one taken up to `offset` already.
+std::vector<RefPtr<const LayoutResult>> layOutInColumns(LayoutBox& grid, LayoutUnit offset, FragmentationType type = FragmentationType::Columns,
+                                                        LayoutUnit fragmentainer = LayoutUnit(50), size_t limit = 50) {
+  std::vector<RefPtr<const LayoutResult>> out;
+  RefPtr<const BlockBreakToken> token;
+  while (out.size() < limit) {
+    out.push_back(BlockNode(&grid).layout(columnSpace(out.empty() ? offset : LayoutUnit(), type, fragmentainer), token.get()));
+    token = out.back()->fragment().breakToken();
+    if (!token) break;
+  }
+  return out;
+}
+
+int comparedWithFragmentProbe(const FragmentCase& c) {
+  Page p("<div style='width:100px'>" + c.markup + "</div>");
+  const std::vector<RefPtr<const LayoutResult>> results = layOutInColumns(p.box("g"), LayoutUnit(c.fragments[0][1]));
+  int failures = 0;
+  const auto fail = [&](const std::string& what) {
+    if (++failures <= 10) printf("%s: %s\n", c.markup.c_str(), what.c_str());
+  };
+  const auto near = [](double a, double b) { return std::abs(a - b) < 0.02; };
+  if (results.size() != c.fragments.size()) fail("ours has " + std::to_string(results.size()) + " fragments, chrome " + std::to_string(c.fragments.size()));
+  for (size_t k = 0; k < results.size() && k < c.fragments.size(); ++k) {
+    const PhysicalSize size = results[k]->fragment().size();
+    if (!near(size.width.toDouble(), c.fragments[k][2]) || !near(size.height.toDouble(), c.fragments[k][3]))
+      fail("fragment " + std::to_string(k) + " is " + std::to_string(size.width.toDouble()) + "x" + std::to_string(size.height.toDouble()));
+  }
+  for (const auto& [id, rects] : c.items) {
+    const LayoutObject* object = p.el(id.c_str()).layoutObject();
+    // Our fragments of the item where Chrome's columns put the grid's.
+    std::vector<std::vector<double>> ours;
+    for (size_t k = 0; k < results.size() && k < c.fragments.size(); ++k) {
+      for (const PhysicalFragmentLink& link : results[k]->fragment().children()) {
+        if (link.fragment->layoutObject() != object) continue;
+        ours.push_back({c.fragments[k][0] + link.offset.left.toDouble(), c.fragments[k][1] + link.offset.top.toDouble(),
+                        link.fragment->size().width.toDouble(), link.fragment->size().height.toDouble()});
+      }
+    }
+    // An item Chrome breaks that cannot break here yet is compared where it starts.
+    const bool whole = ours.size() == rects.size();
+    if (!whole && !(ours.size() == 1 && rects.size() > 1)) {
+      fail(id + ": ours has " + std::to_string(ours.size()) + " fragments, chrome " + std::to_string(rects.size()));
+      continue;
+    }
+    for (size_t r = 0; r < (whole ? ours.size() : 1); ++r) {
+      const std::vector<double>& o = ours[r];
+      const std::vector<double>& e = rects[r];
+      if (!near(o[0], e[0]) || !near(o[1], e[1]) || !near(o[2], e[2]) || (whole && !near(o[3], e[3]))) {
+        char buffer[160];
+        snprintf(buffer, sizeof buffer, "%s[%zu] ours [%g %g %g %g] chrome [%g %g %g %g]", id.c_str(), r, o[0], o[1], o[2], o[3], e[0], e[1], e[2], e[3]);
+        fail(buffer);
+      }
+    }
+  }
+  return failures;
+}
+
+}  // namespace
+
+TEST(GridFragmentation, RowsInColumnsAsChrome) {
+  const std::vector<FragmentCase> cases = readFragmentCases();
+  EXPECT_GT(cases.size(), 40u);
+  int failures = 0;
+  for (const FragmentCase& c : cases) {
+    if (!c.needsBlockBreaks) failures += comparedWithFragmentProbe(c);
+  }
+  EXPECT_EQ(failures, 0);
+}
+
+TEST(GridFragmentation, BlockItemsBreakingInsideAsChrome) {
+  TEST_SKIP_UNTIL("layout-multicol-fragmentation");  // block flow does not break yet: Chrome's extra fragments hold the rest of the items
+  int failures = 0;
+  for (const FragmentCase& c : readFragmentCases()) {
+    if (c.needsBlockBreaks) failures += comparedWithFragmentProbe(c);
+  }
+  EXPECT_EQ(failures, 0);
+}
+
+TEST(GridFragmentation, ItemsThatBreakGoOnInTheNextFragment) {
+  // A grid item that is a grid breaks between its own rows; its break token is a child token of the outer grid's, and the
+  // outer grid lays out the rest of it at the top of the next fragment.
+  Page p("<div style='width:100px'><div class=g id=g style='grid-template-rows:30px 30px'><div id=a></div>"
+         "<div class=g id=b style='grid-template-rows:15px 15px'><div id=b1 style='overflow:auto'></div><div id=b2 style='overflow:auto'></div></div></div></div>");
+  const std::vector<RefPtr<const LayoutResult>> results = layOutInColumns(p.box("g"), LayoutUnit());
+  ASSERT_EQ(results.size(), 2u);
+  const BlockBreakToken* token = results[0]->fragment().breakToken();
+  ASSERT_TRUE(token != nullptr);
+  EXPECT_EQ(token->consumedBlockSize(), LayoutUnit(50));
+  EXPECT_EQ(token->sequenceNumber(), 1u);
+  ASSERT_EQ(token->childBreakTokens().size(), 1u);
+  EXPECT_EQ(&dynamic_cast<const BlockBreakToken&>(*token->childBreakTokens()[0]).box(), &p.box("b"));
+  // b2 (monolithic) does not fit after b1: it goes to the next column, with the rest of b.
+  EXPECT_EQ(p.box("b").layoutResults().size(), 2u);
+  const PhysicalBoxFragment& second = results[1]->fragment();
+  ASSERT_EQ(second.children().size(), 1u);
+  EXPECT_EQ(second.children()[0].fragment->layoutObject(), p.el("b").layoutObject());
+  EXPECT_EQ(second.children()[0].offset, (PhysicalOffset{LayoutUnit(), LayoutUnit()}));
+  EXPECT_FALSE(second.isFirstForNode());
+  EXPECT_TRUE(second.isLastForNode());
+}
+
+TEST(GridFragmentation, EdgesAndTrackPositionsPerFragment) {
+  // CSS Fragmentation 3 §5.4 slice: the block-start border and padding are in the first fragment, the block-end ones in the last.
+  Page p("<div style='width:100px'><div class=g id=g style='grid-template-rows:30px 30px;border:2px solid;padding:3px'><div></div><div style='overflow:auto'></div></div></div>");
+  const std::vector<RefPtr<const LayoutResult>> results = layOutInColumns(p.box("g"), LayoutUnit());
+  ASSERT_EQ(results.size(), 2u);
+  EXPECT_EQ(results[0]->fragment().borders().top, LayoutUnit(2));
+  EXPECT_EQ(results[0]->fragment().borders().bottom, LayoutUnit());
+  EXPECT_EQ(results[1]->fragment().borders().top, LayoutUnit());
+  EXPECT_EQ(results[1]->fragment().padding().bottom, LayoutUnit(3));
+  // The second row is pushed: in the second fragment it starts at the top.
+  const auto& data = *dynamic_cast<const GridLayoutData*>(results[1]->fragment().extensionData());
+  ASSERT_EQ(data.rowPositions.size(), 2u);
+  EXPECT_EQ(data.rowPositions[1], LayoutUnit());
+  EXPECT_EQ(results[1]->fragment().size().height, LayoutUnit(35));
+}
+
+TEST(GridFragmentation, ForcedBreaksGoByTheKindOfFragmentainer) {
+  // CSS Fragmentation 3 §3.1: `page` forces a break between pages only, `column` between columns only.
+  Page p("<div style='width:100px'><div class=g id=g style='grid-template-rows:10px 10px'><div></div><div style='break-before:page'></div></div></div>");
+  EXPECT_EQ(layOutInColumns(p.box("g"), LayoutUnit(), FragmentationType::Columns).size(), 1u);
+  const std::vector<RefPtr<const LayoutResult>> pages = layOutInColumns(p.box("g"), LayoutUnit(), FragmentationType::Pages);
+  ASSERT_EQ(pages.size(), 2u);
+  EXPECT_TRUE(pages[0]->fragment().breakToken()->isForcedBreak());
+  EXPECT_EQ(pages[0]->fragment().size().height, LayoutUnit(50));
+  EXPECT_EQ(pages[1]->fragment().size().height, LayoutUnit(10));
+}
+
+TEST(GridFragmentation, WhatDoesNotBreakIsOnePiece) {
+  // CSS Fragmentation 3 §4.4: a scroll container does not break; a measuring pass is never fragmented.
+  Page p("<div style='width:100px'><div class=g id=g style='grid-template-rows:40px 40px;overflow:auto'><div></div><div></div></div>"
+         "<div class=g id=h style='grid-template-rows:40px 40px'><div></div><div></div></div></div>");
+  const std::vector<RefPtr<const LayoutResult>> results = layOutInColumns(p.box("g"), LayoutUnit());
+  ASSERT_EQ(results.size(), 1u);
+  EXPECT_TRUE(results[0]->fragment().isMonolithic());
+  EXPECT_EQ(results[0]->fragment().size().height, LayoutUnit(80));
+  const RefPtr<const LayoutResult> measured =
+      BlockNode(&p.box("h")).layout(columnSpace(LayoutUnit(), FragmentationType::Columns, LayoutUnit(50), CacheSlot::Measure));
+  EXPECT_TRUE(measured->fragment().breakToken() == nullptr);
+  EXPECT_EQ(measured->fragment().size().height, LayoutUnit(80));
+}
+
+TEST(GridFragmentation, ATokenFromElsewhereResumesWhereTheRowsAre) {
+  // A break token this grid did not make (or has forgotten) resumes at the first row at or after what was consumed.
+  Page p("<div style='width:100px'><div class=g id=g style='grid-template-rows:30px 30px 30px'><div id=a></div><div id=b></div><div id=c></div></div></div>");
+  BlockBreakToken::Init init;
+  init.box = &p.box("g");
+  init.consumedBlockSize = LayoutUnit(55);
+  init.sequenceNumber = 1;
+  const RefPtr<const BlockBreakToken> token = BlockBreakToken::create(std::move(init));
+  const RefPtr<const LayoutResult> result = BlockNode(&p.box("g")).layout(columnSpace(LayoutUnit()), token.get());
+  ASSERT_EQ(result->fragment().children().size(), 1u);
+  EXPECT_EQ(result->fragment().children()[0].fragment->layoutObject(), p.el("c").layoutObject());
+  EXPECT_EQ(result->fragment().children()[0].offset.top, LayoutUnit(5));
+  EXPECT_EQ(result->fragment().size().height, LayoutUnit(35));
+}
+
+TEST(GridFragmentation, TinyFragmentainersComeToAnEnd) {
+  // Every fragment after the first takes at least a pixel; rows of monolithic items grow theirs.
+  std::string items;
+  for (int i = 0; i < 40; ++i) items += i % 3 ? "<div></div>" : "<div style='overflow:auto;height:7px'></div>";
+  Page p("<div style='width:100px'><div class=g id=g style='grid-auto-rows:5px;row-gap:3px;height:400px;padding:9px 0;border-bottom:60px solid'>" + items + "</div></div>");
+  for (int fragmentainer : {0, 1, 4, 13}) {
+    const std::vector<RefPtr<const LayoutResult>> results =
+        layOutInColumns(p.box("g"), LayoutUnit(), FragmentationType::Columns, LayoutUnit(fragmentainer), 2000);
+    ASSERT_LT(results.size(), 2000u);
+    LayoutUnit total;
+    for (const RefPtr<const LayoutResult>& r : results) total += r->fragment().size().height;
+    EXPECT_GE(total, LayoutUnit(400));
+  }
+}
+
+// --- What other packages have to finish --------------------------------------------------------------------------------------
+
+TEST(GridSeams, RowsPushedToTheNextColumn) {
+  TEST_SKIP_UNTIL("layout-multicol-fragmentation");  // nothing drives fragmentainers on a page yet
+  Page p("<div style='columns:2;column-gap:0;column-fill:auto;height:50px;width:200px'><div class=g id=g style='grid-template-rows:30px 30px'><div id=a></div><div id=b style='overflow:auto'></div></div></div>");
+  EXPECT_RECT(p.rect("b"), 100, 0, 100, 30);
 }
 
 TEST(GridSeams, FlexContainersAsItemsAndContainers) {
