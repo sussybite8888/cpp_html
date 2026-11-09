@@ -838,6 +838,22 @@ TEST(GridFragmentation, ATokenFromElsewhereResumesWhereTheRowsAre) {
   EXPECT_EQ(result->fragment().size().height, LayoutUnit(35));
 }
 
+TEST(GridFragmentation, ManyFragmentsStayFast) {
+  // Fragments after the first go by the tracks the first sized: no sizing per fragment, which would take items times fragments.
+  std::string items;
+  for (int i = 0; i < 1500; ++i) items += "<div>" + std::to_string(i) + "</div>";
+  Page p("<div style='width:100px'><div class=g id=g style='grid-template-columns:1fr 1fr;grid-auto-rows:20px'>" + items + "</div></div>");
+  const auto start = std::chrono::steady_clock::now();
+  const std::vector<RefPtr<const LayoutResult>> results = layOutInColumns(p.box("g"), LayoutUnit(), FragmentationType::Columns, LayoutUnit(50), 5000);
+  EXPECT_LT(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 10.0);
+  ASSERT_EQ(results.size(), 300u);  // 750 rows of 20px
+  LayoutUnit total;
+  for (const RefPtr<const LayoutResult>& r : results) total += r->fragment().size().height;
+  EXPECT_EQ(total, LayoutUnit(15000));
+  // The last fragment holds the rows that start in it: at 14960 and 14980.
+  EXPECT_EQ(results.back()->fragment().children().size(), 4u);
+}
+
 TEST(GridFragmentation, TinyFragmentainersComeToAnEnd) {
   // Every fragment after the first takes at least a pixel; rows of monolithic items grow theirs.
   std::string items;

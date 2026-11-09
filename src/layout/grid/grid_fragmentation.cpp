@@ -16,6 +16,7 @@
 // grid area in the fragment their first row is in. Something has to drive fragmentainers for any of this to happen on a page
 // (layout-multicol-fragmentation); BlockNode::layout keeps the results per fragment index. Owned by layout-grid.
 #include <algorithm>
+#include <unordered_map>
 
 #include "layout/fragmentation/fragmentation_utils.h"
 #include "layout/grid/grid_node.h"
@@ -49,22 +50,63 @@ bool isMonolithic(const GridItem& item) {
 
 constexpr size_t kMaxResumes = 16;
 
+// What track sizing made of an axis, without what the grid's style and placement say (those are built for every fragment).
+void copyGeometry(GridAxisState& to, const GridAxisState& from) {
+  to.gutter = from.gutter;
+  to.tracks = from.tracks;
+  to.offsets = from.offsets;
+  to.sizes = from.sizes;
+  to.endOffset = from.endOffset;
+  to.fullGutter = from.fullGutter;
+  to.lastIndefinite = from.lastIndefinite;
+  to.majorBaselines = from.majorBaselines;
+  to.minorBaselines = from.minorBaselines;
+  to.hasBaselineItems = from.hasBaselineItems;
+}
+
 }  // namespace
+
+void GridNode::storeFragmentGeometry(LayoutUnit intrinsicBlockSize) {
+  GridBoxData::FragmentGeometry& g = boxData_->fragmentGeometry.emplace();
+  g.generation = ++boxData_->fragmentGeneration;
+  g.available = m_.space->availableSize();
+  g.percentage = m_.space->percentageResolutionSize();
+  for (GridAxis a : {GridAxis::Columns, GridAxis::Rows}) copyGeometry(g.axes[axisIndex(a)], axis(a));
+  g.contentAvailable = m_.available;
+  g.minAvailable = m_.minAvailable;
+  g.maxAvailable = m_.maxAvailable;
+  g.intrinsicBlockSize = intrinsicBlockSize;
+  g.blockSize = blockSize_;
+  geometryGeneration_ = g.generation;
+}
+
+// A fragment after the first goes by the tracks of the first when its token comes from that layout and nothing that sizing
+// depends on has changed. Subgrids size their own tracks along with the parent's, so a grid with any sizes them again.
+bool GridNode::restoreFragmentGeometry(const BlockBreakToken* token, LayoutUnit* intrinsicBlockSize) {
+  const std::optional<GridBoxData::FragmentGeometry>& g = boxData_->fragmentGeometry;
+  if (!token || !g || !subgrids_.empty() || box()->selfOrDescendantNeedsLayout()) return false;
+  const std::vector<GridBoxData::Resume>& resumes = boxData_->resumes;
+  const auto found = std::find_if(resumes.begin(), resumes.end(), [&](const GridBoxData::Resume& r) { return r.token.get() == token; });
+  if (found == resumes.end() || found->generation != g->generation) return false;
+  if (!(g->available == m_.space->availableSize()) || !(g->percentage == m_.space->percentageResolutionSize())) return false;
+  for (GridAxis a : {GridAxis::Columns, GridAxis::Rows}) {
+    if (static_cast<int>(g->axes[axisIndex(a)].tracks.size()) != axis(a).trackCount) return false;
+  }
+  for (GridAxis a : {GridAxis::Columns, GridAxis::Rows}) copyGeometry(axis(a), g->axes[axisIndex(a)]);
+  m_.available = g->contentAvailable;
+  m_.minAvailable = g->minAvailable;
+  m_.maxAvailable = g->maxAvailable;
+  blockSize_ = g->blockSize;
+  *intrinsicBlockSize = g->intrinsicBlockSize;
+  geometryGeneration_ = g->generation;
+  return true;
+}
 
 bool GridNode::fragments() const {
   const ConstraintSpace& space = *m_.space;
   if (parent_ || space.cacheSlot() != CacheSlot::Layout || !involvedInBlockFragmentation(space)) return false;
   if (space.fragmentainerBlockSize() < LayoutUnit()) return false;  // no fragmentainer size known
   return !isScrollContainerAfterPropagation(*box()) && !space.isOrthogonalWritingModeRoot();
-}
-
-bool GridNode::forcedBreakBefore(int row) const {
-  const FragmentationType type = m_.space->fragmentationType();
-  for (const GridItem& item : items_) {
-    if (item.area.rows.start == row && isForcedBreak(item.style->breakBefore(), type)) return true;
-    if (item.area.rows.end == row && isForcedBreak(item.style->breakAfter(), type)) return true;
-  }
-  return false;
 }
 
 // Where in the flow an item that is laid out as one piece ends, its row starting at `rowStart`.
@@ -99,14 +141,30 @@ void GridNode::planFragment(const BlockBreakToken* token) {
         }
       }
     }
-    for (const RefPtr<const RefCountedBase>& child : token->childBreakTokens()) {
-      const auto* itemToken = dynamic_cast<const BlockBreakToken*>(child.get());
-      if (!itemToken) continue;
-      for (GridItem& item : items_) {
-        if (&itemToken->box() == item.box) plan.resumed.emplace_back(&item, RefPtr<const BlockBreakToken>(itemToken));
+    if (!token->childBreakTokens().empty()) {
+      std::unordered_map<const LayoutBox*, GridItem*> byBox;
+      for (GridItem& item : items_) byBox.emplace(item.box, &item);
+      for (const RefPtr<const RefCountedBase>& child : token->childBreakTokens()) {
+        const auto* itemToken = dynamic_cast<const BlockBreakToken*>(child.get());
+        const auto it = itemToken ? byBox.find(&itemToken->box()) : byBox.end();
+        if (it != byBox.end()) plan.resumed.emplace_back(it->second, RefPtr<const BlockBreakToken>(itemToken));
       }
     }
   }
+  // The items by the row they start in and by the line they end at, so that each row looks at its own only.
+  std::vector<GridItem*> byStart, byEnd;
+  for (GridItem& item : items_) {
+    byEnd.push_back(&item);
+    if (item.area.rows.start >= plan.firstRow) byStart.push_back(&item);
+  }
+  std::stable_sort(byStart.begin(), byStart.end(), [](const GridItem* x, const GridItem* y) { return x->area.rows.start < y->area.rows.start; });
+  std::stable_sort(byEnd.begin(), byEnd.end(), [](const GridItem* x, const GridItem* y) { return x->area.rows.end < y->area.rows.end; });
+  const auto range = [](std::vector<GridItem*>& list, int value, bool byStartRow) {
+    const auto key = [byStartRow](const GridItem* item) { return byStartRow ? item->area.rows.start : item->area.rows.end; };
+    const auto lo = std::partition_point(list.begin(), list.end(), [&](const GridItem* item) { return key(item) < value; });
+    const auto hi = std::partition_point(lo, list.end(), [&](const GridItem* item) { return key(item) <= value; });
+    return std::make_pair(lo, hi);
+  };
   LayoutUnit spaceLeft = fragmentainerSpaceLeft(*m_.space, LayoutUnit());
   // Every fragment after the first takes something, so that the grid comes to an end.
   if (plan.index > 0) spaceLeft = gfx::layoutMax(spaceLeft, LayoutUnit(1));
@@ -129,19 +187,19 @@ void GridNode::planFragment(const BlockBreakToken* token) {
       breakBefore(previousEnd <= plan.end ? plan.end - rows.offsets[i] : adjust, false);
       break;
     }
+    const auto [startsBegin, startsEnd] = range(byStart, i, true);
     if (i > plan.firstRow) {
-      if (forcedBreakBefore(i)) {
+      // §13, CSS Fragmentation 3 §3.1: a forced break before an item or after one is a break between its rows.
+      const auto [endsBegin, endsEnd] = range(byEnd, i, false);
+      const bool forced = std::any_of(startsBegin, startsEnd, [&](const GridItem* item) { return isForcedBreak(item->style->breakBefore(), type); }) ||
+                          std::any_of(endsBegin, endsEnd, [&](const GridItem* item) { return isForcedBreak(item->style->breakAfter(), type); });
+      if (forced) {
         breakBefore(plan.end - rows.offsets[i], true);
         break;
       }
-      bool push = false;
-      for (GridItem& item : items_) {
-        if (item.area.rows.start != i || !(isMonolithic(item) || avoidsBreakInside(item.style->breakInside(), type))) continue;
-        if (monolithicEnd(item, start) > plan.end) {
-          push = true;
-          break;
-        }
-      }
+      const bool push = std::any_of(startsBegin, startsEnd, [&](GridItem* item) {
+        return (isMonolithic(*item) || avoidsBreakInside(item->style->breakInside(), type)) && monolithicEnd(*item, start) > plan.end;
+      });
       if (push) {
         breakBefore(plan.end - rows.offsets[i], false);
         break;
@@ -149,8 +207,10 @@ void GridNode::planFragment(const BlockBreakToken* token) {
     }
     // The row is in this fragment. What cannot break and was not pushed has nowhere better to go: from the row it ends in, the
     // fragment grows to hold it (as Chrome's does; an item spanning into a row that a break pushes on does not count).
-    for (GridItem& item : items_) {
-      if (item.area.rows.end - 1 != i || item.area.rows.start < plan.firstRow || !isMonolithic(item)) continue;
+    const auto [endingBegin, endingEnd] = range(byEnd, i + 1, false);
+    for (auto it = endingBegin; it != endingEnd; ++it) {
+      GridItem& item = **it;
+      if (item.area.rows.start < plan.firstRow || !isMonolithic(item)) continue;
       plan.end = gfx::layoutMax(plan.end, monolithicEnd(item, rows.offsets[item.area.rows.start] + adjust));
     }
   }
@@ -229,7 +289,7 @@ void GridNode::finishFragment(BoxFragmentBuilder& builder, LayoutUnit intrinsicB
   RefPtr<const BlockBreakToken> token = BlockBreakToken::create(std::move(init));
   std::vector<GridBoxData::Resume>& resumes = boxData_->resumes;
   if (resumes.size() >= kMaxResumes) resumes.erase(resumes.begin());
-  resumes.push_back({token, plan.endRow, plan.nextAdjust});
+  resumes.push_back({token, plan.endRow, plan.nextAdjust, geometryGeneration_});
   builder.setBreakToken(std::move(token));
 }
 

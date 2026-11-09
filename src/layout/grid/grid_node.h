@@ -196,10 +196,11 @@ class GridNode {
   bool fragments() const;
   void planFragment(const BlockBreakToken*);
   LayoutUnit monolithicEnd(GridItem&, LayoutUnit rowStart);
-  bool forcedBreakBefore(int row) const;
   bool outOfFlowInThisFragment(const LayoutBox&) const;
   std::optional<LayoutUnit> itemFragmentainerOffset(const GridItem&, LayoutUnit localBlockOffset) const;
   void finishFragment(BoxFragmentBuilder&, LayoutUnit intrinsicBlockSize);
+  bool restoreFragmentGeometry(const BlockBreakToken*, LayoutUnit* intrinsicBlockSize);
+  void storeFragmentGeometry(LayoutUnit intrinsicBlockSize);
 
   // grid_track_sizing.cpp (§12)
   void initTracks(GridAxis);
@@ -259,6 +260,7 @@ class GridNode {
   bool dependsOnBlockConstraints_ = false;
   LayoutUnit blockSize_ = kIndefiniteSize;
   std::optional<GridFragmentPlan> plan_;  // laid out in pieces (§13)
+  unsigned geometryGeneration_ = 0;       // which stored geometry this layout goes by, 0 for its own
 };
 
 // What a grid keeps on its box between layouts. `subgridNode` is what its parent passes to a subgrid while it lays it out (§9);
@@ -288,8 +290,20 @@ struct GridBoxData final : LayoutAlgorithmData {
     RefPtr<const BlockBreakToken> token;
     int row = 0;
     LayoutUnit adjust;
+    unsigned generation = 0;  // of the geometry the fragment went by
   };
   std::vector<Resume> resumes;
+  // The tracks as the first fragment sized them, for the fragments after it (Blink keeps its sizing tree in the break token):
+  // sizing them again for each fragment would take time in proportion to items times fragments.
+  struct FragmentGeometry {
+    unsigned generation = 0;
+    LogicalSize available, percentage;  // of the space
+    GridAxisState axes[2];
+    LogicalSize contentAvailable, minAvailable, maxAvailable;
+    LayoutUnit intrinsicBlockSize, blockSize;
+  };
+  std::optional<FragmentGeometry> fragmentGeometry;
+  unsigned fragmentGeneration = 0;
 };
 
 // Grid 2 §9: whether a grid item is a subgrid at all (no independent formatting context forced on it).

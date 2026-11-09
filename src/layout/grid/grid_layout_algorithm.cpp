@@ -998,9 +998,14 @@ RefPtr<const LayoutResult> GridNode::finishResult(BoxFragmentBuilder& builder, c
 RefPtr<const LayoutResult> GridNode::layout(const BlockBreakToken* token) {
   const ConstraintSpace& space = *m_.space;
   LayoutUnit intrinsicBlockSize;
-  computeGeometry(&intrinsicBlockSize);
+  // §13: the tracks are sized for the unfragmented grid; fragments after the first go by what the first found.
+  const bool fragmenting = fragments();
+  if (!fragmenting || !restoreFragmentGeometry(token, &intrinsicBlockSize)) {
+    computeGeometry(&intrinsicBlockSize);
+    if (fragmenting) storeFragmentGeometry(intrinsicBlockSize);
+  }
   plan_.reset();
-  if (fragments()) planFragment(token);
+  if (fragmenting) planFragment(token);
   const auto fill = [&](BoxFragmentBuilder& b) {
     b.setBorders(m_.borders);
     b.setPadding(m_.padding);
