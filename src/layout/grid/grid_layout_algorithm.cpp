@@ -534,6 +534,17 @@ MinMaxSizesResult GridNode::computeIntrinsicSizes() {
     const LayoutUnit size = columns.trackCount ? spanSize(GridAxis::Columns, {0, columns.trackCount}).clampIndefiniteToZero() : LayoutUnit();
     return {{size + m_.bsp.inlineSum(), size + m_.bsp.inlineSum()}, true};  // not for the box to keep: the tracks are the parent's
   }
+  // CSS Contain 2 §3.2 inline-size containment: sized as if it had no items, so its explicit tracks stay; CSS Sizing 4 §5.2
+  // contain-intrinsic-inline-size takes the place of all of that.
+  const bool contained = shouldApplyInlineSizeContainment(*box());
+  std::vector<GridItem> savedItems;
+  std::vector<std::unique_ptr<GridNode>> savedSubgrids;
+  if (contained) {
+    const LayoutUnit overriding = overrideIntrinsicContentInlineSize(*box());
+    if (overriding != kIndefiniteSize) return {{overriding + m_.bsp.inlineSum(), overriding + m_.bsp.inlineSum()}, false};
+    savedItems.swap(items_);
+    savedSubgrids.swap(subgrids_);
+  }
   initAxis(GridAxis::Rows);
   const auto columnsTotal = [&](GridSizingConstraint constraint) {
     bool needsAdditionalPass = false;
@@ -553,6 +564,10 @@ MinMaxSizesResult GridNode::computeIntrinsicSizes() {
   sizes.minSize = columnsTotal(GridSizingConstraint::MinContent);
   sizes.maxSize = gfx::layoutMax(columnsTotal(GridSizingConstraint::MaxContent), sizes.minSize);
   sizes += m_.bsp.inlineSum();
+  if (contained) {
+    items_.swap(savedItems);
+    subgrids_.swap(savedSubgrids);
+  }
   return {sizes, dependsOnBlockConstraints_};
 }
 

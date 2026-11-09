@@ -21,6 +21,7 @@
 #include "layout/geometry/geometry_mapper.h"
 #include "layout/grid/grid_placement.h"
 #include "layout/grid/grid_resolved_value.h"
+#include "layout/layout_algorithm.h"
 #include "layout/layout_input_node.h"
 #include "layout/layout_result.h"
 #include "layout/layout_tree_builder.h"
@@ -868,10 +869,25 @@ TEST(GridSeams, FlexContainersAsItemsAndContainers) {
   EXPECT_RECT(p.rect("e"), 150, 0, 150, 0);
 }
 
+TEST(GridIntrinsic, InlineSizeContainmentKeepsTheExplicitTracks) {
+  // CSS Contain 2 §3.2: as if empty, the explicit tracks stay; contain-intrinsic-inline-size takes the place of all of it.
+  Page p("<div class=g id=g style='display:inline-grid;contain:inline-size;grid-template-columns:100px auto;padding:0 3px'><div style='width:300px'></div><div style='width:50px'></div></div>"
+         "<div class=g id=h style='display:inline-grid;contain:inline-size;contain-intrinsic-inline-size:70px;grid-template-columns:100px'></div>");
+  ConstraintSpaceBuilder b(WritingMode::HorizontalTb, WritingDirectionMode(WritingMode::HorizontalTb, TextDirection::Ltr), true);
+  b.setAvailableSize({kIndefiniteSize, kIndefiniteSize});
+  b.setPercentageResolutionSize({kIndefiniteSize, kIndefiniteSize});
+  const ConstraintSpace space = b.toConstraintSpace();
+  const MinMaxSizesResult g = computeMinMaxSizesGrid(BlockNode(&p.box("g")), space, MinMaxSizesType::Content);
+  EXPECT_EQ(g.sizes.minSize, LayoutUnit(106));
+  EXPECT_EQ(g.sizes.maxSize, LayoutUnit(106));
+  const MinMaxSizesResult h = computeMinMaxSizesGrid(BlockNode(&p.box("h")), space, MinMaxSizesType::Content);
+  EXPECT_EQ(h.sizes.maxSize, LayoutUnit(70));
+}
+
 TEST(GridSeams, ContainedInlineSizeStillHasItsTracks) {
   TEST_SKIP_UNTIL("proto2-followups");  // BlockNode::computeIntrinsicSizes answers for size containment without asking the grid
   Page p("<div class=g id=g style='display:inline-grid;contain:inline-size;grid-template-columns:100px'></div>");
-  EXPECT_RECT(p.rect("g"), 0, 0, 100, 0);
+  EXPECT_RECT(p.rect("g"), 0, 15, 100, 0);
 }
 
 TEST(GridSeams, AspectRatioInBlockFlowBesideIt) {
