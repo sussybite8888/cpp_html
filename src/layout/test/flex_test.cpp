@@ -554,6 +554,10 @@ TEST(FlexPasses, NestingStaysPolynomial) {
   EXPECT_LT(timed("<div style='display:flex;flex-direction:column;flex-wrap:wrap;max-height:1000px'>", "</div>", 30), 5.0);
   EXPECT_LT(timed("<div style='display:inline-flex;flex-direction:column;flex-wrap:wrap;height:500px'><div>a</div>", "</div>", 30), 5.0);
   EXPECT_LT(timed("<div style='display:flex;flex-direction:column'><div style='display:flex;align-items:center'><div>a</div>", "</div></div>", 40), 5.0);
+  // Intrinsic sizes that depend on the block size, which the box's own cache does not keep (verifier, 3.7x per level before).
+  EXPECT_LT(timed("<div style='display:flex;height:500px'><div style='aspect-ratio:1;display:flex'>", "</div></div>", 30), 5.0);
+  EXPECT_LT(timed("<div style='display:flex'><div style='aspect-ratio:1;display:flex;flex:1'>", "</div></div>", 30), 5.0);
+  EXPECT_LT(timed("<div style='display:inline-flex'><div style='display:inline-flex;flex-direction:column;flex-wrap:wrap;height:100px'>", "</div></div>", 30), 5.0);
 }
 
 namespace {

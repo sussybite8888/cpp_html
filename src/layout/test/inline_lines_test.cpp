@@ -716,7 +716,7 @@ TEST(InlineLines, LineClampCutsTheLastLineAndKeepsTheOthersInTheOverflow) {
   EXPECT_EQ(p.box("b").size().height, LayoutUnit(18));
   EXPECT_GT(p.box("a").firstFragment()->scrollableOverflow().size.height, LayoutUnit(36));
   bool hasEllipsis = false;
-  for (const LayoutObject* o = p.box("a").firstChild(); o; o = o->nextInPreOrder(&p.box("a"))) {
+  for (const LayoutObject* o = &p.box("a"); o; o = o->nextInPreOrder(&p.box("a"))) {
     if (!o->isBox()) continue;
     const PhysicalBoxFragment* f = static_cast<const LayoutBox*>(o)->firstFragment();
     if (!f) continue;

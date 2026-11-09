@@ -16,6 +16,7 @@
 // Owned by layout-flex.
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -155,12 +156,15 @@ ContentAlign resolvedAlignContent(const ComputedStyle& s) {
 
 // Where the first of `count` subjects in the logical direction goes in `free` space, in a flow that runs either way. Safe
 // alignment and the fallback of space-around and space-evenly (CSS Align 3 §4.3, §6.1: safe center) fall back to `start`. As
-// measured, space-between and stretch fall back to plain flex-start, safe or not.
+// measured, space-between (also with a single subject) and stretch fall back to plain flex-start, safe or not, which is the
+// far end of a reversed flow.
 LayoutUnit initialContentOffset(LayoutUnit free, const ContentAlign& a, size_t count, bool reversed) {
   const bool overflowing = free < LayoutUnit();
   const LayoutUnit flexStart = reversed ? free : LayoutUnit();
   switch (a.distribution) {
-    case ContentDistribution::SpaceBetween: case ContentDistribution::Stretch:
+    case ContentDistribution::SpaceBetween:
+      return overflowing || count <= 1 ? flexStart : LayoutUnit();
+    case ContentDistribution::Stretch:
       return overflowing ? flexStart : LayoutUnit();
     case ContentDistribution::SpaceAround:
       return count && !overflowing ? free / static_cast<int>(2 * count) : LayoutUnit();
@@ -253,11 +257,23 @@ ItemAlignment alignmentForItem(const ComputedStyle& box, const ComputedStyle& it
   return result;
 }
 
+// The min-content and max-content sizes of the content of a box whose ratio would otherwise decide them (CSS Sizing 4 §4.1).
+MinMaxSizes contentSizesIgnoringRatio(const BlockNode& node, const ConstraintSpace& space) {
+  switch (node.box()->formattingContextKind()) {
+    case FormattingContextKind::Flex: return computeMinMaxSizesFlex(node, space, MinMaxSizesType::Content).sizes;
+    case FormattingContextKind::Grid: return computeMinMaxSizesGrid(node, space, MinMaxSizesType::Content).sizes;
+    case FormattingContextKind::Table: return computeMinMaxSizesTable(node, space, MinMaxSizesType::Content).sizes;
+    default: return computeMinMaxSizesBlockFlow(node, space, MinMaxSizesType::Content).sizes;
+  }
+}
+
 // --- Measure memo ---------------------------------------------------------------------------------------------------------
 
 // What the passes that only measure gave for the items of one container. Kept on the container between its passes: a clean
 // item gives the same answer for the same space, however often its container is asked, which is what keeps nested stretched
 // containers polynomial. Goes when an item gets dirty, and all of it after a real layout of the container.
+// Also the container's own intrinsic sizes for each space they were asked for: a result that depends on the block size is not
+// in the box's cache, and asking again at every level of a nested tree would be exponential. Those go with the box's cache.
 class FlexMeasureMemo final : public LayoutAlgorithmData {
  public:
   static constexpr size_t kEntriesPerItem = 8;
@@ -265,8 +281,22 @@ class FlexMeasureMemo final : public LayoutAlgorithmData {
     ConstraintSpace space;
     RefPtr<const LayoutResult> result;
   };
+  struct IntrinsicEntry {
+    MinMaxSizesType type;
+    ConstraintSpace space;
+    MinMaxSizesResult result;
+  };
   std::unordered_map<const LayoutBox*, std::vector<Entry>> items;
+  std::vector<IntrinsicEntry> intrinsic;
 };
+
+FlexMeasureMemo* measureMemoOf(LayoutBox& box) {
+  if (auto* memo = dynamic_cast<FlexMeasureMemo*>(box.algorithmData())) return memo;
+  auto memo = std::make_unique<FlexMeasureMemo>();
+  FlexMeasureMemo* raw = memo.get();
+  box.setAlgorithmData(std::move(memo));
+  return raw;
+}
 
 // --- The algorithm --------------------------------------------------------------------------------------------------------
 
@@ -310,7 +340,8 @@ class FlexLayoutAlgorithm {
     double totalGrow = 0, totalShrink = 0, totalWeightedShrink = 0;
     LayoutUnit containerMain, initialFree, remainingFree;
     LayoutUnit crossSize, intrinsicCrossSize, crossOffset;
-    LayoutUnit majorAscent, majorDescent, minorAscent, minorDescent;
+    LayoutUnit majorAscent, majorDescent, minorAscent, minorDescent;  // may be negative: margins pull baselines out of the line
+    bool hasMajor = false, hasMinor = false;
   };
   struct Ratio {
     bool has = false;
@@ -365,6 +396,7 @@ class FlexLayoutAlgorithm {
   void computeLineCrossSize(Line&);
   void computeBaselineMetrics(Item&);
   std::optional<LayoutUnit> baselineOf(const Item&, bool last) const;
+  std::optional<LayoutUnit> clampedBaseline(const Item&, bool last) const;
   LayoutUnit synthesizedBaseline(LayoutUnit blockSize, WritingMode baselineMode) const;
   void alignLines(LayoutUnit finalCross);
   void positionItemsInMainAxis(Line&, LayoutUnit finalMain);
@@ -393,6 +425,7 @@ class FlexLayoutAlgorithm {
   LayoutUnit inlineSize_;
   LogicalSize childAvailable_, childPercent_;
   LayoutUnit gapBetweenItems_, gapBetweenLines_;
+  LayoutUnit longestLine_;  // the largest outer hypothetical main size of a line
   bool measureEverything_ = false;
   std::vector<Item> items_;
   std::vector<Line> lines_;
@@ -511,10 +544,13 @@ ConstraintSpace FlexLayoutAlgorithm::spaceForLayout(const Item& item, LayoutUnit
   std::optional<LayoutUnit> fixedCross = stretchedCross;
   if (!fixedCross) {
     const Length& crossLength = isHorizontalFlow_ ? item.style->height() : item.style->width();
-    if (isAutoLike(crossLength)) {
+    // A percentage of an indefinite size behaves as auto (CSS Sizing 3 §5.2.1c).
+    const bool percentAsAuto = crossLength.hasPercent() && (isColumn_ ? childPercent_.inlineSize : childPercent_.blockSize) == kIndefiniteSize;
+    if (isAutoLike(crossLength) || percentAsAuto) {
       const Ratio ratio = ratioOf(item);
-      // Along its block axis a box that is not replaced does this itself: it takes more when its content needs it (CSS Sizing 4 §5.1).
-      if (ratio.has && (item.box->isReplaced() || !item.mainIsInline))
+      // Along its block axis a box that is not replaced does this itself with an auto size: it takes more when its content needs
+      // it (CSS Sizing 4 §5.1). Its own sizing does not see a percentage as auto, though.
+      if (ratio.has && (item.box->isReplaced() || !item.mainIsInline || percentAsAuto))
         fixedCross = clampTo(item.crossLimits, crossFromMain(item, ratio, mainBorderBox));
     }
   }
@@ -540,13 +576,7 @@ ConstraintSpace FlexLayoutAlgorithm::spaceForLayout(const Item& item, LayoutUnit
   return b.toConstraintSpace();
 }
 
-FlexMeasureMemo* FlexLayoutAlgorithm::measureMemo() {
-  if (auto* memo = dynamic_cast<FlexMeasureMemo*>(box_->algorithmData())) return memo;
-  auto memo = std::make_unique<FlexMeasureMemo>();
-  FlexMeasureMemo* raw = memo.get();
-  box_->setAlgorithmData(std::move(memo));
-  return raw;
-}
+FlexMeasureMemo* FlexLayoutAlgorithm::measureMemo() { return measureMemoOf(*box_); }
 
 // Whatever may have changed below an item since it was measured. A box that was destroyed took its container's dirty bits
 // with it, so only what is still a child stays, and that is the end of the entries with dangling keys.
@@ -666,9 +696,10 @@ FlexLayoutAlgorithm::Item FlexLayoutAlgorithm::makeItem(LayoutBox& child) {
   item.autoBlockStart = autos.blockStart == one;
   item.autoBlockEnd = autos.blockEnd == one;
   item.mainIsInline = mainAxisIsInlineAxis(s);
-  const float boxFlex = s.boxFlex() > 0 ? s.boxFlex() : 0.f;
-  item.grow = isWebkitBox_ ? boxFlex : s.flexGrow();
-  item.shrink = isWebkitBox_ ? boxFlex : s.flexShrink();
+  // An infinite factor (calc(infinity), 1e308) takes all the space it can, as measured: as the largest float it still adds up.
+  const auto factor = [](double f) { return f > 0 ? std::min(f, static_cast<double>(std::numeric_limits<float>::max())) : 0.0; };
+  item.grow = factor(isWebkitBox_ ? s.boxFlex() : s.flexGrow());
+  item.shrink = factor(isWebkitBox_ ? s.boxFlex() : s.flexShrink());
   const ItemAlignment alignment = alignmentForItem(style_, s, wd_, isColumn_, isWrapReverse_);
   item.alignment = alignment.position;
   item.safeAlignment = alignment.safe;
@@ -755,6 +786,13 @@ void FlexLayoutAlgorithm::computeFlexBaseAndLimits(Item& item) {
   const auto stretchedCross = [&]() {
     return clampTo(item.crossLimits, gfx::layoutMax(containerCrossInner() - marginCrossSum(item), item.crossBorderPadding));
   };
+  // The cross-axis limits apply to a main size through the ratio.
+  const auto transferLimits = [&](LayoutUnit v) {
+    if (!ratio.has) return v;
+    if (item.crossLimits.maxSize != LayoutUnit::max()) v = gfx::layoutMin(v, mainFromCross(item, ratio, item.crossLimits.maxSize));
+    if (item.crossLimits.minSize > item.crossBorderPadding) v = gfx::layoutMax(v, mainFromCross(item, ratio, item.crossLimits.minSize));
+    return v;
+  };
 
   LayoutUnit baseBorderBox;
   if (toResolve) {
@@ -776,11 +814,13 @@ void FlexLayoutAlgorithm::computeFlexBaseAndLimits(Item& item) {
       baseBorderBox = computeInlineSizeForFragment(basis, node, bp);
     } else {
       baseBorderBox = intrinsic().sizes.maxSize;
-      // -webkit-box: an item with an auto size fits the available size (as measured, whatever its siblings take).
-      if (isWebkitBox_ && !availableInlineIndefinite) {
+      // -webkit-box: an item with an auto size fits the available size (as measured, whatever its siblings take), unless its
+      // flex basis is `content`.
+      if (isWebkitBox_ && !availableInlineIndefinite && flexBasis.isAuto()) {
         baseBorderBox = intrinsic().sizes.shrinkToFit((basis.availableSize().inlineSize - marginMainSum(item)).clampNegativeToZero());
       }
     }
+    if (!item.box->isReplaced()) baseBorderBox = transferLimits(baseBorderBox);
   } else {
     // Parts C, D and E, along the item's block axis: that takes layout.
     baseBorderBox = intrinsicBlockSizeOf(item);
@@ -805,15 +845,18 @@ void FlexLayoutAlgorithm::computeFlexBaseAndLimits(Item& item) {
       LayoutUnit contentSuggestion;
       if (item.box->formattingContextKind() == FormattingContextKind::Table && !isColumn_) {
         contentSuggestion = node.computeMinMaxSizes(wd_.mode, MinMaxSizesType::Content, spaceForIntrinsicInlineSize(item)).sizes.minSize;
+      } else if (item.mainIsInline) {
+        // What the ratio makes of a definite or stretched cross size, but at least the content's min-content size (as measured).
+        const bool ratioDecides = ratio.has && !item.box->isReplaced() && !shouldApplyInlineSizeContainment(*item.box) &&
+                                  !blockLengthUnresolvable(basis, logicalHeightLength(s, LengthKind::Main));
+        contentSuggestion = intrinsic().sizes.minSize;
+        if (ratioDecides) contentSuggestion = gfx::layoutMax(contentSuggestion, contentSizesIgnoringRatio(node, basis).minSize);
+        if (stretchedForRatio) contentSuggestion = gfx::layoutMax(contentSuggestion, mainFromCross(item, ratio, stretchedCross()));
+        contentSuggestion = transferLimits(contentSuggestion);
+      } else if (stretchedForRatio) {
+        contentSuggestion = mainFromCross(item, ratio, stretchedCross());
       } else {
-        contentSuggestion = item.mainIsInline ? intrinsic().sizes.minSize : intrinsicBlockSizeOf(item);
-        // The cross-axis limits apply to the content size through the ratio.
-        if (ratio.has) {
-          if (item.crossLimits.maxSize != LayoutUnit::max())
-            contentSuggestion = gfx::layoutMin(contentSuggestion, mainFromCross(item, ratio, item.crossLimits.maxSize));
-          if (item.crossLimits.minSize > item.crossBorderPadding)
-            contentSuggestion = gfx::layoutMax(contentSuggestion, mainFromCross(item, ratio, item.crossLimits.minSize));
-        }
+        contentSuggestion = transferLimits(intrinsicBlockSizeOf(item));
       }
       LayoutUnit specifiedSuggestion = LayoutUnit::max();
       if (item.mainIsInline) {
@@ -868,6 +911,7 @@ void FlexLayoutAlgorithm::breakIntoLines(LayoutUnit lineBreakLength) {
     }
     line.sumBase -= gapBetweenItems_;
     line.sumHypothetical -= gapBetweenItems_;
+    longestLine_ = gfx::layoutMax(longestLine_, line.sumHypothetical);
     lines_.push_back(line);
   }
 }
@@ -930,8 +974,9 @@ bool FlexLayoutAlgorithm::distributeFreeSpace(Line& line) {
   return true;
 }
 
+// A column without a definite height is as long as its longest line, and every line flexes in that (as measured).
 void FlexLayoutAlgorithm::resolveFlexibleLengths(Line& line) {
-  line.containerMain = mainAxisContentExtent(line.sumHypothetical);
+  line.containerMain = mainAxisContentExtent(longestLine_);
   const bool growing = line.sumHypothetical < line.containerMain;
   // Step 2: size inflexible items.
   line.remainingFree = line.containerMain - line.sumBase;
@@ -1010,7 +1055,19 @@ void FlexLayoutAlgorithm::layoutItemForCrossSize(Item& item) {
   item.resultIsMeasure = space.cacheSlot() == CacheSlot::Measure;
   applyKeywordLimits();
   const LogicalSize size = toLogicalSize(item.result->fragment().size(), wd_.mode);
-  item.crossSize = isColumn_ ? size.inlineSize : size.blockSize;
+  // The limits hold also where the box's own automatic minimum size (with a ratio) went past its maximum.
+  item.crossSize = clampTo(item.crossLimits, isColumn_ ? size.inlineSize : size.blockSize);
+}
+
+// The item's own baseline. A scroll container keeps it inside its border box, as measured (what is scrolled away is not there).
+std::optional<LayoutUnit> FlexLayoutAlgorithm::clampedBaseline(const Item& item, bool last) const {
+  const PhysicalBoxFragment& fragment = item.result->fragment();
+  std::optional<LayoutUnit> b = last ? fragment.lastBaseline() : fragment.firstBaseline();
+  if (b && isScrollContainerAfterPropagation(*item.box)) {
+    const LayoutUnit blockSize = toLogicalSize(fragment.size(), item.style->writingMode()).blockSize;
+    b = gfx::layoutMax(LayoutUnit(), gfx::layoutMin(*b, blockSize));
+  }
+  return b;
 }
 
 // §8.5 synthesized baseline: the under edge of the border box for the alphabetic baseline, the middle for the central one. Lines
@@ -1045,7 +1102,7 @@ void FlexLayoutAlgorithm::computeBaselineMetrics(Item& item) {
   const PhysicalSize physical = item.result->fragment().size();
   const LayoutUnit crossSize = gfx::isHorizontal(baselineMode) ? physical.height : physical.width;
   std::optional<LayoutUnit> baseline;
-  if (baselineMode == itemMode) baseline = isLast ? item.result->fragment().lastBaseline() : item.result->fragment().firstBaseline();
+  if (baselineMode == itemMode) baseline = clampedBaseline(item, isLast);
   const LayoutUnit b = baseline ? *baseline : synthesizedBaseline(crossSize, baselineMode);
   const LayoutUnit fromCrossStart = blockStartIsCrossStart ? b : crossSize - b;
   item.marginAscent = fromCrossStart + marginCrossStart(item);
@@ -1061,13 +1118,12 @@ void FlexLayoutAlgorithm::computeLineCrossSize(Line& line) {
     Item& item = items_[i];
     computeBaselineMetrics(item);
     if (item.baselineParticipant) {
-      if (item.minorBaselineGroup) {
-        line.minorAscent = gfx::layoutMax(line.minorAscent, item.marginAscent);
-        line.minorDescent = gfx::layoutMax(line.minorDescent, item.marginDescent);
-      } else {
-        line.majorAscent = gfx::layoutMax(line.majorAscent, item.marginAscent);
-        line.majorDescent = gfx::layoutMax(line.majorDescent, item.marginDescent);
-      }
+      bool& has = item.minorBaselineGroup ? line.hasMinor : line.hasMajor;
+      LayoutUnit& ascent = item.minorBaselineGroup ? line.minorAscent : line.majorAscent;
+      LayoutUnit& descent = item.minorBaselineGroup ? line.minorDescent : line.majorDescent;
+      ascent = has ? gfx::layoutMax(ascent, item.marginAscent) : item.marginAscent;
+      descent = has ? gfx::layoutMax(descent, item.marginDescent) : item.marginDescent;
+      has = true;
       continue;
     }
     const LayoutUnit outer = item.crossSize + marginCrossSum(item);
@@ -1078,7 +1134,9 @@ void FlexLayoutAlgorithm::computeLineCrossSize(Line& line) {
       intrinsicOuter = clampTo(item.crossLimits, item.result->intrinsicBlockSize()) + marginCrossSum(item);
     largestIntrinsic = gfx::layoutMax(largestIntrinsic, intrinsicOuter);
   }
-  const LayoutUnit baselines = gfx::layoutMax(line.majorAscent + line.majorDescent, line.minorAscent + line.minorDescent);
+  // What is below 0 counts as nothing (largest starts there).
+  const LayoutUnit baselines = gfx::layoutMax(line.hasMajor ? line.majorAscent + line.majorDescent : LayoutUnit(),
+                                              line.hasMinor ? line.minorAscent + line.minorDescent : LayoutUnit());
   line.crossSize = gfx::layoutMax(largest, baselines);
   line.intrinsicCrossSize = gfx::layoutMax(largestIntrinsic, baselines);
 }
@@ -1227,7 +1285,7 @@ std::optional<LayoutUnit> FlexLayoutAlgorithm::baselineOf(const Item& item, bool
   const PhysicalBoxFragment& fragment = item.result->fragment();
   const LayoutUnit blockOffset = logicalOffsetOf(item).blockOffset;
   if (item.style->writingMode() == wd_.mode) {
-    if (const std::optional<LayoutUnit> b = last ? fragment.lastBaseline() : fragment.firstBaseline()) return blockOffset + *b;
+    if (const std::optional<LayoutUnit> b = clampedBaseline(item, last)) return blockOffset + *b;
   }
   return blockOffset + synthesizedBaseline(toLogicalSize(fragment.size(), wd_.mode).blockSize, wd_.mode);
 }
@@ -1601,7 +1659,22 @@ RefPtr<const LayoutResult> layoutFlex(const BlockNode& node, const ConstraintSpa
 }
 
 MinMaxSizesResult computeMinMaxSizesFlex(const BlockNode& node, const ConstraintSpace& space, MinMaxSizesType type) {
-  return FlexLayoutAlgorithm(node, space, nullptr, FlexLayoutAlgorithm::Mode::Intrinsic).computeMinMaxSizes(type);
+  LayoutBox& box = *node.box();
+  if (auto* memo = dynamic_cast<FlexMeasureMemo*>(box.algorithmData())) {
+    // Whatever cleared the box's cache of this type (a change below it) makes these stale as well.
+    std::vector<FlexMeasureMemo::IntrinsicEntry>& entries = memo->intrinsic;
+    if (!box.cachedMinMaxSizes(type)) {
+      std::erase_if(entries, [&](const FlexMeasureMemo::IntrinsicEntry& e) { return e.type == type; });
+    }
+    for (const FlexMeasureMemo::IntrinsicEntry& e : entries) {
+      if (e.type == type && e.space == space) return e.result;
+    }
+  }
+  const MinMaxSizesResult result = FlexLayoutAlgorithm(node, space, nullptr, FlexLayoutAlgorithm::Mode::Intrinsic).computeMinMaxSizes(type);
+  std::vector<FlexMeasureMemo::IntrinsicEntry>& entries = measureMemoOf(box)->intrinsic;
+  if (entries.size() >= 2 * FlexMeasureMemo::kEntriesPerItem) entries.erase(entries.begin());
+  entries.push_back({type, space, result});
+  return result;
 }
 
 }  // namespace web::layout
