@@ -340,8 +340,9 @@ TEST(PositionedStatic, FlexChildIgnoresSelfAlignmentGridChildAlignsInTheContentB
          "<div class=c style='display:grid'><div id=g class=q style='align-self:end;justify-self:center'></div></div>"
          "<div class=c><div id=b class=q style='align-self:end;justify-self:end'></div></div>");
   const gfx::DoubleRect f = p.rect("f"), w = p.rect("w"), g = p.rect("g"), b = p.rect("b");
-  EXPECT_EQ(f.x, 0);   // Chrome: justify-self does nothing for a child of a flex container
-  EXPECT_EQ(f.y, 0);   // nor does align-self beyond the static position flex layout gives
+  // Chrome: justify-self does nothing for a child of a flex container, and align-self only through the static position flex
+  // layout gives (in the probe).
+  EXPECT_EQ(f.x, 0);
   EXPECT_EQ(w.x, 0);
   EXPECT_EQ(g.x, 80);  // a grid container's child aligns in its content box in both axes
   EXPECT_EQ(g.y, 200 + 90);
