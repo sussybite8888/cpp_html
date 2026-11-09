@@ -630,7 +630,7 @@ void GridNode::placeItems(BoxFragmentBuilder& builder) {
   const auto& columns = axis(GridAxis::Columns);
   const auto& rows = axis(GridAxis::Rows);
   // §13: in a fragment, the items of the rows that start in it, and those that broke in the fragment before.
-  const LayoutUnit shift = plan_ ? plan_->adjust - plan_->consumed : LayoutUnit();
+  const LayoutUnit shift = plan_ ? plan_->adjust - plan_->flowStart : LayoutUnit();
   for (GridItem& item : items_) {
     const BlockBreakToken* token = nullptr;
     if (plan_) {

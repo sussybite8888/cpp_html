@@ -52,6 +52,9 @@ const cases = [
 '<div class=g id=g style="grid-template-rows:40px 40px"><div id=a></div><div id=b></div></div>',
 '<div class=g id=g style="grid-template-rows:30px 30px"><div id=a></div><div id=b class=g style="grid-template-rows:15px 15px"><div id=b1 style="overflow:auto"></div><div id=b2 style="overflow:auto"></div></div></div>',
 '<div class=g id=g style="grid-template-rows:30px 30px"><div id=a></div><div id=b class=g style="grid-template-rows:15px 15px;align-self:start"><div id=b1 style="overflow:auto"></div><div id=b2 style="overflow:auto"></div></div></div>',
+'!<div class=g id=g style="grid-template-rows:40px 40px 40px;height:30px"><div id=a></div><div id=b></div><div id=c></div></div>',
+'<div class=g id=g style="grid-template-rows:40px 40px 40px;height:30px"><div id=a style="overflow:auto"></div><div id=b style="overflow:auto"></div><div id=c style="overflow:auto"></div></div>',
+'!<div class=g id=g style="grid-template-rows:40px 40px 40px;max-height:60px;padding-bottom:5px"><div id=a></div><div id=b style="overflow:auto"></div><div id=c></div></div>',
 '!<div class=g id=g style="grid-template-rows:40px 40px;height:50px"><div id=a></div><div id=b></div></div>',
 '!<div class=g id=g style="grid-template-columns:1fr 1fr"><div id=a>one two three four</div><div id=b>x</div></div>',
 ];

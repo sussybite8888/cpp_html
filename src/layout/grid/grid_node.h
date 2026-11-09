@@ -113,18 +113,19 @@ struct GridAxisState {
 };
 
 // CSS Grid 2 §13 and CSS Fragmentation 3: the part of a grid one fragment holds. Offsets "in the flow" run through the
-// fragments one after another (fragment n begins at `consumed`); a row is in the flow at its offset in the unfragmented grid
-// plus `adjust`, which breaks change: a row pushed to the next fragmentainer, a gap cut off at a break.
+// fragmentainers one after another (fragment n begins at `flowStart`); a row is in the flow at its offset in the unfragmented
+// grid plus `adjust`, which breaks change: a row pushed to the next fragmentainer, a gap cut off at a break. The flow and the
+// block size of the box (`consumed` of it before this fragment) part ways once content overflows a box that has ended.
 struct GridFragmentPlan {
   unsigned index = 0;
-  LayoutUnit consumed, adjust;
+  LayoutUnit consumed, flowStart, adjust;
   LayoutUnit end;                 // the end of the fragmentainer, in the flow
   int firstRow = 0, endRow = 0;   // the rows that start in this fragment
   LayoutUnit nextAdjust;          // `adjust` for the rows from endRow on
   bool forcedBreak = false;
   std::vector<std::pair<GridItem*, RefPtr<const BlockBreakToken>>> resumed;  // items going on from the fragment before
   std::vector<RefPtr<const RefCountedBase>> itemTokens;                       // items going on in the next one
-  LayoutUnit toLocal(LayoutUnit unfragmented) const { return unfragmented + adjust - consumed; }
+  LayoutUnit toLocal(LayoutUnit unfragmented) const { return unfragmented + adjust - flowStart; }
   bool holdsRow(int row) const { return row >= firstRow && row < endRow; }
 };
 
@@ -289,7 +290,7 @@ struct GridBoxData final : LayoutAlgorithmData {
   struct Resume {
     RefPtr<const BlockBreakToken> token;
     int row = 0;
-    LayoutUnit adjust;
+    LayoutUnit adjust, flowStart;
     unsigned generation = 0;  // of the geometry the fragment went by
   };
   std::vector<Resume> resumes;

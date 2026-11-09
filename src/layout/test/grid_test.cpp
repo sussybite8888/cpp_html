@@ -869,6 +869,37 @@ TEST(GridFragmentation, TinyFragmentainersComeToAnEnd) {
   }
 }
 
+// Random grids in random fragmentainers: every one comes to an end, with its content laid out; a box that ends before its
+// content still lets that go on (the case that did not end before).
+TEST(GridHostile, FragmentingRandomGridsComesToAnEnd) {
+  const char* containers[] = {"grid-template-rows:30px 30px 30px", "grid-auto-rows:minmax(10px,auto);row-gap:7px", "grid-template-rows:repeat(5,1fr);height:300px",
+                              "grid-template-columns:1fr 1fr;row-gap:20px;padding:13px;border:3px solid", "grid-template-rows:auto 1fr auto;min-height:200px",
+                              "grid-template-areas:'a a' 'b c';align-content:center;height:250px", "grid-auto-flow:column;grid-template-rows:20px 40px",
+                              "writing-mode:vertical-rl;grid-template-columns:30px 30px", "grid-template-rows:subgrid", "grid-template-columns:repeat(auto-fill,30px);gap:3px", "height:1px;grid-auto-rows:40px", "row-gap:900px;grid-auto-rows:5px", "padding:700px 0 300px;grid-template-rows:minmax(0,1fr)", "grid-template-rows:repeat(40,3px);max-height:20px", "display:inline-grid;grid-template-rows:masonry", "contain:size;grid-template-rows:100px 100px", "content-visibility:hidden;grid-template-rows:60px", "direction:rtl;grid-template-rows:[a] 10px [b] 10px"};
+  const char* items[] = {"", "height:45px", "overflow:auto;height:70px", "break-before:column", "break-after:column", "break-inside:avoid;height:35px",
+                         "grid-row:span 2", "grid-row:2/4", "position:absolute;grid-row:3;inset:0", "align-self:end;height:10px", "display:grid;grid-template-rows:12px 12px 12px",
+                         "margin-top:15px", "writing-mode:vertical-rl", "grid-area:b", "display:grid;grid-row:span 3;grid-template-rows:subgrid", "aspect-ratio:1", "height:1500px", "margin-top:-80px", "grid-row:span 50", "break-before:always;break-after:page", "padding-bottom:70px", "contain:size;height:0", "display:none", "grid-row:-1/-3", "break-inside:avoid-column;height:200px", "float:left;height:30px", "position:fixed;grid-row:2", "overflow:hidden;display:grid;grid-template-rows:repeat(9,7px)"};
+  uint32_t seed = 987654;
+  for (int round = 0; round < 150; ++round) {
+    std::string markup = std::string("<div style='width:100px'><div class=g id=g style='position:relative;") + containers[nextRandom(seed) % 18] + "'>";
+    const int n = 1 + nextRandom(seed) % 9;
+    for (int i = 0; i < n; ++i) {
+      markup += std::string("<div style='") + items[nextRandom(seed) % 28] + ";" + items[nextRandom(seed) % 28] + "'>";
+      if (nextRandom(seed) % 3 == 0) markup += "<div style='height:17px'></div><div style='overflow:hidden;height:9px'></div>";
+      else markup += "x y";
+      markup += "</div>";
+    }
+    markup += "</div></div>";
+    Page p(markup);
+    for (int k = 0; k < 3; ++k) {
+      const LayoutUnit size(static_cast<int>(nextRandom(seed) % 120));
+      const LayoutUnit offset(static_cast<int>(nextRandom(seed) % 60));
+      const auto results = layOutInColumns(p.box("g"), offset, k == 2 ? FragmentationType::Pages : FragmentationType::Columns, size, 20000);
+      EXPECT_LT(results.size(), 20000u);
+    }
+  }
+}
+
 // --- What other packages have to finish --------------------------------------------------------------------------------------
 
 TEST(GridSeams, RowsPushedToTheNextColumn) {

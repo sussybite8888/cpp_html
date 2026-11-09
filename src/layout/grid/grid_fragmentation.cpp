@@ -129,9 +129,11 @@ void GridNode::planFragment(const BlockBreakToken* token) {
     plan.firstRow = count;
     const std::vector<GridBoxData::Resume>& resumes = boxData_->resumes;
     const auto found = std::find_if(resumes.begin(), resumes.end(), [&](const GridBoxData::Resume& r) { return r.token.get() == token; });
+    plan.flowStart = plan.consumed;
     if (found != resumes.end()) {
       plan.firstRow = std::clamp(found->row, 0, count);
       plan.adjust = found->adjust;
+      plan.flowStart = found->flowStart;
     } else {
       // A token this box did not make, or forgot: the rows from where the last fragment ended, as if no break had moved them.
       for (int i = 0; i < count; ++i) {
@@ -168,7 +170,7 @@ void GridNode::planFragment(const BlockBreakToken* token) {
   LayoutUnit spaceLeft = fragmentainerSpaceLeft(*m_.space, LayoutUnit());
   // Every fragment after the first takes something, so that the grid comes to an end.
   if (plan.index > 0) spaceLeft = gfx::layoutMax(spaceLeft, LayoutUnit(1));
-  plan.end = plan.consumed + spaceLeft;
+  plan.end = plan.flowStart + spaceLeft;
   plan.endRow = count;
   plan.nextAdjust = plan.adjust;
   const LayoutUnit adjust = plan.adjust;
@@ -241,7 +243,7 @@ void GridNode::finishFragment(BoxFragmentBuilder& builder, LayoutUnit intrinsicB
   // The block size of the grid, with what the breaks so far have moved its rows by (Blink adds its row offset adjustments to the
   // intrinsic block size).
   const LayoutUnit total = computeBlockSize(intrinsicBlockSize + plan.nextAdjust);
-  const LayoutUnit spaceLeft = plan.end - plan.consumed;
+  const LayoutUnit spaceLeft = plan.end - plan.flowStart;
   const LayoutUnit remaining = total - plan.consumed;
   const bool contentGoesOn = plan.endRow < axis(GridAxis::Rows).trackCount || !plan.itemTokens.empty();
   LayoutUnit size;
@@ -254,11 +256,11 @@ void GridNode::finishFragment(BoxFragmentBuilder& builder, LayoutUnit intrinsicB
     breaks = false;
   } else {
     // Only the box goes on: a block size larger than its content, or the block-end border and padding, which do not break.
-    const LayoutUnit contentEnd = total - m_.bsp.blockEnd;
-    if (contentEnd > plan.end) {
+    const LayoutUnit contentLeft = total - m_.bsp.blockEnd - plan.consumed;
+    if (contentLeft > spaceLeft) {
       size = spaceLeft;
-    } else if (contentEnd > plan.consumed) {
-      size = contentEnd - plan.consumed;
+    } else if (contentLeft > LayoutUnit()) {
+      size = contentLeft;
     } else {
       size = remaining;  // border and padding larger than a fragmentainer: here, overflowing it
       breaks = false;
@@ -289,7 +291,9 @@ void GridNode::finishFragment(BoxFragmentBuilder& builder, LayoutUnit intrinsicB
   RefPtr<const BlockBreakToken> token = BlockBreakToken::create(std::move(init));
   std::vector<GridBoxData::Resume>& resumes = boxData_->resumes;
   if (resumes.size() >= kMaxResumes) resumes.erase(resumes.begin());
-  resumes.push_back({token, plan.endRow, plan.nextAdjust, geometryGeneration_});
+  // Content that goes on does so at the top of the next fragmentainer, wherever the box itself ended.
+  const LayoutUnit nextFlowStart = contentGoesOn ? plan.end : plan.flowStart + size;
+  resumes.push_back({token, plan.endRow, plan.nextAdjust, nextFlowStart, geometryGeneration_});
   builder.setBreakToken(std::move(token));
 }
 
