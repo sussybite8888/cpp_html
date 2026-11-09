@@ -478,8 +478,10 @@ Realm::~Realm() {
   }
   liveRealms().erase(this);
   if (st.detached || !Runtime::isLive(st.runtime) || st.runtime->isShutdown()) return;
+  JSContext* ctx = st.ctx;
   detachRealmForShutdown(*this);
   st.runtime->unregisterRealm(*this);
+  st.runtime->releaseContext(ctx);
 }
 
 void Realm::setDocument(dom::Document& document) {

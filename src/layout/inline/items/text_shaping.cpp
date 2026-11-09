@@ -643,8 +643,10 @@ std::shared_ptr<const TextPositions> TextPositions::create(const fonts::ShapeRes
   const uint32_t length = end - start;
   p.positions_.assign(length + 1, 0);
   p.flags_.assign(length + 1, 0);
-  const bool rtl = r.direction == gfx::TextDirection::Rtl;
   const size_t count = r.glyphs.size();
+  // Glyphs of a right-to-left run are in visual order (clusters falling); a vertical run whose direction says RTL (a bidi-override
+  // in vertical-rl) comes from the shaper in logical order, so the order is read from the clusters, not from the direction.
+  const bool rtl = r.direction == gfx::TextDirection::Rtl && (count < 2 || r.glyphs.front().cluster >= r.glyphs.back().cluster);
   float x = 0;
   uint32_t at = 0;  // next offset (relative) without a position
   // Clusters in logical order.
@@ -675,7 +677,7 @@ std::shared_ptr<const TextPositions> TextPositions::create(const fonts::ShapeRes
       uint32_t graphemes = 1;
       for (uint32_t k = 1; k < units && k < 32; ++k) graphemes += (bits >> k) & 1u;
       uint32_t seen = 0;
-      for (uint32_t k = 0; k < units; ++k, ++at) {
+      for (uint32_t k = 0; k < units && at <= length; ++k, ++at) {  // `at` is bounded: arrays hold length + 1 entries
         if (k && k < 32 && ((bits >> k) & 1u)) {
           ++seen;
           p.flags_[at] |= kCaret;

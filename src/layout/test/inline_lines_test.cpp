@@ -1108,11 +1108,12 @@ TEST(InlineLinesHostile, InitialLetterValues) {
 }
 
 TEST(InlineLinesHostile, RtlOverrideOfFallbackTextInVerticalMode) {
-  TEST_SKIP_UNTIL("layout-inline-breaking");
   // Glyphs of a vertical run come in logical order with the direction saying RTL: TextPositions::create writes past the
   // end of positions_ and flags_ (heap-buffer-overflow, found by RandomMarkup below under AddressSanitizer).
   layOut(u"<!doctype html><p style='font:16px Helvetica;writing-mode:vertical-rl'><s style='unicode-bidi:bidi-override;"
          u"direction:rtl'>\u672C\u8A9E</s></p>");
+  layOut(u"<!doctype html><p style='font:16px Helvetica;width:75px;writing-mode:vertical-rl;height:100px'><s style='unicode-bidi:"
+         u"bidi-override;direction:rtl'>\u672C\u8A9E</s></p>");
 }
 
 TEST(InlineLinesHostile, RandomMarkup) {
@@ -1161,10 +1162,6 @@ TEST(InlineLinesHostile, RandomMarkup) {
       stack.pop_back();
     }
     const std::u16string block = blocks[random() % blocks.size()];
-    // TextPositions::create writes past its arrays for this (the test below): not a matter of lines.
-    if (block.find(u"vertical") != std::u16string::npos) {
-      for (size_t at; (at = body.find(u"bidi-override")) != std::u16string::npos;) body.replace(at, 13, u"embed");
-    }
     const int width = static_cast<int>(random() % 300);
     std::u16string markup = u"<!doctype html><style>p::first-line{font-size:20px}</style><p id=p style='font:16px "
         u"Helvetica;width:";

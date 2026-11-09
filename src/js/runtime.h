@@ -64,6 +64,8 @@ class Runtime {
   void setMemoryLimit(size_t bytes);                // 0 = none
   Realm* realmForGlobal(const void* globalObject) const;  // the global -> Realm map
   size_t liveWrapperCount() const;                  // WrapperData counter (teardown check)
+  size_t contextCount() const;                      // contexts kept alive by a Realm or the Runtime (leak checks)
+  size_t memoryUsedBytes() const;                   // QuickJS heap in use (leak checks)
   static Runtime* current();                        // runtime of the running script (main thread: the page's)
   // True while `runtime` names a constructed, not yet destroyed Runtime
   // (slots and WrapperRefs keep untyped runtime pointers; this is their
@@ -106,7 +108,8 @@ class Runtime {
   // A raw context with no intrinsics, used for runtime-level operations that
   // need a JSContext (job enqueueing, class checks); freed at shutdown.
   JSContext* utilityContext() const;
-  void registerContext(JSContext* ctx);                // freed at shutdown
+  void registerContext(JSContext* ctx);                // freed by releaseContext or at shutdown
+  void releaseContext(JSContext* ctx);                 // drops the reference registerContext kept
   void registerRealm(Realm& realm, const void* globalObject);
   void unregisterRealm(Realm& realm);
   bool isRealmAlive(const Realm* realm) const;

@@ -161,6 +161,12 @@ JSContext* Runtime::utilityContext() const { return state_->utility; }
 const std::vector<Realm*>& Runtime::realms() const { return state_->realms; }
 size_t Runtime::liveSlotCount() const { return state_->liveCount; }
 size_t Runtime::liveWrapperCount() const { return state_->wrapperCount; }
+size_t Runtime::contextCount() const { return state_->contexts.size(); }
+size_t Runtime::memoryUsedBytes() const {
+  JSMemoryUsage usage;
+  JS_ComputeMemoryUsage(state_->rt, &usage);
+  return usage.malloc_size > 0 ? static_cast<size_t>(usage.malloc_size) : 0;
+}
 bool Runtime::inGC() const { return state_->gcDepth > 0 || state_->finalizerDepth > 0; }
 bool Runtime::inFinalizer() const { return state_->finalizerDepth > 0; }
 double Runtime::lastRealmCreationSeconds() const { return state_->lastRealmCreation; }
@@ -232,6 +238,17 @@ void Runtime::unlinkSlot(JSValueSlot& slot) {
 // --- realms ----------------------------------------------------------------------------
 
 void Runtime::registerContext(JSContext* ctx) { state_->contexts.push_back(ctx); }
+
+// The reference registerContext() kept goes when the Realm does, so that a navigated-away page's context (intrinsics, prototypes,
+// global) is collected with its objects instead of living to shutdown. Other references (function objects of that realm that
+// another realm still holds) keep the context alive on their own.
+void Runtime::releaseContext(JSContext* ctx) {
+  auto& contexts = state_->contexts;
+  auto it = std::find(contexts.begin(), contexts.end(), ctx);
+  if (it == contexts.end()) return;
+  contexts.erase(it);
+  JS_FreeContext(ctx);
+}
 
 void Runtime::registerRealm(Realm& realm, const void* globalObject) {
   state_->realms.push_back(&realm);

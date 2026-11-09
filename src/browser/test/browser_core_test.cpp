@@ -846,7 +846,6 @@ TEST(HeadlessRenderer, ChildFrameDumpInTopDocumentCoordinates) {
 // A navigation replaces the main frame's Window, realm and document; the old ones go away once the task that committed it
 // has finished, and nothing from the old page survives (no growth over many navigations).
 TEST(Page, MainFrameNavigationsReleaseTheOldPage) {
-  TEST_SKIP_UNTIL("proto-followups");  // Runtime::registerContext keeps every context until shutdown (contract request)
   useBindings();
   Page page(PageSettings(), nullptr);
   if (!page.jsRuntime()) return;
@@ -1178,7 +1177,6 @@ TEST(Page, RecursiveIdleCallbackSettles) {
 
 // Removed frames leave nothing behind (ARCHITECTURE.md §6.9): each costs a realm, about a megabyte.
 TEST(Page, RemovedFramesReleaseTheirWindows) {
-  TEST_SKIP_UNTIL("proto-followups");  // Page::staleChildWindows_ and Runtime::registerContext (contract request)
   useBindings();
   Page page(PageSettings(), nullptr);
   if (!page.jsRuntime()) return;
@@ -1192,4 +1190,50 @@ TEST(Page, RemovedFramesReleaseTheirWindows) {
     if (i == 1) wrappersAtStart = page.jsRuntime()->liveWrapperCount();
   }
   EXPECT_LE(page.jsRuntime()->liveWrapperCount(), wrappersAtStart + 5);
+}
+
+// The QuickJS heap and the context list stay flat over many navigations of the main frame and many removed iframes: the context a
+// realm kept alive for the Runtime used to stay until shutdown (about 1.1 MB each).
+TEST(Page, NavigationsAndRemovedFramesDoNotGrowTheHeap) {
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  if (!page.jsRuntime()) return;
+  size_t memoryAtStart = 0, contextsAtStart = 0;
+  for (int i = 0; i < 12; ++i) {
+    page.loadHTML("<!doctype html><body><p>page</p>", blankURL());
+    runUntil(page, [&] { return page.isLoadComplete(); });
+    evalString(page, "var f = document.createElement('iframe'); document.body.append(f); f.remove(); f = null; void 0");
+    page.eventLoop().runReadyTasks();
+    page.eventLoop().runReadyTasks();
+    page.jsRuntime()->runGC();
+    if (i == 2) {
+      memoryAtStart = page.jsRuntime()->memoryUsedBytes();
+      contextsAtStart = page.jsRuntime()->contextCount();
+    }
+  }
+  EXPECT_LE(page.jsRuntime()->contextCount(), contextsAtStart + 1);
+  EXPECT_LE(page.jsRuntime()->memoryUsedBytes(), memoryAtStart + 200 * 1024);
+}
+
+// A parent that kept a removed iframe's global, document and function finds a detached window: nothing crashes.
+TEST(Page, AParentHoldingARemovedFramesWindowSeesADetachedWindow) {
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  if (!page.jsRuntime()) return;
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  evalString(page, "var f = document.createElement('iframe'); f.srcdoc = '<p id=q>x</p><script>var inner = 5; function fn() { return inner; }<\\/script>'; "
+                   "document.body.append(f); void 0");
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  page.eventLoop().runUntilIdle(0.1);
+  evalString(page, "var w = f.contentWindow, d = f.contentDocument, q = d && d.getElementById('q'), fn = w.fn; f.remove(); void 0");
+  page.eventLoop().runReadyTasks();
+  page.eventLoop().runReadyTasks();
+  page.jsRuntime()->runGC();
+  EXPECT_EQ(evalString(page, "String(w.inner)"), "5");
+  evalString(page, "try { w.setTimeout(function () {}, 0); w.eval('1'); w.addEventListener('x', function () {}); w.postMessage('m', '*'); "
+                   "w.getComputedStyle(q); w.document; w.location.href; w.parent; fn(); q.parentNode; q.textContent; q.remove(); d.body; "
+                   "w.frames[0]; w.length; w.closed } catch (e) {} void 0");
+  page.eventLoop().runUntilIdle(0.1);
+  page.jsRuntime()->runGC();
 }

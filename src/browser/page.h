@@ -118,8 +118,9 @@ class Page {
   // Keeps a detached frame (a removed iframe's navigable) until a later task destroys it: destruction frees JS
   // objects, which DOM mutation algorithms (and EventLoop::clear) must never do (ARCHITECTURE.md §6.3).
   void retireFrame(std::unique_ptr<Frame> frame);
-  // The same for the Window and realm of a main-frame document a navigation replaced (Frame::retireWindow).
+  // The same for the Window and realm of a document a navigation replaced (Frame::retireWindow), in any frame.
   void retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm);
+  void scheduleRetiredRelease();
   // §8.4 step 3: "flush autofocus candidates", installed by the focus code (browser-input-focus).
   void setAutofocusFlusher(std::function<void(dom::Document&)> flusher) { autofocusFlusher_ = std::move(flusher); }
   void didFireMainFrameLoad();  // ARCHITECTURE.md §6.8: JS_RunGC once the loop is next idle
@@ -142,9 +143,7 @@ class Page {
   std::unique_ptr<Frame> mainFrame_;
   std::vector<std::unique_ptr<Frame>> retiredFrames_;
   std::vector<std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>> retiredWindows_;
-  // Windows of removed child frames: script of this page may still hold them, and a stale reference behaves as a detached
-  // window (ARCHITECTURE.md §6.9), so they live until the main frame leaves this page.
-  std::vector<std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>> staleChildWindows_;
+  bool releaseScheduled_ = false;
   std::function<void(dom::Document&)> autofocusFlusher_;
   TaskGroup tasks_;  // page-level tasks (retired frame destruction)
   IdlePeriod idlePeriod_;

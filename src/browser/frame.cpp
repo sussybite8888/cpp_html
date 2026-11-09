@@ -148,12 +148,12 @@ void Frame::detach() {
   teardownDocument();
 }
 
-// A main frame's previous Window cannot be reached from any live realm: nothing cross-document survives a top-level
-// navigation (child frames went with the old document and timers and tasks were cancelled), so the Page destroys it
-// after this task. A child frame's stays, because its parent's script may hold the old global.
+// A frame's previous Window is destroyed by the Page after this task (timers and tasks were cancelled with the document). A
+// script that kept the old global (a parent holding an iframe's contentWindow) sees a detached window; keeping every retired
+// realm until the page navigates cost about a megabyte per navigation of a child frame.
 void Frame::retireWindow() {
   if (!window_) return;
-  if (!parent_ && page_.jsRuntime())
+  if (page_.jsRuntime())
     page_.retireWindow(std::move(window_), std::move(realm_));
   else
     retired_.emplace_back(std::move(window_), std::move(realm_));

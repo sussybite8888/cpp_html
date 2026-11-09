@@ -113,11 +113,9 @@ Page::Page(const PageSettings& settings, PageClient* client)
 Page::~Page() {
   teardown();
   // Step 5: destroy the frames (Windows, realms, retired documents), then the runtime and the loop.
-  retiredFrames_.clear();
   for (auto& [window, realm] : retiredWindows_) realm.reset();
   retiredWindows_.clear();
-  for (auto& [window, realm] : staleChildWindows_) realm.reset();
-  staleChildWindows_.clear();
+  retiredFrames_.clear();
   mainFrame_.reset();
   scheduler_.reset();
   scroll_.reset();
@@ -157,25 +155,33 @@ webapi::StorageNamespace& Page::storage() { return *storage_; }
 
 void Page::retireFrame(std::unique_ptr<Frame> frame) {
   if (!frame) return;
-  frame->takeWindows(staleChildWindows_);
+  frame->takeWindows(retiredWindows_);
   retiredFrames_.push_back(std::move(frame));
   if (tornDown_) return;
-  loop_->postTask(TaskSource::DOMManipulation, [this] { retiredFrames_.clear(); }, &tasks_);
+  scheduleRetiredRelease();
 }
 
 // Destruction frees JS objects and must not happen under script or a DOM mutation (ARCHITECTURE.md §6.3): a later task
 // does it, the realm before its Window (js.md §2), then collects what the old page left in cycles.
 void Page::retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm) {
   retiredWindows_.emplace_back(std::move(window), std::move(realm));
-  // Everything the old page's frames left: nothing in the new page can refer to it.
-  for (auto& entry : staleChildWindows_) retiredWindows_.push_back(std::move(entry));
-  staleChildWindows_.clear();
   if (tornDown_) return;
+  scheduleRetiredRelease();
+}
+
+// One later task frees what navigations and removed frames left: the realms first (js.md §2), then the Windows, then the frames,
+// then the GC collects the cycles. A script that kept a reference to a retired global (a parent holding a removed iframe's
+// contentWindow) finds a detached window, which the realm's liveness checks answer inertly.
+void Page::scheduleRetiredRelease() {
+  if (releaseScheduled_) return;
+  releaseScheduled_ = true;
   loop_->postTask(
       TaskSource::DOMManipulation,
       [this] {
+        releaseScheduled_ = false;
         for (auto& [window, realm] : retiredWindows_) realm.reset();
         retiredWindows_.clear();
+        retiredFrames_.clear();
         if (runtime_ && !runtime_->isShutdown()) runtime_->runGC();
       },
       &tasks_);

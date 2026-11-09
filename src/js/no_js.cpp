@@ -75,6 +75,8 @@ void Runtime::setExecutionTimeLimit(double) {}
 void Runtime::setMemoryLimit(size_t) {}
 Realm* Runtime::realmForGlobal(const void*) const { return nullptr; }
 size_t Runtime::liveWrapperCount() const { return 0; }
+size_t Runtime::contextCount() const { return 0; }
+size_t Runtime::memoryUsedBytes() const { return 0; }
 Runtime* Runtime::current() { return liveRuntimes().empty() ? nullptr : liveRuntimes().back(); }
 bool Runtime::isLive(const void* runtime) {
   const auto& all = liveRuntimes();
