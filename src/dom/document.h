@@ -24,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -95,6 +96,11 @@ class DocumentHost {
   virtual void didFireLoadEvent() {}
   virtual void setCursor(const String& cssCursor) {}
   virtual void requestFocusChange(Element* newFocus) {}
+  // Addition (browser-input-focus): HTML §6.6.4 focus() with its FocusOptions. The browser decides focusability itself
+  // (a delegatesFocus host focuses its delegate), so callers need not check isFocusable() first.
+  virtual void requestFocusWithOptions(Element* newFocus, bool preventScroll, std::optional<bool> focusVisible) {
+    requestFocusChange(newFocus);
+  }
   // Document is being destroyed (frame navigated away).
   virtual void documentDetached() {}
 };

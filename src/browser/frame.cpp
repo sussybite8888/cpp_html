@@ -495,6 +495,19 @@ void Frame::requestFocusChange(dom::Element* element) {
     page_.focusController().unfocus(*this);
 }
 
+void Frame::requestFocusWithOptions(dom::Element* element, bool preventScroll, std::optional<bool> focusVisible) {
+  if (detached_ || page_.isTornDown()) return;
+  if (!element) {
+    page_.focusController().unfocus(*this);
+    return;
+  }
+  FocusOptions options;
+  options.preventScroll = preventScroll;
+  options.focusVisibleSpecified = focusVisible.has_value();
+  options.focusVisible = focusVisible.value_or(false);
+  page_.focusController().setFocusedElement(element, FocusType::Script, options);
+}
+
 // --- html::FrameOwnerHost ----------------------------------------------------------------------------
 
 Frame* Frame::childFor(const html::HTMLFrameOwnerElement& owner) const {

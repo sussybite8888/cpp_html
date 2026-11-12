@@ -552,6 +552,29 @@ TEST(Focus, DelegatesFocusHostFocusesItsDelegate) {
   EXPECT_TRUE(d.document().activeElement() == d.byId("host"));  // retargeted
 }
 
+TEST(Focus, FocusOptionsThroughTheDocumentHost) {
+  Doc d("<!doctype html><style>body{margin:0}</style><div style='height:3000px'></div><button id=far>far</button>"
+        "<div id=host></div>");
+  dom::DocumentHost* host = d.document().host();
+  layout::ScrollableArea& viewport = d.frame().layoutView().viewportScroller();
+  host->requestFocusWithOptions(d.byId("far"), true, std::nullopt);
+  EXPECT_EQ(d.focused(), std::string("far"));
+  EXPECT_EQ(viewport.scrollOffset().y, 0.0f);  // preventScroll
+  host->requestFocusWithOptions(nullptr, false, std::nullopt);
+  host->requestFocusWithOptions(d.byId("far"), false, false);
+  EXPECT_TRUE(viewport.scrollOffset().y > 0);  // hidden: scrolled into view, centred
+  EXPECT_TRUE(!d.focus().shouldMatchFocusVisible(*d.byId("far")));  // focusVisible: false
+  // A delegatesFocus host without a tabindex is no focusable area itself: the browser finds its delegate.
+  dom::ShadowRootInit init;
+  init.delegatesFocus = true;
+  ExceptionState es;
+  dom::ShadowRoot* root = d.byId("host")->attachShadowRoot(init, false, es);
+  RefPtr<dom::Element> inner = d.document().createElement(AtomicString("button"), es);
+  root->appendChild(*inner, es);
+  host->requestFocusWithOptions(d.byId("host"), true, std::nullopt);
+  EXPECT_TRUE(d.document().focusedElement() == inner.get());
+}
+
 TEST(Focus, FocusVisibleHeuristics) {
   Doc d(kFocusables);
   dom::Element* b1 = d.byId("b1");

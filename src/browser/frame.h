@@ -129,6 +129,7 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   void didFireLoadEvent() override;
   void setCursor(const String&) override;
   void requestFocusChange(dom::Element*) override;
+  void requestFocusWithOptions(dom::Element*, bool preventScroll, std::optional<bool> focusVisible) override;
 
   // html::FrameOwnerHost (child navigables, HTML §7.3.1)
   void frameOwnerInserted(html::HTMLFrameOwnerElement& owner) override;
