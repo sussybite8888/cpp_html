@@ -5,9 +5,9 @@
 //                     block newlines), mapped back to DOM positions through layout's OffsetMapping; caret rectangles
 //   movement.cpp      caret movement by grapheme / word / sentence / line / paragraph / boundaries (Selection.modify)
 //   dom_edit.cpp      the DOM edit commands of rich text editing (insert text, delete, split and merge paragraphs,
-//                     line breaks, inline styles, links), each primitive recorded for undo
-//   undo_stack.cpp    undo steps (recorded DOM operations or text-control values) and their replay
-//   editor.cpp        the Editor: contexts, beforeinput / input, typing, clipboard, execCommand, mouse selection
+//                     line breaks, inline styles, links), each primitive recorded (EditRecorder) and replayable for undo
+//   editor.cpp        the Editor: contexts, beforeinput / input, typing, undo steps, clipboard, execCommand, mouse
+//                     selection, painting data
 #pragma once
 
 #include <cstdint>

@@ -268,6 +268,18 @@ bool fireClipboardEvent(dom::Element& target, const char* type) {
   return target.dispatchEvent(*event);
 }
 
+// HTML §6.8 / Blink's DispatchSelectStart: selectstart (bubbling, cancelable) at the node a user selection starts in;
+// cancelling it keeps the selection as it was.
+bool fireSelectStart(dom::Node& node) {
+  if (!node.isConnected()) return false;
+  RefPtr<dom::Node> keep(&node);
+  dom::EventInit init;
+  init.bubbles = true;
+  init.cancelable = true;
+  RefPtr<dom::Event> event = makeRef<dom::Event>(AtomicString("selectstart"), init);
+  return node.dispatchEvent(*event);
+}
+
 }  // namespace
 
 // --- context ---------------------------------------------------------------------------------------------------------------
@@ -284,6 +296,55 @@ struct Context {
 };
 
 dom::Element* bodyOrRoot(dom::Document& doc) { return doc.body() ? doc.body() : doc.documentElement(); }
+
+// The Selection script sees. bindings-dom keeps its own per-document Selection object (dom_glue.cpp) instead of
+// Document::getSelection() (a contract request in the report); until they are one object the editor reads the script's
+// one when it holds a range (found through the range's back pointer) and writes both.
+dom::Selection* scriptSelection(dom::Document& doc, const dom::Selection* own) {
+  for (dom::Range* r : dom::Range::allLiveRanges())
+    if (r->selection() && r->selection() != own && &r->ownerDocument() == &doc) return r->selection();
+  return nullptr;
+}
+
+RefPtr<dom::Selection> activeSelection(dom::Document& doc) {
+  RefPtr<dom::Selection> own = doc.getSelection();
+  if (dom::Selection* script = scriptSelection(doc, own.get())) return script;
+  return own;
+}
+
+void writeSelection(dom::Selection& sel, const Position& anchor, const Position& focus) {
+  ExceptionState es;
+  if (anchor == focus) sel.collapse(anchor.node.get(), anchor.offset, es);
+  else sel.setBaseAndExtent(*anchor.node, anchor.offset, *focus.node, focus.offset, es);
+}
+
+void setDocumentSelection(dom::Document& doc, const Position& anchor, const Position& focus) {
+  RefPtr<dom::Selection> own = doc.getSelection();
+  if (!own || !isDocumentPosition(anchor, doc) || !isDocumentPosition(focus, doc)) return;
+  RefPtr<dom::Selection> script = scriptSelection(doc, own.get());
+  writeSelection(*own, anchor, focus);
+  if (script && isDocumentPosition(anchor, doc) && isDocumentPosition(focus, doc)) writeSelection(*script, anchor, focus);
+}
+
+struct DocSelection {
+  Position anchor, focus, start, end;
+  bool valid = false;
+  bool collapsed() const { return start == end; }
+};
+
+DocSelection documentSelection(dom::Document& doc) {
+  DocSelection d;
+  RefPtr<dom::Selection> sel = activeSelection(doc);
+  if (!sel || !sel->rangeCount() || !sel->anchorNode() || !sel->focusNode()) return d;
+  d.anchor = {sel->anchorNode(), sel->anchorOffset()};
+  d.focus = {sel->focusNode(), sel->focusOffset()};
+  const bool forward = editing::comparePositions(d.anchor, d.focus) <= 0;
+  d.start = forward ? d.anchor : d.focus;
+  d.end = forward ? d.focus : d.anchor;
+  d.valid = editing::isValidPosition(d.anchor) && editing::isValidPosition(d.focus);
+  return d;
+}
+
 
 }  // namespace
 
@@ -309,25 +370,21 @@ static Context contextOf(Frame& frame, EditorState& s, bool placeCaret) {
     c.control = focused;
     return c;
   }
-  RefPtr<dom::Selection> sel = doc->getSelection();
-  if (sel && sel->rangeCount()) {
-    dom::Node* anchor = sel->anchorNode();
-    dom::Node* focusNode = sel->focusNode();
-    if (anchor && focusNode) {
-      dom::Element* host = editing::editingHostOf(*focusNode);
-      if (host && editing::editingHostOf(*anchor) == host) {
-        c.kind = Context::Kind::Rich;
-        c.host = host;
-        c.editability = editing::editabilityOf(*focusNode);
-        return c;
-      }
+  const DocSelection current = documentSelection(*doc);
+  if (current.valid) {
+    dom::Element* host = editing::editingHostOf(*current.focus.node);
+    if (host && editing::editingHostOf(*current.anchor.node) == host) {
+      c.kind = Context::Kind::Rich;
+      c.host = host;
+      c.editability = editing::editabilityOf(*current.focus.node);
+      return c;
     }
   }
   // A focused editing host (or a designMode document) without the selection in it: the caret goes to its start
   // (Blink's Element::UpdateSelectionOnFocus).
   dom::Element* host = focused && focused->isConnected() ? editing::editingHostOf(*focused) : nullptr;
   if (!host && doc->designMode() == "on" && bodyOrRoot(*doc)) host = editing::editingHostOf(*bodyOrRoot(*doc));
-  if (host && sel) {
+  if (host && doc->getSelection()) {
     if (!placeCaret) {
       c.kind = Context::Kind::Rich;
       c.host = host;
@@ -338,15 +395,14 @@ static Context contextOf(Frame& frame, EditorState& s, bool placeCaret) {
     FlatText flat;
     flat.build(*host);
     Position p = flat.positionAt(0);
-    ExceptionState es;
-    if (isDocumentPosition(p, *doc)) sel->collapse(p.node.get(), p.offset, es);
-    else sel->collapse(host, 0, es);
+    if (!isDocumentPosition(p, *doc)) p = {host, 0};
+    setDocumentSelection(*doc, p, p);
     c.kind = Context::Kind::Rich;
     c.host = host;
     c.editability = editing::editabilityOf(*host);
     return c;
   }
-  if (sel && sel->rangeCount()) c.kind = Context::Kind::ReadOnly;
+  if (current.valid) c.kind = Context::Kind::ReadOnly;
   return c;
 }
 
@@ -371,6 +427,12 @@ editing::TextControlState controlState(EditorState& s, dom::Element& control) {
   return st;
 }
 
+// email and number set their value as a user edit (replaceTextControlRange), which fires `input` itself.
+bool firesOwnInput(dom::Element& control) {
+  auto* input = dynamic_cast<html::HTMLInputElement*>(&control);
+  return input && !html::forms::selectionApplies(input->inputType());
+}
+
 void setControlSelection(EditorState& s, dom::Element& control, unsigned start, unsigned end, bool backward) {
   if (start > end) std::swap(start, end);
   editing::setTextControlSelection(control, start, end, backward);
@@ -378,33 +440,6 @@ void setControlSelection(EditorState& s, dom::Element& control, unsigned start, 
   s.pseudoStart = start;
   s.pseudoEnd = end;
   s.pseudoBackward = backward;
-}
-
-void setDocumentSelection(dom::Document& doc, const Position& anchor, const Position& focus) {
-  RefPtr<dom::Selection> sel = doc.getSelection();
-  if (!sel || !isDocumentPosition(anchor, doc) || !isDocumentPosition(focus, doc)) return;
-  ExceptionState es;
-  if (anchor == focus) sel->collapse(anchor.node.get(), anchor.offset, es);
-  else sel->setBaseAndExtent(*anchor.node, anchor.offset, *focus.node, focus.offset, es);
-}
-
-struct DocSelection {
-  Position anchor, focus, start, end;
-  bool valid = false;
-  bool collapsed() const { return start == end; }
-};
-
-DocSelection documentSelection(dom::Document& doc) {
-  DocSelection d;
-  RefPtr<dom::Selection> sel = doc.getSelection();
-  if (!sel || !sel->rangeCount() || !sel->anchorNode() || !sel->focusNode()) return d;
-  d.anchor = {sel->anchorNode(), sel->anchorOffset()};
-  d.focus = {sel->focusNode(), sel->focusOffset()};
-  const bool forward = editing::comparePositions(d.anchor, d.focus) <= 0;
-  d.start = forward ? d.anchor : d.focus;
-  d.end = forward ? d.focus : d.anchor;
-  d.valid = editing::isValidPosition(d.anchor) && editing::isValidPosition(d.focus);
-  return d;
 }
 
 bool isRtl(const dom::Node* n) {
@@ -539,9 +574,7 @@ static bool editTextControl(Editor& editor, EditorState& s, Context& ctx, const 
   s.pseudoStart = s.pseudoEnd = caret;
   s.pseudoBackward = false;
   if (after.value == before.value) return true;
-  // email and number set their value as a user edit, which fired `input` already.
-  const bool inputFired = !editing::isTextArea(control.get()) &&
-                          !html::forms::selectionApplies(static_cast<html::HTMLInputElement&>(*control).inputType());
+  const bool inputFired = firesOwnInput(*control);
   UndoStep* top = s.undo.empty() ? nullptr : &s.undo.back();
   if (top && top->open && top->control == control && top->inputType == inputType && coalescable(inputType) &&
       top->valueAfter == before.value && top->endAfter == before.start && top->startAfter == before.end) {
@@ -801,7 +834,8 @@ static bool undoOrRedo(Editor& editor, EditorState& s, bool undo, bool user) {
   }
   s.applying = false;
   (undo ? s.redo : s.undo).push_back(std::move(step));
-  if (target->isConnected()) fireInputEvent(*target, "input", inputType, String(), false);
+  if (target->isConnected() && !(step.control && firesOwnInput(*step.control)))
+    fireInputEvent(*target, "input", inputType, String(), false);
   editor.revealSelection();
   return true;
 }
@@ -1018,8 +1052,8 @@ void Editor::selectAll() {
     setControlSelection(s, *ctx.control, 0, static_cast<unsigned>(st.value.length()), false);
     return;
   }
-  dom::Element* root = ctx.kind == Context::Kind::Rich ? ctx.host.get() : bodyOrRoot(*ctx.doc);
-  if (!root) return;
+  RefPtr<dom::Element> root = ctx.kind == Context::Kind::Rich ? ctx.host.get() : bodyOrRoot(*ctx.doc);
+  if (!root || !fireSelectStart(*root) || !root->isConnected()) return;
   ctx.doc->updateStyleAndLayoutIfNeeded();
   FlatText flat;
   flat.build(*root);
@@ -1211,6 +1245,7 @@ void Editor::mousePressed(dom::Node* target, gfx::Point p, int clickCount, uint3
   s.upstream = false;
   if (dom::Element* control = editing::enclosingTextControl(target)) {
     RefPtr<dom::Element> keepControl(control);
+    if (!fireSelectStart(*control) || frame_.document() != doc || !control->isConnected()) return;
     editing::TextControlState st = controlState(s, *control);
     const unsigned len = static_cast<unsigned>(st.value.length());
     const unsigned at = controlOffsetAt(*doc, *control, p, len);
@@ -1240,6 +1275,7 @@ void Editor::mousePressed(dom::Node* target, gfx::Point p, int clickCount, uint3
   s.mouseControl = nullptr;
   std::optional<Position> pos = positionAtPoint(*doc, p);
   if (!pos || !isDocumentPosition(*pos, *doc)) return;
+  if (!fireSelectStart(*pos->node) || frame_.document() != doc || !isDocumentPosition(*pos, *doc)) return;
   if (s.clickGranularity == 1) {
     DocSelection sel = documentSelection(*doc);
     if ((modifiers & kModifierShift) && sel.valid) {
@@ -1317,7 +1353,7 @@ const dom::Range* Editor::selectionForPainting() {
     s.paintRange->setEnd(*text, std::min(st.end, text->length()), es);
     return es.hadException() ? nullptr : s.paintRange.get();
   }
-  RefPtr<dom::Selection> sel = doc->getSelection();
+  RefPtr<dom::Selection> sel = activeSelection(*doc);
   dom::Range* range = sel ? sel->range() : nullptr;
   return range && !range->collapsed() ? range : nullptr;
 }
