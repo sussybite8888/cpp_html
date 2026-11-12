@@ -56,13 +56,15 @@ gfx::Color wellColor(const dom::Element* element) {
 bool paintColorWell(const Control& c) {
   using namespace theme;
   const style::ComputedStyle& s = c.style;
-  const gfx::Color expectedBorder = c.disabled ? kDisabledBorder : kBorder;
   const bool styled = !hasUaBackground(s, c.disabled ? kDisabledCssFill : kButtonFill) ||
                       s.borderTopWidth() != 1 || s.borderTopStyle() != style::EBorderStyle::Solid;
-  (void)expectedBorder;
-  if (styled) BoxPainter::paint(c.fragment, c.offset, PaintPhase::BlockBackground, c.ctx);
-  else if (c.disabled) paintRoundedBox(c, c.rect, 3, kDisabledButtonBorder, gfx::Color::fromRGBA8(238, 238, 238));
-  else paintRoundedBox(c, c.rect, 3, c.hovered ? kHoverBorder : kBorder, c.hovered ? kHoverButtonFill : kButtonFill);
+  if (styled) {
+    BoxPainter::paint(c.fragment, c.offset, PaintPhase::BlockBackground, c.ctx);
+  } else {
+    paintOuterShadow(c);
+    if (c.disabled) paintRoundedBox(c, c.rect, 3, kDisabledButtonBorder, gfx::Color::fromRGBA8(238, 238, 238));
+    else paintRoundedBox(c, c.rect, 3, c.hovered ? kHoverBorder : kBorder, c.hovered ? kHoverButtonFill : kButtonFill);
+  }
   const layout::PhysicalRect content = c.fragment.contentBoxRect();
   const gfx::Rect swatch(c.offset.left.toFloat() + content.x().toFloat() + 2, c.offset.top.toFloat() + content.y().toFloat() + 4,
                          content.width().toFloat() - 4, content.height().toFloat() - 8);

@@ -42,14 +42,22 @@ bool paintSlider(const Control& c) {
   using namespace theme;
   const auto* input = dynamic_cast<const html::HTMLInputElement*>(c.element);
   if (!input || c.rect.width <= 0 || c.rect.height <= 0) return true;
+  paintOuterShadow(c);
   DisplayListBuilder& b = c.builder();
-  const gfx::Rect r = c.rect;
+  // A vertical writing mode runs the slider along the block axis of the page (top to bottom): it is drawn as a horizontal
+  // one in the transposed box and reflected over the diagonal through the box's corner.
+  const bool vertical = !c.style.isHorizontalWritingMode();
+  const gfx::Rect r = vertical ? gfx::Rect(c.rect.x, c.rect.y, c.rect.height, c.rect.width) : c.rect;
+  if (vertical) {
+    b.save();
+    b.transform(gfx::AffineTransform{0, 1, 1, 0, c.rect.x - c.rect.y, c.rect.y - c.rect.x});
+  }
   const float trackHeight = 8, thumbRadius = 7.6f;   // the thumb is 16px across; Chrome's circle edge sits 0.4px inside
   const float trackY = r.y + std::floor((r.height - trackHeight) / 2);
   double ratio = input->valueRatio();
   if (!(ratio >= 0)) ratio = 0;
   ratio = std::min(1.0, ratio);
-  const bool rtl = c.style.direction() == gfx::TextDirection::Rtl;
+  const bool rtl = (c.style.direction() == gfx::TextDirection::Rtl) != (c.style.writingMode() == gfx::WritingMode::SidewaysLr);
   const float travel = std::max(0.f, r.width - 16);
   const float centerX = rtl ? r.right() - 8 - static_cast<float>(ratio) * travel : r.x + 8 + static_cast<float>(ratio) * travel;
   const float centerY = r.y + r.height / 2;
@@ -67,6 +75,7 @@ bool paintSlider(const Control& c) {
   gfx::Path thumb;
   thumb.addEllipse(gfx::Rect(centerX - thumbRadius, centerY - thumbRadius, 2 * thumbRadius, 2 * thumbRadius));
   b.fillPath(std::move(thumb), gfx::FillRule::NonZero, gfx::Paint::solid(c.disabled ? gfx::Color::fromRGBA8(190, 190, 190) : accent));
+  if (vertical) b.restore();
   return true;
 }
 
@@ -76,6 +85,7 @@ bool paintProgress(const Control& c) {
   using namespace theme;
   const auto* progress = dynamic_cast<const html::HTMLProgressElement*>(c.element);
   if (!progress || c.rect.width <= 0 || c.rect.height <= 0) return true;
+  paintOuterShadow(c);
   DisplayListBuilder& b = c.builder();
   const gfx::Rect r = c.rect;
   const float h = std::min(r.height, 2 * std::ceil(r.height / 4));
@@ -144,6 +154,7 @@ bool paintProgress(const Control& c) {
 bool paintMeter(const Control& c) {
   const auto* meter = dynamic_cast<const html::HTMLMeterElement*>(c.element);
   if (!meter || c.rect.width <= 0 || c.rect.height <= 0) return true;
+  paintOuterShadow(c);
   DisplayListBuilder& b = c.builder();
   const gfx::Rect r = c.rect;
   const float h = std::round(r.height / 2);

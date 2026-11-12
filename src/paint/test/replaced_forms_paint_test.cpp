@@ -203,6 +203,42 @@ TEST(FormPaint, TextareaDrawsAResizeHandleOnlyWhenResizable) {
   EXPECT_FALSE(near(p2->pixel(54, 32), 102, 102, 102, 6));
 }
 
+TEST(FormPaint, ThemedControlsKeepTheAuthorsOuterShadow) {
+  // The theme replaces the background and border only; the outer box-shadow is drawn under it (Blink's BoxPainterBase).
+  const char* controls[] = {
+      "<input style='margin:10px;width:60px;height:21px;padding:0;box-shadow:0 0 0 6px #f00'>",
+      "<button style='margin:10px;width:60px;height:21px;padding:0;box-shadow:0 0 0 6px #f00'></button>",
+      "<input type=checkbox style='margin:10px;box-shadow:0 0 0 6px #f00'>",
+      "<input type=range style='margin:10px;box-shadow:0 0 0 6px #f00'>",
+      "<select style='margin:10px;width:60px;height:21px;box-shadow:0 0 0 6px #f00'><option>a</option></select>",
+      "<progress style='margin:10px;box-shadow:0 0 0 6px #f00'></progress>",
+  };
+  for (const char* html : controls) {
+    Page page("body{margin:0}", html);
+    RefPtr<gfx::Bitmap> px = page.paint();
+    EXPECT_RGB(px, 7, 20, 255, 0, 0) << html;   // inside the 6px ring, left of the control's frame at x = 10
+  }
+}
+
+TEST(FormPaint, StyledDateFieldStillDrawsItsPickerIcon) {
+  Page page("", "<input type=date value='2024-03-05' style='width:120px;height:21px;padding:0;border:1px solid #888'>");
+  RefPtr<gfx::Bitmap> px = page.paint(130);
+  EXPECT_GT(countNotWhite(*px, 120, 4, 145, 20), 20);
+}
+
+TEST(FormPaint, DisabledFileInputGraysItsSelectorButton) {
+  Page page("", "<input type=file disabled style='margin:0'>");
+  RefPtr<gfx::Bitmap> px = page.paint();
+  EXPECT_RGB(px, 30, 0, 208, 208, 208, 4);   // the disabled button's frame, not the enabled #767676
+}
+
+TEST(FormPaint, VerticalWritingModeRunsTheSliderTopToBottom) {
+  Page page("", "<input type=range value=100 style='margin:0;writing-mode:vertical-lr;width:16px;height:140px'>");
+  RefPtr<gfx::Bitmap> px = page.paint(150);
+  EXPECT_RGB(px, 8, 131, 0, 117, 255);   // the thumb at the bottom end
+  EXPECT_RGB(px, 8, 60, 0, 117, 255);    // the filled track above it
+}
+
 TEST(FormPaint, DateFieldDrawsItsPickerIcon) {
   Page page("", "<input type=date value='2024-03-05' style='width:120px;height:21px;padding:0'>");
   RefPtr<gfx::Bitmap> px = page.paint(130);

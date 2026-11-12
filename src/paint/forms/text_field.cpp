@@ -7,6 +7,7 @@
 #include "dom/element.h"
 #include "html/elements/forms/html_input_element.h"
 #include "paint/forms/theme.h"
+#include "paint/painters.h"
 
 namespace web::paint::forms {
 
@@ -121,18 +122,21 @@ bool paintTextField(const Control& c) {
   } else {
     styled = styled || !hasUaBorder(s, expectedBorder, false);
   }
-  if (styled) return false;   // BoxPainter draws the author's box
-  gfx::Color border = expectedBorder;
-  if (!c.disabled) border = c.focused ? kAccent : c.hovered ? kHoverBorder : kBorder;
-  if (c.focused && !c.disabled) border = kBorder;   // the focus ring is the outline's, the frame keeps its color
-  paintCrispField(c, c.rect, border, c.disabled ? kDisabledFill : kField);
-  if (const auto* input = dynamic_cast<const html::HTMLInputElement*>(c.element))
+  if (styled) {
+    BoxPainter::paint(c.fragment, c.offset, PaintPhase::BlockBackground, c.ctx);   // the author's box; the shadow parts still draw
+  } else {
+    paintOuterShadow(c);
+    // The focus ring is the outline's, the frame keeps its color.
+    const gfx::Color border = c.disabled ? expectedBorder : c.hovered ? kHoverBorder : kBorder;
+    paintCrispField(c, c.rect, border, c.disabled ? kDisabledFill : kField);
+  }
+  if (const auto* input = dynamic_cast<const html::HTMLInputElement*>(c.element)) {
     if (isDateLike(input->inputType()) && !c.disabled && input->isMutable()) paintPickerIcon(c, *input, c.rect);
-  if (const auto* input = dynamic_cast<const html::HTMLInputElement*>(c.element))
     if ((c.hovered || c.focused) && !c.disabled && input->isMutable()) {
       if (input->inputType() == html::forms::InputType::Search && !input->value().isEmpty()) paintSearchCancel(c, c.rect);
       else if (input->inputType() == html::forms::InputType::Number) paintSpinButtons(c, c.rect);
     }
+  }
   if (isTextarea && s.resize() != style::EResize::None) paintResizeHandle(c, c.rect);
   return true;
 }

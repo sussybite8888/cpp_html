@@ -10,6 +10,7 @@
 #include <cstdlib>
 
 #include "dom/element.h"
+#include "dom/shadow_root.h"
 #include "html/elements/forms/html_input_element.h"
 #include "html/elements/forms/html_select_element.h"
 #include "layout/forms/metrics.h"
@@ -28,9 +29,10 @@ enum class Kind : uint8_t { None, PushButton, TextField, Checkbox, Radio, MenuLi
 
 bool isDisabled(const dom::Element& e) { return e.isDisabledFormControl(); }
 
-// Which native control the box is the host of. `appearance: auto` on any other element is not a control; an explicit
-// appearance keyword on an element of another kind (CSS UI 4 §6 compat values) draws that control's frame.
-Kind classify(const layout::LayoutObject& o, const style::ComputedStyle& s, const dom::Element& e) {
+// Which native control the box is the host of. `appearance` on any other element is not a control: Blink's
+// LayoutTheme::AdjustAppearanceWithElementType turns the compat keywords (button, textfield, ...) of an element that has no
+// such control into that element's auto appearance, which is none.
+Kind classify(const layout::LayoutObject& o, const dom::Element& e) {
   if (!o.isBox() || o.isPseudoElement()) return Kind::None;
   const auto& box = static_cast<const layout::LayoutBox&>(o);
   const AtomicString& name = e.localName();
@@ -50,14 +52,7 @@ Kind classify(const layout::LayoutObject& o, const style::ComputedStyle& s, cons
     case FormControlKind::File: case FormControlKind::ListBox: return Kind::None;   // file: its button is a box of its own
     case FormControlKind::None: break;
   }
-  // The file selector button: an <input type=button> in the file input's UA shadow tree (formControlKindOf sees it as
-  // a plain button already; kept for hosts whose layout object lacks the HTML element wrapper).
-  using A = style::EAppearance;
-  switch (s.appearance()) {
-    case A::Button: case A::PushButton: case A::SquareButton: return Kind::PushButton;
-    case A::Textfield: case A::Searchfield: case A::Textarea: return Kind::TextField;
-    default: return Kind::None;
-  }
+  return Kind::None;   // appearance on an element of another kind is that element's own (auto: none); Blink's AdjustAppearanceWithElementType
 }
 
 }  // namespace
@@ -69,13 +64,17 @@ bool FormControlPainter::paint(const layout::PhysicalBoxFragment& f, layout::Phy
   const style::ComputedStyle& s = f.style();
   if (s.appearance() == style::EAppearance::None) return false;
   const auto& element = static_cast<const dom::Element&>(*o->node());
-  const Kind kind = classify(*o, s, element);
+  const Kind kind = classify(*o, element);
   if (kind == Kind::None) return false;
   if (s.visibility() != style::EVisibility::Visible) return true;   // nothing is drawn, and the CSS box would not be either
 
-  Control c{f, offset, ctx, s, &element, &element, box::computeBoxGeometry(f, offset, s), {}};
+  // A part of a UA shadow tree (the file input's selector button) follows its host's disabled state (Blink's
+  // FileInputType::DisabledAttributeChanged copies it to the button).
+  const dom::Element* host = element.isInShadowTree() && element.containingShadowRoot() ? element.containingShadowRoot()->hostElement() : nullptr;
+  Control c{f, offset, ctx, s, &element, host ? host : &element, box::computeBoxGeometry(f, offset, s), {}};
   c.rect = c.geometry.borderBox;
-  c.disabled = isDisabled(element);
+  c.cssDisabled = isDisabled(element);
+  c.disabled = c.cssDisabled || (host && isDisabled(*host));
   c.hovered = element.hovered() && !c.disabled;
   c.active = element.active() && !c.disabled;
   c.focused = element.focused();

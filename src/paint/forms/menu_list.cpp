@@ -43,7 +43,6 @@ String selectedLabel(const dom::Element& element) {
 bool paintMenuList(const Control& c) {
   using namespace theme;
   const style::ComputedStyle& s = c.style;
-  const gfx::Color expectedBorder = c.disabled ? kDisabledBorder : kBorder;
   const bool styled = !hasUaBackground(s, kField) || hasBorderRadius(s);
   const auto thin = [&](float w, style::EBorderStyle st) { return w == 1 && st == style::EBorderStyle::Solid; };
   const bool uaBorder = thin(s.borderTopWidth(), s.borderTopStyle()) && thin(s.borderRightWidth(), s.borderRightStyle()) &&
@@ -51,10 +50,10 @@ bool paintMenuList(const Control& c) {
   if (styled || !uaBorder) {
     BoxPainter::paint(c.fragment, c.offset, PaintPhase::BlockBackground, c.ctx);
   } else {
+    paintOuterShadow(c);
     gfx::Color border = c.disabled ? kDisabledBorder : c.hovered ? kHoverBorder : kBorder;
     paintCrispField(c, c.rect, border, c.disabled ? kDisabledFill : kField);
   }
-  (void)expectedBorder;
   // The label sits in the inner box, 5px inside the border box's inline start edge (1px border, 4px padding) (LayoutThemeMac's popup padding).
   const bool rtl = s.direction() == gfx::TextDirection::Rtl;
   const String label = c.element ? selectedLabel(*c.element) : String();
@@ -73,7 +72,5 @@ bool paintMenuList(const Control& c) {
   paintArrow(c, c.currentColor());
   return true;
 }
-
-bool paintListBox(const Control&) { return false; }
 
 }  // namespace web::paint::forms

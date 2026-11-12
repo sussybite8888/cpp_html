@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "dom/element.h"
+#include "paint/box/shadow_painter.h"
 
 namespace web::paint::forms {
 
@@ -72,6 +73,10 @@ void paintRoundedBox(const Control& c, const gfx::Rect& r, float radius, gfx::Co
       b.fillPath(std::move(ring), gfx::FillRule::EvenOdd, gfx::Paint::solid(border));
     }
   }
+}
+
+void paintOuterShadow(const Control& c) {
+  box::paintOuterShadows(c.ctx, c.style, c.geometry, c.currentColor());
 }
 
 namespace {

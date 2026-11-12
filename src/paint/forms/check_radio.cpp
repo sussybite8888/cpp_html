@@ -35,6 +35,7 @@ bool paintCheckbox(const Control& c, bool radio) {
   const bool checked = input && input->checked();
   const bool indeterminate = !radio && input && input->indeterminate();
   const bool filled = checked || indeterminate;
+  paintOuterShadow(c);
   DisplayListBuilder& b = c.builder();
   // The mark is drawn in the largest square inside the box, centered.
   const float size = std::min(c.rect.width, c.rect.height);

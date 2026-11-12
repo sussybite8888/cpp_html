@@ -56,6 +56,7 @@ struct Control {
   box::BoxGeometry geometry;
   gfx::Rect rect;                   // the snapped border box
   bool disabled = false, hovered = false, active = false, focused = false;
+  bool cssDisabled = false;         // the element itself is disabled, so the UA sheet's :disabled colors are in `style` (a part whose host is disabled has the enabled ones)
 
   DisplayListBuilder& builder() const { return ctx.builder(); }
   gfx::Color currentColor() const { return style.color().resolve(gfx::Color::black()); }
@@ -89,15 +90,15 @@ bool paintPushButton(const Control&);
 bool paintTextField(const Control&);
 bool paintCheckbox(const Control&, bool radio);
 bool paintMenuList(const Control&);
-bool paintListBox(const Control&);
 bool paintSlider(const Control&);
 bool paintProgress(const Control&);
 bool paintMeter(const Control&);
 bool paintColorWell(const Control&);
 bool paintFieldset(const Control&);
-bool paintPickerIndicator(const Control&);
-bool paintSearchCancelButton(const Control&);
-bool paintSpinButton(const Control&);
+// The author's outer box-shadow, drawn under a theme-painted control (Blink's BoxPainterBase paints the outer shadow before
+// the theme draws; the CSS background and border are what the theme replaces). Painters call it on their themed path only:
+// the styled path goes through BoxPainter, which draws the shadow itself.
+void paintOuterShadow(const Control&);
 // The label of a button-like input or the selected label of a menulist, drawn from the DOM (layout builds no boxes).
 void paintButtonLabel(const Control&);
 

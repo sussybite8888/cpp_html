@@ -57,8 +57,8 @@ void paintButtonLabel(const Control& c) {
 bool paintPushButton(const Control& c) {
   const style::ComputedStyle& s = c.style;
   using namespace theme;
-  const gfx::Color expectedBorder = c.disabled ? kDisabledBorder : kBorder;
-  const gfx::Color expectedFill = c.disabled ? kDisabledCssFill : kButtonFill;
+  const gfx::Color expectedBorder = c.cssDisabled ? kDisabledBorder : kBorder;
+  const gfx::Color expectedFill = c.cssDisabled ? kDisabledCssFill : kButtonFill;
   // Blink's LayoutTheme::IsControlStyled: an author background or border switches the theme off and the CSS box is drawn.
   const bool styled = !hasUaBorder(s, expectedBorder, true, gfx::Color::black()) || !hasUaBackground(s, expectedFill) || hasBorderRadius(s);
   if (styled) {
@@ -66,11 +66,12 @@ bool paintPushButton(const Control& c) {
     paintButtonLabel(c);
     return true;
   }
-  gfx::Color border = c.disabled ? kDisabledButtonBorder : expectedBorder, fill = c.disabled ? kDisabledButtonFill : expectedFill;
+  gfx::Color border = c.disabled ? kDisabledButtonBorder : kBorder, fill = c.disabled ? kDisabledButtonFill : kButtonFill;
   if (!c.disabled) {
     if (c.active) { border = kPressedBorder; fill = kPressedButtonFill; }
     else if (c.hovered) { border = kHoverBorder; fill = kHoverButtonFill; }
   }
+  paintOuterShadow(c);
   paintRoundedBox(c, c.rect, 3, border, fill);
   paintButtonLabel(c);
   return true;
