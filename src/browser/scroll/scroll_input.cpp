@@ -152,14 +152,16 @@ bool ScrollManager::scrollChain(Frame* frame, dom::Node* start, UserScrollKind k
   return false;
 }
 
-// UI Events §3.6 wheel default action. Deltas in lines are 40px each; shift turns a vertical wheel into a horizontal one.
+// UI Events §3.6 wheel default action. Deltas in lines are 40px each.
 bool ScrollManager::scrollByWheel(Frame& frame, gfx::Point position, double deltaX, double deltaY, bool precise, uint32_t modifiers) {
   if (!std::isfinite(deltaX) || !std::isfinite(deltaY) || (deltaX == 0 && deltaY == 0)) return false;
   if (!precise) {
     deltaX *= kPixelsPerLine;
     deltaY *= kPixelsPerLine;
   }
-  if ((modifiers & kModifierShift) && deltaX == 0) std::swap(deltaX, deltaY);
+  // Shift does not turn the wheel sideways here: on macOS, the target platform, the system does that before the page sees the
+  // delta (measured: shift + deltaY=40 scrolls 40px down, tests/probes/browser-scrolling/wheel.json).
+  (void)modifiers;
   Frame* target = &frame;
   dom::Node* start = nullptr;
   gfx::Point at = position;

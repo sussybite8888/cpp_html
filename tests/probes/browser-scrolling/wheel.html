@@ -1,0 +1,25 @@
+<!doctype html>
+<style>
+  html,body{margin:0}
+  #a,#b,#c,#h,#g{position:absolute;left:20px;width:150px;height:100px;overflow:auto;background:#eee}
+  #a{top:20px} #b{top:140px;overscroll-behavior:contain} #c{top:260px;overflow:hidden} #h{top:380px} #g{top:500px;overscroll-behavior-y:none}
+  .t{height:600px;width:100px} .w{height:50px;width:600px}
+  #page{height:4000px;width:2000px}
+</style>
+<div id=page></div>
+<div id=a><div class=t></div></div>
+<div id=b><div class=t></div></div>
+<div id=c><div class=t></div></div>
+<div id=h><div class=w></div></div>
+<div id=g><div class=t></div></div>
+<script>
+// After every wheel event (and a short wait for any animation), the scroll offsets of the page and of each box.
+window.__snapshots = [];
+const ids = ['a', 'b', 'c', 'h', 'g'];
+addEventListener('wheel', (e) => {
+  setTimeout(() => {
+    window.__snapshots.push({at: [e.clientX, e.clientY, e.deltaX, e.deltaY, e.shiftKey ? 1 : 0],
+      page: [scrollX, scrollY], boxes: ids.map((id) => [document.getElementById(id).scrollLeft, document.getElementById(id).scrollTop])});
+  }, 250);
+}, {passive: true});
+</script>

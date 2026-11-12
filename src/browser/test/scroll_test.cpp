@@ -727,13 +727,16 @@ TEST(ScrollWheel, HiddenOverflowIsNotUserScrollable) {
   EXPECT_EQ(d.area("in").scrollOffset().y, 40.f);
 }
 
-TEST(ScrollWheel, ShiftTurnsVerticalIntoHorizontalAndLinesAre40px) {
+TEST(ScrollWheel, LinesAre40pxAndShiftDoesNotRotateTheWheel) {
   Doc d("<!doctype html><style>html,body{margin:0}</style><div style='width:3000px;height:3000px'></div>");
-  d.manager().scrollByWheel(d.page.mainFrame(), gfx::Point(5, 5), 0, 3, false, kModifierShift);  // 3 lines
-  EXPECT_EQ(d.viewport().scrollOffset().x, 0.f);                                                 // animated: not yet
+  d.manager().scrollByWheel(d.page.mainFrame(), gfx::Point(5, 5), 3, 0, false, 0);  // 3 lines to the right
+  EXPECT_EQ(d.viewport().scrollOffset().x, 0.f);                                     // animated: not yet
   runFrames(d.page, 30);
   EXPECT_EQ(d.viewport().scrollOffset().x, 120.f);
   EXPECT_EQ(d.viewport().scrollOffset().y, 0.f);
+  d.manager().scrollByWheel(d.page.mainFrame(), gfx::Point(5, 5), 0, 50, true, kModifierShift);  // macOS rotates before the page
+  EXPECT_EQ(d.viewport().scrollOffset().y, 50.f);
+  EXPECT_EQ(d.viewport().scrollOffset().x, 120.f);
 }
 
 TEST(ScrollWheel, PreciseDeltasApplyAtOnceUnlessTheContainerSnaps) {
@@ -1067,4 +1070,48 @@ TEST(ScrollSnapLayout, ScrollByChoosesAmongThePositionsInItsDirection) {
   e.manager().scrollTo(e.area("s"), gfx::Point(0, 0), ScrollBehavior::Instant);
   e.manager().scrollTo(e.area("s"), gfx::Point(0, 900), ScrollBehavior::Instant);
   EXPECT_EQ(e.area("s").scrollOffset().y, 900.f);
+}
+
+// The wheel events of tests/probes/browser-scrolling/wheel.json replayed through ScrollManager::scrollByWheel against the offsets
+// Chrome 155 had after each one: the innermost scroller takes the delta, what a scroller at its end cannot use goes to the page
+// (one event is not split), overscroll-behavior stops it, overflow: hidden is skipped, shift turns a vertical wheel sideways.
+TEST(ChromeProbes, WheelChaining) {
+  if (!kHaveBindings) return;
+  useBindings();
+  std::optional<std::string> reference = readTextFile(probeDir() + "wheel.chrome.json");
+  std::optional<std::string> events = readTextFile(probeDir() + "wheel.json");
+  ASSERT_TRUE(reference && events);
+  JsonValue chrome = *JsonValue::parse(*reference), input = *JsonValue::parse(*events);
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  std::string error;
+  ASSERT_TRUE(r.load(probeDir() + "wheel.html", &error)) << error;
+  Page& page = r.page();
+  runFrames(page, 2);
+  size_t snapshot = 0;
+  for (const JsonValue& e : input.asArray()) {
+    if (e["type"].asString() != "mouseWheel") continue;
+    ASSERT_TRUE(snapshot < chrome.asArray().size());
+    const uint32_t modifiers = static_cast<int>(e["modifiers"].asNumber()) & 8 ? kModifierShift : 0;
+    page.scrollManager().scrollByWheel(page.mainFrame(), gfx::Point(static_cast<float>(e["x"].asNumber()), static_cast<float>(e["y"].asNumber())),
+                                       e["deltaX"].asNumber(), e["deltaY"].asNumber(), true, modifiers);
+    runFrames(page, 30);
+    const JsonValue& expected = chrome.asArray()[snapshot++];
+    EXPECT_EQ(expected["page"].serialize(0), JsonValue([&] {
+                JsonValue a = JsonValue::array();
+                a.push(JsonValue(static_cast<double>(page.mainFrame().layoutView().viewportScroller().scrollOffset().x)));
+                a.push(JsonValue(static_cast<double>(page.mainFrame().layoutView().viewportScroller().scrollOffset().y)));
+                return a;
+              }()).serialize(0))
+        << "event " << snapshot << " page";
+    size_t box = 0;
+    for (const char* id : {"a", "b", "c", "h", "g"}) {
+      layout::ScrollableArea* area = scroll::areaOf(*page.mainFrame().document()->getElementById(AtomicString(id)));
+      ASSERT_TRUE(area);
+      const JsonValue& want = expected["boxes"].asArray()[box++];
+      EXPECT_TRUE(want.asArray()[0].asNumber() == area->scrollOffset().x && want.asArray()[1].asNumber() == area->scrollOffset().y)
+          << "event " << snapshot << " box " << id << ": chrome " << want.serialize(0) << ", ours " << area->scrollOffset().x << "," << area->scrollOffset().y;
+    }
+  }
+  EXPECT_EQ(snapshot, chrome.asArray().size());
 }
