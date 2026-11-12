@@ -33,16 +33,14 @@ int pointerButton(uint8_t sdlButton);
 int buttonBit(uint8_t sdlButton);
 int buttonsFrom(uint32_t sdlButtonState);
 
-// SDL reports wheel deltas in lines for a wheel and in pixels for a trackpad without saying which. A delta that is
-// fractional or large, or that comes in a quick run of events, is a trackpad's.
+// SDL reports wheel deltas in lines for a wheel (whole numbers) and in scaled pixels for a trackpad (fractional) without saying
+// which. Cocoa scales a trackpad's pixel deltas by 0.1 (sdl2-compat and SDL2 alike), so a precise delta is multiplied by
+// kPreciseScale to get CSS pixels.
 class WheelMapper {
  public:
+  static constexpr double kPreciseScale = 10;
   // Pixels or lines (PlatformWheelEvent::precise) with the DOM's sign (positive deltaY scrolls down).
   PlatformWheelEvent map(const SDL_MouseWheelEvent&, gfx::Point position, int buttons, uint32_t modifiers, double nowSeconds);
-
- private:
-  double last_ = -1e9;
-  int streak_ = 0;
 };
 
 // CSS UI 4 §5.1 cursor keywords. `hidden` is `none`.

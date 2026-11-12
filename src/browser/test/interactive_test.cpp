@@ -291,22 +291,23 @@ TEST(SdlInput, WheelLinesPixelsAndDirection) {
   EXPECT_EQ(lines.deltaY, 2.0);
   EXPECT_EQ(lines.position.x, 5.f);
   EXPECT_EQ(lines.buttons, 1);
-  e.preciseY = 7.5f;  // a trackpad delta in pixels
-  e.preciseX = 3;
+  e.preciseY = 0.75f;  // a trackpad delta, scaled by SDL's 0.1: 7.5 CSS pixels
+  e.preciseX = 0.3f;
   PlatformWheelEvent pixels = mapper.map(e, gfx::Point(), 0, 0, 200.0);
   EXPECT_TRUE(pixels.precise);
   EXPECT_EQ(pixels.deltaY, -7.5);
-  EXPECT_EQ(pixels.deltaX, 3.0);
-  // A quick run of whole numbers is a trackpad too.
+  EXPECT_TRUE(std::fabs(pixels.deltaX - 3.0) < 1e-4);
+  // A rapid run of whole-number notches stays lines, however fast, and a large whole delta too.
   sdlinput::WheelMapper run;
   e.preciseX = 0;
-  e.preciseY = -3;
+  e.preciseY = -1;
   bool precise = false;
-  for (int i = 0; i < 4; ++i) precise = run.map(e, gfx::Point(), 0, 0, 300.0 + i * 0.01).precise;
-  EXPECT_TRUE(precise);
-  sdlinput::WheelMapper big;
+  for (int i = 0; i < 8; ++i) precise |= run.map(e, gfx::Point(), 0, 0, 300.0 + i * 0.005).precise;
+  EXPECT_TRUE(!precise);
   e.preciseY = -40;
-  EXPECT_TRUE(big.map(e, gfx::Point(), 0, 0, 1.0).precise);
+  PlatformWheelEvent big = run.map(e, gfx::Point(), 0, 0, 1.0);
+  EXPECT_TRUE(!big.precise);
+  EXPECT_EQ(big.deltaY, 40.0);
 }
 
 TEST(SdlInput, CursorKeywords) {

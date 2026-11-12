@@ -578,6 +578,14 @@ void InteractiveWindow::handleWindow(const SDL_WindowEvent& w) {
     case SDL_WINDOWEVENT_FOCUS_GAINED:
     case SDL_WINDOWEVENT_FOCUS_LOST: {
       windowFocused_ = w.event == SDL_WINDOWEVENT_FOCUS_GAINED;
+      // The OS appearance may have changed while the window was in the background.
+      if (windowFocused_ && options_.appearanceProbe) {
+        const bool dark = options_.appearanceProbe();
+        if (dark != darkStrip_) {
+          darkStrip_ = dark;
+          chromeDirty_ = true;
+        }
+      }
       FocusController& focus = page_->focusController();
       focus.setActive(windowFocused_);
       focus.setFocused(windowFocused_ && !strip_.editing());
@@ -686,6 +694,7 @@ void InteractiveWindow::handleWheel(const SDL_MouseWheelEvent& e) {
 }
 
 void InteractiveWindow::flushComposition() {
+  flushPendingKey();
   if (!compositionEndPending_) return;
   compositionEndPending_ = false;
   if (composing_) {
@@ -709,18 +718,42 @@ void InteractiveWindow::handleKey(const SDL_KeyboardEvent& e) {
     stripDirty_ = true;
     return;
   }
+  // Option+letter types a composed character ("a" with Option is "å"): the key value is the text the SDL_TEXTINPUT after this
+  // event carries, so the keydown waits for it (flushPendingKey sends it as is when no text comes).
+  if (k.type == PlatformKeyEvent::RawDown && (k.modifiers & kModifierAlt)) {
+    pendingKey_ = k;
+    havePendingKey_ = true;
+    pendingKeyMods_ = e.keysym.mod;
+    return;
+  }
+  dispatchKey(k, e.keysym.mod);
+}
+
+void InteractiveWindow::dispatchKey(const PlatformKeyEvent& k, uint16_t sdlMods) {
   if (k.type != PlatformKeyEvent::Up) {
     lastKey_ = k;
     haveLastKey_ = true;
   }
   syncClipboardFromSystem();
   const bool consumed = page_->mainFrame().eventHandler().handleKey(k);
-  if (!consumed && k.type != PlatformKeyEvent::Up) editingShortcut(k, e.keysym.mod);
+  if (!consumed && k.type != PlatformKeyEvent::Up) editingShortcut(k, sdlMods);
   requestFrame();
+}
+
+void InteractiveWindow::flushPendingKey() {
+  if (!havePendingKey_) return;
+  havePendingKey_ = false;
+  dispatchKey(pendingKey_, pendingKeyMods_);
 }
 
 void InteractiveWindow::handleText(const SDL_TextInputEvent& e) {
   const String text = sdlinput::stringFromUtf8(e.text);
+  if (havePendingKey_) {
+    if (!strip_.editing() && !composing_ && sdlinput::typesCharacter(pendingKey_) && !text.isEmpty()) {
+      pendingKey_.key = text;
+    }
+    flushPendingKey();
+  }
   if (strip_.editing()) {
     strip_.insertText(text);
     stripDirty_ = true;

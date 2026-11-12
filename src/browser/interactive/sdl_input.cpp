@@ -209,18 +209,20 @@ int buttonsFrom(uint32_t state) {
   return out;
 }
 
-PlatformWheelEvent WheelMapper::map(const SDL_MouseWheelEvent& e, gfx::Point position, int buttons, uint32_t modifiers, double now) {
+PlatformWheelEvent WheelMapper::map(const SDL_MouseWheelEvent& e, gfx::Point position, int buttons, uint32_t modifiers, double) {
   double dx = e.preciseX, dy = e.preciseY;
   if (!std::isfinite(dx)) dx = 0;
   if (!std::isfinite(dy)) dy = 0;
-  streak_ = (now - last_ < 0.03) ? streak_ + 1 : 0;
-  last_ = now;
-  auto fractional = [](double v) { return std::fabs(v - std::round(v)) > 0.01; };
-  const bool precise = fractional(dx) || fractional(dy) || std::fabs(dx) >= 12 || std::fabs(dy) >= 12 || streak_ >= 2;
+  // SDL's wheel path (non-precise) always yields whole numbers, rounded away from zero: those are lines, however fast they
+  // come. A trackpad's pixel deltas arrive scaled by SDL (0.1 on Cocoa), so they are fractional unless they happen to land on a
+  // whole number; those few are indistinguishable from a notch and count as lines.
+  auto fractional = [](double v) { return std::fabs(v - std::round(v)) > 0.001; };
+  const bool precise = fractional(dx) || fractional(dy);
   PlatformWheelEvent out;
   out.position = position;
-  out.deltaX = dx;  // SDL: positive x is right, as the DOM
-  out.deltaY = -dy;  // SDL: positive y is away from the user (up); the DOM's positive deltaY scrolls down
+  const double scale = precise ? kPreciseScale : 1.0;
+  out.deltaX = dx * scale;  // SDL: positive x is right, as the DOM
+  out.deltaY = -dy * scale;  // SDL: positive y is away from the user (up); the DOM's positive deltaY scrolls down
   out.precise = precise;
   out.modifiers = modifiers;
   out.buttons = buttons;

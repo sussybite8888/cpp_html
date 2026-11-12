@@ -170,6 +170,7 @@ int run(int argc, char** argv) {
   const bool dark = o.scheme == "dark" || (o.scheme == "system" && !o.smoke && systemPrefersDark());
   options.colorScheme = dark ? web::css::MediaEnvironment::ColorScheme::Dark : web::css::MediaEnvironment::ColorScheme::Light;
 
+  if (o.scheme == "system" && !o.smoke) options.appearanceProbe = systemPrefersDark;
   web::browser::InteractiveWindow window(options);
   if (o.smoke) {
     // The scripted check runs on an in-memory surface at 2x, as a Retina display: no window, no display needed.

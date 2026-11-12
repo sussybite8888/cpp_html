@@ -33,6 +33,7 @@ struct InteractiveOptions : PageSettings {
   std::string executablePath;        // spawned for target=_blank and window.open (empty: they open in this window)
   int logLevel = 1;                  // console messages at or above this level are printed (0 info, 1 warn, 2 error)
   bool dummyVideoDriver = false;     // SDL's dummy video driver with the software renderer
+  std::function<bool()> appearanceProbe;  // true when the OS is dark; asked when the window gains focus (empty: the scheme is fixed)
 };
 
 class InteractiveWindow final : public PageClient {
@@ -104,6 +105,8 @@ class InteractiveWindow final : public PageClient {
   void handleEditing(const SDL_TextEditingEvent&);
   void handleWindow(const SDL_WindowEvent&);
   void flushComposition();
+  void flushPendingKey();
+  void dispatchKey(const PlatformKeyEvent&, uint16_t sdlMods);
   bool browserShortcut(const PlatformKeyEvent&, uint16_t mod);
   void editingShortcut(const PlatformKeyEvent&, uint16_t mod);
   void sendMouse(PlatformMouseEvent::Type, gfx::Point css, int button, int clickCount);
@@ -160,6 +163,9 @@ class InteractiveWindow final : public PageClient {
   uint16_t mods_ = 0;
   PlatformKeyEvent lastKey_;
   bool haveLastKey_ = false;
+  PlatformKeyEvent pendingKey_;  // an Option+character keydown waiting for its text
+  uint16_t pendingKeyMods_ = 0;
+  bool havePendingKey_ = false;
   bool composing_ = false, compositionEndPending_ = false;
   sdlinput::WheelMapper wheel_;
   std::string cursorKeyword_ = "auto";
