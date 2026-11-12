@@ -789,3 +789,69 @@ TEST(EditingRobustness, RandomCommandSweep) {
     SUCCEED();
   }
 }
+
+TEST(EditingRobustness, DeepNestingAndLongText) {
+  std::string deep = "<div id=e contenteditable>";
+  for (int i = 0; i < 600; ++i) deep += "<span>";
+  deep += "x";
+  for (int i = 0; i < 600; ++i) deep += "</span>";
+  deep += "</div><textarea id=t></textarea>";
+  EditDoc d(deep);
+  d.focus("e");
+  d.editor().moveSelection(SelectionDirection::Forward, TextGranularity::DocumentBoundary, false);
+  d.type("ab");
+  d.press("Enter", 0, "\r");
+  d.press("Backspace");
+  d.press("ArrowUp");
+  d.editor().selectAll();
+  d.editor().execCommand(String("bold"), false, String());
+  while (d.editor().undo()) {
+  }
+  EXPECT_TRUE(d.byId("e") != nullptr);
+  // A long single line: movement stays bounded.
+  std::string longText(60000, 'w');
+  for (size_t i = 7; i < longText.size(); i += 8) longText[i] = ' ';
+  static_cast<html::HTMLTextAreaElement*>(d.byId("t"))->setValue(String::fromUtf8(longText));
+  d.focus("t");
+  d.press("ArrowDown");
+  d.press("End");
+  d.press("ArrowUp", kModifierShift);
+  d.press("Backspace", kModifierAlt);
+  EXPECT_GT(d.value("t").size(), 50000u);
+}
+
+TEST(EditingRobustness, FlatTextRoundTripsOnRandomTrees) {
+  std::mt19937 rng(7);
+  const char* const kTags[] = {"b", "div", "p", "span", "br", "i", "li", "img"};
+  for (int round = 0; round < 20; ++round) {
+    std::string markup = "<div id=r>";
+    int open = 0;
+    for (int i = 0; i < 40; ++i) {
+      const int pick = static_cast<int>(rng() % 10);
+      if (pick < 4) {
+        markup += rng() % 3 ? "ab" : "  c\n d ";
+      } else if (pick < 8) {
+        const char* tag = kTags[rng() % 8];
+        markup += std::string("<") + tag + ">";
+        if (std::string(tag) != "br" && std::string(tag) != "img") ++open;
+      } else if (open > 0) {
+        markup += "</span>";
+        --open;
+      }
+    }
+    EditDoc d(markup + "</div>");
+    editing::FlatText flat;
+    flat.build(*d.byId("r"));
+    for (size_t i = 0; i <= flat.length(); ++i) {
+      const editing::Position p = flat.positionAt(i);
+      ASSERT_TRUE(editing::isValidPosition(p));
+      const size_t back = flat.indexOf(p);
+      EXPECT_LE(back, flat.length());
+      // A position maps back to its index, or to a neighbour that names the same place (around a separator).
+      EXPECT_LE(back > i ? back - i : i - back, 1u);
+    }
+    // Every DOM position has an index.
+    for (dom::Node* n = d.byId("r"); n; n = dom::NodeTraversal::next(*n, d.byId("r")))
+      for (unsigned o = 0; o <= dom::nodeLength(*n); ++o) EXPECT_LE(flat.indexOf({n, o}), flat.length());
+  }
+}
