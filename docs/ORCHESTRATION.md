@@ -350,3 +350,26 @@ and Wikipedia's scripts, which stay in client-nojs mode (IntersectionObserver an
 All seven packages in one run (at most 4 at once): paint-hit-test, paint-replaced-forms, layout-cssom-view-json, browser-scrolling,
 browser-input-focus, browser-editing, browser-interactive-web (html_view). paint-replaced-forms and browser-interactive-web get opus
 verifiers. The merger may lower an image floor only for a gap owned by another proto3 package not yet on main.
+
+### Part proto3 complete (2026-11-12)
+
+Three runs (8.2M tokens in all):
+- proto3 (3.13M): layout-cssom-view-json, paint-replaced-forms and browser-scrolling merged (main d7f7f85). paint-hit-test failed
+  re-verification on one finding (textPositionAt used IFC-wide DOM positions); browser-input-focus, browser-editing and
+  browser-interactive-web waited behind it.
+- proto3b (2.67M): paint-hit-test (fix round, including a use-after-free when a hit test walked a view whose layout was behind the
+  DOM), browser-input-focus and browser-interactive-web (html_view) merged (main 339519c). browser-editing failed re-verification
+  on contenteditable=false islands. browser-input-focus left a JS-only include in window.cpp, which broke the JS-off build.
+- proto3c (0.40M): browser-editing fix round, also wiring the editor into the merged code: Command shortcuts, caret and ::selection
+  painting, editor reset at teardown, getSelection forwarding, the JS-off build. Merged at main 8a94a1f.
+
+Orchestrator commit 1538a52, made directly with no independent review: raster's imageSourceRect used a bitmap's intrinsic size
+(pixel size / density) as its source rect, so srcset 2x images and 2x backgrounds drew only their top-left quarter at DPR 2. It
+now uses the bitmap's pixel rect. Regression test PaintRaster.HighDensityImagesDrawTheWholeBitmap.
+
+State at 8a94a1f: JS-on ctest 52/52 including reference_pages, html_view_smoke (50 passed, 0 skipped, typing and selection
+included). JS-off builds; its reference_pages misses the positioned floors only because 9 of 68 pages need script (routed).
+LOC: 486,472 counted. The check agents run loc.py --projection without --merged and count every merged package's estimate
+again (1.02M); with the merged ids passed the projection is 620,072 against the 980,000 gate. Change requests from all three
+runs are in _tools/notes/proto3-followups.txt (a candidate list, not scheduled). Deferred gaps that real pages still show: SVG,
+complex shaping, IntersectionObserver/ResizeObserver (Wikipedia stays client-nojs without them).
