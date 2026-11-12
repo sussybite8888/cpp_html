@@ -103,10 +103,10 @@ std::optional<std::pair<dom::Node*, uint32_t>> textPositionAt(const layout::Phys
     return Position{node, after && node->isElementNode() ? childCount(*node) : 0};
   }
   const uint32_t offset = contentOffsetAt(t, alongInlineAxis(t, p));
-  if (const layout::OffsetMapping* mapping = t.itemsData() ? t.itemsData()->offsetMapping.get() : nullptr) {
-    layout::OffsetMapping::DomPosition pos = mapping->domPosition(offset, false);
-    if (pos.node) return Position{const_cast<dom::Node*>(pos.node), pos.offset};
-  }
+  // The offset is resolved inside the fragment's own text node: the mapping's whole-context lookup would answer the end of the
+  // previous node when the offset is at this fragment's start (Chrome: #text(bold)@0, not #text(before )@7).
+  if (const layout::OffsetMapping* mapping = t.itemsData() ? t.itemsData()->offsetMapping.get() : nullptr; mapping && text.node())
+    return Position{text.node(), mapping->domOffsetFor(text, offset, false)};
   dom::Node* node = text.node();
   if (!node) return std::nullopt;
   const uint32_t base = text.textStartOffset();
@@ -254,6 +254,8 @@ std::optional<Position> positionInChildren(const PhysicalBoxFragment& box, Physi
 std::optional<Position> positionInBox(const PhysicalBoxFragment& box, PhysicalOffset origin, gfx::DoublePoint point, int depth) {
   const layout::LayoutObject* object = box.layoutObject();
   if (!object || depth > 64) return std::nullopt;
+  // A checkbox, radio, select and the like are one unit: a point directly over one answers the place before it in its parent.
+  if (isAtomicControl(object->node())) return beforeNode(*object->node(), false);
   if (object->isReplaced()) {
     const bool horizontal = box.style().isHorizontalWritingMode();
     const double mid = (horizontal ? origin.left.toDouble() + box.size().width.toDouble() / 2 : origin.top.toDouble() + box.size().height.toDouble() / 2);

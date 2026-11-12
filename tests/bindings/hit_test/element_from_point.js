@@ -130,3 +130,25 @@ test(() => {
   setup('#t{width:60px;height:60px}', '<table><tr><td id=a style="width:20px;height:20px;padding:0"></td><td id=b style="width:20px;padding:0"></td></tr></table>');
   assert_equals(id(document.elementFromPoint(12, 12)), 'a');
 }, 'a table cell');
+
+test(() => {
+  // Script removes what is under the point (and its parent) or replaces the whole body, then asks again at once: hit testing
+  // must see the layout of the new DOM, never the one of the removed nodes.
+  setup('#p{width:100px;height:100px}#c{width:50px;height:50px;background:red}', '<div id=p><div id=c></div></div>');
+  for (let i = 0; i < 20; ++i) {
+    const c = document.getElementById('c'), p = document.getElementById('p');
+    assert_equals(document.elementFromPoint(10, 10), c, 'round ' + i);
+    assert_equals(document.caretPositionFromPoint(10, 10).offsetNode, c);
+    c.remove();
+    assert_equals(document.elementFromPoint(10, 10), p, 'the child is gone');
+    p.remove();
+    assert_true(isCanvas(document.elementFromPoint(10, 10)), 'the parent is gone too');
+    assert_true(document.caretPositionFromPoint(10, 10) !== undefined);
+    document.body.innerHTML = '<div id=p><div id=c></div></div>';
+    assert_equals(document.elementFromPoint(10, 10), document.getElementById('c'), 'replaced body');
+    document.body.innerHTML = '';
+    assert_true(isCanvas(document.elementFromPoint(10, 10)));
+    assert_equals(document.elementsFromPoint(10, 10).includes(document.getElementById('c')), false);
+    document.body.innerHTML = '<div id=p><div id=c></div></div>';
+  }
+}, 'hit testing right after script mutates the DOM');

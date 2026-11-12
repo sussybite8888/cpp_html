@@ -119,3 +119,39 @@ test(() => {
   assert_equals(t1[1], 2);
   assert_equals(probe(advance * 2 + 1, 62 + 18)[1], 4 + 2, 'the second line: after the newline');
 }, 'text controls report the offset in their value');
+
+test(() => {
+  // Measured in Chrome: at the start of an inline element's text the position is in that text node, not the end of the one before.
+  setup('#t{margin:0}', '<p id=t>before <b id=b>bold</b> after</p>');
+  const bold = document.getElementById('b').firstChild;
+  let found = null;
+  for (let x = 20; x < 200 && !found; x += 1) {
+    const c = document.caretPositionFromPoint(x, 8);
+    if (c && c.offsetNode === bold) found = c;
+  }
+  assert_true(found !== null, 'a position in the bold text');
+  assert_equals(found.offset, 0);
+}, 'the start of an inline element\'s text');
+
+test(() => {
+  setup('#h{display:inline-block;width:60px;height:20px}#t{margin:0}', '<p id=t>before <span id=h></span></p>');
+  const sr = document.getElementById('h').attachShadow({mode: 'open'});
+  sr.innerHTML = 'A-';
+  const text = sr.firstChild;
+  let found = null;
+  for (let x = 40; x < 120 && !found; x += 0.5) {
+    const c = document.caretPositionFromPoint(x, 8, {shadowRoots: [sr]});
+    if (c && c.offsetNode === text) found = c;
+  }
+  assert_true(found !== null, 'a position in the opened shadow text');
+  assert_equals(found.offset, 0);
+}, 'the start of shadow text with the root opened');
+
+test(() => {
+  setup('input{margin:0;width:13px;height:13px;display:block}', '<input id=c1 type=checkbox><input id=rd type=radio>');
+  const a = document.caretPositionFromPoint(5, 5), b = document.caretPositionFromPoint(5, 18);
+  assert_equals(a.offsetNode, document.body);
+  assert_equals(a.offset, 0);
+  assert_equals(b.offsetNode, document.body);
+  assert_equals(b.offset, 1);
+}, 'over a checkbox or radio: before it in its parent');

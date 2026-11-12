@@ -353,6 +353,64 @@ TEST(PaintHitTest, TablesAndControlsAreNotEnteredFromOutside) {
   EXPECT_EQ(control->offset(), 1u);
 }
 
+TEST(PaintHitTest, ACaretAtTheStartOfAnInlineElementsTextIsInsideItsOwnTextNode) {
+  // Measured in Chrome: <p>before <b>bold</b> after</p>, just inside the first glyph of "bold": #text(bold)@0, not the end of "before ".
+  HitPage p("p{margin:0}", "<p id=p>before <b id=b>bold</b> after</p>");
+  dom::Node* bold = p.el("b")->firstChild();
+  ASSERT_TRUE(bold != nullptr);
+  RefPtr<dom::CaretPosition> c;
+  for (double x = 20; x < 200 && !c; x += 1) {
+    RefPtr<dom::CaretPosition> at = caretPositionFromPoint(*p.doc, x, 8);
+    if (at && &at->offsetNode() == bold) c = at;
+  }
+  ASSERT_TRUE(c != nullptr);
+  EXPECT_EQ(c->offset(), 0u);
+  // Over the start of "before " the caret is in that text.
+  RefPtr<dom::CaretPosition> after = caretPositionFromPoint(*p.doc, 1, 8);
+  ASSERT_TRUE(after != nullptr);
+  EXPECT_EQ(after->offset(), 0u);   // the start of "before " itself
+}
+
+TEST(PaintHitTest, ACaretAtTheStartOfShadowTextStaysInTheOpenedRoot) {
+  HitPage p("#h{display:inline-block;width:60px;height:20px}p{margin:0}", "<p>before <span id=h></span></p>");
+  ExceptionState es;
+  dom::ShadowRootInit init;
+  init.mode = dom::ShadowRootMode::Open;
+  RefPtr<dom::ShadowRoot> shadow = p.el("h")->attachShadow(init, es);
+  ASSERT_TRUE(shadow != nullptr);
+  RefPtr<dom::Text> text = p.doc->createTextNode(String("A-"));
+  shadow->appendChild(text, es);
+  p.engine->recalcStyle();
+  (void)p.engine->takeRecalcChanges();
+  p.layout();
+  CaretPositionFromPointOptions options;
+  options.shadowRoots.push_back(shadow);
+  bool seen = false;
+  for (double x = 40; x < 120 && !seen; x += 0.5) {
+    RefPtr<dom::CaretPosition> c = caretPositionFromPoint(*p.doc, x, 8, options);
+    if (c && &c->offsetNode() == text.get()) {
+      EXPECT_EQ(c->offset(), 0u);   // not the end of the light text "before " before the host
+      seen = true;
+    }
+  }
+  EXPECT_TRUE(seen);
+  RefPtr<dom::CaretPosition> hidden = caretPositionFromPoint(*p.doc, 60, 8);
+  ASSERT_TRUE(hidden != nullptr);
+  EXPECT_NE(&hidden->offsetNode(), text.get());
+}
+
+TEST(PaintHitTest, ACaretOverACheckboxIsBeforeItInItsParent) {
+  HitPage p("input{margin:0;width:13px;height:13px;display:block}", "<input id=c1 type=checkbox><input id=rd type=radio>");
+  RefPtr<dom::CaretPosition> c = caretPositionFromPoint(*p.doc, 5, 5);
+  ASSERT_TRUE(c != nullptr);
+  EXPECT_EQ(&c->offsetNode(), p.doc->body());
+  EXPECT_EQ(c->offset(), 0u);
+  RefPtr<dom::CaretPosition> r = caretPositionFromPoint(*p.doc, 5, 5 + 13);
+  ASSERT_TRUE(r != nullptr);
+  EXPECT_EQ(&r->offsetNode(), p.doc->body());
+  EXPECT_EQ(r->offset(), 1u);
+}
+
 TEST(PaintHitTest, QuoteTextBelongsToTheEnclosingBlock) {
   // Measured in Chrome: the generated quote of an inline q is the block around it, of a block q the q itself.
   HitPage p("#a q{quotes:'<' '>'}#b q{display:block;quotes:'<' '>'}", "<div id=a><q id=q>x</q></div><div id=b><q id=bq>y</q></div>");

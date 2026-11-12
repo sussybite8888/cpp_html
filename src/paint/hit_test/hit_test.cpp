@@ -52,7 +52,11 @@ bool walk(const layout::LayoutView& view, gfx::DoublePoint point, const HitTestR
 const layout::LayoutView* viewFor(dom::Document& document) {
   document.updateStyleAndLayoutIfNeeded();
   dom::Element* root = document.documentElement();
-  return root && root->layoutObject() ? &root->layoutObject()->view() : nullptr;
+  if (!root || !root->layoutObject()) return nullptr;
+  const layout::LayoutView& view = root->layoutObject()->view();
+  // Never walk a tree whose layout is behind the DOM (a script just mutated it and the document has no host to update it): the
+  // layout objects of removed nodes are gone and the fragments of dirty ones are stale. Nothing is hit until layout catches up.
+  return view.selfOrDescendantNeedsLayout() ? nullptr : &view;
 }
 
 // DOM §4.2.2.1 retargeting against a scope: climb out of shadow trees below it until the node is in the scope's own tree.
