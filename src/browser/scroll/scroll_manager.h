@@ -13,6 +13,8 @@
 
 #include <memory>
 #include <optional>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "base/ref_counted.h"
@@ -56,6 +58,14 @@ enum class KeyScroll : uint8_t { LineUp, LineDown, LineLeft, LineRight, PageUp, 
 // How a user scroll arrives: precise (pixel) wheel deltas apply at once, unless the container snaps; wheel notches (lines)
 // and keys animate.
 enum class UserScrollKind : uint8_t { WheelPrecise, WheelNotch, Key };
+
+// Event targets waiting for their scroll or scrollend event, once each, in the order they were queued.
+struct PendingTargets {
+  std::vector<RefPtr<dom::EventTarget>> list;
+  std::unordered_set<const dom::EventTarget*> set;
+  bool add(dom::EventTarget&);
+  void rebuild();
+};
 
 class ScrollManager {
  public:
@@ -127,8 +137,10 @@ class ScrollManager {
   bool scrollChain(Frame*, dom::Node* start, UserScrollKind, KeyScroll, double dx, double dy);
 
   Page& page_;
-  std::vector<RefPtr<dom::EventTarget>> pendingScrollEvents_, pendingScrollEndEvents_;
+  PendingTargets pendingScrollEvents_, pendingScrollEndEvents_;
   std::vector<std::unique_ptr<ScrollerState>> states_;
+  std::unordered_map<const dom::Node*, ScrollerState*> index_;  // states_ by node
+  size_t pruneAt_ = 64;
 };
 
 }  // namespace web::browser

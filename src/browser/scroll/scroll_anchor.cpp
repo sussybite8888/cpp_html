@@ -52,7 +52,7 @@ struct Finder {
   const layout::LayoutBox& scroller;
   gfx::DoubleRect visible;
   const layout::LayoutObject* found = nullptr;
-  unsigned budget = 20000;  // candidates examined; a page with more keeps no anchor rather than stalling a frame
+  unsigned budget = 5000;  // candidates examined; a page with more keeps what it has rather than stalling a frame
 
   // Blink's ScrollAnchor::Examine.
   Examine examine(const layout::LayoutObject& c) {
@@ -71,18 +71,36 @@ struct Finder {
     return visible.contains(*r) || scrolls ? Examine::Return : Examine::Constrain;
   }
 
-  // Blink's ScrollAnchor::FindAnchorRecursive: depth first, in tree order; a fully visible candidate ends the search, a
-  // partly visible one is the answer unless one of its descendants is better.
-  bool find(const layout::LayoutObject& c) {
-    if (budget == 0) return true;
-    --budget;
-    const Examine result = examine(c);
-    if (result == Examine::Constrain || result == Examine::Return) found = &c;
-    if (result == Examine::Return) return true;
-    if (result == Examine::Skip) return false;
-    for (const layout::LayoutObject* child = c.firstChild(); child; child = child->nextSibling())
-      if (find(*child)) return true;
-    return result == Examine::Constrain;
+  // Blink's ScrollAnchor::FindAnchorRecursive, without the recursion: depth first, in tree order; a fully visible candidate
+  // ends the search, a partly visible one is the answer unless one of its descendants is better.
+  void find(const layout::LayoutObject& root) {
+    struct Level {
+      const layout::LayoutObject* next;  // the next child to look at
+      Examine result;
+    };
+    std::vector<Level> stack;
+    // True when the search is over.
+    auto enter = [&](const layout::LayoutObject& c) {
+      if (budget == 0) return true;
+      --budget;
+      const Examine result = examine(c);
+      if (result == Examine::Constrain || result == Examine::Return) found = &c;
+      if (result == Examine::Return) return true;
+      if (result != Examine::Skip) stack.push_back({c.firstChild(), result});
+      return false;
+    };
+    if (enter(root)) return;
+    while (!stack.empty()) {
+      Level& level = stack.back();
+      if (!level.next) {
+        if (level.result == Examine::Constrain) return;  // nothing better below it: it stays the anchor
+        stack.pop_back();
+        continue;
+      }
+      const layout::LayoutObject* child = level.next;
+      level.next = child->nextSibling();
+      if (enter(*child)) return;
+    }
   }
 };
 

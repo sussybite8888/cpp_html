@@ -42,17 +42,27 @@ Edge physicalEdge(style::ScrollSnapAlign::Value v, bool startHigh) {
 
 double resolve(const style::Length& l, double base) { return l.isSpecified() ? static_cast<double>(l.resolveFloat(static_cast<float>(base))) : 0.0; }
 
-// The snap areas that scroll with `container`: boxes with a scroll-snap-align whose nearest scroll container it is (§3.1).
-// A nested scroll container's contents belong to it, but the container's own box is a candidate.
-void collectAreas(const layout::LayoutObject& parent, layout::LayoutBox& container, layout::ScrollableArea& area,
-                  const style::WritingDirectionMode& mode, std::vector<SnapArea>& out) {
-  for (const layout::LayoutObject* child = parent.firstChild(); child; child = child->nextSibling()) {
+// The snap areas that scroll with `container`: boxes with a scroll-snap-align whose nearest scroll container it is (§3.1), in
+// tree order. A nested scroll container's contents belong to it, but the container's own box is a candidate. In-flow boxes
+// reached without crossing a nested scroller belong to `container`; only positioned boxes can have a containing block elsewhere.
+void collectAreas(layout::LayoutBox& container, layout::ScrollableArea& area, const style::WritingDirectionMode& mode,
+                  std::vector<SnapArea>& out) {
+  std::vector<const layout::LayoutObject*> stack;
+  auto pushChildren = [&](const layout::LayoutObject& parent) {
+    size_t first = stack.size();
+    for (const layout::LayoutObject* c = parent.firstChild(); c; c = c->nextSibling()) stack.push_back(c);
+    std::reverse(stack.begin() + first, stack.end());  // popped in tree order
+  };
+  pushChildren(container);
+  while (!stack.empty()) {
+    const layout::LayoutObject* child = stack.back();
+    stack.pop_back();
     if (child->isBox() && child->node() && child->node()->isElementNode()) {
       const auto& box = static_cast<const layout::LayoutBox&>(*child);
       const style::ComputedStyle& cs = scroll::currentStyle(box);
       const style::ScrollSnapAlign align = cs.scrollSnapAlign();
       if ((align.block != style::ScrollSnapAlign::Value::None || align.inlineAxis != style::ScrollSnapAlign::Value::None) &&
-          scroll::scrollContainerOf(box) == &container) {
+          (!box.isOutOfFlowPositioned() || scroll::scrollContainerOf(box) == &container)) {
         if (std::optional<gfx::DoubleRect> r = scroll::boundsInContent(box, area)) {
           SnapArea a;
           // scroll-margin outsets the area (§4); percentages are not allowed there.
@@ -74,7 +84,7 @@ void collectAreas(const layout::LayoutObject& parent, layout::LayoutBox& contain
       }
       if (box.scrollableArea() && !box.isView()) continue;  // its contents belong to the nested scroller
     }
-    collectAreas(*child, container, area, mode, out);
+    pushChildren(*child);
   }
 }
 
@@ -198,7 +208,7 @@ SnapContainer buildSnapContainer(layout::ScrollableArea& area) {
   c.padRight = resolve(s->scrollPaddingRight(), c.portWidth);
   c.minOffset = area.minimumScrollOffset();
   c.maxOffset = area.maximumScrollOffset();
-  collectAreas(area.box(), area.box(), area, mode, c.areas);
+  collectAreas(area.box(), area, mode, c.areas);
   return c;
 }
 

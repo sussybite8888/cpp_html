@@ -28,20 +28,37 @@ ScrollManager::~ScrollManager() = default;
 
 // --- per-scroller state ----------------------------------------------------------------------------------------------------
 
+bool PendingTargets::add(dom::EventTarget& target) {
+  if (!set.insert(&target).second) return false;
+  list.push_back(&target);
+  return true;
+}
+void PendingTargets::rebuild() {
+  set.clear();
+  for (const auto& t : list) set.insert(t.get());
+}
+
 ScrollerState* ScrollManager::stateFor(dom::Node& node, bool create) {
-  for (const auto& s : states_)
-    if (s->node.get() == &node) return s.get();
+  auto found = index_.find(&node);
+  if (found != index_.end()) return found->second;
   if (!create) return nullptr;
-  // A scroller whose element left the document, or whose document is no longer shown, has nothing left to track.
-  states_.erase(std::remove_if(states_.begin(), states_.end(),
-                               [](const std::unique_ptr<ScrollerState>& s) {
-                                 if (s->anim) return false;
-                                 if (s->node->isDocumentNode()) return scroll::frameOfDocument(static_cast<dom::Document&>(*s->node)) == nullptr;
-                                 return !s->node->isConnected();
-                               }),
-                states_.end());
+  // Scrollers whose element left the document, or whose document is no longer shown, have nothing left to track. Looked for
+  // when the count has doubled since the last time, so a page with many scrollers pays for it once per doubling.
+  if (states_.size() >= pruneAt_) {
+    states_.erase(std::remove_if(states_.begin(), states_.end(),
+                                 [](const std::unique_ptr<ScrollerState>& s) {
+                                   if (s->anim) return false;
+                                   if (s->node->isDocumentNode()) return scroll::frameOfDocument(static_cast<dom::Document&>(*s->node)) == nullptr;
+                                   return !s->node->isConnected();
+                                 }),
+                  states_.end());
+    index_.clear();
+    for (const auto& s : states_) index_[s->node.get()] = s.get();
+    pruneAt_ = std::max<size_t>(64, states_.size() * 2);
+  }
   states_.push_back(std::make_unique<ScrollerState>());
   states_.back()->node = &node;
+  index_[&node] = states_.back().get();
   return states_.back().get();
 }
 
@@ -57,15 +74,14 @@ void ScrollManager::requestFrame(dom::Node& node) {
 bool ScrollManager::isAnimating(const layout::ScrollableArea& area) const {
   dom::Node* node = scroll::nodeOf(area);
   if (!node) return false;
-  for (const auto& s : states_)
-    if (s->node.get() == node) return s->anim.has_value();
-  return false;
+  auto found = index_.find(node);
+  return found != index_.end() && found->second->anim.has_value();
 }
 
 bool ScrollManager::hasPendingWork() const {
   for (const auto& s : states_)
     if (s->anim || s->scrollEndDueMs >= 0) return true;
-  return !pendingScrollEvents_.empty() || !pendingScrollEndEvents_.empty();
+  return !pendingScrollEvents_.list.empty() || !pendingScrollEndEvents_.list.empty();
 }
 
 // --- applying offsets ------------------------------------------------------------------------------------------------------
@@ -108,14 +124,12 @@ void ScrollManager::finishIfIdle(ScrollerState& st) {
 }
 
 void ScrollManager::queueScrollEnd(dom::EventTarget& target) {
-  if (std::find(pendingScrollEndEvents_.begin(), pendingScrollEndEvents_.end(), &target) == pendingScrollEndEvents_.end())
-    pendingScrollEndEvents_.push_back(&target);
+  pendingScrollEndEvents_.add(target);
   if (target.isNode()) requestFrame(static_cast<dom::Node&>(target));
 }
 
 void ScrollManager::markScrolled(dom::EventTarget& target) {
-  if (std::find(pendingScrollEvents_.begin(), pendingScrollEvents_.end(), &target) == pendingScrollEvents_.end())
-    pendingScrollEvents_.push_back(&target);
+  pendingScrollEvents_.add(target);
 }
 
 // --- smooth scrolling ------------------------------------------------------------------------------------------------------
@@ -476,15 +490,20 @@ void ScrollManager::didLayout(Frame& frame) { maintain(frame); }
 // Scrollers and pending events of documents that are no longer shown (navigated away, frames gone) are let go, so the
 // manager never keeps a retired document alive.
 void ScrollManager::pruneDead() {
+  const size_t before = states_.size();
   states_.erase(std::remove_if(states_.begin(), states_.end(),
-                               [](const std::unique_ptr<ScrollerState>& s) {
-                                 return !s->anim && scroll::frameOf(*s->node) == nullptr;
-                               }),
+                               [](const std::unique_ptr<ScrollerState>& s) { return !s->anim && scroll::frameOf(*s->node) == nullptr; }),
                 states_.end());
+  if (states_.size() != before) {
+    index_.clear();
+    for (const auto& s : states_) index_[s->node.get()] = s.get();
+  }
   auto gone = [](const RefPtr<dom::EventTarget>& t) { return t->isNode() && scroll::frameOf(static_cast<dom::Node&>(*t)) == nullptr; };
-  pendingScrollEvents_.erase(std::remove_if(pendingScrollEvents_.begin(), pendingScrollEvents_.end(), gone), pendingScrollEvents_.end());
-  pendingScrollEndEvents_.erase(std::remove_if(pendingScrollEndEvents_.begin(), pendingScrollEndEvents_.end(), gone),
-                                pendingScrollEndEvents_.end());
+  for (PendingTargets* pending : {&pendingScrollEvents_, &pendingScrollEndEvents_}) {
+    const size_t n = pending->list.size();
+    pending->list.erase(std::remove_if(pending->list.begin(), pending->list.end(), gone), pending->list.end());
+    if (pending->list.size() != n) pending->rebuild();
+  }
 }
 
 // --- "run the scroll steps" ---------------------------------------------------------------------------------------------
@@ -506,16 +525,15 @@ void ScrollManager::runScrollSteps(dom::Document& document) {
   }
   if (Frame* frame = scroll::frameOfDocument(document)) maintain(*frame);
 
-  auto take = [&](std::vector<RefPtr<dom::EventTarget>>& pending) {
-    std::vector<RefPtr<dom::EventTarget>> targets;
-    for (auto it = pending.begin(); it != pending.end();) {
-      dom::EventTarget& t = **it;
-      if (t.isNode() && &static_cast<dom::Node&>(t).document() == &document) {
-        targets.push_back(*it);
-        it = pending.erase(it);
-      } else {
-        ++it;
-      }
+  auto take = [&](PendingTargets& pending) {
+    std::vector<RefPtr<dom::EventTarget>> targets, rest;
+    for (auto& t : pending.list) {
+      if (t->isNode() && &static_cast<dom::Node&>(*t).document() == &document) targets.push_back(t);
+      else rest.push_back(t);
+    }
+    if (!targets.empty()) {
+      pending.list = std::move(rest);
+      pending.rebuild();
     }
     return targets;
   };

@@ -859,6 +859,93 @@ TEST(ScrollRobustness, DocumentReplacedWhileScrollingAndAnimating) {
   EXPECT_EQ(d.viewport().scrollOffset().y, 100.f);
 }
 
+namespace {
+struct Rng {
+  uint64_t s;
+  uint32_t next() {
+    s ^= s << 13;
+    s ^= s >> 7;
+    s ^= s << 17;
+    return static_cast<uint32_t>(s >> 11);
+  }
+  uint32_t below(uint32_t n) { return next() % n; }
+  float value() {
+    switch (below(10)) {
+      case 0: return NAN;
+      case 1: return INFINITY;
+      case 2: return -1e30f;
+      case 3: return 1e30f;
+      case 4: return 0;
+      default: return static_cast<float>(static_cast<int>(below(4000)) - 500);
+    }
+  }
+};
+}  // namespace
+
+// Random scrolling, snapping, anchoring and DOM mutations on nested scrollers: nothing may crash or hang, whatever the order.
+TEST(ScrollRobustness, RandomOperations) {
+  const char* styles[] = {"display:none", "display:block", "overflow:hidden", "overflow:auto", "overflow:scroll", "height:20px", "height:900px",
+                          "scroll-snap-type:y mandatory", "scroll-snap-type:both proximity", "scroll-snap-type:none", "scroll-snap-align:start",
+                          "scroll-snap-align:center end", "scroll-snap-stop:always", "scroll-padding:30px", "scroll-margin:15px", "position:fixed",
+                          "position:absolute", "position:sticky;top:0", "overflow-anchor:none", "overscroll-behavior:contain", "scroll-behavior:smooth",
+                          "direction:rtl", "writing-mode:vertical-rl", "transform:translateY(40px)", "margin-top:70px", "width:0;height:0", ""};
+  const char* ids[] = {"a", "b", "c", "d"};
+  const uint64_t seeds = getenv("SCROLL_FUZZ_SEEDS") ? std::strtoull(getenv("SCROLL_FUZZ_SEEDS"), nullptr, 10) : 300;
+  for (uint64_t seed = 1; seed <= seeds; ++seed) {
+    Rng rng{seed * 0x9E3779B97F4A7C15ull};
+    Doc d(
+        "<!doctype html><style>html,body{margin:0} .s{width:200px;height:150px;overflow:auto} .i{height:300px;width:400px;scroll-snap-align:start}"
+        "</style><div id=a class=s><div class=i id=a1></div><div class=i></div><div id=b class=s style='height:100px'><div class=i id=b1></div>"
+        "<div class=i></div><div id=c class=s><div class=i></div><div class=i id=c1></div></div></div></div><div id=d class=s>"
+        "<div class=i></div><div class=i></div></div><div style='height:2500px;width:2000px'></div>",
+        320, 240);
+    for (int step = 0; step < 40; ++step) {
+      dom::Element* e = d.byId(ids[rng.below(4)]);
+      switch (rng.below(10)) {
+        case 0: {
+          d.page.mainFrame().updateStyleAndLayout();
+          layout::ScrollableArea* a = e ? scroll::areaOf(*e) : nullptr;
+          if (!a) a = &d.viewport();
+          d.manager().scrollTo(*a, gfx::Point(rng.value(), rng.value()), rng.below(2) ? ScrollBehavior::Smooth : ScrollBehavior::Instant);
+          break;
+        }
+        case 1: {
+          d.page.mainFrame().updateStyleAndLayout();
+          layout::ScrollableArea* a = e ? scroll::areaOf(*e) : nullptr;
+          if (!a) a = &d.viewport();
+          d.manager().scrollBy(*a, gfx::Point(rng.value(), rng.value()), ScrollBehavior::Auto);
+          break;
+        }
+        case 2:
+          if (e) {
+            ScrollIntoViewOptions o;
+            o.behavior = rng.below(2) ? ScrollBehavior::Smooth : ScrollBehavior::Auto;
+            o.block = static_cast<ScrollLogicalPosition>(rng.below(4));
+            o.inlinePosition = static_cast<ScrollLogicalPosition>(rng.below(4));
+            d.manager().scrollIntoView(*e, o);
+          }
+          break;
+        case 3:
+          d.manager().scrollByWheel(d.page.mainFrame(), gfx::Point(rng.value(), rng.value()), rng.value(), rng.value(), rng.below(2), rng.next());
+          break;
+        case 4: d.manager().scrollForKey(d.page.mainFrame(), e, static_cast<KeyScroll>(rng.below(8))); break;
+        case 5:
+        case 6:
+          if (e) e->setAttribute(dom::QualifiedName::attribute(AtomicString("style")), AtomicString(styles[rng.below(std::size(styles))]));
+          break;
+        case 7:
+          if (e && rng.below(4) == 0) {
+            e->remove();
+          }
+          break;
+        case 8: d.manager().applySnap(d.viewport()); break;
+        case 9: runFrames(d.page, 1 + rng.below(4)); break;
+      }
+    }
+    runFrames(d.page, 3);
+  }
+}
+
 // --- Chrome probes ------------------------------------------------------------------------------------------------------------
 
 namespace {
