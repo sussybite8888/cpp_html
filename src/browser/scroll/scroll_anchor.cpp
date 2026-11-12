@@ -140,18 +140,16 @@ gfx::Point ScrollAnchor::adjustmentFor(layout::ScrollableArea& area, bool* suppr
     clear();
     return {};
   }
-  // overflow-anchor: none on the scroller or anywhere between it and the anchor excludes the anchor (§2.2 "excluded subtree").
-  const style::ComputedStyle* scrollerStyle = scroll::scrollerStyle(area);
-  if (!scrollerStyle || scrollerStyle->overflowAnchor() == style::EOverflowAnchor::None) {
+  // An element scroller that has gone `overflow-anchor: none` stops anchoring (the viewport has no such property of its own: the
+  // root element is a candidate like any other).
+  if (!scroll::isViewport(area) && scroll::currentStyle(area.box()).overflowAnchor() == style::EOverflowAnchor::None) {
     clear();
     return {};
   }
+  // Chrome keeps an anchor that was chosen before `overflow-anchor: none` was set on it or the scroller; the property only
+  // decides who may be chosen (tests/probes/browser-scrolling/anchoring.js, anchorNoneAfterScroll).
   for (const Link& link : chain_) {
     const layout::LayoutObject* o = link.node->isConnected() ? link.node->layoutObject() : nullptr;
-    if (o && scroll::currentStyle(*o).overflowAnchor() == style::EOverflowAnchor::None) {
-      clear();
-      return {};
-    }
     if (!o || !(AnchoringTriggers(scroll::currentStyle(*o)) == link.triggers)) {
       clear();
       if (suppressed) *suppressed = true;

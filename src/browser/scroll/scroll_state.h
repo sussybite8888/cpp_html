@@ -22,8 +22,11 @@ struct ScrollerState {
   SnapContainer snap;
   bool snapKnown = false;
   RefPtr<dom::Node> snapTargetX, snapTargetY;
-  // A precise-wheel gesture is over when no wheel event came for this long (loop time, ms); negative: none running.
-  double gestureEndMs = -1;
+  const void* snapLayout = nullptr;  // the layout the snap data was built from (the root fragment)
+  bool deferred = false;             // a frame was asked for once because layout was pending
+  // The animation finished; `scrollend` follows one frame later, as in Chrome (the compositor reports the end to the main
+  // thread). Loop time, ms; negative: none due.
+  double scrollEndDueMs = -1;
   // Scroll offsets changed since the last `scrollend` was queued.
   bool scrolledSinceEnd = false;
   // The layout that was last scanned for snap containers (the viewport scroller's state only).

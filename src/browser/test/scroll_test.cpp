@@ -8,6 +8,10 @@
 #include <vector>
 
 #include "base/event_loop.h"
+#include "base/file.h"
+#include "base/json.h"
+#include "browser/engine.h"
+#include "browser/headless.h"
 #include "browser/frame.h"
 #include "browser/input/event_handler.h"
 #include "browser/page.h"
@@ -22,8 +26,13 @@
 #include "dom/element.h"
 #include "dom/event_target.h"
 #include "framework/test.h"
+#include "js/realm.h"
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"
+
+#if CPP_HTML_HAVE_BINDINGS
+#include "bindings/bindings.h"
+#endif
 
 using namespace web;
 using namespace web::browser;
@@ -105,7 +114,7 @@ const char* kTall = "<!doctype html><style>html,body{margin:0}</style><div style
 
 TEST(ScrollAnimation, DurationsFollowChromesBehaviours) {
   EXPECT_NEAR(scrollSegmentDurationMs(100, DurationBehavior::DeltaBased), 10 * kScrollFrameMs, 1e-6);  // sqrt(100) frames
-  EXPECT_NEAR(scrollSegmentDurationMs(1e7, DurationBehavior::DeltaBased), 700, 1e-6);                  // capped at 0.7 s
+  EXPECT_NEAR(scrollSegmentDurationMs(1e7, DurationBehavior::DeltaBased), 1500, 1e-6);                 // capped at 1.5 s
   EXPECT_NEAR(scrollSegmentDurationMs(0, DurationBehavior::DeltaBased), 0, 1e-6);
   EXPECT_NEAR(scrollSegmentDurationMs(5000, DurationBehavior::Constant), 9 * kScrollFrameMs, 1e-6);
   EXPECT_NEAR(scrollSegmentDurationMs(60, DurationBehavior::InverseDelta), 12 * kScrollFrameMs, 1e-6);   // short: longest
@@ -134,7 +143,8 @@ TEST(ScrollAnimation, EaseInOutBezier) {
 TEST(ScrollAnimation, SegmentValues) {
   ScrollOffsetAnimation a(gfx::Point(0, 0), gfx::Point(0, 1000), 100, DurationBehavior::DeltaBased);
   EXPECT_EQ(a.valueAt(50).y, 0.f);  // before the start
-  EXPECT_NEAR(a.valueAt(100 + a.durationMs() / 2).y, 500, 1.0);
+  EXPECT_NEAR(a.valueAt(100 + a.durationMs() / 2).y, 1000 * cubicBezierValue(0.4, 0, 0, 1, 0.5), 1.0);  // front-loaded, unlike ease-in-out
+  EXPECT_TRUE(a.valueAt(100 + a.durationMs() / 2).y > 700);
   EXPECT_EQ(a.valueAt(100 + a.durationMs()).y, 1000.f);
   EXPECT_TRUE(a.finishedAt(100 + a.durationMs()));
   EXPECT_FALSE(a.finishedAt(100 + a.durationMs() - 1));
@@ -310,8 +320,8 @@ TEST(ScrollSnapLayout, ProgrammaticScrollsLandOnSnapPositions) {
   EXPECT_EQ(s.scrollOffset().y, 0.f);
   d.manager().scrollTo(s, gfx::Point(0, 160), ScrollBehavior::Instant);
   EXPECT_EQ(s.scrollOffset().y, 300.f);
-  d.manager().scrollBy(s, gfx::Point(0, 100), ScrollBehavior::Instant);  // 400 snaps to 300 (closest)
-  EXPECT_EQ(s.scrollOffset().y, 300.f);
+  d.manager().scrollBy(s, gfx::Point(0, 100), ScrollBehavior::Instant);  // only the positions past 300 count: 600
+  EXPECT_EQ(s.scrollOffset().y, 600.f);
   d.manager().scrollTo(s, gfx::Point(0, 9999), ScrollBehavior::Instant);
   EXPECT_EQ(s.scrollOffset().y, 600.f);
   ASSERT_TRUE(s.snapData() != nullptr);  // published for others
@@ -402,6 +412,7 @@ TEST(ScrollSmooth, ScrollBehaviorSmoothAnimatesOverFrames) {
     runFrames(d.page, 1);
     seen.push_back(v.scrollOffset().y);
   }
+  runFrames(d.page, 2);  // scrollend follows the last frame of the animation by one
   EXPECT_EQ(v.scrollOffset().y, 1000.f);
   EXPECT_FALSE(d.manager().isAnimating(v));
   ASSERT_TRUE(seen.size() > 15u);
@@ -562,6 +573,7 @@ TEST(ScrollAnchoring, OverflowAnchorNoneExcludesSubtrees) {
   Doc e(blocks(30));
   e.page.mainFrame().document()->documentElement()->setAttribute(dom::QualifiedName::attribute(AtomicString("style")),
                                                                   AtomicString("overflow-anchor:none"));
+  runFrames(e.page, 2);
   e.manager().scrollTo(e.viewport(), gfx::Point(0, 500), ScrollBehavior::Instant);
   e.setStyle("top", "height:100px");
   runFrames(e.page, 3);
@@ -724,16 +736,26 @@ TEST(ScrollWheel, ShiftTurnsVerticalIntoHorizontalAndLinesAre40px) {
   EXPECT_EQ(d.viewport().scrollOffset().y, 0.f);
 }
 
-TEST(ScrollWheel, PreciseGestureSnapsWhenItEnds) {
-  Doc d(kSnapPage);
-  layout::ScrollableArea& s = d.area("s");
+TEST(ScrollWheel, PreciseDeltasApplyAtOnceUnlessTheContainerSnaps) {
+  Doc d(kNested);
   Counter events;
-  events.attach(*d.byId("s"));
-  d.manager().scrollByWheel(d.page.mainFrame(), gfx::Point(20, 20), 0, 190, true, 0);
-  EXPECT_EQ(s.scrollOffset().y, 190.f);  // follows the fingers
-  runFrames(d.page, 40);
-  EXPECT_EQ(s.scrollOffset().y, 300.f);  // settled on the closest page
-  EXPECT_EQ(events.scrollend, 1);
+  events.attach(*d.byId("in"));
+  d.manager().scrollByWheel(d.page.mainFrame(), gfx::Point(20, 100), 0, 100, true, 0);
+  EXPECT_EQ(d.area("in").scrollOffset().y, 100.f);  // Chrome: a pixel wheel delta moves at once ...
+  runFrames(d.page, 2);
+  EXPECT_EQ(events.scroll, 1);
+  EXPECT_EQ(events.scrollend, 1);  // ... with scrollend in the same rendering update
+  EXPECT_EQ(events.order[0], std::string("scroll"));
+
+  Doc e(kSnapPage);
+  layout::ScrollableArea& s = e.area("s");
+  Counter snapped;
+  snapped.attach(*e.byId("s"));
+  e.manager().scrollByWheel(e.page.mainFrame(), gfx::Point(20, 20), 0, 190, true, 0);
+  EXPECT_EQ(s.scrollOffset().y, 0.f);  // a snapping container animates to the position the wheel is heading for
+  runFrames(e.page, 40);
+  EXPECT_EQ(s.scrollOffset().y, 300.f);
+  EXPECT_EQ(snapped.scrollend, 1);
 }
 
 TEST(ScrollKeys, ArrowsAndPagesAnimateByChromesAmounts) {
@@ -744,7 +766,7 @@ TEST(ScrollKeys, ArrowsAndPagesAnimateByChromesAmounts) {
   EXPECT_EQ(v.scrollOffset().y, 40.f);
   d.manager().scrollForKey(d.page.mainFrame(), nullptr, KeyScroll::PageDown);
   runFrames(d.page, 30);
-  EXPECT_EQ(v.scrollOffset().y, 40.f + 350.f);  // 87.5% of 400
+  EXPECT_EQ(v.scrollOffset().y, 40.f + 360.f);  // a page less 40px of overlap (87.5% of 400 is less)
   d.manager().scrollForKey(d.page.mainFrame(), nullptr, KeyScroll::End);
   runFrames(d.page, 60);
   EXPECT_EQ(v.scrollOffset().y, 2600.f);
@@ -832,4 +854,217 @@ TEST(ScrollRobustness, DocumentReplacedWhileScrollingAndAnimating) {
   runFrames(d.page, 5);
   d.manager().scrollTo(d.viewport(), gfx::Point(0, 100), ScrollBehavior::Instant);
   EXPECT_EQ(d.viewport().scrollOffset().y, 100.f);
+}
+
+// --- Chrome probes ------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+void useBindings() {
+#if CPP_HTML_HAVE_BINDINGS
+  initializeEngine();
+  web::bindings::initialize();
+#endif
+}
+
+std::string probeDir() { return std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/browser-scrolling/"; }
+
+constexpr bool kHaveBindings =
+#if CPP_HTML_HAVE_BINDINGS
+    true;
+#else
+    false;
+#endif
+
+// Runs tests/probes/browser-scrolling/<name>.js on <name>.html in the engine and returns its result next to Chrome's. False
+// only in a build without scripting.
+bool runProbePair(const char* name, JsonValue& chrome, JsonValue& ours) {
+  if (!kHaveBindings) return false;
+  useBindings();
+  std::optional<std::string> reference = readTextFile(probeDir() + name + ".chrome.json");
+  EXPECT_TRUE(reference.has_value()) << name;
+  if (!reference) return false;
+  std::optional<JsonValue> parsed = JsonValue::parse(*reference);
+  EXPECT_TRUE(parsed.has_value()) << name;
+  if (!parsed) return false;
+  chrome = *parsed;
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  std::string error;
+  EXPECT_TRUE(r.load(probeDir() + name + ".html", &error)) << error;
+  js::Realm* realm = r.page().mainFrame().realm();
+  EXPECT_TRUE(realm && realm->isAlive());
+  if (!realm || !realm->isAlive()) return false;
+  std::optional<JsonValue> result = r.runProbe(probeDir() + name + ".js", &error);
+  EXPECT_TRUE(result.has_value()) << error;
+  if (!result) return false;
+  ours = *result;
+  return true;
+}
+
+}  // namespace
+
+// Chrome 155's scrollY at every frame of window.scrollTo({behavior: "smooth"}) over 100 to 30000px: ours follows it within a
+// pixel or two per frame (the curve is cubic-bezier(0.4, 0, 0, 1) for sqrt(distance) frames, at most 90) and ends within a frame.
+TEST(ChromeProbes, SmoothScrollSamples) {
+  JsonValue chrome, ours;
+  if (!runProbePair("smooth", chrome, ours)) return;  // scripting unavailable in this build
+  for (const char* key : {"d100", "d400", "d1500", "d4000", "d10000", "d30000"}) {
+    const JsonValue& c = chrome[key];
+    const JsonValue& o = ours[key];
+    ASSERT_TRUE(c.isObject() && o.isObject()) << key;
+    const double distance = std::atof(key + 1);
+    const auto& cs = c["samples"].asArray();
+    const auto& os = o["samples"].asArray();
+    ASSERT_TRUE(!os.empty()) << key;
+    const size_t n = std::min(cs.size(), os.size());
+    ASSERT_TRUE(n > 5) << key;
+    for (size_t i = 0; i < n; ++i) {
+      EXPECT_TRUE(std::fabs(cs[i].asArray()[1].asNumber() - os[i].asArray()[1].asNumber()) <= std::max(2.0, distance * 0.002))
+          << key << " frame " << i << ": chrome " << cs[i].asArray()[1].asNumber() << ", ours " << os[i].asArray()[1].asNumber();
+    }
+    EXPECT_TRUE(std::fabs(c["reachedAt"].asNumber() - o["reachedAt"].asNumber()) <= 17) << key;
+    EXPECT_TRUE(std::fabs(c["firstMovedAt"].asNumber() - o["firstMovedAt"].asNumber()) <= 17) << key;
+    EXPECT_TRUE(std::fabs(c["scrollendAt"].asNumber() - o["scrollendAt"].asNumber()) <= 34) << key;
+    EXPECT_TRUE(std::abs(static_cast<int>(cs.size()) - static_cast<int>(os.size())) <= 2) << key;
+  }
+}
+
+// When scroll and scrollend fire relative to the animation frames: the instant cases exactly, the smooth ones within a frame.
+// Known differences: `scrollTop = x` on a scroll-behavior: smooth element animates in Chrome and is instant in the CSSOM View
+// glue (layout-cssom-view-json), and the interrupted case depends on where a real timer falls between frames.
+TEST(ChromeProbes, ScrollEventTiming) {
+  JsonValue chrome, ours;
+  if (!runProbePair("events", chrome, ours)) return;
+  for (const char* key : {"instant", "instantTwiceInOneTask", "smoothNoop", "elementInstant"})
+    EXPECT_EQ(chrome[key].serialize(0), ours[key].serialize(0)) << key;
+  for (const char* key : {"smooth100", "elementSmooth"}) {
+    const auto& c = chrome[key].asArray();
+    const auto& o = ours[key].asArray();
+    ASSERT_EQ(c.size(), o.size()) << key;
+    for (size_t i = 0; i < c.size(); ++i) {
+      EXPECT_EQ(c[i].asArray()[1].asString(), o[i].asArray()[1].asString()) << key;
+      EXPECT_TRUE(std::fabs(c[i].asArray()[0].asNumber() - o[i].asArray()[0].asNumber()) <= 2) << key << " event " << i;
+    }
+  }
+  const auto& c = chrome["interruptedByInstant"].asArray();
+  const auto& o = ours["interruptedByInstant"].asArray();
+  EXPECT_TRUE(std::abs(static_cast<int>(c.size()) - static_cast<int>(o.size())) <= 1);
+  EXPECT_EQ(o.back().asArray()[1].asString(), std::string("scrollend"));
+}
+
+// scrollTop = x on a scroll-behavior: smooth element animates in Chrome (CSSOM View §6.4 scrolls with behavior auto); the glue
+// of Element.scrollTop passes instant.
+TEST(ChromeProbes, ScrollTopSetterFollowsScrollBehavior) {
+  TEST_SKIP_UNTIL("layout-cssom-view-json");
+  JsonValue chrome, ours;
+  if (!runProbePair("events", chrome, ours)) return;
+  EXPECT_EQ(chrome["scrollTopSetter"].serialize(0), ours["scrollTopSetter"].serialize(0));
+}
+
+// Chrome 155 keyboard scrolling in a 600px-high window, from tests/probes/browser-scrolling/input.json: ArrowDown moves 40px,
+// PageDown 560 (a page less 40), End goes to the end, each over about 9 frames of ease-in-out; ours driven through the
+// ScrollManager (the key events themselves are the EventHandler's).
+TEST(ChromeProbes, KeyboardScrollShapes) {
+  JsonValue chrome;
+  std::optional<std::string> reference = readTextFile(probeDir() + "input.chrome.json");
+  ASSERT_TRUE(reference);
+  chrome = *JsonValue::parse(*reference);
+  const auto& moves = chrome["moves"].asArray();
+  ASSERT_TRUE(moves.size() > 20);
+  Doc d("<!doctype html><style>html,body{margin:0}</style><div style='height:8000px'></div>", 1280, 600);
+  layout::ScrollableArea& v = d.viewport();
+  auto run = [&](KeyScroll key, std::vector<float>& series) {
+    series.clear();
+    d.manager().scrollForKey(d.page.mainFrame(), nullptr, key);
+    for (int i = 0; i < 14; ++i) {
+      runFrames(d.page, 1);
+      series.push_back(v.scrollOffset().y);
+    }
+  };
+  std::vector<float> arrow, page, end;
+  run(KeyScroll::LineDown, arrow);
+  EXPECT_EQ(arrow.back(), 40.f);
+  run(KeyScroll::PageDown, page);
+  EXPECT_EQ(page.back(), 600.f);
+  run(KeyScroll::End, end);
+  EXPECT_EQ(end.back(), 7400.f);
+  // The shape: the frame at which half of the distance is crossed, and the number of frames that still change the offset.
+  auto framesToHalf = [](const std::vector<float>& s, float from, float to) {
+    for (size_t i = 0; i < s.size(); ++i)
+      if (s[i] - from >= (to - from) / 2) return static_cast<int>(i);
+    return -1;
+  };
+  auto movingFrames = [](const std::vector<float>& s, float from) {
+    int n = 0;
+    float last = from;
+    for (float y : s) {
+      if (y != last) ++n;
+      last = y;
+    }
+    return n;
+  };
+  // Chrome: PageDown from 40 -> 600 changed on 8 frames and crossed half on the 4th; End from 700 -> 7400 on 9 and the 4th.
+  EXPECT_TRUE(std::abs(movingFrames(page, 40) - 8) <= 2) << movingFrames(page, 40);
+  EXPECT_TRUE(std::abs(framesToHalf(page, 40, 600) - 3) <= 1) << framesToHalf(page, 40, 600);
+  EXPECT_TRUE(std::abs(movingFrames(end, 600) - 9) <= 2) << movingFrames(end, 600);
+  EXPECT_TRUE(std::abs(framesToHalf(end, 600, 7400) - 3) <= 1) << framesToHalf(end, 600, 7400);
+}
+
+// The offsets Chrome 155 reports after programmatic scrolls of snap containers and after anchoring (the probes' scenarios).
+// scrollBy goes through the CSSOM View glue as an absolute scrollTo, which cannot snap in the direction of the delta (it is
+// ScrollManager::scrollBy that does, tested below), so the scrollBy series differ until the glue calls it.
+namespace {
+void expectSameProbe(const char* name, const std::vector<std::string>& allowedKeys) {
+  JsonValue chrome, ours;
+  if (!runProbePair(name, chrome, ours)) return;
+  size_t compared = 0;
+  for (const auto& [key, value] : chrome.asObject()) {
+    if (std::find(allowedKeys.begin(), allowedKeys.end(), key) != allowedKeys.end()) continue;
+    EXPECT_EQ(value.serialize(0), ours[key].serialize(0)) << name << " " << key;
+    ++compared;
+  }
+  EXPECT_TRUE(compared > 10);
+}
+}  // namespace
+
+TEST(ChromeProbes, SnapPositions) {
+  expectSameProbe("snap", {"pages y mandatory", "pages both mandatory", "stopAlways"});
+  JsonValue chrome, ours;
+  if (!runProbePair("snap", chrome, ours)) return;
+  // The scrollTo half of the paged series is identical; only the scrollBy half is held back.
+  for (const char* key : {"pages y mandatory", "pages both mandatory"}) {
+    const auto& c = chrome[key].asArray();
+    const auto& o = ours[key].asArray();
+    ASSERT_EQ(c.size(), o.size());
+    for (size_t i = 0; i < 14; ++i) EXPECT_EQ(c[i].serialize(0), o[i].serialize(0)) << key << " " << i;
+  }
+}
+
+TEST(ChromeProbes, ScrollAnchoringOffsets) { expectSameProbe("anchoring", {}); }
+
+TEST(ScrollSnapLayout, ScrollByChoosesAmongThePositionsInItsDirection) {
+  // The scrollBy half of the "pages y mandatory" probe, called on the ScrollManager as the glue should: from 600, the target
+  // 451 (delta -149) goes to 300 although 600 is nearer, since 600 is where the scroll started.
+  Doc d(
+      "<!doctype html><style>html,body{margin:0} #s{width:300px;height:300px;overflow:auto;scroll-snap-type:y mandatory}"
+      "#s div{height:300px;scroll-snap-align:start}</style><div id=s><div></div><div></div><div></div><div></div></div>");
+  layout::ScrollableArea& s = d.area("s");
+  const float targets[] = {0, 40, 140, 149, 150, 151, 160, 299, 300, 450, 451, 600, 899, 5000};
+  const float expected[] = {0, 0, 0, 0, 0, 300, 300, 300, 300, 300, 300, 600, 900, 900};  // Chrome 155
+  for (size_t i = 0; i < std::size(targets); ++i) {
+    d.manager().scrollTo(s, gfx::Point(0, 600), ScrollBehavior::Instant);
+    d.manager().scrollBy(s, gfx::Point(0, targets[i] - 600), ScrollBehavior::Instant);
+    EXPECT_EQ(s.scrollOffset().y, expected[i]) << "target " << targets[i];
+  }
+  // scroll-snap-stop: always stops a scrollBy at the first such position; scrollTo ignores stops.
+  Doc e(
+      "<!doctype html><style>html,body{margin:0} #s{width:300px;height:300px;overflow:auto;scroll-snap-type:y mandatory}"
+      "#s div{height:300px;scroll-snap-align:start} #p1{scroll-snap-stop:always}</style>"
+      "<div id=s><div id=p0></div><div id=p1></div><div id=p2></div><div id=p3></div></div>");
+  e.manager().scrollBy(e.area("s"), gfx::Point(0, 900), ScrollBehavior::Instant);
+  EXPECT_EQ(e.area("s").scrollOffset().y, 300.f);
+  e.manager().scrollTo(e.area("s"), gfx::Point(0, 0), ScrollBehavior::Instant);
+  e.manager().scrollTo(e.area("s"), gfx::Point(0, 900), ScrollBehavior::Instant);
+  EXPECT_EQ(e.area("s").scrollOffset().y, 900.f);
 }

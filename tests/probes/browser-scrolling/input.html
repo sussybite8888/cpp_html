@@ -1,0 +1,14 @@
+<!doctype html>
+<style>html,body{margin:0} #d{height:8000px}</style>
+<div id=d></div>
+<script>
+// A frame-by-frame record of scrollY from load on; the probe returns it after the input events have run.
+window.__log = [];
+window.__events = [];
+const t0 = performance.now();
+const tick = () => { window.__log.push([Math.round(performance.now() - t0), scrollY]); if (performance.now() - t0 < 6000) requestAnimationFrame(tick); };
+requestAnimationFrame(tick);
+addEventListener('scroll', () => window.__events.push([Math.round(performance.now() - t0), 'scroll', scrollY]));
+addEventListener('scrollend', () => window.__events.push([Math.round(performance.now() - t0), 'scrollend', scrollY]));
+addEventListener('wheel', (e) => window.__events.push([Math.round(performance.now() - t0), 'wheel', e.deltaY, e.deltaMode]));
+</script>

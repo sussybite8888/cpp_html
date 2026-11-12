@@ -26,7 +26,7 @@ namespace {
 
 constexpr double kPixelsPerLine = 40;        // Blink's kPixelsPerLineStep
 constexpr double kMinFractionToStepWhenPaging = 0.875;
-constexpr double kWheelGestureIdleMs = 100;  // no wheel event for this long ends a precise-wheel gesture
+constexpr double kMaxOverlapBetweenPages = 40;  // a page step leaves at most this much of the old page in view (measured: 560 of 600)
 constexpr double kToExtreme = 1e9;           // Home and End
 
 // The scroll containers from the innermost one holding `start` outwards, ending with the frame's viewport.
@@ -59,13 +59,14 @@ enum class ScrollerOutcome : uint8_t { NotMoved, Moved, Blocked };
 
 static ScrollerOutcome scrollOne(layout::ScrollableArea& area, ScrollerState& st, UserScrollKind kind, KeyScroll key, double dx,
                                  double dy,
-                                 const std::function<void(layout::ScrollableArea&, ScrollerState&, gfx::Point, UserScrollKind, bool)>& apply) {
+                                 const std::function<void(layout::ScrollableArea&, ScrollerState&, gfx::Point, UserScrollKind, bool)>& apply) {  // apply(..., snaps)
   const gfx::Point current = area.scrollOffset();
   gfx::Point base = current;
   if (st.anim && st.animUser && kind != UserScrollKind::WheelPrecise) base = st.anim->target();  // held keys accumulate
   const layout::PhysicalSize visible = area.visibleSize();
   if (kind == UserScrollKind::Key) {
-    const double pageY = std::max(1.0, std::round(visible.height.toDouble() * kMinFractionToStepWhenPaging));
+    const double h = visible.height.toDouble();
+    const double pageY = std::max(1.0, std::round(std::max(h * kMinFractionToStepWhenPaging, h - kMaxOverlapBetweenPages)));
     switch (key) {
       case KeyScroll::LineUp: dx = 0; dy = -kPixelsPerLine; break;
       case KeyScroll::LineDown: dx = 0; dy = kPixelsPerLine; break;
@@ -91,12 +92,14 @@ static ScrollerOutcome scrollOne(layout::ScrollableArea& area, ScrollerState& st
     const bool blockY = usableY && hasRange(area, false) && s->overscrollBehaviorY() != style::EOverscrollBehavior::Auto;
     return blockX || blockY ? ScrollerOutcome::Blocked : ScrollerOutcome::NotMoved;
   }
-  // Snapping applies to input that ends somewhere definite: keys and wheel notches choose among the positions in their
-  // direction (§6.1); a precise wheel snaps when its gesture ends.
-  if (kind != UserScrollKind::WheelPrecise) {
+  // Snapping: keys choose the next position in their direction, wheel input the closest one to where it would end among
+  // those in its direction (CSS Scroll Snap 1 §6.1). A scroller that snaps animates even for precise deltas.
+  bool snaps = false;
+  {
     const style::ComputedStyle* s = scroll::scrollerStyle(area);
     if (s && s->scrollSnapType().axis != style::ScrollSnapType::Axis::None) {
       SnapContainer container = buildSnapContainer(area);
+      snaps = container.active();
       SnapRequest request;
       request.kind = kind == UserScrollKind::Key ? SnapRequest::Kind::Direction : SnapRequest::Kind::EndAndDirection;
       request.start = base;
@@ -105,8 +108,8 @@ static ScrollerOutcome scrollOne(layout::ScrollableArea& area, ScrollerState& st
       request.snapY = target.y != base.y;
       if (std::optional<SnapResult> r = findSnapPosition(container, request)) {
         target = scroll::clampOffset(area, r->offset);
-        if (r->snappedX) st.snapTargetX = r->targetX;
-        if (r->snappedY) st.snapTargetY = r->targetY;
+        if (request.snapX) st.snapTargetX = r->snappedX ? r->targetX : nullptr;
+        if (request.snapY) st.snapTargetY = r->snappedY ? r->targetY : nullptr;
       } else if (container.active() && container.mandatory) {
         // Nothing to snap to in that direction: a mandatory container stays where it is.
         return ScrollerOutcome::Blocked;
@@ -114,24 +117,20 @@ static ScrollerOutcome scrollOne(layout::ScrollableArea& area, ScrollerState& st
       if (target == base) return ScrollerOutcome::Blocked;
     }
   }
-  apply(area, st, target, kind, key == KeyScroll::Home || key == KeyScroll::End);
+  apply(area, st, target, kind, snaps);
   return ScrollerOutcome::Moved;
 }
 
 bool ScrollManager::scrollChain(Frame* frame, dom::Node* start, UserScrollKind kind, KeyScroll key, double dx, double dy) {
-  auto apply = [this](layout::ScrollableArea& area, ScrollerState& st, gfx::Point target, UserScrollKind k, bool toExtreme) {
-    const double now = page_.nowMs();
-    if (k == UserScrollKind::WheelPrecise) {
-      cancelAnimation(st);
-      applyOffset(area, target, layout::ScrollType::User);
-      st.gestureEndMs = now + kWheelGestureIdleMs;
-      requestFrame(*st.node);
-    } else if (page_.settings().freezeAnimations) {
+  // Chrome (measured): a key animates for 9 frames whatever the distance; a pixel wheel delta applies at once, with its
+  // scrollend in the same frame; a wheel notch animates by the inverse-delta rule.
+  auto apply = [this](layout::ScrollableArea& area, ScrollerState& st, gfx::Point target, UserScrollKind k, bool snaps) {
+    if (page_.settings().freezeAnimations || (k == UserScrollKind::WheelPrecise && !snaps)) {
       cancelAnimation(st);
       applyOffset(area, target, layout::ScrollType::User);
       finishIfIdle(st);
     } else {
-      startAnimation(area, st, target, toExtreme ? DurationBehavior::DeltaBased : DurationBehavior::InverseDelta, true);
+      startAnimation(area, st, target, k == UserScrollKind::Key ? DurationBehavior::Constant : DurationBehavior::InverseDelta, true);
     }
   };
   for (int depth = 0; frame && depth < 16; ++depth) {
@@ -193,34 +192,6 @@ bool ScrollManager::scrollForKey(Frame& frame, dom::Element* focused, KeyScroll 
   frame.updateStyleAndLayout();
   if (!frame.hasLayoutView()) return false;
   return scrollChain(&frame, focused, UserScrollKind::Key, key, 0, 0);
-}
-
-// The end of a precise-wheel gesture: the scroller settles on a snap position (CSS Scroll Snap 1 §6.1: where the scroll
-// ended), then `scrollend` is due.
-void ScrollManager::endWheelGesture(layout::ScrollableArea& area, ScrollerState& st) {
-  st.gestureEndMs = -1;
-  const gfx::Point current = area.scrollOffset();
-  const style::ComputedStyle* s = scroll::scrollerStyle(area);
-  if (s && s->scrollSnapType().axis != style::ScrollSnapType::Axis::None) {
-    SnapContainer container = buildSnapContainer(area);
-    SnapRequest request;
-    request.kind = SnapRequest::Kind::EndPosition;
-    request.start = request.end = current;
-    if (std::optional<SnapResult> r = findSnapPosition(container, request)) {
-      const gfx::Point target = scroll::clampOffset(area, r->offset);
-      st.snapTargetX = r->targetX;
-      st.snapTargetY = r->targetY;
-      if (target != current) {
-        if (page_.settings().freezeAnimations) {
-          applyOffset(area, target, layout::ScrollType::User);
-        } else {
-          startAnimation(area, st, target, DurationBehavior::InverseDelta, true);
-          return;
-        }
-      }
-    }
-  }
-  finishIfIdle(st);
 }
 
 }  // namespace web::browser

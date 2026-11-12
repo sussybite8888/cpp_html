@@ -7,9 +7,6 @@ namespace web::browser {
 
 namespace {
 
-// CSS Easing 2 §2.2 ease-in-out; Chrome's CubicBezierTimingFunction::EaseType::EASE_IN_OUT.
-constexpr double kX1 = 0.42, kX2 = 0.58, kY2 = 1.0;
-
 double bezierCoordinate(double c1, double c2, double t) {
   const double a = 1 - 3 * c2 + 3 * c1, b = 3 * c2 - 6 * c1, c = 3 * c1;
   return ((a * t + b) * t + c) * t;
@@ -40,6 +37,13 @@ double solveParameter(double x1, double x2, double x) {
 }
 
 }  // namespace
+
+BezierCurve scrollCurveFor(DurationBehavior behavior) {
+  // Programmatic smooth scrolling: fitted to Chrome 155's scrollY per frame (error under 0.2% of the distance). Keys and wheel
+  // notches: CSS ease-in-out (Chrome's EASE_IN_OUT preset).
+  if (behavior == DurationBehavior::DeltaBased) return {0.4, 0, 0, 1};
+  return {0.42, 0, 0.58, 1};
+}
 
 double scrollSegmentDurationMs(double distancePx, DurationBehavior behavior) {
   const double distance = std::isfinite(distancePx) ? std::fabs(distancePx) : 0.0;
@@ -72,14 +76,14 @@ double cubicBezierSlope(double x1, double y1, double x2, double y2, double x) {
 }
 
 ScrollOffsetAnimation::ScrollOffsetAnimation(gfx::Point from, gfx::Point to, double startMs, DurationBehavior behavior)
-    : from_(from), to_(to), startMs_(startMs), behavior_(behavior) {
+    : from_(from), to_(to), startMs_(startMs), curve_(scrollCurveFor(behavior)), behavior_(behavior) {
   durationMs_ = scrollSegmentDurationMs(std::hypot(to.x - from.x, to.y - from.y), behavior);
 }
 
 double ScrollOffsetAnimation::progressAt(double nowMs) const {
   if (durationMs_ <= 0) return 1;
   const double x = (nowMs - startMs_) / durationMs_;
-  return cubicBezierValue(kX1, y1_, kX2, kY2, x);
+  return cubicBezierValue(curve_.x1, curve_.y1, curve_.x2, curve_.y2, x);
 }
 
 gfx::Point ScrollOffsetAnimation::valueAt(double nowMs) const {
@@ -96,7 +100,7 @@ void ScrollOffsetAnimation::retarget(double nowMs, gfx::Point newTarget) {
   const double oldLength = std::hypot(to_.x - from_.x, to_.y - from_.y);
   if (!finishedAt(nowMs) && nowMs > startMs_ && durationMs_ > 0 && oldLength > 0) {
     const double x = (nowMs - startMs_) / durationMs_;
-    speed = cubicBezierSlope(kX1, y1_, kX2, kY2, x) * oldLength / durationMs_;
+    speed = cubicBezierSlope(curve_.x1, curve_.y1, curve_.x2, curve_.y2, x) * oldLength / durationMs_;
   }
   const double dx = newTarget.x - current.x, dy = newTarget.y - current.y;
   const double newLength = std::hypot(dx, dy);
@@ -107,10 +111,10 @@ void ScrollOffsetAnimation::retarget(double nowMs, gfx::Point newTarget) {
   to_ = newTarget;
   startMs_ = nowMs;
   durationMs_ = scrollSegmentDurationMs(newLength, behavior_);
-  y1_ = 0;
+  curve_ = scrollCurveFor(behavior_);
   if (along > 0.5 && newLength > 0 && speed > 0) {
     // Initial slope of the progress curve = speed * duration / distance; for the Bezier it is y1 / x1.
-    y1_ = std::clamp(speed * durationMs_ / newLength * kX1, 0.0, 1.0);
+    curve_.y1 = std::clamp(speed * durationMs_ / newLength * curve_.x1, 0.0, 1.0);
   }
 }
 

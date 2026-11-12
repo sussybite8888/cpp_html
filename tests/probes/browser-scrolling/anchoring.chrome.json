@@ -1,0 +1,177 @@
+{
+  "insertAbove": [
+    600,
+    530,
+    500,
+    750,
+    500
+  ],
+  "changeBelow": [
+    500
+  ],
+  "changeAnchor": [
+    500,
+    500
+  ],
+  "atOrigin": [
+    0
+  ],
+  "nearOrigin": [
+    101
+  ],
+  "trigger anchor marginTop": [
+    500
+  ],
+  "trigger anchor paddingTop": [
+    500
+  ],
+  "trigger anchor width": [
+    500
+  ],
+  "trigger anchor height": [
+    500
+  ],
+  "trigger anchor minHeight": [
+    500
+  ],
+  "trigger anchor maxHeight": [
+    500
+  ],
+  "trigger anchor top": [
+    500
+  ],
+  "trigger anchor position": [
+    500
+  ],
+  "trigger anchor transform": [
+    500
+  ],
+  "trigger anchor borderTop": [
+    600
+  ],
+  "trigger anchor background": [
+    600
+  ],
+  "trigger anchor display": [
+    600
+  ],
+  "trigger anchor marginBottom": [
+    500
+  ],
+  "trigger anchor float": [
+    500
+  ],
+  "trigger ancestor marginTop": [
+    500
+  ],
+  "trigger ancestor paddingTop": [
+    500
+  ],
+  "trigger ancestor width": [
+    500
+  ],
+  "trigger ancestor height": [
+    500
+  ],
+  "trigger ancestor minHeight": [
+    500
+  ],
+  "trigger ancestor maxHeight": [
+    500
+  ],
+  "trigger ancestor top": [
+    500
+  ],
+  "trigger ancestor position": [
+    500
+  ],
+  "trigger ancestor transform": [
+    500
+  ],
+  "trigger ancestor borderTop": [
+    604
+  ],
+  "trigger ancestor background": [
+    600
+  ],
+  "trigger ancestor display": [
+    600
+  ],
+  "trigger ancestor marginBottom": [
+    500
+  ],
+  "trigger ancestor float": [
+    500
+  ],
+  "triggerSibling": [
+    520
+  ],
+  "anchorNone": [
+    600
+  ],
+  "anchorNoneAfterScroll": [
+    600
+  ],
+  "rootNone": [
+    500
+  ],
+  "bodyNone": [
+    500
+  ],
+  "fixedFirst": [
+    500
+  ],
+  "stickyFirst": [
+    530
+  ],
+  "absoluteInScroller": [
+    500
+  ],
+  "textAnchor": [
+    360,
+    393
+  ],
+  "tallAnchor": [
+    340
+  ],
+  "nearEnd": [
+    700,
+    800,
+    700
+  ],
+  "shrinkContent": [
+    600
+  ],
+  "element": [
+    310,
+    0,
+    310
+  ],
+  "nestedScrollerAsAnchor": [
+    100,
+    200,
+    140,
+    200
+  ],
+  "horizontal": [
+    500
+  ],
+  "rtl": [
+    0,
+    0,
+    0
+  ],
+  "userScrollThenChange": [
+    400
+  ],
+  "twoChangesOneFrame": [
+    560
+  ],
+  "displayNoneAbove": [
+    400,
+    500
+  ],
+  "contentVisibilityBelow": [
+    410
+  ]
+}

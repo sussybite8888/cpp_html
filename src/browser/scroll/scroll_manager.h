@@ -53,8 +53,8 @@ struct ScrollIntoViewOptions {
 // The scrolling keys of a focused page (UI Events key values): the arrows scroll a line, Page Up/Down and Space a page.
 enum class KeyScroll : uint8_t { LineUp, LineDown, LineLeft, LineRight, PageUp, PageDown, Home, End };
 
-// How a user scroll arrives: precise (pixel) wheel deltas apply at once and settle on a snap position when the gesture ends;
-// wheel notches and keys animate.
+// How a user scroll arrives: precise (pixel) wheel deltas apply at once, unless the container snaps; wheel notches (lines)
+// and keys animate.
 enum class UserScrollKind : uint8_t { WheelPrecise, WheelNotch, Key };
 
 class ScrollManager {
@@ -69,6 +69,7 @@ class ScrollManager {
   // the scroll container (the root element's for the viewport); smooth animates over the next frames. The target is moved to
   // a snap position when the container snaps (CSS Scroll Snap 1 §6.1). Instant scrolls cancel a running animation.
   void scrollTo(layout::ScrollableArea&, gfx::Point offset, ScrollBehavior);
+  // scrollBy snaps only among the positions past the current one in the direction of the delta (CSS Scroll Snap 1 §6.1).
   void scrollBy(layout::ScrollableArea&, gfx::Point delta, ScrollBehavior);
   // CSSOM View §6.6 "scroll an element into view": the alignment plan comes from layout::planScrollIntoView, each scroll
   // container on the way is scrolled with the given behavior.
@@ -101,10 +102,11 @@ class ScrollManager {
   void markScrolled(dom::EventTarget& target);
 
   bool isAnimating(const layout::ScrollableArea&) const;
-  // Whether the manager is waiting for frames (a running animation, a wheel gesture that has yet to end).
+  // Whether the manager is waiting for frames (a running animation, an event yet to fire).
   bool hasPendingWork() const;
 
  private:
+  void performScroll(layout::ScrollableArea&, gfx::Point offset, ScrollBehavior, bool directional);
   ScrollerState* stateFor(dom::Node&, bool create);
   ScrollerState* stateFor(const layout::ScrollableArea&, bool create);
   ScrollBehavior resolveBehavior(const layout::ScrollableArea&, ScrollBehavior) const;
@@ -115,11 +117,11 @@ class ScrollManager {
   void queueScrollEnd(dom::EventTarget&);
   void requestFrame(dom::Node&);
   void tickState(ScrollerState&, double nowMs);
-  void maintain(Frame&, bool afterLayout);
+  void maintain(Frame&);
+  void pruneDead();
   void discoverSnapContainers(Frame&);
-  void resnap(layout::ScrollableArea&, ScrollerState&);
+  void resnap(layout::ScrollableArea&, ScrollerState&, const void* layout);
   void adjustAnchor(layout::ScrollableArea&, ScrollerState&);
-  void endWheelGesture(layout::ScrollableArea&, ScrollerState&);
   // The scroll chain from the scroll container of `start` outwards (through iframes): the first scroller that moves takes the
   // delta; one that cannot move but has overscroll-behavior other than auto ends the chain.
   bool scrollChain(Frame*, dom::Node* start, UserScrollKind, KeyScroll, double dx, double dy);

@@ -64,7 +64,7 @@ bool ScrollManager::isAnimating(const layout::ScrollableArea& area) const {
 
 bool ScrollManager::hasPendingWork() const {
   for (const auto& s : states_)
-    if (s->anim || s->gestureEndMs >= 0) return true;
+    if (s->anim || s->scrollEndDueMs >= 0) return true;
   return !pendingScrollEvents_.empty() || !pendingScrollEndEvents_.empty();
 }
 
@@ -99,9 +99,10 @@ void ScrollManager::cancelAnimation(ScrollerState& st) {
   st.animStarted = false;
 }
 
-// `scrollend` is due once the scroller stopped moving: no animation and no wheel gesture running.
+// `scrollend` is due once the scroller stopped moving: no animation running.
 void ScrollManager::finishIfIdle(ScrollerState& st) {
-  if (st.anim || st.gestureEndMs >= 0 || !st.scrolledSinceEnd) return;
+  if (st.anim || !st.scrolledSinceEnd) return;
+  st.scrollEndDueMs = -1;
   st.scrolledSinceEnd = false;
   queueScrollEnd(*st.node);
 }
@@ -138,11 +139,12 @@ void ScrollManager::startAnimation(layout::ScrollableArea& area, ScrollerState& 
     st.animStarted = false;
   }
   st.animUser = user;
+  st.scrollEndDueMs = -1;  // `scrollend` waits for this animation
   requestFrame(*st.node);
 }
 
-// One frame of an animation. The first frame only starts the clock (the animation begins at the frame it was first seen
-// by, as the compositor starts a curve at its first tick).
+// One frame of an animation. The first frame after the request already shows one frame of progress: Chrome's samples at the
+// k-th frame are the curve at k/60 s (tests/probes/browser-scrolling/smooth.js).
 void ScrollManager::tickState(ScrollerState& st, double nowMs) {
   if (!st.anim) return;
   layout::ScrollableArea* area = scroll::areaOf(*st.node);
@@ -151,14 +153,15 @@ void ScrollManager::tickState(ScrollerState& st, double nowMs) {
     return;
   }
   if (!st.animStarted) {
-    st.anim->restartClock(nowMs);
+    st.anim->restartClock(nowMs - kScrollFrameMs);
     st.animStarted = true;
   }
   const bool done = st.anim->finishedAt(nowMs);
   applyOffset(*area, st.anim->valueAt(nowMs), st.animUser ? layout::ScrollType::User : layout::ScrollType::Programmatic);
   if (done) {
     cancelAnimation(st);
-    finishIfIdle(st);
+    st.scrollEndDueMs = nowMs + 1;  // `scrollend` at the next frame
+    requestFrame(*st.node);
   } else {
     requestFrame(*st.node);
   }
@@ -171,13 +174,18 @@ void ScrollManager::tickAnimations(double timeMs) {
 
 // --- programmatic scrolling ------------------------------------------------------------------------------------------------
 
-// CSS Scroll Snap 1 §6.1: a scroll ending at `target` ends at a snap position instead, along the axes it moves.
-static gfx::Point snapProgrammatic(layout::ScrollableArea& area, ScrollerState* st, gfx::Point current, gfx::Point target) {
+// CSS Scroll Snap 1 §6.1: a scroll ending at `target` ends at a snap position instead, along the axes it moves. scrollTo()
+// chooses the closest position to where it ends; scrollBy() (`directional`) only among those past where it started in its
+// direction (Chrome: SnapSelectionStrategy::CreateForEndAndDirection), so it cannot snap back to the position it left, and
+// scroll-snap-stop: always limits it (tests/probes/browser-scrolling/snap.js). An axis that moved to a place that is not a snap
+// position is no longer "snapped to" an area (the re-snap after layout leaves it alone).
+static gfx::Point snapProgrammatic(layout::ScrollableArea& area, ScrollerState* st, gfx::Point current, gfx::Point target,
+                                   bool directional) {
   const style::ComputedStyle* style = scroll::scrollerStyle(area);
   if (!style || style->scrollSnapType().axis == style::ScrollSnapType::Axis::None) return target;
   SnapContainer container = buildSnapContainer(area);
   SnapRequest request;
-  request.kind = SnapRequest::Kind::EndPosition;
+  request.kind = directional ? SnapRequest::Kind::EndAndDirection : SnapRequest::Kind::EndPosition;
   request.start = current;
   request.end = target;
   request.snapX = target.x != current.x;
@@ -186,35 +194,34 @@ static gfx::Point snapProgrammatic(layout::ScrollableArea& area, ScrollerState* 
   if (st) {
     st->snap = container;
     st->snapKnown = true;
-    if (snapped) {
-      if (snapped->snappedX) st->snapTargetX = snapped->targetX;
-      if (snapped->snappedY) st->snapTargetY = snapped->targetY;
-    }
+    if (request.snapX) st->snapTargetX = snapped && snapped->snappedX ? snapped->targetX : nullptr;
+    if (request.snapY) st->snapTargetY = snapped && snapped->snappedY ? snapped->targetY : nullptr;
   }
   return snapped ? snapped->offset : target;
 }
 
 void ScrollManager::scrollTo(layout::ScrollableArea& area, gfx::Point offset, ScrollBehavior behavior) {
+  performScroll(area, offset, behavior, false);
+}
+
+void ScrollManager::scrollBy(layout::ScrollableArea& area, gfx::Point delta, ScrollBehavior behavior) {
+  const gfx::Point at = area.scrollOffset();
+  performScroll(area, gfx::Point(at.x + delta.x, at.y + delta.y), behavior, true);
+}
+
+void ScrollManager::performScroll(layout::ScrollableArea& area, gfx::Point offset, ScrollBehavior behavior, bool directional) {
   ScrollerState* st = stateFor(area, true);
   const gfx::Point current = area.scrollOffset();
   gfx::Point target = scroll::clampOffset(area, offset);
-  if (target != current) target = scroll::clampOffset(area, snapProgrammatic(area, st, current, target));
+  if (target != current) target = scroll::clampOffset(area, snapProgrammatic(area, st, current, target, directional));
   if (st && target != current && resolveBehavior(area, behavior) == ScrollBehavior::Smooth) {
     startAnimation(area, *st, target, DurationBehavior::DeltaBased, false);
     return;
   }
   // An instant scroll ends a running animation where it stands before moving on.
-  if (st) {
-    cancelAnimation(*st);
-    st->gestureEndMs = -1;
-  }
+  if (st) cancelAnimation(*st);
   applyOffset(area, target, layout::ScrollType::Programmatic);
   if (st) finishIfIdle(*st);
-}
-
-void ScrollManager::scrollBy(layout::ScrollableArea& area, gfx::Point delta, ScrollBehavior behavior) {
-  const gfx::Point at = area.scrollOffset();
-  scrollTo(area, gfx::Point(at.x + delta.x, at.y + delta.y), behavior);
 }
 
 namespace {
@@ -344,7 +351,7 @@ void ScrollManager::scrollToFragment(dom::Document& document, dom::Element* indi
 
 // CSS Scroll Snap 1 §6.3 "Re-snapping After Layout": when the container's snap areas or snapport changed, the scroller moves
 // to where the areas it was snapped to are now, else to the closest snap position (Blink's SnapAfterLayout). Instant.
-void ScrollManager::resnap(layout::ScrollableArea& area, ScrollerState& st) {
+void ScrollManager::resnap(layout::ScrollableArea& area, ScrollerState& st, const void* layout) {
   const style::ComputedStyle* style = scroll::scrollerStyle(area);
   const bool snaps = style && style->scrollSnapType().axis != style::ScrollSnapType::Axis::None;
   if (!snaps) {
@@ -356,6 +363,11 @@ void ScrollManager::resnap(layout::ScrollableArea& area, ScrollerState& st) {
     }
     return;
   }
+  // The data only changes with layout, or with a style that needs none (scroll-margin, scroll-snap-stop): the second is checked
+  // every frame for small containers and not at all while the scroller animates or for huge ones.
+  const bool layoutChanged = layout != st.snapLayout;
+  if (st.snapKnown && !layoutChanged && (st.anim || st.snap.areas.size() > 200)) return;
+  st.snapLayout = layout;
   SnapContainer now = buildSnapContainer(area);
   if (st.snapKnown && now == st.snap) return;
   st.snap = now;
@@ -382,7 +394,7 @@ void ScrollManager::applySnap(layout::ScrollableArea& area) {
   ScrollerState* st = stateFor(area, true);
   if (st) {
     st->snapKnown = false;  // the data is taken afresh and the scroller snaps whatever the old data said
-    resnap(area, *st);
+    resnap(area, *st, nullptr);
   }
 }
 
@@ -425,26 +437,28 @@ void ScrollManager::discoverSnapContainers(Frame& frame) {
   }
 }
 
-void ScrollManager::maintain(Frame& frame, bool /*afterLayout*/) {
+void ScrollManager::maintain(Frame& frame) {
   dom::Document* document = frame.document();
   if (!document || !frame.hasLayoutView()) return;
   if (!scroll::layoutIsClean(frame)) {
     // Changes are pending: layout runs later in this update, and what anchoring and snapping do afterwards is seen at the next one.
     for (const auto& s : states_)
-      if (s->anchor.node() && &s->node->document() == document) {
+      if (s->anchor.node() && !s->deferred && &s->node->document() == document) {
+        s->deferred = true;  // once: a document that never gets clean must not keep frames coming
         frame.scheduleRenderingUpdate();
-        break;
       }
     return;
   }
   discoverSnapContainers(frame);
+  const void* layout = frame.layoutView().rootFragment();
   for (size_t i = 0; i < states_.size(); ++i) {
     ScrollerState& st = *states_[i];
     if (&st.node->document() != document) continue;
     layout::ScrollableArea* area = scroll::areaOf(*st.node);
     if (!area) continue;
+    st.deferred = false;
     adjustAnchor(*area, st);
-    resnap(*area, st);
+    resnap(*area, st, layout);
   }
 }
 
@@ -457,29 +471,40 @@ void ScrollManager::willLayout(Frame& frame) {
   }
 }
 
-void ScrollManager::didLayout(Frame& frame) { maintain(frame, true); }
+void ScrollManager::didLayout(Frame& frame) { maintain(frame); }
 
-// --- "run the scroll steps" ------------------------------------------------------------------------------------------------
+// Scrollers and pending events of documents that are no longer shown (navigated away, frames gone) are let go, so the
+// manager never keeps a retired document alive.
+void ScrollManager::pruneDead() {
+  states_.erase(std::remove_if(states_.begin(), states_.end(),
+                               [](const std::unique_ptr<ScrollerState>& s) {
+                                 return !s->anim && scroll::frameOf(*s->node) == nullptr;
+                               }),
+                states_.end());
+  auto gone = [](const RefPtr<dom::EventTarget>& t) { return t->isNode() && scroll::frameOf(static_cast<dom::Node&>(*t)) == nullptr; };
+  pendingScrollEvents_.erase(std::remove_if(pendingScrollEvents_.begin(), pendingScrollEvents_.end(), gone), pendingScrollEvents_.end());
+  pendingScrollEndEvents_.erase(std::remove_if(pendingScrollEndEvents_.begin(), pendingScrollEndEvents_.end(), gone),
+                                pendingScrollEndEvents_.end());
+}
+
+// --- "run the scroll steps" ---------------------------------------------------------------------------------------------
 
 // HTML §8.4 "run the scroll steps" and the matching CSSOM View step for `scrollend`: for each pending target of this
 // document, fire `scroll` (bubbling at the document for the viewport, not at elements), then `scrollend` for the scrollers that
 // finished moving.
 void ScrollManager::runScrollSteps(dom::Document& document) {
+  pruneDead();
   const double now = page_.nowMs();
   for (size_t i = 0; i < states_.size(); ++i) {
     ScrollerState& st = *states_[i];
     if (&st.node->document() != &document) continue;
     if (st.anim) tickState(st, now);
-    if (st.gestureEndMs >= 0) {
-      if (now >= st.gestureEndMs) {
-        if (layout::ScrollableArea* area = scroll::areaOf(*st.node)) endWheelGesture(*area, st);
-        else st.gestureEndMs = -1;
-      } else {
-        requestFrame(*st.node);
-      }
+    if (st.scrollEndDueMs >= 0 && !st.anim) {
+      if (now >= st.scrollEndDueMs) finishIfIdle(st);
+      else requestFrame(*st.node);
     }
   }
-  if (Frame* frame = scroll::frameOfDocument(document)) maintain(*frame, false);
+  if (Frame* frame = scroll::frameOfDocument(document)) maintain(*frame);
 
   auto take = [&](std::vector<RefPtr<dom::EventTarget>>& pending) {
     std::vector<RefPtr<dom::EventTarget>> targets;

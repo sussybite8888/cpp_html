@@ -115,5 +115,5 @@ promise_test(async (t) => {
   const end = event(d, 'scrollend');
   $(d, 'k25').scrollIntoView({behavior: 'smooth'});
   await end;
-  assert_approx_equals(performance.now() - t0, 700, 80, 'capped at 0.7 s');
-}, 'smooth scrollIntoView takes the long-distance duration');
+  assert_approx_equals(performance.now() - t0, 850, 80, 'sqrt(2500) = 50 frames, plus the frame before scrollend');
+}, 'smooth scrollIntoView takes sqrt(distance) frames');

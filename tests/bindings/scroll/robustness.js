@@ -96,7 +96,7 @@ promise_test(async (t) => {
   s.scrollTop = 33333;
   assert_equals(s.scrollTop % 20, 0, 'snapped, at ' + s.scrollTop);
   s.scrollTo({top: 100, behavior: 'smooth'});
-  await frames(d, 60);
+  await frames(d, 120);
   assert_equals(s.scrollTop, 100);
 }, 'thousands of snap areas');
 

@@ -36,7 +36,7 @@ promise_test(async (t) => {
   for (let i = 1; i < seen.length; i++) assert_true(seen[i] >= seen[i - 1], 'monotonic');
   assert_true(seen[0] < 100, 'eases in: the first step is small, was ' + seen[0]);
   const mid = seen[Math.floor(seen.length / 2)];
-  assert_true(mid > 350 && mid < 650, 'the middle is about halfway, was ' + mid);
+  assert_true(mid > 700 && mid < 950, 'front-loaded: most of the way by the middle of the time, was ' + mid);
 }, 'scroll-behavior: smooth on the root animates window.scrollTo and ends with scrollend');
 
 promise_test(async (t) => {
@@ -63,15 +63,15 @@ promise_test(async (t) => {
 }, 'behavior: smooth animates a document whose scroll-behavior is auto');
 
 promise_test(async (t) => {
-  const d = await makeDoc(t, tall);
+  const d = await makeDoc(t, '<div style="height:40000px;width:100px"></div>');
   const w = d.defaultView;
   const end = event(d, 'scrollend');
-  w.scrollTo({top: 3000, behavior: 'smooth'});
+  w.scrollTo({top: 30000, behavior: 'smooth'});
   const start = performance.now();
   await end;
-  assert_approx_equals(performance.now() - start, 700, 80, 'a long distance takes the 0.7 s cap');
-  assert_equals(w.scrollY, 2800, 'clamped to the scrollable range');
-}, 'a long smooth scroll takes at most 0.7 seconds');
+  assert_approx_equals(performance.now() - start, 1500, 70, 'a long distance takes the 1.5 s cap (Chrome 155)');
+  assert_equals(w.scrollY, 30000);
+}, 'a long smooth scroll takes at most 1.5 seconds');
 
 promise_test(async (t) => {
   const d = await makeDoc(t, tall);
@@ -81,7 +81,7 @@ promise_test(async (t) => {
   const start = performance.now();
   await end;
   const took = performance.now() - start;
-  assert_approx_equals(took, 167, 40, 'sqrt(100) = 10 frames = 167 ms, took ' + took);
+  assert_approx_equals(took, 200, 40, 'sqrt(100) = 10 frames = 167 ms, plus the frame before scrollend, took ' + took);
 }, 'a short smooth scroll takes sqrt(distance) frames');
 
 promise_test(async (t) => {

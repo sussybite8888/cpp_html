@@ -66,8 +66,9 @@ promise_test(async (t) => {
 promise_test(async (t) => {
   const d = await makeDoc(t, column(30));
   const w = d.defaultView;
-  w.scrollTo(0, 500);
   d.documentElement.style.overflowAnchor = 'none';
+  await frame(d);
+  w.scrollTo(0, 500);
   $(d, 'top').style.height = '100px';
   await frames(d, 3);
   assert_equals(w.scrollY, 500, 'nothing may anchor, the content shifts under the viewport');
@@ -148,3 +149,14 @@ promise_test(async (t) => {
   await frames(d, 3);
   assert_equals(events, before + 1, 'the adjustment is a scroll and fires a scroll event');
 }, 'an anchoring adjustment fires a scroll event');
+
+promise_test(async (t) => {
+  const d = await makeDoc(t, column(30));
+  const w = d.defaultView;
+  w.scrollTo(0, 500);
+  await frames(d, 2);
+  $(d, 'k5').style.overflowAnchor = 'none';  // set after the anchor was chosen: Chrome keeps it
+  $(d, 'top').style.height = '100px';
+  await frames(d, 3);
+  assert_equals(w.scrollY, 600);
+}, 'overflow-anchor: none only decides who can be chosen');

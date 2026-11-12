@@ -1,0 +1,14 @@
+[
+  {"type": "wait", "ms": 200},
+  {"type": "keyDown", "key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40},
+  {"type": "keyUp", "key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40},
+  {"type": "wait", "ms": 800},
+  {"type": "keyDown", "key": "PageDown", "code": "PageDown", "windowsVirtualKeyCode": 34},
+  {"type": "keyUp", "key": "PageDown", "code": "PageDown", "windowsVirtualKeyCode": 34},
+  {"type": "wait", "ms": 1000},
+  {"type": "mouseWheel", "x": 100, "y": 100, "deltaX": 0, "deltaY": 100},
+  {"type": "wait", "ms": 1000},
+  {"type": "keyDown", "key": "End", "code": "End", "windowsVirtualKeyCode": 35},
+  {"type": "keyUp", "key": "End", "code": "End", "windowsVirtualKeyCode": 35},
+  {"type": "wait", "ms": 2000}
+]

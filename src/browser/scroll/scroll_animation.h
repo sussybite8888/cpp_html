@@ -1,22 +1,25 @@
 // Smooth-scroll animation curves (CSSOM View §12.2 asks for "a user-agent defined smooth scroll"; this is Chrome's:
-// cc::ScrollOffsetAnimationCurve). A segment is an ease-in-out cubic Bezier from the offset the scroller had when the
-// animation began to its target; its duration depends on the distance (see DurationBehavior). A scroll sent to a scroller
-// that is already animating retargets the segment and keeps the velocity (UpdateTarget). Times are in milliseconds of loop
-// time; pure functions of them, so the animation is deterministic on virtual time.
+// cc::ScrollOffsetAnimationCurve). A segment is a cubic Bezier from the offset the scroller had when the animation began to
+// its target; the curve and the duration depend on what asked for the scroll (see DurationBehavior). The numbers were
+// measured in Chrome 155 (tests/probes/browser-scrolling/smooth.js and input.js): a programmatic smooth scroll follows
+// cubic-bezier(0.4, 0, 0, 1) for sqrt(distance) frames of 1/60 s, at most 90; keys follow ease-in-out for 9 frames whatever
+// the distance. A scroll sent to a scroller that is already animating retargets the segment and keeps the velocity
+// (UpdateTarget). Times are milliseconds of loop time; the animation is a pure function of them, so it is deterministic on
+// virtual time.
 #pragma once
 
 #include "gfx/geometry.h"
 
 namespace web::browser {
 
-// cc::ScrollOffsetAnimationCurve::DurationBehavior. Programmatic scrolls (scrollTo, scrollIntoView, fragment navigation)
-// are DeltaBased; keyboard and wheel animations are InverseDelta (short distances take longer so they stay readable).
+// cc::ScrollOffsetAnimationCurve::DurationBehavior. Programmatic scrolls (scrollTo, scrollIntoView, fragment navigation) are
+// DeltaBased; keyboard scrolls are Constant; animated wheel notches are InverseDelta (short distances take longer).
 enum class DurationBehavior : uint8_t { Constant, DeltaBased, InverseDelta };
 
 // cc/animation/scroll_offset_animation_curve.cc: durations are counted in 60 Hz frames.
 inline constexpr double kScrollFrameMs = 1000.0 / 60.0;
 inline constexpr double kConstantDurationFrames = 9.0;
-inline constexpr double kDeltaBasedMaxDurationFrames = 0.7 * 60.0;  // "0.7 seconds limit for long-distance programmatic scrolls"
+inline constexpr double kDeltaBasedMaxDurationFrames = 90.0;  // 1.5 s, measured: 10000px and 30000px both take 1.5 s
 inline constexpr double kInverseDeltaRampStartPx = 120.0;
 inline constexpr double kInverseDeltaRampEndPx = 480.0;
 inline constexpr double kInverseDeltaMinFrames = 6.0;
@@ -24,6 +27,12 @@ inline constexpr double kInverseDeltaMaxFrames = 12.0;
 
 // Duration in ms of a segment that covers `distancePx` (the length of the offset delta).
 double scrollSegmentDurationMs(double distancePx, DurationBehavior);
+
+// The control points of the timing function a behaviour uses.
+struct BezierCurve {
+  double x1, y1, x2, y2;
+};
+BezierCurve scrollCurveFor(DurationBehavior);
 
 // y(x) of the CSS cubic-bezier(x1, y1, x2, y2) timing function, solved with Newton's method and bisection as
 // cc::CubicBezier does. `x` outside [0, 1] is clamped.
@@ -54,7 +63,7 @@ class ScrollOffsetAnimation {
   double progressAt(double nowMs) const;
   gfx::Point from_, to_;
   double startMs_ = 0, durationMs_ = 0;
-  double y1_ = 0;  // first control point's y: 0 from rest, larger when the segment continues earlier motion
+  BezierCurve curve_;  // y1 is 0 from rest and larger when the segment continues earlier motion
   DurationBehavior behavior_;
 };
 
