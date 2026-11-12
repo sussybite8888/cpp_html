@@ -1,0 +1,25 @@
+{
+  "partials": {
+    "Document": {
+      "idl": ["cssom-view.idl"],
+      "header": "paint/hit_test/hit_test_bindings.h",
+      "freeFunctions": "web::paint",
+      "members": {
+        "elementFromPoint": {"impl": "web::paint::elementFromPoint"},
+        "elementsFromPoint": {"impl": "web::paint::elementsFromPoint"},
+        "caretPositionFromPoint": {"impl": "web::paint::caretPositionFromPoint"}
+      }
+    }
+  },
+  "interfaces": {
+    "CaretPosition": {
+      "idl": ["cssom-view.idl"],
+      "header": "paint/hit_test/hit_test_bindings.h",
+      "class": "web::dom::CaretPosition",
+      "members": {"getClientRect": {"impl": "web::paint::caretClientRect"}}
+    }
+  },
+  "dictionaries": {
+    "CaretPositionFromPointOptions": {"header": "paint/hit_test/hit_test_bindings.h", "struct": "web::paint::CaretPositionFromPointOptions"}
+  }
+}
