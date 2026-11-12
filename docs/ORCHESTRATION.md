@@ -327,3 +327,26 @@ Both pages passed before only by accident. Paint and browser packages land befor
 The orchestrator lowered both floors (forms 0.89, positioned 0.86). For proto2b, wave_part.js gained `mergeNote`: the merger may lower an
 image floor by at most 0.06 per area when only image_pages dropped and a viewed page shows the cause is a package not yet on main.
 Every lowering is listed in `_tools/floors_to_restore.txt`; the orchestrator restores them at the end of proto2.
+
+### Part proto2 complete (2026-11-11)
+
+Runs proto2b to proto2e (proto2c and proto2d were paused by the user and resumed; paused runs report no token totals; 21.6M tokens
+had been used on the track through proto2b, and proto2e used 0.81M). Merged in order: paint-box-decorations, browser-core,
+layout-inline-breaking, paint-text, layout-inline-lines (proto2b); paint-core, browser-navigation, layout-block-sizing (proto2c);
+layout-replaced-forms, layout-table, layout-flex, layout-positioned, layout-grid (proto2d); proto2-followups (proto2e, main 09e7a6a).
+Every gate passed with no area dropping. Both lowered floors were restored (forms 0.96, positioned 0.97), and grid and table image
+floors are now 1.00. Direct orchestrator edits, each on a verifier's exact instructions and with no further independent review:
+the paint-core probe move (b047d79), the tree_test.cpp expectations that layout-table needed (d1a8b26), and the JS-only guard on
+FullPageOfAScrolledPageStartsAtTheDocumentOrigin (3cd33e2).
+
+Whole-tree check at 09e7a6a: JS on 44/44; JS off 29/30, where reference_pages misses the positioned floors because pos-fixed-04 and
+the sticky pages scroll by script (routed to status-w4). tools/loc.py: 360,213 engine lines; the projection over all unmerged estimates
+is 995,637, above the 980,000 gate, to be revisited after the prototype. Real pages: example.com and en.wikipedia.org/wiki/Web_browser
+lay out text almost exactly as Chrome. Still missing: image painting (paint-replaced-forms, proto3), SVG and Arabic shaping (deferred),
+and Wikipedia's scripts, which stay in client-nojs mode (IntersectionObserver and ResizeObserver are deferred to webapi-observers-perf).
+
+### Part proto3 started (2026-11-11)
+
+All seven packages in one run (at most 4 at once): paint-hit-test, paint-replaced-forms, layout-cssom-view-json, browser-scrolling,
+browser-input-focus, browser-editing, browser-interactive-web (html_view). paint-replaced-forms and browser-interactive-web get opus
+verifiers. The merger may lower an image floor only for a gap owned by another proto3 package not yet on main.
