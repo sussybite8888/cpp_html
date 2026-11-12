@@ -321,9 +321,12 @@ class LayoutResolvedValueProvider final : public style::ResolvedValueProvider {
 
 }  // namespace
 
+void installInnerTextProvider();  // scroll/rendered_text.cpp
+
 void installResolvedValueProvider() {
   static LayoutResolvedValueProvider provider;
   style::setResolvedValueProvider(&provider);
+  installInnerTextProvider();  // the other layout-aware CSSOM hook html asks for
 }
 
 }  // namespace web::layout

@@ -464,3 +464,20 @@ TEST(LayoutJson, NodeListMatchesTheElementTree) {
   const std::string text = serializeLayoutJson(root);
   EXPECT_TRUE(text.find("\"nodes\":[\n") != std::string::npos);  // one node per line
 }
+
+// --- innerText through the layout-aware provider ----------------------------------------------------------------------
+
+TEST(CssomView, InnerTextFollowsComputedStyle) {
+  // Chrome: "abc", "MIXED CASE", "a\nb" (probes/html-elements-core/innertext.js, t5, t11, t18).
+  Page p("<div id=a>a<span style='visibility:hidden'>invisible</span>b<span style='display:none'>x</span>c</div>"
+         "<div id=b style='text-transform:uppercase'>mixed Case</div><div id=c><div style='display:flex'><span>a</span><span>b</span></div></div>"
+         "<div id=d>one<p>two</p><p>three</p>four</div><div id=e style='white-space:pre'>  x\n y  </div>"
+         "<table id=t><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>");
+  auto text = [&](const char* id) { return static_cast<html::HTMLElement&>(p.el(id)).innerText().toUtf8(); };
+  EXPECT_EQ(text("a"), "abc");
+  EXPECT_EQ(text("b"), "MIXED CASE");
+  EXPECT_EQ(text("c"), "a\nb");
+  EXPECT_EQ(text("d"), "one\n\ntwo\n\nthree\n\nfour");
+  EXPECT_EQ(text("e"), "  x\n y  ");
+  EXPECT_EQ(text("t"), "a\tb\nc\td");
+}
