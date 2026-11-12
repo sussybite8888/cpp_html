@@ -216,7 +216,12 @@ bool FocusController::moveFocus(Frame& newFrame, dom::Element* newElementIn, Foc
     oldElement = nullptr;
   const bool sameFrame = &oldFrame == &newFrame;
   if (sameFrame && oldElement == newElement) {
+    // Focusing the focused element again changes only how it was focused (Blink records the focus type first).
+    bool before = newElement && shouldMatchFocusVisible(*newElement);
+    if (type != FocusType::Script && type != FocusType::None) lastFocusType_ = type;
     if (newElement && options.focusVisibleSpecified) focusVisibleOverride_ = options.focusVisible;
+    else if (type != FocusType::Script && type != FocusType::None) focusVisibleOverride_.reset();
+    focusVisibleMaybeChanged(before);
     return true;
   }
   const uint64_t generation = ++focusGeneration_;

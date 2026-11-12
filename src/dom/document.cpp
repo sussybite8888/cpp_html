@@ -484,8 +484,9 @@ void Document::checkInteractionTargetsConnected() {
   RefPtr<Document> keep(this);
   eventLoop().queueMicrotask([keep] {
     keep->interactionRepairQueued_ = false;
-    std::vector<RefPtr<Element>> removed = std::move(keep->pendingRemovedFocus_);
-    for (RefPtr<Element>& e : removed) keep->repairInteractionChains(std::move(e));
+    std::vector<WrapperRef<Element>> removed = std::move(keep->pendingRemovedFocus_);
+    keep->pendingRemovedFocus_.clear();
+    for (WrapperRef<Element>& e : removed) keep->repairInteractionChains(e.refPtr());
     if (removed.empty()) keep->repairInteractionChains(nullptr);
   });
 }

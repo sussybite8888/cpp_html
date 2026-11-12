@@ -560,7 +560,9 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   void repairInteractionChains(RefPtr<Element> removedFocus);
   RefPtr<Element> focusedElement_, hoverElement_, activeElement_, cssTarget_, fullscreenElement_;
   std::vector<RefPtr<Element>> hoverChain_, activeChain_;  // the chains as recorded by setHover/ActiveHoverElement
-  std::vector<RefPtr<Element>> pendingRemovedFocus_;      // removed while focused, waiting for the microtask
+  // Removed while focused, waiting for the microtask. A WrapperRef held here (untraced) keeps the element's wrapper, and
+  // with it the element's JS listeners, alive until blur has fired, however unreachable the element is.
+  std::vector<WrapperRef<Element>> pendingRemovedFocus_;
   bool interactionRepairQueued_ = false;
   std::vector<RefPtr<Element>> topLayer_;
   std::set<Range*> ranges_;

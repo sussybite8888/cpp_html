@@ -450,6 +450,11 @@ bool EventHandler::handleMouse(const PlatformMouseEvent& input) {
   }
   if (e.type == PlatformMouseEvent::Up && e.buttons == 0) capturingSubframe_ = nullptr;
   buttons_ = e.buttons;  // setPointerCapture from a pointerdown listener sees the pressed button
+  if (!target && (e.buttons != 0 || e.type == PlatformMouseEvent::Up) && (mousePressTarget_ || buttons_ != 0)) {
+    // A drag that leaves the viewport stays with the document (Blink keeps the mouse with the frame of the press):
+    // the root element takes the events, at coordinates outside the viewport.
+    target = doc->documentElement();
+  }
   if (!target && e.type == PlatformMouseEvent::Move) {
     // Outside the viewport: the pointer left the content (out and leave events, no move).
     updateBoundary(nullptr, e, -1);
