@@ -309,6 +309,9 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   // Chrome does; the hover and active chains are repaired from the same microtask.
   using FocusedElementRemovedHook = void (*)(Document&, Element& removed);
   static void setFocusedElementRemovedHook(FocusedElementRemovedHook hook);
+  // The browsing context goes away: removed-focus notifications still waiting for their microtask are dropped (they hold
+  // wrappers, which must be released before the realm shuts down).
+  void dropPendingFocusRemovals() { pendingRemovedFocus_.clear(); }
   // HTML §7.4.6.3 "scroll to the fragment": setCSSTarget with a new element is the moment the fragment indicates it; the
   // browser runs the focusing steps for it from this hook (navigation sets :target there).
   using IndicatedElementHook = void (*)(Document&, Element& target);

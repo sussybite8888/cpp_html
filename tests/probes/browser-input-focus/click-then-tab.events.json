@@ -1,38 +1,7 @@
 [
-{
-"type": "mouseMoved",
-"x": 5,
-"y": 40,
-"buttons": 0
-},
-{
-"type": "mousePressed",
-"x": 5,
-"y": 40,
-"button": "left",
-"clickCount": 1,
-"buttons": 1
-},
-{
-"type": "mouseReleased",
-"x": 5,
-"y": 40,
-"button": "left",
-"clickCount": 1,
-"buttons": 0
-},
-{
-"type": "keyDown",
-"key": "Tab",
-"code": "Tab",
-"windowsVirtualKeyCode": 9,
-"modifiers": 0
-},
-{
-"type": "keyUp",
-"key": "Tab",
-"code": "Tab",
-"windowsVirtualKeyCode": 9,
-"modifiers": 0
-}
+{"type": "mouseMoved", "x": 5, "y": 40, "buttons": 0},
+{"type": "mousePressed", "x": 5, "y": 40, "button": "left", "clickCount": 1, "buttons": 1},
+{"type": "mouseReleased", "x": 5, "y": 40, "button": "left", "clickCount": 1, "buttons": 0},
+{"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": 0},
+{"type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": 0}
 ]

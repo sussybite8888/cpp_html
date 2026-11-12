@@ -1,17 +1,4 @@
 [
-{
-"type": "keyDown",
-"key": "Enter",
-"code": "Enter",
-"windowsVirtualKeyCode": 13,
-"modifiers": 0,
-"text": "\r"
-},
-{
-"type": "keyUp",
-"key": "Enter",
-"code": "Enter",
-"windowsVirtualKeyCode": 13,
-"modifiers": 0
-}
+{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 0, "text": "\r"},
+{"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 0}
 ]

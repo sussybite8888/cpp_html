@@ -911,6 +911,22 @@ TEST(Robustness, HandlersThatTearThingsDown) {
   EXPECT_TRUE(true);
 }
 
+TEST(Robustness, TeardownWithARemovedFocusPending) {
+#if CPP_HTML_HAVE_BINDINGS
+  initializeEngine();
+  web::bindings::initialize();
+#endif
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  std::string error;
+  ASSERT_TRUE(r.load(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/browser-input-focus/tab-forward.html", &error));
+  // The script removes the focused element and the page goes away before the blur microtask runs.
+  r.evaluate(u"const b = document.getElementById('b1'); b.addEventListener('blur', () => {}); b.focus(); b.remove();",
+             "about:blank");
+  r.page().teardown();
+  EXPECT_TRUE(r.page().isTornDown());
+}
+
 TEST(Robustness, NavigationDuringInputAndDetachedHandlers) {
   Doc d("<!doctype html><a id=l href='about:blank#x' style='display:block;height:50px'>go</a>");
   d.click(10, 10);

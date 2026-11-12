@@ -123,6 +123,7 @@ void Frame::teardownDocument() {
   if (!document_) return;
   RefPtr<dom::Document> doc = document_;
   eventHandler_->documentDetached();
+  doc->dropPendingFocusRemovals();
   doc->setDocumentHasLoadEventPending(nullptr);
   for (auto& child : children_) {
     child->detach();

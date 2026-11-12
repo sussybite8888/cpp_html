@@ -468,16 +468,16 @@ void Document::setActiveHoverElement(RefPtr<Element> element) {
 // focused area becomes its viewport), the rest waits for a microtask.
 void Document::checkInteractionTargetsConnected() {
   auto gone = [](const RefPtr<Element>& e) { return e && !e->isConnected(); };
-  RefPtr<Element> removedFocus;
-  if (gone(focusedElement_)) removedFocus = std::move(focusedElement_);
-  if (!removedFocus && !gone(hoverElement_) && !gone(activeElement_)) return;
   if (!host_ || tearingDown_) {
-    // An inert document has no rendering and no script to tell: settle everything now.
-    if (removedFocus) removedFocus->setFocused(false);
+    // A document without a browsing context has no focus to fix up (HTML §6.6.4 runs for a navigable's documents) and
+    // no script to tell: the designation stays, and hover and active settle now.
     if (gone(hoverElement_)) setHoverElement(nullptr);
     if (gone(activeElement_)) setActiveHoverElement(nullptr);
     return;
   }
+  RefPtr<Element> removedFocus;
+  if (gone(focusedElement_)) removedFocus = std::move(focusedElement_);
+  if (!removedFocus && !gone(hoverElement_) && !gone(activeElement_)) return;
   if (removedFocus) pendingRemovedFocus_.push_back(std::move(removedFocus));
   if (interactionRepairQueued_) return;
   interactionRepairQueued_ = true;
