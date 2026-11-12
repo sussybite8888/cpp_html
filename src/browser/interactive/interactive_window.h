@@ -1,40 +1,176 @@
-// InteractiveWindow (docs/design/browser.md §8, ARCHITECTURE.md §13 "Interactive window"): apps/html_view's own SDL2
-// presenter (SDL_WINDOW_ALLOW_HIGHDPI, canvas at the renderer output size, DSF = output / window size, full
-// key/IME/clipboard/cursor mapping, damage-rect repaint with partial texture uploads, resize without content loss).
-// Owner after wave 0: browser-interactive, which adds the SDL implementation (it links SDL2 through cpp_canvas).
-// Wave 0: the class drives a Page in interactive mode without a window; run() reports "not implemented".
+// InteractiveWindow (docs/design/browser.md §8, ARCHITECTURE.md §13 "Interactive window"): apps/html_view's browser
+// window. A Page in interactive mode paints into a surface of the window's drawable size (SDL_WINDOW_ALLOW_HIGHDPI, DSF =
+// drawable / window), below an address strip drawn by AddressStrip. Each rendering update hands its display list to
+// didRenderFrame, which diffs it against the previous one (damage.h), moves the pixels of a scroll, re-rasterizes only the
+// damaged rectangles and uploads just those to the streaming texture. SDL events map to the Platform*Event structs of the
+// EventHandler (sdl_input.h): all keys from scancodes, text input and IME composition, buttons and wheel, enter/leave and
+// window focus, cursors, clipboard, drag-and-drop of files, and resize by relayout. Browser shortcuts (Cmd+L, Cmd+R,
+// Cmd+[ / ], Alt+Left / Right, Cmd+Q) and the editing shortcuts (Cmd+C / X / V / Z) are handled here.
+//
+// The window talks to the OS only through Presenter (presenter.h), so everything but SDL itself runs under tests.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
+#include "base/ref_counted.h"
+#include "browser/interactive/address_strip.h"
+#include "browser/interactive/damage.h"
+#include "browser/interactive/presenter.h"
 #include "browser/page.h"
+#include "canvas.h"
+#include "gfx/bitmap.h"
+#include "gfx/canvas_ext.h"
 
 namespace web::browser {
 
 struct InteractiveOptions : PageSettings {
   std::string title = "cpp_html";
-  bool smoke = false;  // html_view --smoke: open, render one frame offscreen and quit
+  bool smoke = false;                // html_view --smoke: scripted, offscreen
+  int windowWidth = 1280, windowHeight = 800;  // points, strip included
+  std::string executablePath;        // spawned for target=_blank and window.open (empty: they open in this window)
+  int logLevel = 1;                  // console messages at or above this level are printed (0 info, 1 warn, 2 error)
+  bool dummyVideoDriver = false;     // SDL's dummy video driver with the software renderer
 };
 
 class InteractiveWindow final : public PageClient {
  public:
   explicit InteractiveWindow(const InteractiveOptions&);
   ~InteractiveWindow() override;
+  InteractiveWindow(const InteractiveWindow&) = delete;
+  InteractiveWindow& operator=(const InteractiveWindow&) = delete;
+
+  // Opens the OS window (SDL) / attaches a presenter and builds the surfaces. Must precede open().
+  bool createWindow(std::string* error);
+  void attachPresenter(std::unique_ptr<Presenter>);
+  // Starts loading `urlOrPath` (a relative path is resolved against the cwd); empty or "about:blank" opens a blank page with
+  // the address field focused. Does not wait for the load.
   bool open(const std::string& urlOrPath, std::string* error);
   int run();  // the event loop; returns the process exit code
   Page& page() { return *page_; }
 
+  // --- driving the window without the OS loop (smoke test, unit tests) --------------------------------------------------
+  void handleEvent(const SDL_Event&);      // what the loop does for one event
+  void step();                             // engine tasks, a frame when due, the strip, present
+  bool pumpUntil(const std::function<bool()>& done, double timeoutSeconds);
+  void quit() { quit_ = true; }
+  bool quitRequested() const { return quit_; }
+  // Flushes the pending frame now (a rendering update, paint, damage raster, upload and present).
+  void renderNow();
+
+  // --- inspection -------------------------------------------------------------------------------------------------------
+  // Paints the last display list from scratch and counts the pixels where that differs from what the incremental updates left on
+  // the surface (always 0 unless the damage tracking misses something).
+  uint64_t fullRepaintDifference();
+  AddressStrip& strip() { return strip_; }
+  Presenter* presenter() { return presenter_.get(); }
+  float deviceScaleFactor() const { return dsf_; }
+  gfx::IntSize viewportSize() const { return viewport_; }  // CSS px
+  RefPtr<gfx::Bitmap> composite();                          // the window's pixels: strip over page, device px
+  const std::string& windowTitle() const { return windowTitle_; }
+  const std::vector<std::string>& newWindowRequests() const { return newWindows_; }
+  struct Stats {
+    int64_t lastDamageArea = 0;
+    uint64_t frames = 0, partialRasters = 0, fullRasters = 0, scrollBlits = 0, rasterPixels = 0, uploadedPixels = 0, presents = 0;
+  };
+  const Stats& stats() const { return stats_; }
+  const std::string& cursorKeyword() const { return cursorKeyword_; }
+
   // PageClient
   void scheduleFrame() override { frameRequested_ = true; }
-  void setCursor(const String& cursor) override { cursor_ = cursor; }
-  void titleChanged(const String& title) override { title_ = title; }
+  void setCursor(const String& cursor) override;
+  void titleChanged(const String& title) override { pageTitle_ = title; chromeDirty_ = true; }
+  void consoleMessage(int level, const String& text) override;
+  void openNewWindow(const url::URL&) override;
+  void didRenderFrame(const paint::DisplayList*) override;
 
  private:
+  // surfaces
+  void buildSurface();
+  void relayout();
+  void paintPage(RefPtr<const paint::DisplayList>);
+  void paintStrip();
+  void uploadPage(const gfx::IntRect& deviceRect);
+  void uploadStrip();
+  void uploadAll();
+  // events
+  void handleMouseMotion(const SDL_MouseMotionEvent&);
+  void handleMouseButton(const SDL_MouseButtonEvent&);
+  void handleWheel(const SDL_MouseWheelEvent&);
+  void handleKey(const SDL_KeyboardEvent&);
+  void handleText(const SDL_TextInputEvent&);
+  void handleEditing(const SDL_TextEditingEvent&);
+  void handleWindow(const SDL_WindowEvent&);
+  void flushComposition();
+  bool browserShortcut(const PlatformKeyEvent&, uint16_t mod);
+  void editingShortcut(const PlatformKeyEvent&, uint16_t mod);
+  void sendMouse(PlatformMouseEvent::Type, gfx::Point css, int button, int clickCount);
+  void leavePage();
+  // browser
+  void navigateTo(const std::string& urlOrPath);
+  void focusAddressBar();
+  void releaseAddressBar(bool focusPage);
+  void applyStripKey(const AddressStrip::KeyResult&);
+  void stripPartActivated(StripPart);
+  bool focusIsEditable();
+  void refreshChrome();
+  void showFailure();
+  void updateCursor();
+  void updateTextInputRect();
+  void syncClipboardFromSystem();
+  void syncClipboardToSystem();
+  void spawnWindow(const std::string& url);
+  void requestFrame();
+  double nowSeconds() const;
+  gfx::Point toPage(int x, int y) const { return gfx::Point(static_cast<float>(x), static_cast<float>(y) - AddressStrip::kHeight); }
+
   InteractiveOptions options_;
+  std::unique_ptr<Presenter> presenter_;
   std::unique_ptr<Page> page_;
-  bool frameRequested_ = false;
-  String cursor_, title_;
+  AddressStrip strip_;
+  DisplayListDamage damage_;
+  RefPtr<const paint::DisplayList> lastList_;
+  // surfaces (device px)
+  std::unique_ptr<::Canvas> pageCanvas_, stripCanvas_;
+  std::unique_ptr<gfx::ExtCanvas> pageExt_, stripExt_;
+  gfx::IntSize window_{1, 1}, viewport_{1, 1};  // points; CSS px
+  gfx::IntSize pagePixels_{1, 1};
+  int stripPixels_ = 0;
+  float dsf_ = 1;
+  // loop state
+  bool quit_ = false, frameRequested_ = false, stripDirty_ = true, chromeDirty_ = true, presentNeeded_ = false, relayoutNeeded_ = false;
+  bool inLiveResize_ = false;
+  double nextFrameTime_ = 0;
+  // chrome
+  StripState stripState_;
+  bool stripStateKnown_ = false;
+  String pageTitle_, shownURL_;
+  std::string windowTitle_;
+  bool failureShown_ = false;
+  bool windowFocused_ = true;
+  bool darkStrip_ = false;
+  int stripBlinkPhase_ = -1;
+  // input
+  enum class PressTarget : uint8_t { None, Strip, Page } pressTarget_ = PressTarget::None;
+  int buttons_ = 0;
+  bool mouseInPage_ = false;
+  gfx::Point lastMouse_;  // window points
+  uint16_t mods_ = 0;
+  PlatformKeyEvent lastKey_;
+  bool haveLastKey_ = false;
+  bool composing_ = false, compositionEndPending_ = false;
+  sdlinput::WheelMapper wheel_;
+  std::string cursorKeyword_ = "auto";
+  bool cursorDirty_ = true;
+  sdlinput::CursorChoice shownCursor_;
+  bool cursorShown_ = false;
+  gfx::IntRect textInputRect_;
+  String systemClipboard_, editorClipboard_;
+  std::vector<std::string> newWindows_;
+  Stats stats_;
+  std::string pendingURL_;
 };
 
 }  // namespace web::browser

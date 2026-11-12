@@ -1,0 +1,650 @@
+// browser-interactive-web tests (docs/design/browser.md §8): display list damage and scroll blits, the SDL event mapping, the
+// address strip's editing and URL normalization, and the InteractiveWindow on an offscreen presenter (events, relayout, the
+// clipboard, cursors, the title). The scripted end-to-end check is `html_view --smoke`.
+#include <string>
+#include <vector>
+
+#include "base/event_loop.h"
+#include "browser/editing/editor.h"
+#include "browser/engine.h"
+#include "browser/focus/focus_controller.h"
+#include "browser/frame.h"
+#include "browser/interactive/address_strip.h"
+#include "browser/interactive/damage.h"
+#include "browser/interactive/interactive_window.h"
+#include "browser/input/key_tables.h"
+#include "browser/interactive/sdl_input.h"
+#include "browser/page.h"
+#include "dom/document.h"
+#include "framework/test.h"
+#include "paint/display_list.h"
+
+using namespace web;
+using namespace web::browser;
+
+namespace {
+
+using paint::DisplayListBuilder;
+
+gfx::Paint solid(float r, float g, float b) { return gfx::Paint::solid(gfx::Color(r, g, b, 1)); }
+
+// A page of `rows` stripes, each 20 px tall, scrolled by `scroll`, with a background, and an overlay thumb at `thumbY`.
+RefPtr<const paint::DisplayList> scrolled(float scroll, int rows = 24, float thumbY = 10, float stripe0 = 0.5f) {
+  DisplayListBuilder b;
+  b.fillRect(gfx::Rect(0, 0, 200, 300), solid(1, 1, 1));
+  b.save();
+  b.transform(gfx::AffineTransform::translation(0, -scroll));
+  for (int i = 0; i < rows; ++i) b.fillRect(gfx::Rect(10, static_cast<float>(i * 20), 100, 15), solid(i == 0 ? stripe0 : 0.2f, 0.3f, static_cast<float>(i) / 30));
+  b.restore();
+  b.fillRoundedRect(gfx::RoundedRect{gfx::Rect(190, thumbY, 6, 40), {3, 3}, {3, 3}, {3, 3}, {3, 3}}, solid(0, 0, 0));
+  return b.finish();
+}
+
+int64_t area(const std::vector<gfx::IntRect>& rects) {
+  int64_t total = 0;
+  for (const gfx::IntRect& r : rects) total += static_cast<int64_t>(r.width) * r.height;
+  return total;
+}
+
+bool covers(const DamageResult& d, gfx::IntRect r) {
+  // Every pixel of r lies in some rectangle of the damage.
+  for (int y = r.y; y < r.bottom(); ++y)
+    for (int x = r.x; x < r.right(); ++x) {
+      bool in = false;
+      for (const gfx::IntRect& q : d.rects) in |= q.contains(gfx::IntPoint(x, y));
+      if (!in) return false;
+    }
+  return true;
+}
+
+SDL_Event keyEvent(bool down, SDL_Scancode sc, SDL_Keycode sym, uint16_t mod = 0, bool repeat = false) {
+  SDL_Event e{};
+  e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+  e.key.keysym.scancode = sc;
+  e.key.keysym.sym = sym;
+  e.key.keysym.mod = mod;
+  e.key.repeat = repeat;
+  return e;
+}
+
+}  // namespace
+
+// --- damage -------------------------------------------------------------------------------------------------------------
+
+TEST(Damage, FirstUpdateIsFullAndAnIdenticalListDamagesNothing) {
+  DisplayListDamage damage;
+  DamageResult first = damage.update(scrolled(0), gfx::IntSize(200, 300), 1);
+  EXPECT_TRUE(first.kind == DamageResult::Kind::Full);
+  EXPECT_EQ(area(first.rects), 200 * 300);
+  DamageResult second = damage.update(scrolled(0), gfx::IntSize(200, 300), 1);
+  EXPECT_TRUE(second.kind == DamageResult::Kind::None);
+  EXPECT_TRUE(second.rects.empty());
+}
+
+TEST(Damage, OneChangedItemDamagesOnlyItsRectangle) {
+  DisplayListDamage damage;
+  damage.update(scrolled(0), gfx::IntSize(200, 300), 1);
+  DamageResult d = damage.update(scrolled(0, 24, 10, 0.9f), gfx::IntSize(200, 300), 1);
+  EXPECT_TRUE(d.kind == DamageResult::Kind::Partial);
+  EXPECT_TRUE(covers(d, gfx::IntRect(10, 0, 100, 15)));
+  EXPECT_TRUE(area(d.rects) < 100 * 15 + 4 * 400);
+}
+
+TEST(Damage, ScaleFactorAndSizeChangesRepaintEverything) {
+  DisplayListDamage damage;
+  damage.update(scrolled(0), gfx::IntSize(200, 300), 1);
+  EXPECT_TRUE(damage.update(scrolled(0), gfx::IntSize(200, 300), 2).kind == DamageResult::Kind::Full);
+  EXPECT_TRUE(damage.update(scrolled(0), gfx::IntSize(220, 300), 2).kind == DamageResult::Kind::Full);
+  damage.reset();
+  EXPECT_TRUE(damage.update(scrolled(0), gfx::IntSize(220, 300), 2).kind == DamageResult::Kind::Full);
+}
+
+TEST(Damage, AScrollTranslationMovesPixelsAndPaintsOnlyWhatRemains) {
+  DisplayListDamage damage;
+  damage.update(scrolled(0, 40), gfx::IntSize(200, 300), 1);
+  DamageResult d = damage.update(scrolled(40, 40, 30), gfx::IntSize(200, 300), 1);
+  EXPECT_TRUE(d.kind == DamageResult::Kind::ScrollBlit);
+  ASSERT_TRUE(d.blit.has_value());
+  EXPECT_EQ(d.blit->dx, 0);
+  EXPECT_EQ(d.blit->dy, -40);
+  // The pixels that survive are moved; the strip the scroll exposed and the thumb (which did not scroll) are painted again.
+  EXPECT_EQ(d.blit->dest.height, 260);
+  EXPECT_TRUE(covers(d, gfx::IntRect(0, 260, 200, 40)));
+  EXPECT_TRUE(covers(d, gfx::IntRect(190, 10, 6, 40)));
+  EXPECT_TRUE(covers(d, gfx::IntRect(190, 30, 6, 40)));
+  EXPECT_TRUE(area(d.rects) < 200 * 300 / 2);
+}
+
+TEST(Damage, ScrollBlitAtTwiceTheScale) {
+  DisplayListDamage damage;
+  damage.update(scrolled(0, 40), gfx::IntSize(200, 300), 2);
+  DamageResult d = damage.update(scrolled(25, 40, 10), gfx::IntSize(200, 300), 2);
+  ASSERT_TRUE(d.blit.has_value());
+  EXPECT_EQ(d.blit->dy, -50);
+  EXPECT_TRUE(covers(d, gfx::IntRect(0, 600 - 50, 400, 50)));
+}
+
+TEST(Damage, AScrollByAFractionOfADevicePixelIsNotBlitted) {
+  DisplayListDamage damage;
+  damage.update(scrolled(0), gfx::IntSize(200, 300), 1);
+  DamageResult d = damage.update(scrolled(0.5f), gfx::IntSize(200, 300), 1);
+  EXPECT_TRUE(!d.blit.has_value());
+  EXPECT_TRUE(covers(d, gfx::IntRect(10, 20, 100, 15)));
+}
+
+TEST(Damage, ChangedClipOrTransformDamagesTheDrawsBelowIt) {
+  auto list = [](float clipHeight) {
+    DisplayListBuilder b;
+    b.save();
+    b.clipRect(gfx::Rect(0, 0, 100, clipHeight));
+    b.fillRect(gfx::Rect(0, 0, 100, 100), solid(1, 0, 0));
+    b.restore();
+    b.fillRect(gfx::Rect(0, 150, 100, 20), solid(0, 1, 0));
+    return b.finish();
+  };
+  DisplayListDamage damage;
+  damage.update(list(50), gfx::IntSize(200, 200), 1);
+  DamageResult d = damage.update(list(80), gfx::IntSize(200, 200), 1);
+  EXPECT_TRUE(covers(d, gfx::IntRect(0, 50, 100, 30)));
+  EXPECT_TRUE(!covers(d, gfx::IntRect(0, 150, 100, 20)));
+}
+
+TEST(Damage, ABlurredLayerDamagesItsWholeExtent) {
+  auto list = [](float shade) {
+    DisplayListBuilder b;
+    paint::LayerParams p;
+    gfx::FilterOp blur;
+    blur.kind = gfx::FilterOp::Kind::Blur;
+    blur.amount = 4;
+    p.filters.push_back(blur);
+    p.bounds = gfx::Rect(20, 20, 60, 60);
+    b.beginLayer(p);
+    b.fillRect(gfx::Rect(30, 30, 10, 10), solid(shade, 0, 0));
+    b.fillRect(gfx::Rect(60, 60, 10, 10), solid(0, 0, 1));
+    b.endLayer();
+    return b.finish();
+  };
+  DisplayListDamage damage;
+  damage.update(list(0.2f), gfx::IntSize(200, 200), 1);
+  DamageResult d = damage.update(list(0.8f), gfx::IntSize(200, 200), 1);
+  EXPECT_TRUE(covers(d, gfx::IntRect(20, 20, 60, 60)));  // the blur spreads the change over the layer
+}
+
+TEST(Damage, SolidFillsGradientsAndImagesCompareByContent) {
+  auto gradientFill = [](float second) {
+    auto g = std::make_shared<gfx::Gradient>();
+    g->stops = {{0, gfx::Color(1, 1, 1, 1)}, {1, gfx::Color(second, 0, 0, 1)}};
+    gfx::Paint p;
+    p.kind = gfx::Paint::Kind::Gradient;
+    p.gradient = g;
+    paint::FillRectItem item{gfx::Rect(0, 0, 10, 10), p};
+    return paint::DisplayItem(item);
+  };
+  EXPECT_TRUE(displayItemsEqual(gradientFill(0.5f), gradientFill(0.5f)));
+  EXPECT_TRUE(!displayItemsEqual(gradientFill(0.5f), gradientFill(0.6f)));
+  EXPECT_TRUE(!displayItemsEqual(paint::DisplayItem(paint::SaveItem{}), paint::DisplayItem(paint::RestoreItem{})));
+  paint::DrawCanvasBitmapItem canvas;
+  EXPECT_TRUE(!displayItemsEqual(paint::DisplayItem(canvas), paint::DisplayItem(canvas)));  // a canvas draws in place: always changed
+}
+
+TEST(Damage, RectangleAlgebra) {
+  std::vector<gfx::IntRect> parts = subtractRect(gfx::IntRect(0, 0, 100, 100), gfx::IntRect(20, 20, 30, 30));
+  EXPECT_EQ(parts.size(), 4u);
+  EXPECT_EQ(area(parts), 100 * 100 - 30 * 30);
+  EXPECT_EQ(subtractRect(gfx::IntRect(0, 0, 10, 10), gfx::IntRect(50, 50, 5, 5)).size(), 1u);
+  EXPECT_TRUE(subtractRect(gfx::IntRect(0, 0, 10, 10), gfx::IntRect(-5, -5, 50, 50)).empty());
+  std::vector<gfx::IntRect> rects{{0, 0, 10, 10}, {5, 5, 10, 10}, {100, 100, 4, 4}, {200, 0, 4, 4}, {0, 200, 4, 4}};
+  mergeRects(rects, 8);
+  EXPECT_EQ(rects.size(), 4u);  // only the two that overlap become one
+  mergeRects(rects, 2);
+  EXPECT_EQ(rects.size(), 2u);
+  std::vector<gfx::IntRect> empties{{0, 0, 0, 5}, {1, 1, 4, 4}};
+  mergeRects(empties, 3);
+  EXPECT_EQ(empties.size(), 1u);
+}
+
+// --- SDL mapping --------------------------------------------------------------------------------------------------------
+
+TEST(SdlInput, LettersAreRawKeydownsWithTheirTextToCome) {
+  PlatformKeyEvent a = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_A, SDLK_a).key);
+  EXPECT_TRUE(a.type == PlatformKeyEvent::RawDown);
+  EXPECT_EQ(a.key, String("a"));
+  EXPECT_EQ(a.code, String("KeyA"));
+  EXPECT_EQ(a.legacyKeyCode, 65);
+  PlatformKeyEvent shifted = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_A, SDLK_a, KMOD_LSHIFT).key);
+  EXPECT_EQ(shifted.key, String("A"));
+  EXPECT_EQ(shifted.modifiers, static_cast<uint32_t>(kModifierShift));
+  PlatformKeyEvent caps = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_A, SDLK_a, KMOD_CAPS).key);
+  EXPECT_EQ(caps.key, String("A"));
+  PlatformKeyEvent bang = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_1, SDLK_1, KMOD_LSHIFT).key);
+  EXPECT_EQ(bang.key, String("!"));
+  EXPECT_EQ(bang.code, String("Digit1"));
+}
+
+TEST(SdlInput, NamedKeysEnterAndShortcutsAreDownEvents) {
+  PlatformKeyEvent enter = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_RETURN, SDLK_RETURN).key);
+  EXPECT_TRUE(enter.type == PlatformKeyEvent::Down);
+  EXPECT_EQ(enter.key, String("Enter"));
+  EXPECT_EQ(enter.text, String("\r"));
+  PlatformKeyEvent left = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_LEFT, SDLK_LEFT).key);
+  EXPECT_TRUE(left.type == PlatformKeyEvent::Down);
+  EXPECT_EQ(left.key, String("ArrowLeft"));
+  EXPECT_TRUE(left.text.isEmpty());
+  PlatformKeyEvent copy = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_C, SDLK_c, KMOD_LGUI).key);
+  EXPECT_TRUE(copy.type == PlatformKeyEvent::Down);  // a command key types nothing
+  EXPECT_EQ(copy.modifiers, static_cast<uint32_t>(kModifierMeta));
+  PlatformKeyEvent shiftKey = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_LSHIFT, SDLK_LSHIFT, KMOD_LSHIFT).key);
+  EXPECT_EQ(shiftKey.key, String("Shift"));
+  EXPECT_EQ(shiftKey.location, 1u);
+  PlatformKeyEvent f5 = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_F5, SDLK_F5).key);
+  EXPECT_EQ(f5.key, String("F5"));
+  PlatformKeyEvent up = sdlinput::keyEvent(keyEvent(false, SDL_SCANCODE_A, SDLK_a).key);
+  EXPECT_TRUE(up.type == PlatformKeyEvent::Up);
+  PlatformKeyEvent repeat = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_A, SDLK_a, 0, true).key);
+  EXPECT_TRUE(repeat.repeat);
+}
+
+TEST(SdlInput, ForeignLayoutKeysUseTheKeycode) {
+  PlatformKeyEvent e = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_LEFTBRACKET, 0x00e9).key);  // e acute on a French layout
+  EXPECT_EQ(e.code, String("BracketLeft"));
+  EXPECT_EQ(e.key, String(u"é"));
+  PlatformKeyEvent emoji = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_A, 0x1F600).key);
+  EXPECT_EQ(emoji.key.length(), 2u);  // a surrogate pair
+}
+
+TEST(SdlInput, TextEventsCarryThePrecedingKey) {
+  PlatformKeyEvent key = sdlinput::keyEvent(keyEvent(true, SDL_SCANCODE_H, SDLK_h).key);
+  PlatformKeyEvent text = sdlinput::textEvent("h", &key, 0);
+  EXPECT_TRUE(text.type == PlatformKeyEvent::Char);
+  EXPECT_EQ(text.text, String("h"));
+  EXPECT_EQ(text.code, String("KeyH"));
+  EXPECT_EQ(text.legacyKeyCode, 72);
+  PlatformKeyEvent bare = sdlinput::textEvent("\xE2\x82\xAC", nullptr, 0);  // the euro sign
+  EXPECT_EQ(bare.text, String(u"€"));
+  EXPECT_TRUE(bare.code.isEmpty());
+}
+
+TEST(SdlInput, ButtonsAndModifiers) {
+  EXPECT_EQ(sdlinput::pointerButton(SDL_BUTTON_LEFT), 0);
+  EXPECT_EQ(sdlinput::pointerButton(SDL_BUTTON_MIDDLE), 1);
+  EXPECT_EQ(sdlinput::pointerButton(SDL_BUTTON_RIGHT), 2);
+  EXPECT_EQ(sdlinput::pointerButton(SDL_BUTTON_X1), 3);
+  EXPECT_EQ(sdlinput::pointerButton(SDL_BUTTON_X2), 4);
+  EXPECT_EQ(sdlinput::buttonsFrom(SDL_BUTTON_LMASK | SDL_BUTTON_RMASK), 3);  // left 1, right 2
+  EXPECT_EQ(sdlinput::buttonsFrom(SDL_BUTTON_MMASK | SDL_BUTTON_X2MASK), 4 | 16);
+  EXPECT_EQ(sdlinput::modifiersFrom(KMOD_LSHIFT | KMOD_RALT | KMOD_LGUI | KMOD_RCTRL), static_cast<uint32_t>(kModifierShift | kModifierAlt | kModifierMeta | kModifierControl));
+  EXPECT_TRUE(sdlinput::hasPrimaryModifier(
+#ifdef __APPLE__
+      KMOD_LGUI
+#else
+      KMOD_LCTRL
+#endif
+      ));
+}
+
+TEST(SdlInput, WheelLinesPixelsAndDirection) {
+  sdlinput::WheelMapper mapper;
+  SDL_MouseWheelEvent e{};
+  e.preciseY = -2;  // a notch away from the user: the page scrolls down
+  PlatformWheelEvent lines = mapper.map(e, gfx::Point(5, 6), 1, 0, 100.0);
+  EXPECT_TRUE(!lines.precise);
+  EXPECT_EQ(lines.deltaY, 2.0);
+  EXPECT_EQ(lines.position.x, 5.f);
+  EXPECT_EQ(lines.buttons, 1);
+  e.preciseY = 7.5f;  // a trackpad delta in pixels
+  e.preciseX = 3;
+  PlatformWheelEvent pixels = mapper.map(e, gfx::Point(), 0, 0, 200.0);
+  EXPECT_TRUE(pixels.precise);
+  EXPECT_EQ(pixels.deltaY, -7.5);
+  EXPECT_EQ(pixels.deltaX, 3.0);
+  // A quick run of whole numbers is a trackpad too.
+  sdlinput::WheelMapper run;
+  e.preciseX = 0;
+  e.preciseY = -3;
+  bool precise = false;
+  for (int i = 0; i < 4; ++i) precise = run.map(e, gfx::Point(), 0, 0, 300.0 + i * 0.01).precise;
+  EXPECT_TRUE(precise);
+  sdlinput::WheelMapper big;
+  e.preciseY = -40;
+  EXPECT_TRUE(big.map(e, gfx::Point(), 0, 0, 1.0).precise);
+}
+
+TEST(SdlInput, CursorKeywords) {
+  EXPECT_TRUE(sdlinput::cursorFor(u"pointer").cursor == SDL_SYSTEM_CURSOR_HAND);
+  EXPECT_TRUE(sdlinput::cursorFor(u"text").cursor == SDL_SYSTEM_CURSOR_IBEAM);
+  EXPECT_TRUE(sdlinput::cursorFor(u"col-resize").cursor == SDL_SYSTEM_CURSOR_SIZEWE);
+  EXPECT_TRUE(sdlinput::cursorFor(u"nwse-resize").cursor == SDL_SYSTEM_CURSOR_SIZENWSE);
+  EXPECT_TRUE(sdlinput::cursorFor(u"not-allowed").cursor == SDL_SYSTEM_CURSOR_NO);
+  EXPECT_TRUE(sdlinput::cursorFor(u"none").hidden);
+  EXPECT_TRUE(sdlinput::cursorFor(u"default").cursor == SDL_SYSTEM_CURSOR_ARROW);
+  EXPECT_TRUE(sdlinput::cursorFor(u"no-such-cursor").cursor == SDL_SYSTEM_CURSOR_ARROW);
+}
+
+TEST(SdlInput, ScancodeTable) {
+  EXPECT_EQ(std::string(sdlinput::codeForScancode(SDL_SCANCODE_Z)), "KeyZ");
+  EXPECT_EQ(std::string(sdlinput::codeForScancode(SDL_SCANCODE_0)), "Digit0");
+  EXPECT_EQ(std::string(sdlinput::codeForScancode(SDL_SCANCODE_F24)), "F24");
+  EXPECT_EQ(std::string(sdlinput::codeForScancode(SDL_SCANCODE_KP_7)), "Numpad7");
+  EXPECT_EQ(std::string(sdlinput::codeForScancode(SDL_SCANCODE_RGUI)), "MetaRight");
+  EXPECT_TRUE(sdlinput::codeForScancode(SDL_SCANCODE_UNKNOWN) == nullptr);
+  // Every code the table names is one the key tables know.
+  for (int s = 0; s < SDL_NUM_SCANCODES; ++s)
+    if (s < SDL_SCANCODE_F13 || s > SDL_SCANCODE_F24)  // F13 to F24 are not in the key tables: the code is the key
+    if (const char* code = sdlinput::codeForScancode(static_cast<SDL_Scancode>(s))) {
+      EXPECT_TRUE(keys::infoForCode(String(code).view()) != nullptr) << code;
+    }
+}
+
+// --- the address strip --------------------------------------------------------------------------------------------------
+
+TEST(AddressStrip, LocationFromTypedText) {
+  auto loc = [](const char* s) { return locationFromInput(String::fromUtf8(s)); };
+  EXPECT_EQ(*loc("example.com"), "https://example.com");
+  EXPECT_TRUE(!loc("  example.com/a b ").has_value());  // whitespace inside: not an address
+  EXPECT_EQ(*loc("example.com/path?q=1#f"), "https://example.com/path?q=1#f");
+  EXPECT_EQ(*loc("localhost:8080/x"), "http://localhost:8080/x");
+  EXPECT_EQ(*loc("127.0.0.1:3000"), "http://127.0.0.1:3000");
+  EXPECT_EQ(*loc("example.com:8443"), "https://example.com:8443");
+  EXPECT_EQ(*loc("http://a.example/"), "http://a.example/");
+  EXPECT_EQ(*loc("https://a.example"), "https://a.example");
+  EXPECT_EQ(*loc("about:blank"), "about:blank");
+  EXPECT_EQ(*loc("file:///tmp/x.html"), "file:///tmp/x.html");
+  EXPECT_EQ(*loc("/tmp/x.html"), "/tmp/x.html");
+  EXPECT_EQ(*loc("data:text/html,hello world"), "data:text/html,hello world");
+  EXPECT_TRUE(!loc("").has_value());
+  EXPECT_TRUE(!loc("   ").has_value());
+  EXPECT_TRUE(!loc("two words").has_value());
+}
+
+namespace {
+struct Strip {
+  String clipboard;
+  AddressStrip strip{{[this] { return clipboard; }, [this](const String& s) { clipboard = s; }}};
+  Strip() {
+    strip.setWidth(600);
+    strip.setLocation(String("https://example.com/"));
+  }
+  AddressStrip::KeyResult key(const char* name, uint32_t mods = 0) {
+    PlatformKeyEvent e;
+    e.type = PlatformKeyEvent::Down;
+    e.key = String(name);
+    e.modifiers = mods;
+    return strip.handleKey(e);
+  }
+};
+}  // namespace
+
+TEST(AddressStrip, EditingSelectsTypesAndNavigates) {
+  Strip s;
+  EXPECT_TRUE(!s.key("a").consumed);  // not editing: the page gets keys
+  s.strip.beginEditing(true);
+  EXPECT_TRUE(s.strip.editing());
+  EXPECT_EQ(s.strip.selectedText(), String("https://example.com/"));
+  s.strip.insertText(String("rust-lang.org"));
+  EXPECT_EQ(s.strip.text(), String("rust-lang.org"));
+  s.key("ArrowLeft");
+  s.key("Backspace");
+  EXPECT_EQ(s.strip.text(), String("rust-lang.og"));
+  AddressStrip::KeyResult r = s.key("Enter");
+  ASSERT_TRUE(r.navigate.has_value());
+  EXPECT_EQ(*r.navigate, "https://rust-lang.og");
+  EXPECT_TRUE(!s.strip.editing());
+}
+
+TEST(AddressStrip, EscapeRestoresTheAddress) {
+  Strip s;
+  s.strip.beginEditing(true);
+  s.strip.insertText(String("garbage"));
+  AddressStrip::KeyResult r = s.key("Escape");
+  EXPECT_TRUE(r.cancelled);
+  EXPECT_TRUE(!s.strip.editing());
+  EXPECT_EQ(s.strip.text(), String("https://example.com/"));
+  s.strip.setLocation(String("https://b.example/"));
+  EXPECT_EQ(s.strip.text(), String("https://b.example/"));
+}
+
+TEST(AddressStrip, CaretMotionSelectionAndWords) {
+  Strip s;
+  s.strip.beginEditing(false);
+  s.strip.setSelection(0, 0);
+  s.key("ArrowRight", kModifierAlt);  // a word right: past "https"
+  EXPECT_EQ(s.strip.caret(), 5u);
+  s.key("ArrowRight", kModifierShift);
+  EXPECT_EQ(s.strip.anchor(), 5u);
+  EXPECT_EQ(s.strip.caret(), 6u);
+  EXPECT_EQ(s.strip.selectedText(), String(":"));
+  s.key("End");
+  EXPECT_EQ(s.strip.caret(), s.strip.text().length());
+  s.key("ArrowLeft", kModifierMeta);
+  EXPECT_EQ(s.strip.caret(), 0u);
+  s.key("Delete", kModifierAlt);  // delete a word forward
+  EXPECT_EQ(s.strip.text(), String("://example.com/"));
+  s.key("a", kModifierMeta);
+  EXPECT_EQ(s.strip.selectedText(), s.strip.text());
+}
+
+TEST(AddressStrip, ClipboardAndSurrogates) {
+  Strip s;
+  s.strip.beginEditing(true);
+  s.key("c", kModifierMeta);
+  EXPECT_EQ(s.clipboard, String("https://example.com/"));
+  s.key("x", kModifierMeta);
+  EXPECT_EQ(s.strip.text(), String(""));
+  s.clipboard = String("pasted\ntext");
+  s.key("v", kModifierMeta);
+  EXPECT_EQ(s.strip.text(), String("pastedtext"));  // control characters are dropped
+  s.strip.insertText(String(u"\U0001F600"));       // one code point, two code units
+  EXPECT_EQ(s.strip.caret(), 12u);
+  s.key("Backspace");
+  EXPECT_EQ(s.strip.text(), String("pastedtext"));
+  s.strip.insertText(String(u"é"));  // a letter with a combining accent is one character
+  s.key("Backspace");
+  EXPECT_EQ(s.strip.text(), String("pastedtext"));
+}
+
+TEST(AddressStrip, PointerHitTestingAndButtons) {
+  Strip s;
+  EXPECT_TRUE(s.strip.hitTest(gfx::Point(22, 20)) == StripPart::Back);
+  EXPECT_TRUE(s.strip.hitTest(gfx::Point(54, 20)) == StripPart::Forward);
+  EXPECT_TRUE(s.strip.hitTest(gfx::Point(86, 20)) == StripPart::Reload);
+  EXPECT_TRUE(s.strip.hitTest(gfx::Point(300, 20)) == StripPart::Field);
+  EXPECT_TRUE(s.strip.hitTest(gfx::Point(300, 2)) == StripPart::None);
+  s.strip.mouseDown(gfx::Point(22, 20), 1);
+  EXPECT_TRUE(s.strip.mouseUp(gfx::Point(22, 20)) == StripPart::Back);
+  s.strip.mouseDown(gfx::Point(22, 20), 1);
+  EXPECT_TRUE(s.strip.mouseUp(gfx::Point(300, 20)) == StripPart::None);  // released elsewhere: no click
+  s.strip.mouseDown(gfx::Point(300, 20), 1);
+  EXPECT_TRUE(s.strip.editing());  // the first click in the field selects the address
+  EXPECT_EQ(s.strip.selectedText(), String("https://example.com/"));
+  s.strip.mouseUp(gfx::Point(300, 20));
+  s.strip.mouseDown(gfx::Point(136, 20), 1);  // a click inside the text places the caret
+  EXPECT_EQ(s.strip.anchor(), s.strip.caret());
+  EXPECT_TRUE(s.strip.caret() > 0 && s.strip.caret() < s.strip.text().length());
+  s.strip.mouseMove(gfx::Point(400, 20), true);
+  EXPECT_TRUE(s.strip.anchor() != s.strip.caret());  // dragging selects
+  s.strip.mouseUp(gfx::Point(400, 20));
+}
+
+TEST(AddressStrip, PaintsAndAnimates) {
+  Strip s;
+  StripState state;
+  RefPtr<const paint::DisplayList> idle = s.strip.paint(state);
+  ASSERT_TRUE(idle != nullptr);
+  EXPECT_TRUE(idle->items().size() >= 8);
+  EXPECT_EQ(s.strip.animationPhase(state), -1);
+  state.loading = true;
+  s.strip.setTime(1.0);
+  int a = s.strip.animationPhase(state);
+  s.strip.setTime(1.1);
+  EXPECT_TRUE(s.strip.animationPhase(state) != a);
+  RefPtr<const paint::DisplayList> loading = s.strip.paint(state);
+  EXPECT_TRUE(loading->items().size() > idle->items().size());  // the indicator bar
+  state.loading = false;
+  s.strip.beginEditing(true);
+  s.strip.setComposition(String(u"あ"));
+  EXPECT_TRUE(s.strip.composing());
+  s.strip.setTime(0);
+  RefPtr<const paint::DisplayList> editing = s.strip.paint(state);
+  EXPECT_TRUE(editing->items().size() > 10);
+  s.strip.insertText(String("x"));
+  EXPECT_TRUE(!s.strip.composing());
+  s.strip.setWidth(50);  // a width that leaves no room for the field must not crash
+  EXPECT_TRUE(s.strip.paint(state) != nullptr);
+  s.strip.setWidth(0);
+  EXPECT_TRUE(s.strip.paint(state) != nullptr);
+}
+
+// --- the window ---------------------------------------------------------------------------------------------------------
+
+namespace {
+struct Win {
+  InteractiveWindow window;
+  OffscreenPresenter* off = nullptr;
+  static InteractiveOptions options() {
+    InteractiveOptions o;
+    o.smoke = true;
+    o.windowWidth = 400;
+    o.windowHeight = 340;
+    return o;
+  }
+  Win() : window(options()) {
+    initializeEngine();
+    std::unique_ptr<OffscreenPresenter> p = createOffscreenPresenter(gfx::IntSize(400, 340), 2);
+    off = p.get();
+    window.attachPresenter(std::move(p));
+  }
+  void load(const std::string& html) {
+    window.page().loadHTML(String::fromUtf8(html), url::URL::parse(std::string_view("file:///tmp/")));
+    window.pumpUntil([&] { return window.page().isLoadComplete(); }, 10);
+    window.renderNow();
+  }
+  SDL_Event motion(int x, int y) {
+    SDL_Event e{};
+    e.type = SDL_MOUSEMOTION;
+    e.motion.x = x;
+    e.motion.y = y;
+    return e;
+  }
+};
+}  // namespace
+
+TEST(InteractiveWindow, PaintsAtTheDrawableSizeBelowTheStrip) {
+  Win w;
+  w.load("<body style='margin:0;background:#c00'><p>hello</p>");
+  EXPECT_EQ(w.window.deviceScaleFactor(), 2.f);
+  EXPECT_EQ(w.window.viewportSize(), gfx::IntSize(400, 300));
+  RefPtr<gfx::Bitmap> c = w.window.composite();
+  ASSERT_TRUE(c != nullptr);
+  EXPECT_EQ(c->width(), 800);
+  EXPECT_EQ(c->height(), 680);
+  gfx::Color page = c->pixel(400, 400);
+  EXPECT_TRUE(page.r > 0.7f && page.g < 0.2f);  // the page's red
+  gfx::Color strip = c->pixel(700, 20);
+  EXPECT_TRUE(strip.g > 0.9f && strip.b > 0.9f);  // the strip's own colours above it
+  EXPECT_TRUE(w.off->presentCount() > 0);
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+}
+
+TEST(InteractiveWindow, ResizeRelaysOutWithoutLosingTheContent) {
+  Win w;
+  w.load("<body style='margin:0;background:#080'><p id=p>hello</p>");
+  w.off->resizeWindow(gfx::IntSize(500, 440));
+  SDL_Event e{};
+  e.type = SDL_WINDOWEVENT;
+  e.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+  w.window.handleEvent(e);
+  w.window.step();
+  EXPECT_EQ(w.window.viewportSize(), gfx::IntSize(500, 400));
+  RefPtr<gfx::Bitmap> c = w.window.composite();
+  EXPECT_EQ(c->width(), 1000);
+  EXPECT_EQ(c->height(), 880);
+  gfx::Color corner = c->pixel(990, 870);
+  EXPECT_TRUE(corner.g > 0.4f && corner.r < 0.1f);  // the new area is painted, not left blank
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+}
+
+TEST(InteractiveWindow, TitleCursorFocusAndQuit) {
+  Win w;
+  w.load("<title>Hello title</title><body style='margin:0'><a id=a href='#x' style='display:block;height:50px'>link</a>");
+  w.window.step();
+  EXPECT_EQ(w.off->title(), "Hello title");
+  SDL_Event over = w.motion(10, 40 + 10);
+  w.window.handleEvent(over);
+  w.window.step();
+  EXPECT_TRUE(w.off->cursor().cursor == SDL_SYSTEM_CURSOR_HAND);
+  SDL_Event strip = w.motion(300, 20);  // the field of the strip
+  w.window.handleEvent(strip);
+  w.window.step();
+  EXPECT_TRUE(w.off->cursor().cursor == SDL_SYSTEM_CURSOR_IBEAM);
+  SDL_Event lost{};
+  lost.type = SDL_WINDOWEVENT;
+  lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+  w.window.handleEvent(lost);
+  EXPECT_TRUE(!w.window.page().focusController().isFocused());
+  lost.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+  w.window.handleEvent(lost);
+  EXPECT_TRUE(w.window.page().focusController().isFocused());
+  SDL_Event quit{};
+  quit.type = SDL_QUIT;
+  w.window.handleEvent(quit);
+  EXPECT_TRUE(w.window.quitRequested());
+}
+
+TEST(InteractiveWindow, AddressShortcutsAndTheClipboard) {
+  Win w;
+  w.load("<title>T</title><body>x");
+  const uint16_t primary =
+#ifdef __APPLE__
+      KMOD_LGUI;
+#else
+      KMOD_LCTRL;
+#endif
+  w.window.handleEvent(keyEvent(true, SDL_SCANCODE_L, SDLK_l, primary));
+  EXPECT_TRUE(w.window.strip().editing());
+  EXPECT_TRUE(!w.window.page().focusController().isFocused());
+  SDL_Event text{};
+  text.type = SDL_TEXTINPUT;
+  std::strcpy(text.text.text, "abc");
+  w.window.handleEvent(text);
+  EXPECT_EQ(w.window.strip().text(), String("abc"));
+  w.window.handleEvent(keyEvent(true, SDL_SCANCODE_ESCAPE, SDLK_ESCAPE));
+  EXPECT_TRUE(!w.window.strip().editing());
+  // What the page copies reaches the system clipboard, and the page pastes what the system holds.
+  Editor::setClipboardText(String("from the page"));
+  w.window.step();
+  EXPECT_EQ(w.off->clipboardText(), "from the page");
+  w.off->setClipboardText("from the system");
+  w.window.handleEvent(keyEvent(true, SDL_SCANCODE_V, SDLK_v, primary));
+  EXPECT_EQ(Editor::clipboardText(), String("from the system"));
+  w.window.handleEvent(keyEvent(true, SDL_SCANCODE_Q, SDLK_q, primary));
+  EXPECT_TRUE(w.window.quitRequested());
+}
+
+TEST(InteractiveWindow, IncrementalPaintingEqualsAFullRepaint) {
+  Win w;
+  w.load("<body style='margin:0'><div id=d style='height:2000px;background:linear-gradient(#fff,#8af)'>"
+         "<p style='margin:20px'>text</p><a href='#z' style='display:block;margin:20px;width:100px;background:#eee'>hover me</a></div>");
+  for (int i = 0; i < 3; ++i) {
+    SDL_Event e = w.motion(30, 40 + 100 + i * 3);
+    w.window.handleEvent(e);
+    w.window.renderNow();
+  }
+  SDL_Event wheel{};
+  wheel.type = SDL_MOUSEWHEEL;
+  wheel.wheel.preciseY = -30.5f;  // pixels, as a trackpad
+  wheel.wheel.mouseX = 100;
+  wheel.wheel.mouseY = 100;
+  w.window.handleEvent(wheel);
+  w.window.pumpUntil([] { return false; }, 0.3);
+  w.window.renderNow();
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+  EXPECT_TRUE(w.window.stats().frames > 3);
+}
+
+TEST(InteractiveWindow, NewWindowRequestsAreRecordedNotLostInSmokeMode) {
+  Win w;
+  w.load("<body>x");
+  w.window.openNewWindow(url::URL::parse(std::string_view("https://example.com/")));
+  ASSERT_EQ(w.window.newWindowRequests().size(), 1u);
+  EXPECT_EQ(w.window.newWindowRequests()[0], "https://example.com/");
+}
