@@ -97,7 +97,7 @@ promise_test(async () => {
   changes = 0;
   cpp_html_test.press('ArrowRight');
   await new Promise((r) => setTimeout(r, 0));
-  assert_greater_than(changes, 0);
+  assert_equals(changes, 1);
 }, 'caret movement schedules selectionchange');
 
 test(() => {

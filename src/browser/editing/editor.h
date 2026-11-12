@@ -94,6 +94,9 @@ class Editor {
   CaretRect caretRectInViewport() const;
   // Scrolls the focus end of the selection into view (each scroll container, then the viewport).
   void revealSelection();
+  // The frame's document went away (navigation or detach): the undo stack and every reference into it are dropped.
+  // Until Frame::teardownDocument calls this (a request in the report) the next edit in the new document does it.
+  void documentDetached();
 
  private:
   friend struct EditorState;

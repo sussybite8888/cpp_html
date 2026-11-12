@@ -159,7 +159,24 @@ struct EditorState {
   unsigned controlAnchorStart = 0, controlAnchorEnd = 0;
   Position anchorStart, anchorEnd;
   RefPtr<dom::Range> paintRange;
+  RefPtr<dom::Selection> scriptSelection;  // see activeSelection
   bool applying = false;  // inside a DOM change: nested edits from synchronous script are refused
+
+  // A new document: nothing of the old one's editing state applies (and none of it keeps the old document alive).
+  void reset() {
+    document = nullptr;
+    undo.clear();
+    redo.clear();
+    typingStyle.clear();
+    pseudoControl = mouseControl = nullptr;
+    mouseActive = false;
+    paintRange = nullptr;
+    scriptSelection = nullptr;
+    verticalNode = nullptr;
+    anchorStart = anchorEnd = Position();
+    goalX = kNaN;
+    upstream = false;
+  }
 };
 
 namespace {
@@ -298,32 +315,31 @@ struct Context {
 dom::Element* bodyOrRoot(dom::Document& doc) { return doc.body() ? doc.body() : doc.documentElement(); }
 
 // The Selection script sees. bindings-dom keeps its own per-document Selection object (dom_glue.cpp) instead of
-// Document::getSelection() (a contract request in the report); until they are one object the editor reads the script's
-// one when it holds a range (found through the range's back pointer) and writes both.
+// Document::getSelection() (a contract request in the report); until they are one object the editor finds the
+// script's one through the back pointer of its live range and, from then on, uses it as the document's selection.
 dom::Selection* scriptSelection(dom::Document& doc, const dom::Selection* own) {
   for (dom::Range* r : dom::Range::allLiveRanges())
     if (r->selection() && r->selection() != own && &r->ownerDocument() == &doc) return r->selection();
   return nullptr;
 }
 
-RefPtr<dom::Selection> activeSelection(dom::Document& doc) {
+RefPtr<dom::Selection> activeSelection(EditorState& s, dom::Document& doc) {
+  if (s.scriptSelection && s.document == &doc) return s.scriptSelection;
   RefPtr<dom::Selection> own = doc.getSelection();
-  if (dom::Selection* script = scriptSelection(doc, own.get())) return script;
+  if (!own) return nullptr;
+  if (dom::Selection* script = scriptSelection(doc, own.get())) {
+    if (s.document == &doc) s.scriptSelection = script;
+    return script;
+  }
   return own;
 }
 
-void writeSelection(dom::Selection& sel, const Position& anchor, const Position& focus) {
+void setDocumentSelection(EditorState& s, dom::Document& doc, const Position& anchor, const Position& focus) {
+  RefPtr<dom::Selection> sel = activeSelection(s, doc);
+  if (!sel || !isDocumentPosition(anchor, doc) || !isDocumentPosition(focus, doc)) return;
   ExceptionState es;
-  if (anchor == focus) sel.collapse(anchor.node.get(), anchor.offset, es);
-  else sel.setBaseAndExtent(*anchor.node, anchor.offset, *focus.node, focus.offset, es);
-}
-
-void setDocumentSelection(dom::Document& doc, const Position& anchor, const Position& focus) {
-  RefPtr<dom::Selection> own = doc.getSelection();
-  if (!own || !isDocumentPosition(anchor, doc) || !isDocumentPosition(focus, doc)) return;
-  RefPtr<dom::Selection> script = scriptSelection(doc, own.get());
-  writeSelection(*own, anchor, focus);
-  if (script && isDocumentPosition(anchor, doc) && isDocumentPosition(focus, doc)) writeSelection(*script, anchor, focus);
+  if (anchor == focus) sel->collapse(anchor.node.get(), anchor.offset, es);
+  else sel->setBaseAndExtent(*anchor.node, anchor.offset, *focus.node, focus.offset, es);
 }
 
 struct DocSelection {
@@ -332,9 +348,9 @@ struct DocSelection {
   bool collapsed() const { return start == end; }
 };
 
-DocSelection documentSelection(dom::Document& doc) {
+DocSelection documentSelection(EditorState& s, dom::Document& doc) {
   DocSelection d;
-  RefPtr<dom::Selection> sel = activeSelection(doc);
+  RefPtr<dom::Selection> sel = activeSelection(s, doc);
   if (!sel || !sel->rangeCount() || !sel->anchorNode() || !sel->focusNode()) return d;
   d.anchor = {sel->anchorNode(), sel->anchorOffset()};
   d.focus = {sel->focusNode(), sel->focusOffset()};
@@ -354,15 +370,8 @@ static Context contextOf(Frame& frame, EditorState& s, bool placeCaret) {
   if (!doc || frame.isDetached()) return c;
   c.doc = doc;
   if (s.document != doc) {
+    s.reset();
     s.document = doc;
-    s.undo.clear();
-    s.redo.clear();
-    s.typingStyle.clear();
-    s.pseudoControl = nullptr;
-    s.mouseControl = nullptr;
-    s.mouseActive = false;
-    s.paintRange = nullptr;
-    s.verticalNode = nullptr;
   }
   dom::Element* focused = doc->focusedElement();
   if (focused && focused->isConnected() && editing::isTextControl(focused)) {
@@ -370,7 +379,7 @@ static Context contextOf(Frame& frame, EditorState& s, bool placeCaret) {
     c.control = focused;
     return c;
   }
-  const DocSelection current = documentSelection(*doc);
+  const DocSelection current = documentSelection(s, *doc);
   if (current.valid) {
     dom::Element* host = editing::editingHostOf(*current.focus.node);
     if (host && editing::editingHostOf(*current.anchor.node) == host) {
@@ -396,7 +405,7 @@ static Context contextOf(Frame& frame, EditorState& s, bool placeCaret) {
     flat.build(*host);
     Position p = flat.positionAt(0);
     if (!isDocumentPosition(p, *doc)) p = {host, 0};
-    setDocumentSelection(*doc, p, p);
+    setDocumentSelection(s, *doc, p, p);
     c.kind = Context::Kind::Rich;
     c.host = host;
     c.editability = editing::editabilityOf(*host);
@@ -469,6 +478,10 @@ size_t movedFocus(EditorState& s, const editing::TextModel& model, size_t anchor
 
 Editor::Editor(Frame& frame) : frame_(frame), state_(std::make_unique<EditorState>()) { installSeams(); }
 Editor::~Editor() = default;
+
+void Editor::documentDetached() {
+  if (!state_->applying) state_->reset();
+}
 
 const String& Editor::clipboardText() { return clipboard(); }
 void Editor::setClipboardText(const String& text) { clipboard() = text.isNull() ? String::emptyString() : text; }
@@ -612,7 +625,7 @@ static bool editRich(Editor& editor, EditorState& s, Context& ctx, const Command
   auto plan = [&]() {
     Plan p;
     doc->updateStyleAndLayoutIfNeeded();
-    DocSelection sel = documentSelection(*doc);
+    DocSelection sel = documentSelection(s, *doc);
     if (!sel.valid || !host->isConnected() || !host->contains(sel.start.node.get()) || !host->contains(sel.end.node.get())) return p;
     p.start = sel.start;
     p.end = sel.end;
@@ -732,7 +745,7 @@ static bool editRich(Editor& editor, EditorState& s, Context& ctx, const Command
   s.typingStyle.clear();
   if (!isDocumentPosition(anchor, *doc) || !host->contains(anchor.node.get())) anchor = {host, 0};
   if (!isDocumentPosition(focus, *doc) || !host->contains(focus.node.get())) focus = anchor;
-  setDocumentSelection(*doc, anchor, focus);
+  setDocumentSelection(s, *doc, anchor, focus);
   if (!rec.changed()) return true;
   step.anchorAfter = anchor;
   step.focusAfter = focus;
@@ -830,7 +843,7 @@ static bool undoOrRedo(Editor& editor, EditorState& s, bool undo, bool user) {
     editing::replayOps(step.ops, undo);
     const Position& a = undo ? step.anchorBefore : step.anchorAfter;
     const Position& f = undo ? step.focusBefore : step.focusAfter;
-    if (isDocumentPosition(a, *doc) && isDocumentPosition(f, *doc)) setDocumentSelection(*doc, a, f);
+    if (isDocumentPosition(a, *doc) && isDocumentPosition(f, *doc)) setDocumentSelection(s, *doc, a, f);
   }
   s.applying = false;
   (undo ? s.redo : s.undo).push_back(std::move(step));
@@ -895,7 +908,7 @@ bool Editor::execCommand(const String& command, bool, const String& value) {
       if (ctx.kind == Context::Kind::TextControl) {
         editing::TextControlState st = controlState(s, *ctx.control);
         if (st.start == st.end) return true;
-      } else if (documentSelection(*ctx.doc).collapsed()) {
+      } else if (documentSelection(s, *ctx.doc).collapsed()) {
         return true;
       }
     }
@@ -950,7 +963,7 @@ bool Editor::queryCommandState(const String& command) {
   for (const auto& [style, on] : state_->typingStyle)
     if (style == *st) return on;
   ctx.doc->updateStyleAndLayoutIfNeeded();
-  DocSelection sel = documentSelection(*ctx.doc);
+  DocSelection sel = documentSelection(*state_, *ctx.doc);
   return sel.valid && editing::rangeHasInlineStyle(*ctx.host, sel.start, sel.end, *st);
 }
 
@@ -997,7 +1010,7 @@ static void moveSelectionImpl(Editor& editor, EditorState& s, SelectionDirection
     if (extend) setControlSelection(s, *control, static_cast<unsigned>(std::min(anchor, to)), static_cast<unsigned>(std::max(anchor, to)), to < anchor);
     else setControlSelection(s, *control, static_cast<unsigned>(to), static_cast<unsigned>(to), false);
   } else {
-    DocSelection sel = documentSelection(*ctx.doc);
+    DocSelection sel = documentSelection(s, *ctx.doc);
     if (!sel.valid) return;
     dom::Element* root = ctx.kind == Context::Kind::Rich ? ctx.host.get() : bodyOrRoot(*ctx.doc);
     if (!root) return;
@@ -1010,8 +1023,8 @@ static void moveSelectionImpl(Editor& editor, EditorState& s, SelectionDirection
     const size_t anchor = flat.indexOf(sel.anchor), focus = flat.indexOf(sel.focus);
     const size_t to = movedFocus(s, model, anchor, focus, forwardFor(model.rtl), g, extend, sel.focus.node.get(), sel.focus.offset);
     const Position target = flat.positionAt(to);
-    if (extend) setDocumentSelection(*ctx.doc, sel.anchor, target);
-    else setDocumentSelection(*ctx.doc, target, target);
+    if (extend) setDocumentSelection(s, *ctx.doc, sel.anchor, target);
+    else setDocumentSelection(s, *ctx.doc, target, target);
     s.verticalNode = g == Granularity::Line ? target.node : nullptr;
     s.verticalOffset = target.offset;
   }
@@ -1058,15 +1071,16 @@ void Editor::selectAll() {
   FlatText flat;
   flat.build(*root);
   if (flat.length() == 0) {
-    setDocumentSelection(*ctx.doc, {root, 0}, {root, dom::nodeLength(*root)});
+    setDocumentSelection(s, *ctx.doc, {root, 0}, {root, dom::nodeLength(*root)});
     return;
   }
-  setDocumentSelection(*ctx.doc, flat.positionAt(0), flat.positionAt(flat.length()));
+  setDocumentSelection(s, *ctx.doc, flat.positionAt(0), flat.positionAt(flat.length()));
 }
 
 // The selected text as copy puts it on the clipboard (Blink's SelectedTextForClipboard: layout's text with block
 // newlines, no-break spaces as spaces, no object replacement characters).
 String Editor::selectedText() const {
+  EditorState& s = *state_;
   dom::Document* doc = frame_.document();
   if (!doc) return String::emptyString();
   dom::Element* focused = doc->focusedElement();
@@ -1074,7 +1088,7 @@ String Editor::selectedText() const {
     editing::TextControlState st = controlState(*state_, *focused);
     return st.value.substring(st.start, st.end - st.start);
   }
-  DocSelection sel = documentSelection(*doc);
+  DocSelection sel = documentSelection(s, *doc);
   if (!sel.valid || sel.collapsed()) return String::emptyString();
   doc->updateStyleAndLayoutIfNeeded();
   dom::Node* common = dom::NodeTraversal::commonAncestor(*sel.start.node, *sel.end.node);
@@ -1103,10 +1117,10 @@ namespace {
 
 // Clipboard API §5.2 "fire a clipboard event": at the focused text control, else at the element holding the start of the
 // selection, else the focused element or the body.
-RefPtr<dom::Element> clipboardTarget(dom::Document& doc) {
+RefPtr<dom::Element> clipboardTarget(EditorState& s, dom::Document& doc) {
   dom::Element* focused = doc.focusedElement();
   if (focused && editing::isTextControl(focused)) return focused;
-  DocSelection sel = documentSelection(doc);
+  DocSelection sel = documentSelection(s, doc);
   if (sel.valid) {
     dom::Node* n = sel.start.node.get();
     dom::Element* e = n->isElementNode() ? static_cast<dom::Element*>(n) : n->parentElement();
@@ -1127,7 +1141,7 @@ void Editor::copy() {
   dom::Document* doc = frame_.document();
   if (!doc) return;
   RefPtr<dom::Document> keep(doc);
-  RefPtr<dom::Element> target = clipboardTarget(*doc);
+  RefPtr<dom::Element> target = clipboardTarget(*state_, *doc);
   if (!target || !fireClipboardEvent(*target, "copy")) return;
   if (frame_.document() != doc || selectionIsPassword(*doc)) return;
   const String text = selectedText();
@@ -1138,7 +1152,7 @@ void Editor::cut() {
   dom::Document* doc = frame_.document();
   if (!doc) return;
   RefPtr<dom::Document> keep(doc);
-  RefPtr<dom::Element> target = clipboardTarget(*doc);
+  RefPtr<dom::Element> target = clipboardTarget(*state_, *doc);
   if (!target || !fireClipboardEvent(*target, "cut")) return;
   if (frame_.document() != doc || selectionIsPassword(*doc)) return;
   Context ctx = contextOf(frame_, *state_, false);
@@ -1155,7 +1169,7 @@ void Editor::paste() {
   dom::Document* doc = frame_.document();
   if (!doc) return;
   RefPtr<dom::Document> keep(doc);
-  RefPtr<dom::Element> target = clipboardTarget(*doc);
+  RefPtr<dom::Element> target = clipboardTarget(*state_, *doc);
   if (!target || !fireClipboardEvent(*target, "paste")) return;
   if (frame_.document() != doc || clipboard().isEmpty()) return;
   typeText(*this, *state_, clipboard(), Op::InsertFromPaste);
@@ -1277,17 +1291,17 @@ void Editor::mousePressed(dom::Node* target, gfx::Point p, int clickCount, uint3
   if (!pos || !isDocumentPosition(*pos, *doc)) return;
   if (!fireSelectStart(*pos->node) || frame_.document() != doc || !isDocumentPosition(*pos, *doc)) return;
   if (s.clickGranularity == 1) {
-    DocSelection sel = documentSelection(*doc);
+    DocSelection sel = documentSelection(s, *doc);
     if ((modifiers & kModifierShift) && sel.valid) {
-      setDocumentSelection(*doc, sel.anchor, *pos);
+      setDocumentSelection(s, *doc, sel.anchor, *pos);
       s.anchorStart = s.anchorEnd = sel.anchor;
     } else {
-      setDocumentSelection(*doc, *pos, *pos);
+      setDocumentSelection(s, *doc, *pos, *pos);
       s.anchorStart = s.anchorEnd = *pos;
     }
   } else {
     auto [a, b] = unitAround(*pos, s.clickGranularity);
-    setDocumentSelection(*doc, a, b);
+    setDocumentSelection(s, *doc, a, b);
     s.anchorStart = a;
     s.anchorEnd = b;
   }
@@ -1331,7 +1345,7 @@ void Editor::mouseDragged(gfx::Point p) {
       focus = b;
     }
   }
-  setDocumentSelection(*doc, anchor, focus);
+  setDocumentSelection(s, *doc, anchor, focus);
 }
 
 void Editor::mouseReleased(gfx::Point) { state_->mouseActive = false; }
@@ -1353,7 +1367,7 @@ const dom::Range* Editor::selectionForPainting() {
     s.paintRange->setEnd(*text, std::min(st.end, text->length()), es);
     return es.hadException() ? nullptr : s.paintRange.get();
   }
-  RefPtr<dom::Selection> sel = activeSelection(*doc);
+  RefPtr<dom::Selection> sel = activeSelection(s, *doc);
   dom::Range* range = sel ? sel->range() : nullptr;
   return range && !range->collapsed() ? range : nullptr;
 }
@@ -1366,6 +1380,7 @@ std::vector<gfx::DoubleRect> Editor::selectionRectsInViewport() {
 }
 
 CaretRect Editor::caretRectInViewport() const {
+  EditorState& s = *state_;
   CaretRect out;
   dom::Document* doc = frame_.document();
   if (!doc) return out;
@@ -1378,7 +1393,7 @@ CaretRect Editor::caretRectInViewport() const {
     editable = editing::textControlIsMutable(*focused) && st.start == st.end;
     r = editing::textControlCaretRect(*focused, st.backward ? st.start : st.end, state_->upstream);
   } else {
-    DocSelection sel = documentSelection(*doc);
+    DocSelection sel = documentSelection(s, *doc);
     if (!sel.valid) return out;
     editable = sel.collapsed() && editing::isEditable(*sel.focus.node);
     r = editing::caretRectAt(sel.focus, state_->upstream);
@@ -1401,6 +1416,7 @@ CaretRect Editor::caretRect() const {
 // Blink's FrameSelection::RevealSelection with ScrollAlignment::ToEdgeIfNeeded: each scroll container that holds the
 // focus end scrolls the least that shows it, inner first, then the viewport.
 void Editor::revealSelection() {
+  EditorState& s = *state_;
   dom::Document* doc = frame_.document();
   if (!doc || !frame_.hasLayoutView()) return;
   RefPtr<dom::Document> keep(doc);
@@ -1413,7 +1429,7 @@ void Editor::revealSelection() {
     rect = editing::textControlCaretRect(*focused, st.backward ? st.start : st.end, state_->upstream);
     node = editing::innerEditor(*focused) ? static_cast<dom::Node*>(editing::innerEditor(*focused)) : focused;
   } else {
-    DocSelection sel = documentSelection(*doc);
+    DocSelection sel = documentSelection(s, *doc);
     if (!sel.valid) return;
     rect = editing::caretRectAt(sel.focus, state_->upstream);
     node = sel.focus.node.get();
