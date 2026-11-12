@@ -10,6 +10,7 @@
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "layout/cssom_view.h"
+#include "layout/foreign_layout.h"
 #include "layout/fragment/physical_fragment.h"
 #include "layout/geometry/geometry_mapper.h"
 #include "layout/layout_view.h"
@@ -273,7 +274,39 @@ class Dumper {
     if (e.isHTMLElement() && e.localName() == AtomicString("option")) return list;
     unsigned child = 0;
     for (dom::Node* c = e.firstChild(); c; c = c->nextSibling(), ++child) {
-      if (!c->isTextNode() || !c->layoutObject() || !c->layoutObject()->isText()) continue;
+      if (c->isTextNode() && (!c->layoutObject() || !c->layoutObject()->isText())) {
+        // Text of a foreign subtree (SVG text) has no CSS fragments: its provider answers with the quads of the characters.
+        const LayoutObject* owner = e.layoutObject();
+        const ForeignGeometryProvider* provider = owner && owner->isForeign() ? foreignGeometryProviderFor(*owner) : nullptr;
+        if (!provider) continue;
+        const auto* text = static_cast<const dom::Text*>(c);
+        std::optional<gfx::DoubleRect> united;
+        for (const gfx::DoubleQuad& q : provider->textQuads(*owner, *text, 0, text->length())) {
+          gfx::DoubleRect r = q.boundingBox();
+          united = united ? united->uniteEvenIfEmpty(r) : r;
+        }
+        if (!united) continue;
+        // The provider's quads are in the space of the foreign root box; the mapper takes them to the viewport.
+        const LayoutBox* root = owner->parentBox();
+        if (!root) continue;
+        const PhysicalRect local{{LayoutUnit::fromFloatRound(static_cast<float>(united->x)),
+                                  LayoutUnit::fromFloatRound(static_cast<float>(united->y))},
+                                 {LayoutUnit::fromFloatRound(static_cast<float>(united->width)),
+                                  LayoutUnit::fromFloatRound(static_cast<float>(united->height))}};
+        JsonValue fr = offsetRect(mapLocalRectToAncestor(*root, local, nullptr,
+                                                         kIncludeScroll | kIncludeSticky | kIncludeAnchorScroll).boundingBox());
+        fr.push(0);
+        fr.push(text->length());
+        JsonValue fragments = JsonValue::array();
+        fragments.push(std::move(fr));
+        JsonValue entry = JsonValue::object();
+        entry.set("child", child);
+        entry.set("length", text->length());
+        entry.set("fragments", std::move(fragments));
+        list.push(std::move(entry));
+        continue;
+      }
+      if (!c->isTextNode()) continue;
       const auto& lt = static_cast<const LayoutText&>(*c->layoutObject());
       std::vector<TextBox> boxes;
       // firstLetterPart() is the ::first-letter box split off this text; its text object holds the letters.
