@@ -11,6 +11,7 @@
 #include "dom/geometry/dom_rect.h"
 #include "dom/range.h"
 #include "dom/shadow_root.h"
+#include "html/elements/forms/html_input_element.h"
 #include "layout/cssom_view.h"
 #include "layout/inline/inline_item.h"
 #include "layout/layout_object.h"
@@ -24,6 +25,21 @@ namespace {
 using layout::PhysicalBoxFragment;
 using layout::PhysicalOffset;
 using Position = std::pair<dom::Node*, uint32_t>;
+
+// A control Chrome treats as one unit: select, progress, meter and the inputs that are not typed text or buttons (checkbox, radio, range,
+// colour, date and time pickers, file). Text fields, textareas and buttons hold text a position can be in.
+bool isAtomicControl(const dom::Node* node) {
+  if (!node || !node->isElementNode()) return false;
+  const auto& element = static_cast<const dom::Element&>(*node);
+  const String& name = element.localName().string();
+  if (name == "select" || name == "progress" || name == "meter") return true;
+  if (const auto* input = dynamic_cast<const html::HTMLInputElement*>(&element)) {
+    const html::forms::InputType t = input->inputType();
+    return !html::forms::isTextInputType(t) && !html::forms::isButtonType(t) && t != html::forms::InputType::Number &&
+           t != html::forms::InputType::Hidden;
+  }
+  return false;
+}
 
 unsigned indexInParent(const dom::Node& n) {
   unsigned i = 0;
@@ -97,62 +113,140 @@ std::optional<std::pair<dom::Node*, uint32_t>> textPositionAt(const layout::Phys
 
 namespace {
 
+// Where along a line a position is wanted when the point is not over the line at all (Blink: above the first line the start of
+// it, below the last line the end of it, whatever the other coordinate is).
+enum class LineEdge { None, Start, End };
+
 // The position in a line box nearest to the point: inside the child it is over, else at the edge of the nearest one. Children that
 // carry no caret position (inline boxes, which hold nothing of their own in a flat line) are passed over.
-std::optional<Position> positionInLine(const layout::PhysicalLineBoxFragment& line, PhysicalOffset origin, gfx::DoublePoint point) {
-  double best = 1e300;
-  std::optional<Position> found;
+std::optional<Position> positionInLine(const layout::PhysicalLineBoxFragment& line, PhysicalOffset origin, gfx::DoublePoint point,
+                                       LineEdge edge = LineEdge::None) {
+  struct Candidate {
+    const layout::PhysicalFragment* fragment;
+    PhysicalOffset at;
+    bool isText;
+  };
+  std::vector<Candidate> candidates;
   for (const layout::PhysicalFragmentLink& link : line.children()) {
     const layout::PhysicalFragment& child = *link.fragment;
-    const PhysicalOffset at = origin + link.offset;
     const bool isText = child.isText() && static_cast<const layout::PhysicalTextFragment&>(child).textType() ==
                                               layout::PhysicalTextFragment::TextType::Normal;
     const bool isAtomic = child.isBox() && !static_cast<const PhysicalBoxFragment&>(child).isInlineBox() && child.layoutObject() &&
                           !child.layoutObject()->isFloating() && !child.layoutObject()->isOutOfFlowPositioned();
-    if (!isText && !isAtomic) continue;
-    const bool horizontal = child.style().isHorizontalWritingMode();
-    const double start = horizontal ? at.left.toDouble() : at.top.toDouble();
-    const double length = horizontal ? child.size().width.toDouble() : child.size().height.toDouble();
-    const double along = horizontal ? point.x : point.y;
-    const double distance = along < start ? start - along : along >= start + length ? along - (start + length) : 0;
-    if (distance >= best) continue;
-    best = distance;
-    const gfx::DoublePoint local{std::clamp(point.x - at.left.toDouble(), 0.0, child.size().width.toDouble()),
-                                 std::clamp(point.y - at.top.toDouble(), 0.0, child.size().height.toDouble())};
-    if (isText) {
-      found = textPositionAt(static_cast<const layout::PhysicalTextFragment&>(child), local);
-    } else if (dom::Node* node = nodeOf(*child.layoutObject())) {
-      found = beforeNode(*node, along >= start + length / 2);   // a replaced or atomic box: before it or after it
+    if (isText || isAtomic) candidates.push_back({&child, origin + link.offset, isText});
+  }
+  if (candidates.empty()) return std::nullopt;
+  const bool rtl = line.baseDirection() == gfx::TextDirection::Rtl;
+  const bool lineHorizontal = candidates.front().fragment->style().isHorizontalWritingMode();
+  if (edge == LineEdge::None) {
+    // A point beyond the items on either side is at the start or the end of the line, in logical order.
+    double first = 1e300, last = -1e300;
+    for (const Candidate& c : candidates) {
+      const double start = lineHorizontal ? c.at.left.toDouble() : c.at.top.toDouble();
+      first = std::min(first, start);
+      last = std::max(last, start + (lineHorizontal ? c.fragment->size().width.toDouble() : c.fragment->size().height.toDouble()));
+    }
+    const double along = lineHorizontal ? point.x : point.y;
+    if (along < first) edge = rtl ? LineEdge::End : LineEdge::Start;
+    else if (along >= last) edge = rtl ? LineEdge::Start : LineEdge::End;
+  }
+  bool atStartSide = false;   // for an edge: the side of the chosen child the position is at, its start of the inline axis or its end
+  const Candidate* chosen = nullptr;
+  if (edge != LineEdge::None) {
+    // The logical start of the line is the start of the item with the lowest text offset, its end the end of the one with the highest
+    // (a latin run in an rtl line starts at its left, whatever the line's direction).
+    const Candidate* extreme = nullptr;
+    for (const Candidate& c : candidates) {
+      if (!c.isText) continue;
+      const uint32_t at = edge == LineEdge::Start ? static_cast<const layout::PhysicalTextFragment&>(*c.fragment).startOffset()
+                                                  : static_cast<const layout::PhysicalTextFragment&>(*c.fragment).endOffset();
+      const uint32_t best = !extreme ? at : edge == LineEdge::Start ? static_cast<const layout::PhysicalTextFragment&>(*extreme->fragment).startOffset()
+                                                                    : static_cast<const layout::PhysicalTextFragment&>(*extreme->fragment).endOffset();
+      if (!extreme || (edge == LineEdge::Start ? at < best : at > best)) extreme = &c;
+    }
+    if (extreme) {
+      chosen = extreme;
+      const auto& t = static_cast<const layout::PhysicalTextFragment&>(*extreme->fragment);
+      const bool runRtl = t.shape().result && t.shape().result->direction == gfx::TextDirection::Rtl;
+      atStartSide = (edge == LineEdge::Start) != runRtl;   // the logical start of an rtl run is its right side
+    } else {
+      const bool wantsFirst = (edge == LineEdge::Start) != rtl;
+      chosen = wantsFirst ? &candidates.front() : &candidates.back();
+      atStartSide = wantsFirst;
+    }
+  } else {
+    double best = 1e300;
+    for (const Candidate& c : candidates) {
+      const double start = lineHorizontal ? c.at.left.toDouble() : c.at.top.toDouble();
+      const double length = lineHorizontal ? c.fragment->size().width.toDouble() : c.fragment->size().height.toDouble();
+      const double along = lineHorizontal ? point.x : point.y;
+      const double distance = along < start ? start - along : along >= start + length ? along - (start + length) : 0;
+      if (distance < best) {
+        best = distance;
+        chosen = &c;
+      }
     }
   }
-  return found;
+  const layout::PhysicalFragment& child = *chosen->fragment;
+  const bool horizontal = child.style().isHorizontalWritingMode();
+  const double width = child.size().width.toDouble(), height = child.size().height.toDouble();
+  double x = std::clamp(point.x - chosen->at.left.toDouble(), 0.0, width), y = std::clamp(point.y - chosen->at.top.toDouble(), 0.0, height);
+  if (edge != LineEdge::None) (horizontal ? x : y) = atStartSide ? 0 : (horizontal ? width : height);
+  if (chosen->isText) return textPositionAt(static_cast<const layout::PhysicalTextFragment&>(child), {x, y});
+  dom::Node* node = nodeOf(*child.layoutObject());
+  if (!node) return std::nullopt;
+  return beforeNode(*node, (horizontal ? x : y) >= (horizontal ? width : height) / 2);   // a replaced or atomic box: before or after it
 }
 
 std::optional<Position> positionInBox(const PhysicalBoxFragment& box, PhysicalOffset origin, gfx::DoublePoint point, int depth);
 
-// Blink PositionForPointByClosestChild: the in-flow child box nearest to the point along the block axis.
+// Blink PositionForPointByClosestChild: the child box nearest to the point along the block axis; in-flow children first, floats and
+// out-of-flow boxes only when there is nothing else (measured in Chrome: an only child that is absolutely positioned is entered).
 std::optional<Position> positionInChildren(const PhysicalBoxFragment& box, PhysicalOffset origin, gfx::DoublePoint point, int depth) {
-  const PhysicalBoxFragment* best = nullptr;
-  PhysicalOffset bestOrigin;
-  double bestDistance = 1e300;
+  const PhysicalBoxFragment* best[2] = {};
+  PhysicalOffset bestOrigin[2];
+  double bestDistance[2] = {1e300, 1e300}, bestInline[2] = {1e300, 1e300};
   const bool horizontal = box.style().isHorizontalWritingMode();
   for (const layout::PhysicalFragmentLink& link : box.children()) {
     if (!link.fragment->isBox()) continue;
     const auto& child = static_cast<const PhysicalBoxFragment&>(*link.fragment);
     const layout::LayoutObject* o = child.layoutObject();
-    if (!o || o->isOutOfFlowPositioned() || o->isFloating() || child.isInlineBox() || o->style().visibility() != style::EVisibility::Visible) continue;
+    if (!o || child.isInlineBox() || o->style().visibility() != style::EVisibility::Visible) continue;
+    // Boxes that are not content in the flow (floats, out-of-flow boxes, generated pseudo-element boxes) have no positions of their own.
+    const int kind = o->isOutOfFlowPositioned() || o->isFloating() || o->isPseudoElement() ? 1 : 0;
     const PhysicalOffset at = origin + link.offset;
     const double start = horizontal ? at.top.toDouble() : at.left.toDouble();
     const double length = horizontal ? child.size().height.toDouble() : child.size().width.toDouble();
     const double along = horizontal ? point.y : point.x;
     const double distance = along < start ? start - along : along >= start + length ? along - (start + length) : 0;
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = &child;
-      bestOrigin = at;
+    // Along the inline axis only breaks ties (the items of a row flexbox lie side by side).
+    const double crossStart = horizontal ? at.left.toDouble() : at.top.toDouble();
+    const double crossLength = horizontal ? child.size().width.toDouble() : child.size().height.toDouble();
+    const double cross = horizontal ? point.x : point.y;
+    const double crossDistance = cross < crossStart ? crossStart - cross : cross >= crossStart + crossLength ? cross - (crossStart + crossLength) : 0;
+    if (distance < bestDistance[kind] || (distance == bestDistance[kind] && crossDistance < bestInline[kind])) {
+      bestDistance[kind] = distance;
+      bestInline[kind] = crossDistance;
+      best[kind] = &child;
+      bestOrigin[kind] = at;
     }
   }
-  return best ? positionInBox(*best, bestOrigin, point, depth + 1) : std::nullopt;
+  const int pick = best[0] ? 0 : 1;
+  if (!best[pick]) return std::nullopt;
+  const layout::LayoutObject* chosen = best[pick]->layoutObject();
+  // Measured in Chrome: a table is not entered from outside it; the position is before it or after it, by the side of its middle. A
+  // control drawn as a replaced box (select, checkbox) is not entered either, and the position is always before it.
+  const bool opaque = chosen && chosen->isBox() &&
+                      (static_cast<const layout::LayoutBox*>(chosen)->formattingContextKind() == layout::FormattingContextKind::Table ||
+                       isAtomicControl(chosen->node()));
+  if (opaque) {
+    if (dom::Node* node = nodeOf(*chosen)) {
+      const double middle = horizontal ? bestOrigin[pick].left.toDouble() + best[pick]->size().width.toDouble() / 2
+                                       : bestOrigin[pick].top.toDouble() + best[pick]->size().height.toDouble() / 2;
+      return beforeNode(*node, !isAtomicControl(chosen->node()) && (horizontal ? point.x : point.y) >= middle);
+    }
+  }
+  return positionInBox(*best[pick], bestOrigin[pick], point, depth + 1);
 }
 
 std::optional<Position> positionInBox(const PhysicalBoxFragment& box, PhysicalOffset origin, gfx::DoublePoint point, int depth) {
@@ -163,20 +257,30 @@ std::optional<Position> positionInBox(const PhysicalBoxFragment& box, PhysicalOf
     const double mid = (horizontal ? origin.left.toDouble() + box.size().width.toDouble() / 2 : origin.top.toDouble() + box.size().height.toDouble() / 2);
     return positionForBox(*object, (horizontal ? point.x : point.y) >= mid);
   }
-  // Inline content: the line the point is at (the first one below it, or the last).
-  const layout::PhysicalLineBoxFragment* line = nullptr;
-  PhysicalOffset lineOrigin;
-  for (const layout::PhysicalFragmentLink& link : box.children()) {
-    if (!link.fragment->isLineBox()) continue;
-    const PhysicalOffset at = origin + link.offset;
-    line = static_cast<const layout::PhysicalLineBoxFragment*>(link.fragment.get());
-    lineOrigin = at;
-    const bool horizontal = box.style().isHorizontalWritingMode();
-    const double end = horizontal ? at.top.toDouble() + line->size().height.toDouble() : at.left.toDouble() + line->size().width.toDouble();
-    if ((horizontal ? point.y : point.x) < end) break;
-  }
-  if (line) {
-    if (std::optional<Position> p = positionInLine(*line, lineOrigin, point)) return p;
+  // Inline content: the line the point is at; above the first line its start, below the last line its end.
+  const bool horizontal = box.style().isHorizontalWritingMode();
+  std::vector<std::pair<const layout::PhysicalLineBoxFragment*, PhysicalOffset>> lines;
+  for (const layout::PhysicalFragmentLink& link : box.children())
+    if (link.fragment->isLineBox()) lines.push_back({static_cast<const layout::PhysicalLineBoxFragment*>(link.fragment.get()), origin + link.offset});
+  if (!lines.empty()) {
+    // Lines follow each other along the block axis: down a horizontal block, and leftwards in vertical-rl and sideways-rl.
+    const gfx::WritingMode mode = box.style().writingMode();
+    const bool leftwards = mode == gfx::WritingMode::VerticalRl || mode == gfx::WritingMode::SidewaysRl;
+    auto startOf = [&](size_t i) {
+      if (horizontal) return lines[i].second.top.toDouble();
+      return leftwards ? -(lines[i].second.left.toDouble() + lines[i].first->size().width.toDouble()) : lines[i].second.left.toDouble();
+    };
+    auto endOf = [&](size_t i) { return startOf(i) + (horizontal ? lines[i].first->size().height.toDouble() : lines[i].first->size().width.toDouble()); };
+    const double along = horizontal ? point.y : leftwards ? -point.x : point.x;
+    size_t index = 0;
+    LineEdge edge = LineEdge::None;
+    if (along < startOf(0)) {
+      edge = LineEdge::Start;
+    } else {
+      while (index + 1 < lines.size() && startOf(index + 1) <= along) ++index;
+      if (index + 1 == lines.size() && along >= endOf(index)) edge = LineEdge::End;
+    }
+    if (std::optional<Position> p = positionInLine(*lines[index].first, lines[index].second, point, edge)) return p;
     return positionForBox(*object, false);
   }
   if (std::optional<Position> p = positionInChildren(box, origin, point, depth)) return p;
@@ -192,7 +296,7 @@ Position positionSeenFrom(Position pos, const std::vector<RefPtr<dom::ShadowRoot
     const bool opened = !root->isUserAgent() && std::any_of(allowed.begin(), allowed.end(), [&](const RefPtr<dom::ShadowRoot>& r) { return r.get() == root; });
     if (opened) break;
     dom::Element& host = root->host();
-    pos = {&host, host.isFormControl() && pos.first->isTextNode() ? pos.second : 0};
+    pos = {&host, 0};   // Chrome gives no offset inside a user-agent shadow tree (a text control's value): the start of the host
   }
   return pos;
 }

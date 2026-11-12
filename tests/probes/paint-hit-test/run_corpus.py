@@ -12,6 +12,7 @@ import argparse, concurrent.futures, glob, json, os, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 PROBE = os.path.join(ROOT, 'tests/probes/paint-hit-test/center.js')
 CACHE = os.path.join(ROOT, 'tests/probes/paint-hit-test/chrome')
+FIELDS = ('hit',)
 MEMCAP = os.environ.get('MEMCAP', os.path.join(ROOT, '..', '_tools', 'memcap.sh'))
 
 
@@ -42,10 +43,11 @@ def one(page, html_render):
         if not e: continue
         moved = abs(e['x'] - r['x']) > 1 or abs(e['y'] - r['y']) > 1
         apart += moved
-        if e['hit'] == r['hit']:
+        differing = [f for f in FIELDS if e.get(f) != r.get(f)]
+        if not differing:
             agree += 1
             movedAgree += moved
-        else: bad.append((r['node'], e['hit'], r['hit'], 'moved' if moved else ''))
+        else: bad.append((r['node'], [(f, e.get(f), r.get(f)) for f in differing], 'moved' if moved else ''))
     return name, (agree, len(expected), apart, movedAgree, bad), None
 
 
@@ -56,7 +58,12 @@ def main():
     ap.add_argument('--glob', default='*')
     ap.add_argument('--jobs', type=int, default=2)
     ap.add_argument('--verbose', action='store_true')
+    ap.add_argument('--probe', choices=('center', 'grid'), default='center', help='center.js (the acceptance probe) or grid.js (lists and caret positions too)')
     a = ap.parse_args()
+    global PROBE, CACHE, FIELDS
+    PROBE = os.path.join(ROOT, 'tests/probes/paint-hit-test', a.probe + '.js')
+    CACHE = os.path.join(ROOT, 'tests/probes/paint-hit-test', 'chrome' if a.probe == 'center' else 'chrome_grid')
+    FIELDS = ('hit',) if a.probe == 'center' else ('hit', 'list', 'caret')
     os.makedirs(CACHE, exist_ok=True)
     pages = sorted(glob.glob(os.path.join(ROOT, 'tests/pages', a.area, a.glob + '.html')))
     totals = [0, 0, 0, 0]

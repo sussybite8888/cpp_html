@@ -111,6 +111,16 @@ HitWalk::HitWalk(const PaintLayerTree& layers, const PropertyTrees& trees, gfx::
 bool HitWalk::run() {
   if (layers_.isEmpty()) return false;
   hitLayer(layers_.root());
+  if (!result_->layoutObject && !result_->boxFragment) {
+    // Nothing but the canvas is there: the nearest-position search of a caret starts at the document's root box.
+    const auto& view = static_cast<const layout::LayoutBox&>(layers_.root().layoutObject());
+    const BoxPaintProperties* props = trees_.propertiesFor(view);
+    std::optional<PlanePoint> local = props ? spaces_.localPoint(props->contents) : std::nullopt;
+    if (local && view.firstFragment()) {
+      result_->boxFragment = view.firstFragment();
+      result_->spacePoint = local->point;
+    }
+  }
   return result_->layoutObject != nullptr || !result_->listBased.empty();
 }
 

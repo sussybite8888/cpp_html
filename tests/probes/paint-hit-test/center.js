@@ -12,10 +12,11 @@ const path = (el) => {
 const out = [];
 const width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
 for (const el of document.querySelectorAll('*')) {
-  let cs;
-  try { cs = getComputedStyle(el); } catch (e) { continue; }   // an element the engine cannot wrap
-  if (cs.display === 'none' || cs.display === 'contents' || cs.visibility !== 'visible') continue;
-  const r = el.getClientRects()[0];
+  let visible = true;   // display: none and contents have no rects; a hidden element is skipped here
+  try { visible = getComputedStyle(el).visibility === 'visible'; } catch (e) {}
+  if (!visible) continue;
+  let r;
+  try { r = el.getClientRects()[0]; } catch (e) { continue; }   // an element the engine cannot wrap
   if (!r || r.width <= 0 || r.height <= 0) continue;
   const x = r.left + r.width / 2, y = r.top + r.height / 2;
   if (!(x >= 0 && y >= 0 && x < width && y < height)) continue;

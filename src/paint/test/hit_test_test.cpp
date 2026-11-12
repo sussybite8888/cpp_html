@@ -293,15 +293,63 @@ TEST(PaintHitTest, CaretOffsetFollowsTheNearestCharacterBoundary) {
 
 TEST(PaintHitTest, TheNearestPositionIsFoundOffTheText) {
   HitPage p("#t{margin:0;width:100px;height:100px}#e{width:50px;height:30px}", "<div id=t>one two three</div><div id=e></div>");
-  RefPtr<dom::CaretPosition> below = caretPositionFromPoint(*p.doc, 10, 90);   // under the last line of #t
+  dom::Node* text = p.el("t")->firstChild();
+  // Below the last line of the block, whatever the x: the end of that line (Chrome); above the first one it would be the start.
+  RefPtr<dom::CaretPosition> below = caretPositionFromPoint(*p.doc, 10, 90);
   ASSERT_TRUE(below != nullptr);
-  EXPECT_EQ(&below->offsetNode(), p.el("t")->firstChild());
-  EXPECT_GT(below->offset(), 0u);
+  EXPECT_EQ(&below->offsetNode(), text);
+  EXPECT_EQ(below->offset(), 13u);
   RefPtr<dom::CaretPosition> empty = caretPositionFromPoint(*p.doc, 10, 120);   // inside the empty #e
   ASSERT_TRUE(empty != nullptr);
   EXPECT_EQ(&empty->offsetNode(), p.el("e"));
   EXPECT_EQ(empty->offset(), 0u);
   EXPECT_TRUE(caretPositionFromPoint(*p.doc, -5, 0) == nullptr);
+}
+
+TEST(PaintHitTest, TheCanvasAndTheLinesOfTheDocumentGiveTheStartOrTheEnd) {
+  HitPage p("#a{position:absolute;left:100px;top:50px;width:60px}#b{position:absolute;left:100px;top:120px;width:200px}",
+            "<div id=a>aaa bbb ccc</div><div id=b>second</div>");
+  // Nothing is under the point, which is above the whole page: the root's nearest content is entered.
+  RefPtr<dom::CaretPosition> top = caretPositionFromPoint(*p.doc, 10, 5);
+  ASSERT_TRUE(top != nullptr);
+  EXPECT_EQ(&top->offsetNode(), p.doc->body());
+  EXPECT_EQ(top->offset(), 0u);
+  // Above the first line of #a (inside its box, as it has padding): its start whatever x is; below the last line: its end.
+  HitPage q("#a{margin:0;padding:20px 0;width:60px;font:16px monospace}", "<div id=a>aaa bbb ccc</div>");
+  dom::Node* text = q.el("a")->firstChild();
+  for (double x : {1.0, 30.0, 59.0}) {
+    RefPtr<dom::CaretPosition> above = caretPositionFromPoint(*q.doc, x, 5);
+    ASSERT_TRUE(above != nullptr);
+    EXPECT_EQ(&above->offsetNode(), text);
+    EXPECT_EQ(above->offset(), 0u) << x;
+    RefPtr<dom::CaretPosition> beneath = caretPositionFromPoint(*q.doc, x, 20 + 3 * 20 + 15);
+    ASSERT_TRUE(beneath != nullptr);
+    EXPECT_EQ(&beneath->offsetNode(), text);
+    EXPECT_EQ(beneath->offset(), 11u) << x;
+  }
+}
+
+TEST(PaintHitTest, RightToLeftLinesStartOnTheRight) {
+  HitPage p("#a{direction:rtl;margin:0;width:200px;font:16px monospace}", "<div id=a>abc</div>");
+  dom::Node* text = p.el("a")->firstChild();
+  // The text sits at the right edge; a point to its left is beyond the end of the line.
+  RefPtr<dom::CaretPosition> left = caretPositionFromPoint(*p.doc, 2, 5);
+  ASSERT_TRUE(left != nullptr);
+  EXPECT_EQ(&left->offsetNode(), text);
+  EXPECT_EQ(left->offset(), 3u);
+}
+
+TEST(PaintHitTest, TablesAndControlsAreNotEnteredFromOutside) {
+  HitPage p("table{margin:0;border-spacing:0}td{padding:0;width:40px;height:20px}#sel{display:block;width:100px;height:20px}",
+            "<table id=t><tr><td>cell</td></tr></table><select id=sel><option>x</option></select>");
+  RefPtr<dom::CaretPosition> before = caretPositionFromPoint(*p.doc, 100, 10);   // to the right of the table: after it
+  ASSERT_TRUE(before != nullptr);
+  EXPECT_EQ(&before->offsetNode(), p.doc->body());
+  EXPECT_EQ(before->offset(), 1u);
+  RefPtr<dom::CaretPosition> control = caretPositionFromPoint(*p.doc, 150, 30);   // beyond the select: before it
+  ASSERT_TRUE(control != nullptr);
+  EXPECT_EQ(&control->offsetNode(), p.doc->body());
+  EXPECT_EQ(control->offset(), 1u);
 }
 
 TEST(PaintHitTest, QuoteTextBelongsToTheEnclosingBlock) {
