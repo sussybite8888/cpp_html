@@ -1,0 +1,53 @@
+{
+  "partials": {
+    "Element": {
+      "idl": ["cssom-view.idl"],
+      "header": "bindings/custom/layout/layout_glue.h",
+      "freeFunctions": "web::bindings::layoutglue",
+      "members": {
+        "getClientRects": {}, "getBoundingClientRect": {}, "checkVisibility": {}, "scrollIntoView": {},
+        "scroll": {}, "scrollTo": {}, "scrollBy": {}, "scrollTop": {}, "scrollLeft": {}, "scrollWidth": {},
+        "scrollHeight": {}, "clientTop": {}, "clientLeft": {}, "clientWidth": {}, "clientHeight": {},
+        "currentCSSZoom": {}
+      }
+    },
+    "HTMLElement": {
+      "idl": ["cssom-view.idl"],
+      "header": "bindings/custom/layout/layout_glue.h",
+      "freeFunctions": "web::bindings::layoutglue",
+      "members": {"offsetParent": {}, "offsetTop": {}, "offsetLeft": {}, "offsetWidth": {}, "offsetHeight": {}}
+    },
+    "Range": {
+      "idl": ["cssom-view.idl"],
+      "header": "bindings/custom/layout/layout_glue.h",
+      "freeFunctions": "web::bindings::layoutglue",
+      "members": {"getClientRects": {}, "getBoundingClientRect": {}}
+    },
+    "Document": {
+      "idl": ["cssom-view.idl"],
+      "header": "bindings/custom/layout/layout_glue.h",
+      "freeFunctions": "web::bindings::layoutglue",
+      "members": {"scrollingElement": {}}
+    }
+  },
+  "dictionaries": {
+    "ScrollIntoViewOptions": {
+      "header": "bindings/custom/layout/layout_glue.h",
+      "struct": "web::bindings::layoutglue::ScrollIntoViewOptions",
+      "fields": {"inline": "inlinePosition"}
+    },
+    "CheckVisibilityOptions": {"header": "layout/layout_types.h", "struct": "web::layout::CheckVisibilityOptions"}
+  },
+  "enums": {
+    "ScrollLogicalPosition": {
+      "header": "bindings/custom/layout/layout_glue.h",
+      "enum": "web::bindings::layoutglue::ScrollLogicalPosition",
+      "values": {"start": "Start", "center": "Center", "end": "End", "nearest": "Nearest"}
+    },
+    "ScrollIntoViewContainer": {
+      "header": "bindings/custom/layout/layout_glue.h",
+      "enum": "web::bindings::layoutglue::ScrollIntoViewContainer",
+      "values": {"all": "All", "nearest": "Nearest"}
+    }
+  }
+}

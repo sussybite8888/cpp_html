@@ -67,6 +67,50 @@ bool isFrameOwner(const dom::Element& e) {
          n == AtomicString("embed");
 }
 
+// One text box as Chrome reports it (DOMSnapshot textBoxes, Blink's LayoutText::GetTextBoxInfo): the part of a text fragment
+// that one OffsetMapping unit covers, so a fragment with collapsed white space inside gives several boxes. `rect` is in
+// viewport coordinates, [start, end) are DOM offsets in the Text node.
+struct TextBox {
+  gfx::DoubleRect rect;
+  uint32_t start, end;
+};
+
+void collectTextBoxes(const LayoutText& lt, std::vector<TextBox>& out) {
+  constexpr uint32_t kFlags = kIncludeScroll | kIncludeSticky | kIncludeAnchorScroll;
+  const bool horizontal = lt.parent() ? lt.parent()->style().isHorizontalWritingMode() : true;
+  for (const InlineFragmentRef& ref : lt.fragmentRefs()) {
+    PhysicalRect rect;
+    const PhysicalFragment* f = resolveInlineFragmentRef(ref, &rect);
+    if (!f || !f->isText() || f->layoutObject() != &lt) continue;
+    const auto& tf = static_cast<const PhysicalTextFragment&>(*f);
+    const OffsetMapping* mapping = tf.itemsData() ? tf.itemsData()->offsetMapping.get() : nullptr;
+    if (!mapping) {
+      out.push_back({mapLocalRectToAncestor(lt, rect, nullptr, kFlags).boundingBox(), tf.startOffset(), tf.endOffset()});
+      continue;
+    }
+    const auto pieces = mapping->textBoxPieces(lt, tf.startOffset(), tf.endOffset());
+    const ShapeResultView& shape = tf.shape();
+    for (const auto& piece : pieces) {
+      PhysicalRect r = rect;
+      if (shape.result && (piece.contentStart != tf.startOffset() || piece.contentEnd != tf.endOffset())) {
+        // The piece is a sub-range of the fragment: its edges are the glyph positions of the range ends.
+        const float base = shape.result->positionForOffset(tf.startOffset());
+        const float a = shape.result->positionForOffset(piece.contentStart) - base,
+                    b = shape.result->positionForOffset(piece.contentEnd) - base;
+        const LayoutUnit lo = LayoutUnit::fromFloatRound(std::min(a, b)), hi = LayoutUnit::fromFloatRound(std::max(a, b));
+        if (horizontal) {
+          r.offset.left += lo;
+          r.size.width = hi - lo;
+        } else {
+          r.offset.top += lo;
+          r.size.height = hi - lo;
+        }
+      }
+      out.push_back({mapLocalRectToAncestor(lt, r, nullptr, kFlags).boundingBox(), piece.domStart, piece.domEnd});
+    }
+  }
+}
+
 class Dumper {
  public:
   Dumper(dom::Document& d, LayoutView& v, const LayoutJsonOptions& o) : doc_(d), view_(v), options_(o) {
@@ -101,7 +145,7 @@ class Dumper {
   JsonValue documentJson() {
     JsonValue d = JsonValue::object();
     double sw = view_.documentRect().width.toDouble(), sh = view_.documentRect().height.toDouble();
-    if (dom::Element* se = doc_.scrollingElement()) {
+    if (dom::Element* se = scrollingElement(doc_)) {
       sw = scrollWidth(*se);
       sh = scrollHeight(*se);
     }
@@ -178,13 +222,20 @@ class Dumper {
       n.set("box", box);
       if (!onlyBox) n.set("rects", std::move(list));
     }
+    // layout_dump.js: a box (not an inline, table row, row group or column) whose computed overflow-x or overflow-y is
+    // auto, scroll or hidden.
     const LayoutObject* o = e.layoutObject();
-    if (o && !o->isText()) {
+    if (o && !o->isText() && rects->length() > 0) {
       using style::EOverflow;
+      using style::EDisplay;
       auto scrolls = [](EOverflow v) {
         return v == EOverflow::Auto || v == EOverflow::Scroll || v == EOverflow::Hidden;
       };
-      if (scrolls(o->style().overflowX()) || scrolls(o->style().overflowY())) {
+      const EDisplay d = o->style().display();
+      const bool nonContainer = d == EDisplay::Inline || d == EDisplay::Contents || d == EDisplay::None ||
+                                d == EDisplay::TableRow || d == EDisplay::TableRowGroup || d == EDisplay::TableHeaderGroup ||
+                                d == EDisplay::TableFooterGroup || d == EDisplay::TableColumn || d == EDisplay::TableColumnGroup;
+      if (!nonContainer && (scrolls(o->style().overflowX()) || scrolls(o->style().overflowY()))) {
         n.set("scroll", JsonValue(JsonValue::Array{r64(scrollLeft(e)), r64(scrollTop(e)), r64(scrollWidth(e)),
                                                    r64(scrollHeight(e)), r64(clientWidth(e)), r64(clientHeight(e))}));
       }
@@ -214,30 +265,31 @@ class Dumper {
     return list;
   }
 
-  // One entry per PhysicalTextFragment of each child Text node (no merging), [x, y, w, h, start, end].
+  // One entry per child Text node that has boxes, one fragment per text box (a PhysicalTextFragment cut by the units of
+  // its OffsetMapping, as Chrome's DOMSnapshot reports them), [x, y, w, h, start, end]. The boxes of a ::first-letter
+  // belong to the Text node too (they come first), as the reference attributes them. Text inside <option> has none.
   JsonValue textJson(dom::Element& e) {
     JsonValue list = JsonValue::array();
+    if (e.isHTMLElement() && e.localName() == AtomicString("option")) return list;
     unsigned child = 0;
     for (dom::Node* c = e.firstChild(); c; c = c->nextSibling(), ++child) {
       if (!c->isTextNode() || !c->layoutObject() || !c->layoutObject()->isText()) continue;
       const auto& lt = static_cast<const LayoutText&>(*c->layoutObject());
+      std::vector<TextBox> boxes;
+      // firstLetterPart() is the ::first-letter box split off this text; its text object holds the letters.
+      if (const LayoutObject* part = lt.firstLetterPart()) {
+        for (const LayoutObject* d = part->isText() ? part : part->firstChild(); d; d = d->nextInPreOrder(part))
+          if (d->isText()) collectTextBoxes(static_cast<const LayoutText&>(*d), boxes);
+      }
+      collectTextBoxes(lt, boxes);
+      if (boxes.empty()) continue;
       JsonValue fragments = JsonValue::array();
-      for (const InlineFragmentRef& ref : lt.fragmentRefs()) {
-        PhysicalRect rect;
-        const PhysicalFragment* f = resolveInlineFragmentRef(ref, &rect);
-        if (!f || !f->isText() || f->layoutObject() != &lt) continue;
-        const auto& tf = static_cast<const PhysicalTextFragment&>(*f);
-        gfx::DoubleRect r = mapLocalRectToAncestor(lt, rect, nullptr, kIncludeScroll | kIncludeSticky |
-                                                                          kIncludeAnchorScroll).boundingBox();
-        const OffsetMapping* m = tf.itemsData() ? tf.itemsData()->offsetMapping.get() : nullptr;
-        uint32_t start = m ? m->domOffsetFor(lt, tf.startOffset(), false) : tf.startOffset();
-        uint32_t end = m ? m->domOffsetFor(lt, tf.endOffset(), false) : tf.endOffset();
-        JsonValue fr = rectJson(r.x + scrollX_, r.y + scrollY_, r.width, r.height);
-        fr.push(start);
-        fr.push(end);
+      for (const TextBox& b : boxes) {
+        JsonValue fr = offsetRect(b.rect);
+        fr.push(b.start);
+        fr.push(b.end);
         fragments.push(std::move(fr));
       }
-      if (!fragments.size()) continue;
       JsonValue entry = JsonValue::object();
       entry.set("child", child);
       entry.set("length", static_cast<dom::Text*>(c)->length());
@@ -247,23 +299,31 @@ class Dumper {
     return list;
   }
 
+  // Pseudo-elements with a box. Chrome's DOMSnapshot gives a pseudo the bounds of its last text layout object (its own
+  // box is lost when it has none: [0, 0, 0, 0]); the text rects are those of its generated text. The text of a
+  // ::first-letter is reported under the Text node, so its list is empty.
   JsonValue pseudoJson(dom::Element& e) {
     JsonValue list = JsonValue::array();
     e.forEachPseudoElementData([&](const dom::PseudoKey& key, const std::shared_ptr<const style::ComputedStyle>&,
                                    LayoutObject* o) {
       std::string type = pseudoType(key);
       if (!o || type.empty()) return;
-      std::vector<gfx::DoubleQuad> quads = mapLocalQuadsToViewport(*o);
-      if (quads.empty()) return;
-      gfx::DoubleRect box = quads.front().boundingBox();
-      for (const auto& q : quads) box = box.uniteEvenIfEmpty(q.boundingBox());
+      if (!o->isBox() && !o->isInline() && !o->isText()) return;
+      const bool firstLetter = key.id == dom::PseudoId::FirstLetter;
+      std::vector<TextBox> boxes;
+      auto visitText = [&](const LayoutObject& d) {
+        if (d.isText() && (firstLetter || !d.node())) collectTextBoxes(static_cast<const LayoutText&>(d), boxes);
+      };
+      visitText(*o);
+      for (const LayoutObject* d = o->firstChild(); d; d = d->nextInPreOrder(o)) visitText(*d);
+      if (o->isBox() && static_cast<const LayoutBox*>(o)->firstFragment() == nullptr && boxes.empty() && !o->isInline())
+        return;  // no box at all (display: none cannot get here; content-visibility skipped)
       JsonValue entry = JsonValue::object();
       entry.set("type", type);
-      entry.set("box", offsetRect(box));
+      entry.set("box", boxes.empty() ? rectJson(0, 0, 0, 0) : offsetRect(boxes.back().rect));
       JsonValue text = JsonValue::array();
-      for (const LayoutObject* d = o->firstChild(); d; d = d->nextInPreOrder(o))
-        if (d->isText() && !d->node())
-          for (const gfx::DoubleQuad& q : mapLocalQuadsToViewport(*d)) text.push(offsetRect(q.boundingBox()));
+      if (!firstLetter)
+        for (const TextBox& b : boxes) text.push(offsetRect(b.rect));
       entry.set("text", std::move(text));
       list.push(std::move(entry));
     });

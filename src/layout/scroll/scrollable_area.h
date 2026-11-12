@@ -11,25 +11,15 @@
 #include "gfx/geometry.h"
 #include "layout/geometry/physical.h"
 #include "layout/layout_types.h"
+#include "style/types/scroll.h"
 
 namespace web::layout {
 
 class LayoutBox;
 
-// CSS Scroll Snap 1 values; style does not declare computed types for them yet (contract change requested: move to
-// style::ScrollSnapAlign / style::ScrollSnapType and alias here).
-struct ScrollSnapAlign {
-  enum class Value : uint8_t { None, Start, End, Center };
-  Value block = Value::None, inlineAxis = Value::None;
-  bool operator==(const ScrollSnapAlign&) const = default;
-};
-struct ScrollSnapType {
-  enum class Axis : uint8_t { None, X, Y, Block, Inline, Both };
-  enum class Strictness : uint8_t { Proximity, Mandatory };
-  Axis axis = Axis::None;
-  Strictness strictness = Strictness::Proximity;
-  bool operator==(const ScrollSnapType&) const = default;
-};
+// CSS Scroll Snap 1 values: the computed types of style (their shapes are identical by design).
+using ScrollSnapAlign = style::ScrollSnapAlign;
+using ScrollSnapType = style::ScrollSnapType;
 struct SnapAreaData {
   PhysicalRect rect;
   ScrollSnapAlign align;
