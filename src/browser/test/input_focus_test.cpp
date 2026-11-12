@@ -476,6 +476,21 @@ TEST(Focus, MouseFocusOrderAndRelatedTargets) {
   EXPECT_EQ(d.focused(), std::string("none"));
 }
 
+TEST(Focus, LabelClickFocusesItsControl) {
+  Doc d("<!doctype html><style>body{margin:0}</style><label id=l style='display:block;height:30px'>Name</label>"
+        "<input id=t><label id=l2 style='display:block;height:30px'>Box <input type=checkbox id=cb></label>");
+  d.setAttr("l", "for", "t");
+  int clicks = 0;
+  d.byId("cb")->addEventListener(AtomicString("click"), makeRef<dom::NativeEventListener>([&](dom::Event&) { ++clicks; }));
+  gfx::Point l = d.center("l");
+  d.click(l.x, l.y);
+  EXPECT_EQ(d.focused(), std::string("t"));
+  d.click(5, d.center("l2").y);  // the label text: the checkbox is clicked once and focused
+  EXPECT_EQ(clicks, 1);
+  EXPECT_EQ(d.focused(), std::string("cb"));
+  EXPECT_TRUE(static_cast<html::HTMLInputElement*>(d.byId("cb"))->checked());
+}
+
 TEST(Focus, ScriptFocusBlurAndRelatedTarget) {
   Doc d(kFocusables);
   d.record(kFocusTypes);
@@ -499,7 +514,7 @@ TEST(Focus, FixupBlursAnElementThatStopsBeingFocusable) {
   static_cast<html::HTMLElement*>(d.byId("b1"))->focus();
   d.take();
   d.setAttr("b1", "style", "display:none");
-  runFrames(d.page, 1);
+  runFrames(d.page, 2);  // the style update of the first frame, the fixup at the start of the next
   EXPECT_EQ(d.take(), std::string("b1 blur r=null,b1 focusout r=null"));
   EXPECT_TRUE(d.document().activeElement() == d.document().body());
 }

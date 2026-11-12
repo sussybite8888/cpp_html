@@ -409,9 +409,11 @@ void FocusController::runFocusFixup(dom::Document& document) {
   Frame* frame = frameOf(document);
   if (!focused || !frame || frame->isDetached() || &frame->page() != &page_) return;
   if (auto* owner = dynamic_cast<html::HTMLFrameOwnerElement*>(focused); owner && frame->childFor(*owner)) return;
-  document.updateStyleAndLayoutIfNeeded();
-  focused = document.focusedElement();
-  if (!focused || isFocusableArea(*focused)) return;
+  // The style and layout tree of the last rendering update decide, without forcing a new one here (Chrome clears the
+  // focus from a task after the style update that took the element away, so a frame later too).
+  if (frame->lifecycleState() < DocumentLifecycle::LayoutTreeClean && frame->lifecycleState() != DocumentLifecycle::VisualUpdatePending)
+    return;
+  if (isFocusableArea(*focused)) return;
   if (&focusedFrame() == frame) moveFocus(*frame, nullptr, FocusType::None, FocusOptions{true, false, false});
   else document.setFocusedElement(nullptr);
 }

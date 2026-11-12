@@ -30,6 +30,7 @@
 #include "dom/geometry/dom_rect.h"
 #include "dom/node_traversal.h"
 #include "generated/css/keyword_ids.h"
+#include "html/elements/forms/html_controls.h"
 #include "html/elements/interactive/close_watcher.h"
 #include "html/elements/interactive/html_dialog_element.h"
 #include "html/elements/interactive/popover.h"
@@ -316,12 +317,21 @@ void EventHandler::updateBoundary(dom::Element* newTargetIn, const PlatformMouse
   }
 }
 
-// The mouse left this frame (into another frame, or out of the window).
+// The mouse left this frame (into another frame, or out of the window). `e` is in this frame's coordinates.
 void EventHandler::leaveFrame(const PlatformMouseEvent& e) {
-  if (subframeUnderMouse_ && isChildOf(frame_, subframeUnderMouse_)) subframeUnderMouse_->eventHandler().leaveFrame(e);
+  if (subframeUnderMouse_ && isChildOf(frame_, subframeUnderMouse_)) leaveSubframe(e);
   subframeUnderMouse_ = nullptr;
   mouseInside_ = false;
   if (elementUnderMouse_) updateBoundary(nullptr, e, -1);
+}
+
+void EventHandler::leaveSubframe(const PlatformMouseEvent& e) {
+  Frame* child = subframeUnderMouse_;
+  subframeUnderMouse_ = nullptr;
+  if (!isChildOf(frame_, child)) return;
+  PlatformMouseEvent inner = e;
+  inner.position = e.position - child->ownerContentOrigin();
+  child->eventHandler().leaveFrame(inner);
 }
 
 // --- pointer capture (Pointer Events 3 §10) ------------------------------------------------------------------------
@@ -431,8 +441,8 @@ bool EventHandler::handleMouse(const PlatformMouseEvent& input) {
     } else {
       fakeMoveQueued_ = true;
     }
-    if (subframeUnderMouse_ && subframeUnderMouse_ != child && isChildOf(frame_, subframeUnderMouse_))
-      subframeUnderMouse_->eventHandler().leaveFrame(e);
+    if (subframeUnderMouse_ && subframeUnderMouse_ != child) leaveSubframe(e);
+    if (alive.expired() || frame_.isDetached() || !isChildOf(frame_, child)) return false;
     subframeUnderMouse_ = child;
     if (e.type == PlatformMouseEvent::Down) capturingSubframe_ = child;
     if (e.type == PlatformMouseEvent::Up && e.buttons == 0) capturingSubframe_ = nullptr;
@@ -444,8 +454,7 @@ bool EventHandler::handleMouse(const PlatformMouseEvent& input) {
     return child->eventHandler().handleMouse(inner);
   }
   if (subframeUnderMouse_) {
-    if (isChildOf(frame_, subframeUnderMouse_)) subframeUnderMouse_->eventHandler().leaveFrame(e);
-    subframeUnderMouse_ = nullptr;
+    leaveSubframe(e);
     if (alive.expired() || frame_.isDetached()) return false;
   }
   if (e.type == PlatformMouseEvent::Up && e.buttons == 0) capturingSubframe_ = nullptr;
@@ -609,10 +618,32 @@ void EventHandler::dispatchClick(dom::Element& releaseTarget, const PlatformMous
   }
   if (!common) return;
   std::weak_ptr<bool> alive = alive_;
-  dispatchMouseEvent(e.button == 0 ? "click" : "auxclick", *common, e, e.button, e.buttons, count, true, nullptr, true);
+  bool clickOk = dispatchMouseEvent(e.button == 0 ? "click" : "auxclick", *common, e, e.button, e.buttons, count, true,
+                                    nullptr, true);
+  if (alive.expired() || frame_.isDetached()) return;
+  if (clickOk && e.button == 0) focusLabeledControl(*common);
   if (alive.expired() || frame_.isDetached()) return;
   if (e.button == 0 && count == 2 && common->isConnected())
     dispatchMouseEvent("dblclick", *common, e, e.button, e.buttons, count, true);
+}
+
+// HTML §4.10.4: a mouse click on a label (not on interactive content inside it) focuses its labeled control, as
+// Blink's HTMLLabelElement does. Deviation: Blink focuses before its simulated click on the control; html's label
+// activation behaviour runs inside the click dispatch, so the focus comes after that click here (contract request).
+void EventHandler::focusLabeledControl(dom::Element& clicked) {
+  html::HTMLLabelElement* label = nullptr;
+  for (dom::Element* e = &clicked; e; e = e->parentElement()) {
+    if (auto* l = dynamic_cast<html::HTMLLabelElement*>(e)) {
+      label = l;
+      break;
+    }
+    if (e != &clicked && e->isInteractiveContent()) return;
+  }
+  if (!label || (&clicked != label && clicked.isInteractiveContent())) return;
+  RefPtr<dom::Element> control = label->control();
+  if (!control || control->contains(&clicked)) return;
+  if (frame_.page().focusController().focusedElement() == control.get()) return;
+  frame_.page().focusController().setFocusedElement(control.get(), FocusType::Mouse, FocusOptions{true, false, false});
 }
 
 // CSS UI 4 §5.1 cursor: the target's computed cursor; auto is "text" over editable or selectable text and "default"
@@ -651,9 +682,8 @@ void EventHandler::runPendingHoverUpdate() {
     updateBoundary(target.get(), e, -1);
     return;
   }
-  if (subframeUnderMouse_ && isChildOf(frame_, subframeUnderMouse_)) {
-    subframeUnderMouse_->eventHandler().leaveFrame(e);
-    subframeUnderMouse_ = nullptr;
+  if (subframeUnderMouse_) {
+    leaveSubframe(e);
     if (alive.expired() || frame_.isDetached()) return;
   }
   updateBoundary(target.get(), e, -1);

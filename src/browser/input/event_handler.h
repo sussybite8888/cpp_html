@@ -120,6 +120,7 @@ class EventHandler {
   // Mouse
   bool dispatchMouseInFrame(const PlatformMouseEvent&, RefPtr<dom::Element> target);
   void leaveFrame(const PlatformMouseEvent&);
+  void leaveSubframe(const PlatformMouseEvent&);  // the child frame the mouse was in loses it
   void updateBoundary(dom::Element* newTarget, const PlatformMouseEvent&, int pointerButton);
   RefPtr<dom::Element> hitTest(gfx::Point position, Frame** childFrame, gfx::Point* childPosition);
   bool dispatchPointerEvent(const char* type, dom::Element& target, const PlatformMouseEvent&, int button, int buttons,
@@ -130,6 +131,7 @@ class EventHandler {
   dom::Element* captureTarget() const;
   void dispatchClick(dom::Element& releaseTarget, const PlatformMouseEvent&);
   void updateCursor(dom::Element* target);
+  void focusLabeledControl(dom::Element& clicked);
   void beforeTrustedPointerEvent(dom::Event& event, bool down);
   void notifyUserActivation();
   // Keyboard
