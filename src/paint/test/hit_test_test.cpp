@@ -11,6 +11,7 @@
 #include "dom/geometry/caret_position.h"
 #include "dom/range.h"
 #include "dom/shadow_root.h"
+#include "dom/character_data.h"
 #include "framework/test.h"
 #include "html/elements/html_element.h"
 #include "html/frame_owner.h"
@@ -401,12 +402,110 @@ TEST(PaintHitTest, ShadowTreesAreRetargetedForTheCaller) {
   // A caret position in the shadow tree is the host's unless the caller names the shadow root.
   RefPtr<dom::CaretPosition> hidden = caretPositionFromPoint(*p.doc, 10, 10);
   ASSERT_TRUE(hidden != nullptr);
-  EXPECT_EQ(&hidden->offsetNode(), p.el("h"));
+  EXPECT_EQ(&hidden->offsetNode(), p.doc->body());   // the host's place in its parent (CSSOM View §7), not the host
+  EXPECT_EQ(hidden->offset(), 0u);
   CaretPositionFromPointOptions options;
   options.shadowRoots.push_back(shadow);
   RefPtr<dom::CaretPosition> shown = caretPositionFromPoint(*p.doc, 10, 10, options);
   ASSERT_TRUE(shown != nullptr);
   EXPECT_EQ(&shown->offsetNode(), inner);
+}
+
+TEST(PaintHitTest, NamingAnInnerShadowRootOpensTheOuterOne) {
+  HitPage p("#h{width:60px;height:60px}#m{width:60px;height:60px}", "<div id=h></div>");
+  ExceptionState es;
+  dom::ShadowRootInit init;
+  init.mode = dom::ShadowRootMode::Open;
+  RefPtr<dom::ShadowRoot> outer = p.el("h")->attachShadow(init, es);
+  RefPtr<dom::Element> mid = p.doc->createElement(AtomicString("div"), es);
+  mid->setAttribute(AtomicString("id"), AtomicString("m"), es);
+  outer->appendChild(mid, es);
+  RefPtr<dom::ShadowRoot> inner = mid->attachShadow(init, es);
+  RefPtr<dom::Text> text = p.doc->createTextNode(String("deep"));
+  RefPtr<dom::Element> leaf = p.doc->createElement(AtomicString("div"), es);
+  leaf->appendChild(text, es);
+  inner->appendChild(leaf, es);
+  p.engine->recalcStyle();
+  (void)p.engine->takeRecalcChanges();
+  p.layout();
+  CaretPositionFromPointOptions options;
+  RefPtr<dom::CaretPosition> none = caretPositionFromPoint(*p.doc, 2, 4, options);
+  ASSERT_TRUE(none != nullptr);
+  EXPECT_EQ(&none->offsetNode(), p.doc->body());
+  options.shadowRoots.push_back(outer);
+  RefPtr<dom::CaretPosition> outerOnly = caretPositionFromPoint(*p.doc, 2, 4, options);
+  ASSERT_TRUE(outerOnly != nullptr);
+  EXPECT_EQ(&outerOnly->offsetNode(), outer.get());   // the inner host's place in the outer root
+  EXPECT_EQ(outerOnly->offset(), 0u);
+  options.shadowRoots.clear();
+  options.shadowRoots.push_back(inner);
+  RefPtr<dom::CaretPosition> innerNamed = caretPositionFromPoint(*p.doc, 2, 4, options);
+  ASSERT_TRUE(innerNamed != nullptr);
+  EXPECT_EQ(&innerNamed->offsetNode(), text.get());
+}
+
+TEST(PaintHitTest, TextControlsReportTheOffsetInTheirValue) {
+  HitPage p("input,textarea{position:absolute;left:0;border:0;padding:0;margin:0;font:16px monospace;width:300px}#i{top:0}#ta{top:60px;height:80px}",
+            "<input id=i value='hello world'><textarea id=ta>abc\ndef</textarea>");
+  // The advance of a monospace character: where the caret leaves offset 0 is half of it.
+  double advance = 0;
+  for (double x = 0.5; x < 20 && advance == 0; x += 0.25) {
+    RefPtr<dom::CaretPosition> c = caretPositionFromPoint(*p.doc, x, 4);
+    if (c && c->offset() == 1) advance = x * 2;
+  }
+  ASSERT_GT(advance, 4.0);
+  RefPtr<dom::CaretPosition> third = caretPositionFromPoint(*p.doc, advance * 3 + 1, 4);
+  ASSERT_TRUE(third != nullptr);
+  EXPECT_EQ(&third->offsetNode(), p.el("i"));
+  EXPECT_EQ(third->offset(), 3u);
+  RefPtr<dom::CaretPosition> end = caretPositionFromPoint(*p.doc, 190, 4);
+  ASSERT_TRUE(end != nullptr);
+  EXPECT_EQ(end->offset(), 11u);
+  RefPtr<dom::CaretPosition> area = caretPositionFromPoint(*p.doc, advance * 2 + 1, 62);
+  ASSERT_TRUE(area != nullptr);
+  EXPECT_EQ(&area->offsetNode(), p.el("ta"));
+  EXPECT_EQ(area->offset(), 2u);
+  RefPtr<dom::CaretPosition> second = caretPositionFromPoint(*p.doc, advance * 2 + 1, 62 + 18);
+  ASSERT_TRUE(second != nullptr);
+  EXPECT_EQ(second->offset(), 6u);   // after "abc\n" and two characters
+  // Chrome's caretRangeFromPoint does not look inside a control: the position is before it.
+  RefPtr<dom::Range> range = caretRangeFromPoint(*p.doc, 5, 4);
+  ASSERT_TRUE(range != nullptr);
+  EXPECT_EQ(range->startContainer(), p.doc->body());
+  EXPECT_EQ(range->startOffset(), 0u);
+}
+
+TEST(PaintHitTest, ImageMapAreasAreNotListedAndHaveNoCaret) {
+  HitPage p("#i{display:block;width:100px;height:100px}",
+            "<img id=i usemap='#m' width=100 height=100><map name=m><area id=a shape=rect coords='0,0,50,50'></map>");
+  EXPECT_EQ(p.from(10, 10), p.el("a"));
+  std::vector<dom::Element*> list = elementsFromPoint(*p.doc, 10, 10);
+  ASSERT_EQ(list.size(), 3u);
+  EXPECT_EQ(list[0], p.el("i"));
+  EXPECT_TRUE(caretPositionFromPoint(*p.doc, 10, 10) == nullptr);
+}
+
+TEST(PaintHitTest, TextAddsNothingToTheListOfAnElementsBox) {
+  HitPage p("#f{float:left;width:40px;height:40px}#t{height:40px}", "<div id=f></div><div id=t>text beside the float</div>");
+  std::vector<dom::Element*> list = elementsFromPoint(*p.doc, 20, 10);
+  ASSERT_GE(list.size(), 2u);
+  EXPECT_EQ(list[0], p.el("f"));
+  EXPECT_EQ(list[1], p.el("t"));
+}
+
+// A ligature is split evenly among the characters it stands for (Chrome: ffi is three equal parts), so the offsets advance across it.
+TEST(PaintHitTest, CaretOffsetsAdvanceEvenlyInsideALigature) {
+  HitPage p("#t{margin:0;width:400px;font:32px 'Times New Roman',Times,'Hoefler Text',serif}", "<p id=t>office</p>");
+  // The caret rule's offsets, scanned along the line, must visit each of 0..6 and never skip or go back.
+  std::vector<uint32_t> seen;
+  for (double x = 0.5; x < 140; x += 0.5) {
+    RefPtr<dom::CaretPosition> c = caretPositionFromPoint(*p.doc, x, 16);
+    if (c && (seen.empty() || seen.back() != c->offset())) seen.push_back(c->offset());
+  }
+  ASSERT_FALSE(seen.empty());
+  for (size_t i = 1; i < seen.size(); ++i) EXPECT_EQ(seen[i], seen[i - 1] + 1) << "offsets step by one";
+  EXPECT_EQ(seen.front(), 0u);
+  EXPECT_EQ(seen.back(), 6u);
 }
 
 // --- image maps and frames --------------------------------------------------------------------------------------------

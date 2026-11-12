@@ -157,7 +157,7 @@ bool HitWalk::ownsSelfPaintingLayer(const layout::LayoutObject* o) const {
 bool HitWalk::belongsToInlineLayer(const layout::LayoutObject* o) const { return o && selfPaintingInlineFor(*o, layers_); }
 
 bool HitWalk::record(const layout::LayoutObject& object, dom::Node* nodeOverride, PhysicalOffset offset, const PlanePoint& local,
-                     const PhysicalBoxFragment* box) {
+                     const PhysicalBoxFragment* box, bool addToList) {
   dom::Node* node = nodeOverride;
   if (!node) {
     const layout::LayoutObject* withNode = &object;
@@ -180,6 +180,8 @@ bool HitWalk::record(const layout::LayoutObject& object, dom::Node* nodeOverride
   }
   if (!request_.has(HitTestRequest::ListBased)) return true;
   // Children are tested before their parents, so the list is top-most first; ancestors join when their own boxes are hit.
+  // Text adds nothing of its own (Chrome lists an element only when its own box is hit), and an image map's area is not listed.
+  if (!addToList) return false;
   if (listed_.insert(element).second) result_->listBased.push_back(element);
   return false;
 }
@@ -466,7 +468,7 @@ bool HitWalk::hitText(const layout::PhysicalTextFragment& t, PhysicalOffset offs
   // A list-based test lists what is under the point and nothing for the quote itself; the boxes around it list themselves.
   if (&target != &object && request_.has(HitTestRequest::ListBased)) return false;
   const bool first = !result_->layoutObject;
-  const bool stop = record(target, nullptr, offset, *local, nullptr);
+  const bool stop = record(target, nullptr, offset, *local, nullptr, false);
   if (first && result_->layoutObject && request_.has(HitTestRequest::TextOffsets))
     result_->textPosition = textPositionAt(t, {local->point.x - offset.left.toDouble(), local->point.y - offset.top.toDouble()});
   return stop;
@@ -494,7 +496,7 @@ bool HitWalk::hitReplacedContent(const PhysicalBoxFragment& f, PhysicalOffset of
   if ((kind == Kind::IFrame || kind == Kind::Frame) && request_.has(HitTestRequest::AllowChildFrameContent) &&
       !request_.has(HitTestRequest::ListBased) && depth_ < kMaxFrameDepth)
     return hitChildFrame(replaced, inContent, request_, *result_, depth_ + 1);
-  if (kind == Kind::Image || kind == Kind::Object)
+  if ((kind == Kind::Image || kind == Kind::Object) && !request_.has(HitTestRequest::ListBased))
     if (dom::Element* area = imageMapAreaAt(replaced, f, {local.point.x - offset.left.toDouble(), local.point.y - offset.top.toDouble()}))
       return record(replaced, area, offset, local, &f);
   return false;

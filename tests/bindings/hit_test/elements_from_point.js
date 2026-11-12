@@ -44,3 +44,15 @@ test(() => {
   assert_equals(ids(document.elementsFromPoint(5, 30)), 'b a body html', 'a block over a block');
   assert_equals(ids(document.elementsFromPoint(5, 5)), 's a body html', 'inline content in front of its block');
 }, 'inline content and overlapping blocks');
+
+test(() => {
+  setup('#f{float:left;width:40px;height:40px}#t{height:40px}', '<div id=f></div><div id=t>text beside the float</div>');
+  assert_equals(ids(document.elementsFromPoint(20, 10)), 'f t body html', 'text adds nothing of its own, its block does when its box is hit');
+  assert_equals(ids(document.elementsFromPoint(100, 10)), 't body html');
+}, 'text beside a float');
+
+test(() => {
+  setup('', '<img id=m usemap="#mp" width=100 height=100 style="display:block"><map name=mp><area id=a shape=rect coords="0,0,50,50"></map>');
+  assert_equals(document.elementFromPoint(10, 10).id, 'a', 'the area is what is hit');
+  assert_equals(ids(document.elementsFromPoint(10, 10)), 'm body html', 'but the list has the image only');
+}, 'image map areas');

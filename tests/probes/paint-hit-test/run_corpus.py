@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs center.js on corpus pages with Chrome (cached in chrome/) and html_render and compares what elementFromPoint finds.
+"""Runs center.js on corpus pages with Chrome (cached as chrome/<page>.chrome.json, page path with / as __, exactly as chrome_ref.mjs wrote it) and html_render and compares what elementFromPoint finds.
 
   python3 tests/probes/paint-hit-test/run_corpus.py --html-render build-x/apps/html_render/html_render [--area text] [--glob 'flex-*'] [--jobs 2]
 
@@ -22,13 +22,10 @@ def run(cmd):
 
 def one(page, html_render):
     name = os.path.relpath(page, os.path.join(ROOT, 'tests/pages')).replace('/', '__')[:-5]
-    ref, out = os.path.join(CACHE, name + '.json'), os.path.join(CACHE, name + '.ours.tmp')
+    ref, out = os.path.join(CACHE, name + '.chrome.json'), os.path.join(CACHE, name + '.ours.tmp')
     try:
         if not os.path.exists(ref):
             run(['node', os.path.join(ROOT, 'tools/chrome/chrome_ref.mjs'), page, '--probe', PROBE, '--out', ref])
-            if os.path.exists(ref):
-                with open(ref) as f: data = json.load(f)
-                with open(ref, 'w') as f: json.dump(data, f, separators=(',', ':'))
         run([MEMCAP, '-m', '1024', html_render, page, '--probe', PROBE, '--out', out])
         with open(ref) as f: expected = {r['node']: r for r in json.load(f)}
         with open(out) as f: got = json.load(f)

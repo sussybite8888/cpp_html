@@ -11,7 +11,9 @@
 #include "dom/geometry/dom_rect.h"
 #include "dom/range.h"
 #include "dom/shadow_root.h"
+#include "html/elements/embedded/html_map_area.h"
 #include "html/elements/forms/html_input_element.h"
+#include "html/elements/forms/html_textarea_element.h"
 #include "layout/cssom_view.h"
 #include "layout/inline/inline_item.h"
 #include "layout/layout_object.h"
@@ -287,16 +289,45 @@ std::optional<Position> positionInBox(const PhysicalBoxFragment& box, PhysicalOf
   return positionForBox(*object, false);
 }
 
-// CSSOM View §7: a position inside a shadow tree the caller was not given is answered from the host that hides it. A text
-// control's inner editor is the one case that keeps its offset (the host's value offset, as the browser reports it).
-Position positionSeenFrom(Position pos, const std::vector<RefPtr<dom::ShadowRoot>>& allowed) {
+// A text field or textarea: a widget whose caret position is an offset in its value (CSSOM View §7, the text-entry step).
+bool isTextEntryWidget(const dom::Element& host) {
+  if (dynamic_cast<const html::HTMLTextAreaElement*>(&host)) return true;
+  const auto* input = dynamic_cast<const html::HTMLInputElement*>(&host);
+  return input && (html::forms::isTextInputType(input->inputType()) || input->inputType() == html::forms::InputType::Number);
+}
+
+// The offset in a text control's value of a position in its inner editor (a Text node holding the whole value, or the empty editor).
+uint32_t valueOffsetOf(const Position& pos) {
+  if (!pos.first || !pos.first->isTextNode()) return 0;
+  const dom::Node* editor = pos.first->parentNode();
+  const bool inEditor = editor && editor->isElementNode() && static_cast<const dom::Element*>(editor)->idAttribute() == "inner-editor";
+  return inEditor ? pos.second : 0;
+}
+
+// Whether `root` is a shadow-including inclusive ancestor of a root the caller named.
+bool isNamedByCaller(const dom::ShadowRoot& root, const std::vector<RefPtr<dom::ShadowRoot>>& allowed) {
+  for (const RefPtr<dom::ShadowRoot>& named : allowed) {
+    const dom::ShadowRoot* r = named.get();
+    for (int guard = 0; r && guard < 64; ++guard) {
+      if (r == &root) return true;
+      dom::ContainerNode& up = r->host().treeScope().rootNode();
+      r = up.isShadowRoot() ? static_cast<const dom::ShadowRoot*>(&up) : nullptr;
+    }
+  }
+  return false;
+}
+
+// CSSOM View §7: a position inside a shadow tree the caller did not name is answered from outside it: the text entry widget
+// that hosts a user-agent inner editor with the offset in its value, otherwise the host's place in its parent. Chrome's
+// caretRangeFromPoint (`textControlOffsets` false) never looks inside a control.
+Position positionSeenFrom(Position pos, const std::vector<RefPtr<dom::ShadowRoot>>& allowed, bool textControlOffsets) {
   for (int guard = 0; pos.first && guard < 64; ++guard) {
     auto* root = pos.first->treeScope().rootNode().isShadowRoot() ? static_cast<dom::ShadowRoot*>(&pos.first->treeScope().rootNode()) : nullptr;
     if (!root) break;
-    const bool opened = !root->isUserAgent() && std::any_of(allowed.begin(), allowed.end(), [&](const RefPtr<dom::ShadowRoot>& r) { return r.get() == root; });
-    if (opened) break;
+    if (!root->isUserAgent() && isNamedByCaller(*root, allowed)) break;
     dom::Element& host = root->host();
-    pos = {&host, 0};   // Chrome gives no offset inside a user-agent shadow tree (a text control's value): the start of the host
+    if (textControlOffsets && root->isUserAgent() && isTextEntryWidget(host)) pos = {&host, valueOffsetOf(pos)};
+    else pos = beforeNode(host, false);
   }
   return pos;
 }
@@ -304,6 +335,8 @@ Position positionSeenFrom(Position pos, const std::vector<RefPtr<dom::ShadowRoot
 std::optional<Position> positionAt(dom::Document& document, double x, double y) {
   HitTestResult result;
   if (!hitDocumentAt(document, x, y, HitTestRequest::ReadOnly | HitTestRequest::Active | HitTestRequest::TextOffsets, result)) return std::nullopt;
+  // Measured in Chrome: over an image map's area there is no caret position.
+  if (dynamic_cast<const html::HTMLAreaElement*>(result.innerNode)) return std::nullopt;
   if (result.textPosition) return Position{result.textPosition->first, result.textPosition->second};
   if (result.boxFragment) {
     const PhysicalOffset origin{layout::LayoutUnit(result.boxOrigin.x), layout::LayoutUnit(result.boxOrigin.y)};
@@ -328,7 +361,7 @@ RefPtr<dom::CaretPosition> caretPositionFromPoint(dom::Document& document, doubl
 RefPtr<dom::CaretPosition> caretPositionFromPoint(dom::Document& document, double x, double y, const CaretPositionFromPointOptions& options) {
   std::optional<Position> pos = positionAt(document, x, y);
   if (!pos || !pos->first) return nullptr;
-  Position seen = positionSeenFrom(*pos, options.shadowRoots);
+  Position seen = positionSeenFrom(*pos, options.shadowRoots, true);
   if (!seen.first) return nullptr;
   return dom::CaretPosition::create(*seen.first, seen.second);
 }
@@ -336,7 +369,7 @@ RefPtr<dom::CaretPosition> caretPositionFromPoint(dom::Document& document, doubl
 RefPtr<dom::Range> caretRangeFromPoint(dom::Document& document, double x, double y) {
   std::optional<Position> pos = positionAt(document, x, y);
   if (!pos || !pos->first) return nullptr;
-  Position seen = positionSeenFrom(*pos, {});
+  Position seen = positionSeenFrom(*pos, {}, false);
   if (!seen.first) return nullptr;
   RefPtr<dom::Range> range = dom::Range::create(document);
   ExceptionState es;

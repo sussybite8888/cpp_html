@@ -51,7 +51,7 @@ class HitWalk {
   bool belongsToInlineLayer(const layout::LayoutObject*) const;
   // Fills the result for `object`'s node (or `nodeOverride`, an image map's area); true when the walk should stop.
   bool record(const layout::LayoutObject& object, dom::Node* nodeOverride, layout::PhysicalOffset offset, const PlanePoint& local,
-              const layout::PhysicalBoxFragment* box);
+              const layout::PhysicalBoxFragment* box, bool addToList = true);
 
   const PaintLayerTree& layers_;
   const PropertyTrees& trees_;

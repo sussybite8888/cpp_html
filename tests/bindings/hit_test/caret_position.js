@@ -71,9 +71,11 @@ test(() => {
   const sr = host.attachShadow({mode: 'open'});
   sr.innerHTML = '<style>#in{width:30px;height:30px}</style><div id=in>shadow</div>';
   const inner = sr.getElementById('in');
-  assert_equals(document.caretPositionFromPoint(2, 4).offsetNode, host, 'a position in a shadow tree is the host\'s ...');
+  const hidden = document.caretPositionFromPoint(2, 4);
+  assert_equals(hidden.offsetNode, document.body, 'a position in a shadow tree is the host\'s place in its parent ...');
+  assert_equals(hidden.offset, Array.prototype.indexOf.call(document.body.childNodes, host));
   assert_equals(document.caretPositionFromPoint(2, 4, {shadowRoots: [sr]}).offsetNode, inner.firstChild, '... unless the caller names the root');
-  assert_equals(document.caretPositionFromPoint(2, 4, {shadowRoots: []}).offsetNode, host);
+  assert_equals(document.caretPositionFromPoint(2, 4, {shadowRoots: []}).offsetNode, document.body);
   assert_throws_js(TypeError, () => document.caretPositionFromPoint(2, 4, {shadowRoots: [document.body]}));
 }, 'shadow trees');
 
@@ -86,9 +88,34 @@ test(() => {
 }, 'a closed shadow root can be named by the code that holds it');
 
 test(() => {
-  setup('', '<input id=i value="hello world" style="font:16px monospace;width:200px"><textarea id=ta style="position:absolute;top:60px;font:16px monospace">abc</textarea>');
-  const input = document.getElementById('i');
-  const cp = document.caretPositionFromPoint(10, 10);
-  assert_equals(cp.offsetNode, input, 'the inner editor of a text control is answered by the control');
+  setup('#outer{width:60px;height:60px}', '<div id=outer></div>');
+  const outer = document.getElementById('outer');
+  const sr1 = outer.attachShadow({mode: 'open'});
+  sr1.innerHTML = '<div id=mid style="width:60px;height:60px"></div>';
+  const sr2 = sr1.getElementById('mid').attachShadow({mode: 'open'});
+  sr2.innerHTML = '<div id=in style="width:30px;height:30px">deep</div>';
+  const deep = sr2.getElementById('in').firstChild;
+  assert_equals(document.caretPositionFromPoint(2, 4).offsetNode, document.body, 'both roots hidden');
+  assert_equals(document.caretPositionFromPoint(2, 4, {shadowRoots: [sr1]}).offsetNode, sr1, 'the outer root named: the position is the inner host\'s place in it');
+  assert_equals(document.caretPositionFromPoint(2, 4, {shadowRoots: [sr2]}).offsetNode, deep, 'naming the inner root opens the outer one too');
+}, 'nested shadow trees');
+
+test(() => {
+  setup('', '<input id=i value="hello world" style="position:absolute;left:0;top:0;border:0;padding:0;font:16px monospace;width:300px">' +
+            '<textarea id=ta style="position:absolute;left:0;top:60px;border:0;padding:0;font:16px monospace;width:300px;height:80px">abc\ndef</textarea>');
+  const input = document.getElementById('i'), ta = document.getElementById('ta');
+  const probe = (x, y) => { const cp = document.caretPositionFromPoint(x, y); return [cp.offsetNode, cp.offset]; };
+  const [n0, o0] = probe(1, 4);
+  assert_equals(n0, input, 'the position is in the text control');
+  assert_equals(o0, 0);
+  const advance = 9.6;   // one monospace character at 16px
+  const [n1, o1] = probe(advance * 3 + 1, 4);
+  assert_equals(n1, input);
+  assert_equals(o1, 3, 'an offset in the value');
+  assert_equals(probe(290, 4)[1], 11, 'beyond the text: the end of the value');
   assert_equals(document.elementFromPoint(10, 10), input);
-}, 'text controls');
+  const t1 = probe(advance * 2 + 1, 62);
+  assert_equals(t1[0], ta);
+  assert_equals(t1[1], 2);
+  assert_equals(probe(advance * 2 + 1, 62 + 18)[1], 4 + 2, 'the second line: after the newline');
+}, 'text controls report the offset in their value');
