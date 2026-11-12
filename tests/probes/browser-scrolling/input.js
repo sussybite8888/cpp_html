@@ -5,4 +5,4 @@ const log = window.__log;
 const moves = [];
 let last = 0;
 for (const [t, y] of log) { if (y !== last) { moves.push([t, y]); last = y; } }
-return {moves, events: window.__events};
+return {moves: moves.map((m) => m.join(':')).join(','), events: window.__events.map((e) => e.join(':')).join(',')};

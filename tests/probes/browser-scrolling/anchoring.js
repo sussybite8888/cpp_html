@@ -221,4 +221,5 @@ out.contentVisibilityBelow = await scenario(column(30), async (d, w, frames) => 
   $(d, 'k1').style.visibility = 'hidden'; $(d, 'k1').style.height = '10px'; await frames();
   return [w.scrollY];
 });
+for (const key of Object.keys(out)) out[key] = out[key].join(',');
 return out;

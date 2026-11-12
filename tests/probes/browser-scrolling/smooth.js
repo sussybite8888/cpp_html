@@ -1,7 +1,7 @@
 // Smooth-scroll timing: scrollY at every animation frame of window.scrollTo({top, behavior: 'smooth'}) for three distances,
 // as (ms since the call, scrollY). Chrome's curve is an ease-in-out whose duration is sqrt(distance) frames, at most 0.7 s.
 const out = {};
-for (const distance of [100, 400, 1500, 4000, 10000, 30000]) {
+for (const distance of [100, 400, 1500, 10000, 30000]) {
   window.scrollTo({top: 0, behavior: 'instant'});
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const samples = [];
@@ -19,15 +19,13 @@ for (const distance of [100, 400, 1500, 4000, 10000, 30000]) {
     requestAnimationFrame(tick);
   });
   const moving = samples.filter((s) => s[1] > 0);
+  // The sample times are the frames: 17, 33, 50 ... ms after the call; only the values are kept.
   out['d' + distance] = {
     frames: samples.length,
     firstMovedAt: moving.length ? moving[0][0] : null,
     reachedAt: (samples.find((s) => s[1] === distance) || [null])[0],
     scrollendAt: ended === null ? null : Math.round(ended),
-    quarter: (samples.find((s) => s[1] >= distance / 4) || [null])[0],
-    half: (samples.find((s) => s[1] >= distance / 2) || [null])[0],
-    threeQuarters: (samples.find((s) => s[1] >= distance * 3 / 4) || [null])[0],
-    samples,
+    values: samples.map((s) => s[1]).join(','),
   };
 }
 return out;

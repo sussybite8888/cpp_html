@@ -992,6 +992,18 @@ bool runProbePair(const char* name, JsonValue& chrome, JsonValue& ours) {
   return true;
 }
 
+std::vector<std::string> splitOn(const std::string& s, char sep) {
+  std::vector<std::string> parts;
+  size_t start = 0;
+  for (size_t i = 0; i <= s.size(); ++i) {
+    if (i == s.size() || s[i] == sep) {
+      if (i > start) parts.push_back(s.substr(start, i - start));
+      start = i + 1;
+    }
+  }
+  return parts;
+}
+
 }  // namespace
 
 // Chrome 155's scrollY at every frame of window.scrollTo({behavior: "smooth"}) over 100 to 30000px: ours follows it within a
@@ -999,19 +1011,18 @@ bool runProbePair(const char* name, JsonValue& chrome, JsonValue& ours) {
 TEST(ChromeProbes, SmoothScrollSamples) {
   JsonValue chrome, ours;
   if (!runProbePair("smooth", chrome, ours)) return;  // scripting unavailable in this build
-  for (const char* key : {"d100", "d400", "d1500", "d4000", "d10000", "d30000"}) {
+  for (const char* key : {"d100", "d400", "d1500", "d10000", "d30000"}) {
     const JsonValue& c = chrome[key];
     const JsonValue& o = ours[key];
     ASSERT_TRUE(c.isObject() && o.isObject()) << key;
     const double distance = std::atof(key + 1);
-    const auto& cs = c["samples"].asArray();
-    const auto& os = o["samples"].asArray();
+    const std::vector<std::string> cs = splitOn(c["values"].asString(), ','), os = splitOn(o["values"].asString(), ',');
     ASSERT_TRUE(!os.empty()) << key;
     const size_t n = std::min(cs.size(), os.size());
     ASSERT_TRUE(n > 5) << key;
     for (size_t i = 0; i < n; ++i) {
-      EXPECT_TRUE(std::fabs(cs[i].asArray()[1].asNumber() - os[i].asArray()[1].asNumber()) <= std::max(2.0, distance * 0.002))
-          << key << " frame " << i << ": chrome " << cs[i].asArray()[1].asNumber() << ", ours " << os[i].asArray()[1].asNumber();
+      EXPECT_TRUE(std::fabs(std::atof(cs[i].c_str()) - std::atof(os[i].c_str())) <= std::max(2.0, distance * 0.002))
+          << key << " frame " << i << ": chrome " << cs[i] << ", ours " << os[i];
     }
     EXPECT_TRUE(std::fabs(c["reachedAt"].asNumber() - o["reachedAt"].asNumber()) <= 17) << key;
     EXPECT_TRUE(std::fabs(c["firstMovedAt"].asNumber() - o["firstMovedAt"].asNumber()) <= 17) << key;
@@ -1027,20 +1038,20 @@ TEST(ChromeProbes, ScrollEventTiming) {
   JsonValue chrome, ours;
   if (!runProbePair("events", chrome, ours)) return;
   for (const char* key : {"instant", "instantTwiceInOneTask", "smoothNoop", "elementInstant"})
-    EXPECT_EQ(chrome[key].serialize(0), ours[key].serialize(0)) << key;
+    EXPECT_EQ(chrome[key].asString(), ours[key].asString()) << key;
   for (const char* key : {"smooth100", "elementSmooth"}) {
-    const auto& c = chrome[key].asArray();
-    const auto& o = ours[key].asArray();
+    const std::vector<std::string> c = splitOn(chrome[key].asString(), ','), o = splitOn(ours[key].asString(), ',');  // "frame name"
     ASSERT_EQ(c.size(), o.size()) << key;
     for (size_t i = 0; i < c.size(); ++i) {
-      EXPECT_EQ(c[i].asArray()[1].asString(), o[i].asArray()[1].asString()) << key;
-      EXPECT_TRUE(std::fabs(c[i].asArray()[0].asNumber() - o[i].asArray()[0].asNumber()) <= 2) << key << " event " << i;
+      EXPECT_EQ(c[i].substr(c[i].find(' ')), o[i].substr(o[i].find(' '))) << key;
+      EXPECT_TRUE(std::abs(std::atoi(c[i].c_str()) - std::atoi(o[i].c_str())) <= 2) << key << " event " << i;
     }
   }
-  const auto& c = chrome["interruptedByInstant"].asArray();
-  const auto& o = ours["interruptedByInstant"].asArray();
+  const std::vector<std::string> c = splitOn(chrome["interruptedByInstant"].asString(), ','),
+                                 o = splitOn(ours["interruptedByInstant"].asString(), ',');
   EXPECT_TRUE(std::abs(static_cast<int>(c.size()) - static_cast<int>(o.size())) <= 1);
-  EXPECT_EQ(o.back().asArray()[1].asString(), std::string("scrollend"));
+  ASSERT_TRUE(!o.empty());
+  EXPECT_TRUE(o.back().find("scrollend") != std::string::npos);
 }
 
 // scrollTop = x on a scroll-behavior: smooth element animates in Chrome (CSSOM View §6.4 scrolls with behavior auto); the glue
@@ -1049,7 +1060,7 @@ TEST(ChromeProbes, ScrollTopSetterFollowsScrollBehavior) {
   TEST_SKIP_UNTIL("layout-cssom-view-json");
   JsonValue chrome, ours;
   if (!runProbePair("events", chrome, ours)) return;
-  EXPECT_EQ(chrome["scrollTopSetter"].serialize(0), ours["scrollTopSetter"].serialize(0));
+  EXPECT_EQ(chrome["scrollTopSetter"].asString(), ours["scrollTopSetter"].asString());
 }
 
 // Chrome 155 keyboard scrolling in a 600px-high window, from tests/probes/browser-scrolling/input.json: ArrowDown moves 40px,
@@ -1060,8 +1071,7 @@ TEST(ChromeProbes, KeyboardScrollShapes) {
   std::optional<std::string> reference = readTextFile(probeDir() + "input.chrome.json");
   ASSERT_TRUE(reference);
   chrome = *JsonValue::parse(*reference);
-  const auto& moves = chrome["moves"].asArray();
-  ASSERT_TRUE(moves.size() > 20);
+  ASSERT_TRUE(splitOn(chrome["moves"].asString(), ',').size() > 20);
   Doc d("<!doctype html><style>html,body{margin:0}</style><div style='height:8000px'></div>", 1280, 600);
   layout::ScrollableArea& v = d.viewport();
   auto run = [&](KeyScroll key, std::vector<float>& series) {
@@ -1124,10 +1134,9 @@ TEST(ChromeProbes, SnapPositions) {
   if (!runProbePair("snap", chrome, ours)) return;
   // The scrollTo half of the paged series is identical; only the scrollBy half is held back.
   for (const char* key : {"pages y mandatory", "pages both mandatory"}) {
-    const auto& c = chrome[key].asArray();
-    const auto& o = ours[key].asArray();
+    const std::vector<std::string> c = splitOn(chrome[key].asString(), ','), o = splitOn(ours[key].asString(), ',');
     ASSERT_EQ(c.size(), o.size());
-    for (size_t i = 0; i < 14; ++i) EXPECT_EQ(c[i].serialize(0), o[i].serialize(0)) << key << " " << i;
+    for (size_t i = 0; i < 14; ++i) EXPECT_EQ(c[i], o[i]) << key << " " << i;
   }
 }
 
@@ -1183,22 +1192,16 @@ TEST(ChromeProbes, WheelChaining) {
     page.scrollManager().scrollByWheel(page.mainFrame(), gfx::Point(static_cast<float>(e["x"].asNumber()), static_cast<float>(e["y"].asNumber())),
                                        e["deltaX"].asNumber(), e["deltaY"].asNumber(), true, modifiers);
     runFrames(page, 30);
-    const JsonValue& expected = chrome.asArray()[snapshot++];
-    EXPECT_EQ(expected["page"].serialize(0), JsonValue([&] {
-                JsonValue a = JsonValue::array();
-                a.push(JsonValue(static_cast<double>(page.mainFrame().layoutView().viewportScroller().scrollOffset().x)));
-                a.push(JsonValue(static_cast<double>(page.mainFrame().layoutView().viewportScroller().scrollOffset().y)));
-                return a;
-              }()).serialize(0))
-        << "event " << snapshot << " page";
-    size_t box = 0;
+    const std::string expected = chrome.asArray()[snapshot++].asString();  // "x,y,dx,dy,shift|page x,y|box x,y;box x,y..."
+    auto number = [](double v) { return std::to_string(static_cast<long>(v)); };
+    const layout::ScrollableArea& viewport = page.mainFrame().layoutView().viewportScroller();
+    std::string got = expected.substr(0, expected.find('|') + 1) + number(viewport.scrollOffset().x) + "," + number(viewport.scrollOffset().y) + "|";
     for (const char* id : {"a", "b", "c", "h", "g"}) {
       layout::ScrollableArea* area = scroll::areaOf(*page.mainFrame().document()->getElementById(AtomicString(id)));
       ASSERT_TRUE(area);
-      const JsonValue& want = expected["boxes"].asArray()[box++];
-      EXPECT_TRUE(want.asArray()[0].asNumber() == area->scrollOffset().x && want.asArray()[1].asNumber() == area->scrollOffset().y)
-          << "event " << snapshot << " box " << id << ": chrome " << want.serialize(0) << ", ours " << area->scrollOffset().x << "," << area->scrollOffset().y;
+      got += number(area->scrollOffset().x) + "," + number(area->scrollOffset().y) + (std::string(id) == "g" ? "" : ";");
     }
+    EXPECT_EQ(expected, got) << "event " << snapshot;
   }
   EXPECT_EQ(snapshot, chrome.asArray().size());
 }

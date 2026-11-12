@@ -122,4 +122,5 @@ out.stopAlways = await scenario(pages('y mandatory', '#p1{scroll-snap-stop:alway
   r.push(s.scrollTop);
   return r;
 });
+for (const key of Object.keys(out)) out[key] = out[key].join(',');
 return out;

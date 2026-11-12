@@ -18,7 +18,7 @@ async function run(name, fn, n = 12) {
   const base = frame;
   fn();
   await frames(n);
-  out[name] = log.filter((e) => e[1] !== 'raf').map((e) => [e[0] - base, e[1]]);
+  out[name] = log.filter((e) => e[1] !== 'raf').map((e) => (e[0] - base) + ' ' + e[1]).join(',');
 }
 await run('instant', () => window.scrollTo({top: 100, behavior: 'instant'}));
 await run('instantTwiceInOneTask', () => { window.scrollTo({top: 200, behavior: 'instant'}); window.scrollTo({top: 300, behavior: 'instant'}); });
