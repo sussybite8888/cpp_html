@@ -184,8 +184,9 @@ void Page::retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm,
 }
 
 // One later task frees what navigations and removed frames left: the realms first (js.md §2), then the Windows, then the frames,
-// then the GC collects the cycles. A script that kept a reference to a retired global (a parent holding a removed iframe's
-// contentWindow) finds a detached window, which the realm's liveness checks answer inertly.
+// then the GC collects the cycles. Only windows no script can hold arrive here: a child frame whose window was asked for, or that
+// reached `parent`, `top` or `frameElement`, goes to staleChildWindows_ (a detached window) until the main frame navigates. A
+// global of a realm released here would throw "Illegal invocation" if called, so nothing may reach it.
 void Page::scheduleRetiredRelease() {
   if (releaseScheduled_) return;
   releaseScheduled_ = true;

@@ -149,8 +149,9 @@ void Frame::detach() {
 }
 
 // A frame's previous Window is destroyed by the Page after this task (timers and tasks were cancelled with the document), which
-// cost a megabyte per navigation when it was kept. A child frame's whose window a script asked for stays instead (HTML §7.4: a
-// parent holding the old contentWindow sees a detached window and calls it): until the Page's main frame navigates.
+// cost a megabyte per navigation when it was kept. A child frame's whose window a script asked for (contentWindow, contentDocument,
+// frames[i]) or whose own script reached another realm (parent, top, frameElement: it can store its objects there) stays instead
+// (HTML §7.4: a holder of the old window sees a detached window and calls it): until the Page's main frame navigates.
 void Frame::retireWindow() {
   if (!window_) return;
   if (page_.jsRuntime() && !(parent_ && windowExposed_))

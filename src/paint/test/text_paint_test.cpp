@@ -838,8 +838,6 @@ TEST(TextDecoration, PropagatedLineTakesTheFontOfTheBlockHoldingTheLine) {
 }
 
 TEST(TextDecoration, PropagatedLineThroughABlockInAnInlineTakesTheBlocksFont) {
-  // The block-in-inline placement of the line layout stub drops the heading's text.
-  TEST_SKIP_UNTIL("layout-inline-lines");
   Page link("<a href=\"#\" style=\"text-decoration:underline;text-decoration-skip-ink:none\"><h2 style=\"font-size:32px;margin:0\">Head</h2></a>");
   auto linkRects = itemsOf<FillRectItem>(*link.paint());
   ASSERT_EQ(linkRects.size(), 1u);

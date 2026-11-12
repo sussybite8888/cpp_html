@@ -394,6 +394,7 @@ dom::CustomElementRegistry* Window::customElements() {
 // HTML §7.2.2.2 frameElement: null across origins (the check runs against the current realm).
 dom::Element* Window::frameElement() const {
   if (!frame_ || !frame_->owner()) return nullptr;
+  frame_->markWindowExposed();  // the script can now hand this window's objects to the parent's realm
   Frame* owning = frame_->parent();
   js::Realm* current = js::Realm::current();
   if (owning && current && current->document() && current->document()->host()) {
@@ -406,12 +407,14 @@ dom::Element* Window::frameElement() const {
 Window* Window::parent() const {
   if (!frame_) return nullptr;
   Frame* p = frame_->parent();
+  if (p) frame_->markWindowExposed();  // a child that reaches its parent can store its own objects there
   return p ? p->windowIfExists() : const_cast<Window*>(this);
 }
 
 Window* Window::top() const {
   if (!frame_) return nullptr;
   Frame* f = frame_;
+  if (f->parent()) f->markWindowExposed();  // as parent(): the child can hand its objects to the top document
   while (f->parent()) f = f->parent();
   return f->windowIfExists();
 }

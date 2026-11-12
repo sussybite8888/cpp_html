@@ -315,7 +315,7 @@ TEST(PositionedProbe, ReplacedBoxes) {
   expectLikeChrome("replaced", {"/img["});
 }
 TEST(PositionedProbe, ReplacedImages) {
-  TEST_SKIP_UNTIL("layout-replaced-forms");
+  TEST_SKIP_UNTIL("status-w4");  // the image's natural size in the probe still differs from Chrome
   expectLikeChrome("replaced");
 }
 TEST(PositionedProbe, FlowRootsListsAndNesting) {

@@ -519,6 +519,15 @@ TEST(BlockSizing, LangReachesTheFontLocale) {
   EXPECT_EQ(p.el("b").computedStyle()->fontDescription().locale.toUtf8(), "ja");
 }
 
+// Blink maps SVG's xml:lang (ahead of lang) and lang the same way.
+TEST(BlockSizing, LangOnSVGElementsReachesTheFontLocale) {
+  Page p("<svg><text id=a xml:lang=ja lang=fr>x</text><text id=b lang=de>y</text><text id=c>z</text></svg>");
+  auto locale = [&](const char* id) { return p.el(id).computedStyle()->webkitLocale().toUtf8(); };
+  EXPECT_EQ(locale("a"), "ja");
+  EXPECT_EQ(locale("b"), "de");
+  EXPECT_EQ(locale("c"), "");
+}
+
 TEST(BlockInInline, FirstThingInAParentCollapsesThroughIt) {
   // Chrome.
   Page link("<body id=body><a href=x><h1 id=h style='margin:21.44px 0;font-size:32px'>Title</h1></a>");
@@ -1192,7 +1201,6 @@ TEST(BlockListMarkers, GoWithTheLineBesideEarlierFloats) {
 }
 
 TEST(BlockListMarkers, ListStyleImageFailedAndValid) {
-  TEST_SKIP_UNTIL("layout-replaced-forms");
   // A failed image falls back to the symbol, a valid one has its natural size.
   Page p("<ul style='margin:0'><li id=a style='list-style-image:url(nonexistent.png);font:16px/18px Helvetica'>broken</li></ul>");
   EXPECT_RECT(p.rect("a"), 40, 0, 1240, 18);

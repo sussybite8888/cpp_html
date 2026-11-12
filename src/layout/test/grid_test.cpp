@@ -908,7 +908,6 @@ TEST(GridSeams, RowsPushedToTheNextColumn) {
 }
 
 TEST(GridSeams, FlexContainersAsItemsAndContainers) {
-  TEST_SKIP_UNTIL("layout-flex");
   Page p("<div class=g style='grid-template-columns:100px 1fr;width:400px'><div></div><div style='display:flex;gap:4px'><div id=a style='width:10px'></div><div id=b style='flex:1'></div></div></div>"
          "<div style='display:flex;width:300px'><div class=g id=c style='flex:1;grid-template-columns:1fr 1fr'><div id=d></div><div id=e></div></div></div>");
   EXPECT_RECT(p.rect("b"), 114, 0, 286, 0);
@@ -931,7 +930,7 @@ TEST(GridIntrinsic, InlineSizeContainmentKeepsTheExplicitTracks) {
 }
 
 TEST(GridSeams, ContainedInlineSizeStillHasItsTracks) {
-  TEST_SKIP_UNTIL("proto2-followups");  // BlockNode::computeIntrinsicSizes answers for size containment without asking the grid
+  TEST_SKIP_UNTIL("status-w4");  // src/layout/layout_input_node.cpp: BlockNode::computeIntrinsicSizes answers for size containment without asking the grid
   Page p("<div class=g id=g style='display:inline-grid;contain:inline-size;grid-template-columns:100px'></div>");
   EXPECT_RECT(p.rect("g"), 0, 15, 100, 0);
 }

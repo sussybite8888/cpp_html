@@ -1290,6 +1290,35 @@ TEST(Page, NavigationsAndRemovedFramesDoNotGrowTheHeap) {
   EXPECT_LE(page.jsRuntime()->memoryUsedBytes(), memoryAtStart + 200 * 1024);
 }
 
+// A child that hands its own window, a closure, a function of its global and its location to the parent (it reached `parent`) keeps
+// them usable when the frame navigates or is removed: only windows no other realm can hold are released.
+TEST(Page, AChildThatStoredItsObjectsOnTheParentKeepsThemAfterNavigationAndRemoval) {
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  if (!page.jsRuntime()) return;
+  page.loadHTML("<!doctype html><body>", blankURL());
+  runUntil(page, [&] { return page.isLoadComplete(); });
+  if (!jsAvailable(page)) return;
+  for (const char* end : {"f.srcdoc = '<p>next</p>'", "f.remove()"}) {
+    evalString(page, "var f = document.createElement('iframe'); f.srcdoc = '<title>kid</title><script>parent.saved = window; "
+                     "parent.fn = function () { return document.title; }; parent.timer = setTimeout; parent.loc = location; "
+                     "parent.doc = document;<\\/script>'; document.body.append(f); void 0");
+    runUntil(page, [&] { return page.isLoadComplete(); });
+    page.eventLoop().runUntilIdle(0.1);
+    evalString(page, end);
+    page.eventLoop().runUntilIdle(0.1);
+    page.eventLoop().runReadyTasks();
+    page.jsRuntime()->runGC();
+    EXPECT_EQ(evalString(page, "var out = []; try { out.push(typeof saved.document, fn(), typeof timer, String(loc.href).length > 0, doc.title); "
+                               "out.push(typeof timer.call(saved, function () {}, 0)); } catch (e) { out.push('threw ' + e); } out.join(',')"),
+              "object,kid,function,true,kid,number")
+        << end;
+    evalString(page, "if (f.parentNode) f.remove(); f = null; void 0");
+    page.eventLoop().runReadyTasks();
+    page.jsRuntime()->runGC();
+  }
+}
+
 // A parent that kept a removed iframe's global, document and function finds a detached window: nothing crashes.
 TEST(Page, AParentHoldingARemovedFramesWindowSeesADetachedWindow) {
   useBindings();

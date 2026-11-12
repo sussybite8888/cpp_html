@@ -11,6 +11,7 @@
 #include "css/properties/property_parser.h"
 #include "css/om/descriptors.h"
 #include "dom/character_data.h"
+#include "generated/dom/element_names.h"
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "style/animation/animation_engine.h"
@@ -811,8 +812,16 @@ RefPtr<css::CSSPropertyValueSet> StyleEngine::presentationalHints(const dom::Ele
   RefPtr<css::CSSPropertyValueSet> hints = collectPresentationalHints(element);
   // HTML §15.3.3 / §3.2.6.2 and Blink's MapLanguageAttributeToLocale: the lang attribute is the element's -webkit-locale, which
   // reaches FontDescription::locale (locl shaping, CJK fallback). An empty value is "auto" (no language).
-  const AtomicString& lang = element.getAttribute(dom::QualifiedName::attribute("lang"));
-  if (lang.isNull() || !element.isHTMLElement()) return hints;
+  // Blink also maps SVG's xml:lang (read before lang) the same way.
+  const bool svg = element.namespaceURI() == ns_names::kSVG;   // not isSVGElement(): a build without the SVG module has none
+  if (!element.isHTMLElement() && !svg) return hints;
+  const AtomicString* langPtr = &element.getAttribute(dom::QualifiedName::attribute("lang"));
+  if (svg) {
+    const AtomicString& xmlLang = element.getAttributeNS(ns_names::kXML, AtomicString("lang"));
+    if (!xmlLang.isNull()) langPtr = &xmlLang;
+  }
+  const AtomicString& lang = *langPtr;
+  if (lang.isNull()) return hints;
   if (!hints) hints = css::CSSPropertyValueSet::create(css::ParserMode::PresentationAttribute);
   css::ParserContext ctx;
   ctx.mode = css::ParserMode::PresentationAttribute;
