@@ -1,4 +1,4 @@
-// ScrollableArea (docs/design/layout.md §12). Created by w0-layout; owned afterwards by layout-block-sizing.
+// ScrollableArea (docs/design/layout.md §12). Created by w0-layout; owned afterwards by layout-cssom-view-json.
 #include "layout/scroll/scrollable_area.h"
 
 #include <algorithm>

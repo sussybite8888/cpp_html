@@ -256,12 +256,15 @@ const PhysicalBoxFragment* blockFragment(dom::Element& e) {
   const LayoutBox* box = asBox(updatedLayoutObject(e));
   return box ? box->firstFragment() : nullptr;
 }
+// Blink's Element::clientWidth special case: the root element (standards mode) or the body (quirks mode) reports the
+// viewport, whether or not the body is the scrolling element.
 bool isViewportBox(dom::Element& e) {
-  return blockFragment(e) && (scrollsViewport(e) || (e.document().documentElement() == &e && !e.document().inQuirksMode()) ||
-                              (e.document().inQuirksMode() && e.document().body() == &e && scrollsViewport(e)));
+  const dom::Document& d = e.document();
+  return blockFragment(e) && (d.inQuirksMode() ? &e == d.body() : &e == d.documentElement());
 }
 }  // namespace
 
+namespace {
 // The border box of the root of a foreign (SVG, MathML) subtree, which has no CSS fragment: its first quad from the
 // ForeignGeometryProvider through the mapper. Only the root is a box for client*/scroll* (Blink's LayoutSVGRoot).
 std::optional<gfx::DoubleRect> foreignRootBox(dom::Element& e) {
@@ -271,6 +274,7 @@ std::optional<gfx::DoubleRect> foreignRootBox(dom::Element& e) {
   if (quads.empty()) return std::nullopt;
   return quads.front().boundingBox();
 }
+}  // namespace
 
 double clientTop(dom::Element& e) {
   const PhysicalBoxFragment* f = blockFragment(e);

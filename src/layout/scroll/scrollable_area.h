@@ -1,7 +1,7 @@
 // Per-box scroll state of scroll containers and the viewport (docs/design/layout.md §12, CSS Overflow 3 §3,
 // CSSOM View §6). Scroll offsets are applied by paint and geometry queries, never by layout. Headless scrollbars
-// have zero thickness (ARCHITECTURE.md §15). Created by w0-layout; owned afterwards by layout-block-sizing (snap data
-// by browser-scroll).
+// have zero thickness (ARCHITECTURE.md §15). Created by w0-layout; owned afterwards by layout-cssom-view-json (snap data
+// by browser-scrolling).
 #pragma once
 
 #include <memory>

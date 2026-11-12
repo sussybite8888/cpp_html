@@ -1,4 +1,4 @@
-// Layout JSON writer (ARCHITECTURE.md §14). Created by w0-layout; owned afterwards by layout-block-sizing.
+// Layout JSON writer (ARCHITECTURE.md §14). Created by w0-layout; owned afterwards by layout-cssom-view-json.
 #include "layout/layout_json.h"
 
 #include <cmath>

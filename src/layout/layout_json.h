@@ -1,7 +1,7 @@
 // Layout JSON writer (ARCHITECTURE.md §14, docs/design/layout.md §14): the shared fidelity format compared against
 // tools/chrome/layout_dump.js. Numbers equal what scripts observe: boxes come from the CSSOM View functions, text
 // fragments from the geometry mapper, styles from getComputedStyle. Created by w0-layout; owned afterwards by
-// layout-block-sizing.
+// layout-cssom-view-json.
 #pragma once
 
 #include <functional>
