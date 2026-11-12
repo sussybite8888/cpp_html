@@ -99,14 +99,7 @@ void climb(const LayoutBox& start, size_t fragmentIndex, gfx::DoubleQuad& quad, 
       break;
     }
     PhysicalOffset off = b->offsetInContainerFragment(index);
-    if ((flags & kIncludeSticky) && b->isStickyPositioned()) {
-      const PhysicalBoxFragment* f = b->fragment(index);
-      if (const auto* data = f ? dynamic_cast<const StickyData*>(f->extensionData()) : nullptr) {
-        const LayoutBox* sc = data->constraints.scrollContainer;
-        gfx::Point scroll = sc && sc->scrollableArea() ? sc->scrollableArea()->scrollOffset() : gfx::Point();
-        off += data->constraints.computeOffset(scroll);
-      }
-    }
+    if (flags & kIncludeSticky) off += stickyOffsetOf(*b, index);
     if ((flags & kIncludeAnchorScroll) && b->anchorScrollData()) off -= b->anchorScrollData()->accumulatedScrollOffset;
     if (keeps3D(*container)) {
       pending = gfx::Transform::translation(off.left.toDouble(), off.top.toDouble());
@@ -469,6 +462,16 @@ gfx::DoubleQuad mapLocalRectToAncestor(const LayoutObject& object, const Physica
     climbFromInside(*box, 0, quad, ancestor, flags);
   }
   return quad;
+}
+
+PhysicalOffset stickyOffsetOf(const LayoutBox& box, size_t fragmentIndex) {
+  if (!box.isStickyPositioned()) return {};
+  const PhysicalBoxFragment* f = box.fragment(fragmentIndex);
+  const auto* data = f ? dynamic_cast<const StickyData*>(f->extensionData()) : nullptr;
+  if (!data) return {};
+  const LayoutBox* sc = data->constraints.scrollContainer;
+  const gfx::Point scroll = sc && sc->scrollableArea() ? sc->scrollableArea()->scrollOffset() : gfx::Point();
+  return data->constraints.computeOffset(scroll);
 }
 
 std::vector<gfx::DoubleQuad> mapLocalQuadsToViewport(const LayoutObject& object, uint32_t flags) {

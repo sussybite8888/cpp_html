@@ -66,6 +66,15 @@ bool belongsToInlineLayer(const layout::LayoutObject* o, const PaintContext& ctx
 
 void paintChildren(const PhysicalBoxFragment&, PhysicalOffset, PaintPhase, PaintContext&);
 
+// A box past a -webkit-line-clamp point, in a collapsed table column or row, an empty-cells: hide cell, or hidden by
+// position-visibility paints nothing, nor does anything inside it. The flag is read from the box's first fragment: a post-layout
+// update (sticky, anchor positioning) replaces the box's fragment while the parent's link keeps the older one.
+bool isHiddenForPaint(const layout::LayoutObject* o, const PhysicalBoxFragment* fallback) {
+  if (o && o->isBox() && !o->isView())
+    if (const PhysicalBoxFragment* first = static_cast<const layout::LayoutBox*>(o)->firstFragment()) return first->isHiddenForPaint();
+  return fallback && fallback->isHiddenForPaint();
+}
+
 bool isChildFrameOwner(const layout::LayoutObject& o) {
   if (!o.isReplaced()) return false;
   auto kind = static_cast<const layout::LayoutReplaced&>(o).replacedKind();
@@ -129,6 +138,7 @@ void paintAtomically(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintC
 
 void paintBox(const PhysicalBoxFragment& f, PhysicalOffset offset, PaintPhase phase, PaintContext& ctx) {
   const layout::LayoutObject* o = f.layoutObject();
+  if (isHiddenForPaint(o, &f)) return;
   if (ownsSelfPaintingLayer(o, ctx)) return;   // painted through the z-order lists
   if (isFloat(f)) {
     if (phase == PaintPhase::Float) paintAtomically(f, offset, ctx);
@@ -399,6 +409,7 @@ bool facesAway(const gfx::Transform& m) {
 // The layer's effect group and plane around its contents (paint.md §3.3 step 3). One raster layer does it all: gfx composites
 // filter -> clip-path -> mask -> backdrop -> transform -> blend and opacity, the order the specs apply them in.
 void paintLayerInGroup(const PaintLayer& layer, const BoxPaintProperties& props, PaintContext& ctx, bool plane) {
+  if (isHiddenForPaint(&layer.layoutObject(), nullptr)) return;
   DisplayListBuilder& builder = ctx.builder();
   const PropertyTrees& trees = ctx.trees();
   const uint32_t enclosing = builder.plane();
@@ -592,6 +603,7 @@ void paintFragmentPhase(const PhysicalBoxFragment& f, PhysicalOffset offset, Pai
 }
 
 void paintLayer(const PaintLayer& layer, PaintContext& ctx) {
+  if (isHiddenForPaint(&layer.layoutObject(), nullptr)) return;
   const BoxPaintProperties* props = ctx.trees().propertiesFor(layer.layoutObject());
   if (!props) return;
   if (props->contextRoot) paint3dContext(layer, *props, ctx);

@@ -78,6 +78,21 @@ TEST(String, HtmlIntegerParsing) {
   ASSERT_TRUE(dim.has_value());
   EXPECT_TRUE(dim->isPercentage);
   EXPECT_EQ(dim->value, 50.0);
+  // HTML "rules for parsing dimension values": zero is a value ("cellspacing=0", "width=0"), a missing digit is the error.
+  for (const char16_t* zero : {u"0", u"00", u"+0", u" 0 ", u"0px"}) {
+    auto d = parseHTMLDimension(zero);
+    ASSERT_TRUE(d.has_value());
+    EXPECT_EQ(d->value, 0.0);
+    EXPECT_FALSE(d->isPercentage);
+  }
+  auto zeroPercent = parseHTMLDimension(u"0%");
+  ASSERT_TRUE(zeroPercent.has_value());
+  EXPECT_TRUE(zeroPercent->isPercentage);
+  EXPECT_EQ(parseHTMLDimension(u"007.5")->value, 7.5);
+  EXPECT_FALSE(parseHTMLDimension(u"").has_value());
+  EXPECT_FALSE(parseHTMLDimension(u"+").has_value());
+  EXPECT_FALSE(parseHTMLDimension(u".5").has_value());
+  EXPECT_FALSE(parseHTMLDimension(u"px").has_value());
 }
 
 TEST(String, Builder) {

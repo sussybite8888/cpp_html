@@ -843,6 +843,49 @@ TEST(HeadlessRenderer, ChildFrameDumpInTopDocumentCoordinates) {
   EXPECT_TRUE(found) << child.serialize(0).substr(0, 400);
 }
 
+// paint.md §3.3 step 5: a same-origin <iframe> paints the display list of the frame it hosts (Frame::runPaint hands it through
+// PaintOptions::childFrameList); before, every iframe was blank. The device scale factor reaches the paint options too.
+TEST(HeadlessRenderer, AnIframePaintsItsContent) {
+  std::string path = tempFile("iframe_paint.html",
+                              "<!doctype html><body style='margin:0;background:#fff'><iframe style='position:absolute;left:30px;top:40px;"
+                              "width:100px;height:60px;border:0' srcdoc='<!doctype html><body style=&quot;margin:0&quot;>"
+                              "<div style=&quot;width:50px;height:30px;background:#f00&quot;></div>'></iframe>");
+  for (int scale : {1, 2}) {
+    HeadlessOptions options;
+    options.deviceScaleFactor = static_cast<float>(scale);
+    HeadlessRenderer r(options);
+    ASSERT_TRUE(r.load(path, nullptr));
+    r.waitUntilSettled();
+    RefPtr<gfx::Bitmap> bitmap = r.renderBitmap();
+    ASSERT_TRUE(bitmap);
+    auto at = [&](int x, int y) { return bitmap->pixel(x * scale, y * scale); };
+    EXPECT_TRUE(at(40, 50).r8() > 240 && at(40, 50).g8() < 20 && at(40, 50).b8() < 20) << "inside the child's red box, scale " << scale;
+    EXPECT_TRUE(at(100, 50).g8() > 240) << "past the child's box the frame is white";
+    EXPECT_TRUE(at(10, 10).g8() > 240 && at(10, 10).r8() > 240) << "outside the iframe";
+  }
+}
+
+// CSS Overflow 3 §3.3: <body>'s overflow went to the viewport, so body is neither a scroll container nor a clip. A page with
+// html,body{height:100%} body{overflow-x:hidden} scrolls as the viewport and paints the content past body's box after it.
+TEST(HeadlessRenderer, BodyOverflowGoesToTheViewportAndDoesNotClipTheBody) {
+  std::string path = tempFile("body_overflow.html",
+                              "<!doctype html><style>html{height:100%}body{margin:0;height:100px;overflow-x:hidden}"
+                              "#t{height:2000px;background:#f00}</style><body><div id=t></div>");
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load(path, nullptr));
+  r.waitUntilSettled();
+  dom::Document* doc = r.page().mainFrame().document();
+  ASSERT_TRUE(doc && doc->body() && doc->body()->layoutObject());
+  const auto& body = static_cast<const layout::LayoutBox&>(*doc->body()->layoutObject());
+  EXPECT_FALSE(body.isScrollContainer());
+  EXPECT_TRUE(body.scrollableArea() == nullptr);
+  RefPtr<gfx::Bitmap> bitmap = r.renderBitmap();
+  ASSERT_TRUE(bitmap);
+  // The content past body's 100px box is painted (clipped to body it would be the canvas white).
+  EXPECT_TRUE(bitmap->pixel(10, 300).r8() > 240 && bitmap->pixel(10, 300).g8() < 20);
+}
+
 // A navigation replaces the main frame's Window, realm and document; the old ones go away once the task that committed it
 // has finished, and nothing from the old page survives (no growth over many navigations).
 TEST(Page, MainFrameNavigationsReleaseTheOldPage) {

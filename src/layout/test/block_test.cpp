@@ -477,6 +477,35 @@ TEST(BlockFlowClearance, ProbeOfClearanceAndBlocksInInlinesAsChrome) {
   }
 }
 
+// A float met on the line of a block inside an inline is placed with that line (InlineLinesLayouter::layoutNextLine), where the block goes.
+TEST(BlockInInline, AFloatBesideTheBlockInAnInlineIsPlaced) {
+  Page p("<div id=c style='width:200px'><span><div style='height:10px'></div><div id=f style='float:left;width:20px;height:15px'></div>"
+         "<div id=b style='height:10px'></div></span></div>");
+  EXPECT_RECT(p.rect("f"), 0, 10, 20, 15);
+  EXPECT_RECT(p.rect("b"), 0, 10, 200, 10);
+  EXPECT_RECT(p.rect("c"), 0, 0, 200, 20);
+  Page first("<div id=c style='width:200px'><span><div id=f style='float:right;width:30px;height:5px'></div><div id=b style='height:10px'></div></span></div>");
+  EXPECT_RECT(first.rect("f"), 170, 0, 30, 5);
+}
+
+// CSS Sizing 4 §5.1: the automatic minimum block size from an aspect ratio is capped by max-height (Chrome: 30x30).
+TEST(BlockSizing, RatioMinimumIsCappedByTheMaximum) {
+  Page p("<div id=o style='width:30px'><div id=a style='aspect-ratio:1;max-height:30px;font:10px/10px monospace'>long text long text long text long text</div></div>");
+  EXPECT_RECT(p.rect("a"), 0, 0, 30, 30);
+}
+
+// CSS 2.1 §10.5: an atomic inline resolves a percentage height against the container's content box, so height:100% on an
+// inline-block, inline-flex or inline image is the container's height.
+TEST(BlockSizing, PercentageHeightsResolveAgainstTheContainer) {
+  Page p("<div style='height:100px;width:300px'><span id=a style='display:inline-block;height:100%;width:10px'></span>"
+         "<span id=b style='display:inline-flex;height:50%;width:10px'></span><img id=i style='height:25%;width:10px'></div>"
+         "<div style='width:300px'><span id=c style='display:inline-block;height:100%;width:10px'></span></div>");
+  EXPECT_NEAR(p.rect("a").height, 100, 0.01);
+  EXPECT_NEAR(p.rect("b").height, 50, 0.01);
+  EXPECT_NEAR(p.rect("i").height, 25, 0.01);
+  EXPECT_NEAR(p.rect("c").height, 0, 0.01);   // an auto-height container gives no base
+}
+
 TEST(BlockInInline, FirstThingInAParentCollapsesThroughIt) {
   // Chrome.
   Page link("<body id=body><a href=x><h1 id=h style='margin:21.44px 0;font-size:32px'>Title</h1></a>");

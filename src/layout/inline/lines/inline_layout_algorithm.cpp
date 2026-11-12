@@ -318,6 +318,11 @@ class InlineLinesLayouter::Impl {
   std::optional<InitialLetter> letter_;
   std::optional<LayoutUnit> initialLetterEnd_;
   LayoutUnit percentBlockSize_ = kIndefiniteSize;
+  // What the percentage block sizes of floats, blocks in inlines and atomic inlines (laid out by the line breaker with the same
+  // base) resolve against: the container's content-box block size when it is known without the lines.
+  LayoutUnit percentBlockSizeOfLines() const {
+    return block_ ? percentageBlockSizeOfChildren(space_, BlockNode(block_), container_.inlineSize()) : kIndefiniteSize;
+  }
   unsigned linesPlaced_ = 0;
   size_t boxBudget_ = kMaxInlineBoxFragments;
 };
@@ -436,7 +441,9 @@ void InlineLinesLayouter::Impl::placeOutOfFlowObjects(const LineInfo& line, cons
   const auto place = [&](const LogicalLineItem& child, bool inlineLevel, bool hasPrecedingContent) {
     auto* box = static_cast<LayoutBox*>(child.item->object);
     LayoutUnit x;
-    LayoutUnit blockOffset = top;
+    // The block offset of the item is what the relative positioning of its inline ancestors moved it by (CSS Position 3 §3.1: a
+    // relatively positioned inline carries its static-position descendants along).
+    LayoutUnit blockOffset = top + child.rect.offset.blockOffset;
     if (inlineLevel) {
       x = lineLeftEdge_ + lineLeft + child.rect.offset.inlineOffset;
     } else {
@@ -473,7 +480,7 @@ void InlineLinesLayouter::Impl::placeOutOfFlowObjects(const LineInfo& line, cons
 void InlineLinesLayouter::Impl::placeFloatWithoutClient(LayoutBox& box, LayoutUnit blockOffset) {
   ConstraintSpaceBuilder b(space_, WritingDirectionMode(box.style().writingDirection()), true);
   b.setAvailableSize({available_, kIndefiniteSize});
-  b.setPercentageResolutionSize({available_, kIndefiniteSize});
+  b.setPercentageResolutionSize({available_, percentBlockSizeOfLines()});
   b.setInlineAutoBehavior(AutoSizeBehavior::FitContent);
   const ConstraintSpace floatSpace = b.toConstraintSpace();
   RefPtr<const LayoutResult> result = BlockNode(&box).layout(floatSpace);
@@ -900,6 +907,8 @@ InlineLineResult InlineLinesLayouter::Impl::layoutNextLine(LayoutUnit blockOffse
     for (const InlineItemResult& r : line.results) {
       if (r.item->type == Type::BlockInInline) result.blockInInline = static_cast<LayoutBox*>(r.item->object);
     }
+    // The floats met on the way to the block are placed at the line's block offset; leaving them would lose them.
+    placeFloats(line, blockOffset);
     return result;
   }
   const LayoutUnit unpushedTop =
@@ -1012,7 +1021,8 @@ RefPtr<const LayoutResult> InlineLayoutAlgorithm::layout() {
       ConstraintSpaceBuilder b(space_, WritingDirectionMode(box.style().writingDirection()),
                                box.establishesNewFormattingContext());
       b.setAvailableSize({available, kIndefiniteSize});
-      b.setPercentageResolutionSize({available, kIndefiniteSize});
+      b.setPercentageResolutionSize(
+          {available, node_.box() ? percentageBlockSizeOfChildren(space_, BlockNode(node_.box()), container_.inlineSize()) : kIndefiniteSize});
       b.setInlineAutoBehavior(AutoSizeBehavior::StretchImplicit);
       const ConstraintSpace childSpace = b.toConstraintSpace();
       RefPtr<const LayoutResult> result = BlockNode(&box).layout(childSpace);

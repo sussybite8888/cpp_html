@@ -85,6 +85,8 @@ void TextPainter::paint(const layout::PhysicalTextFragment& f, layout::PhysicalO
   const float width = f.size().width.toFloat(), height = f.size().height.toFloat();
   if (!std::isfinite(left) || !std::isfinite(top)) return;
   if (paintSymbolMarker(f, offset, ctx)) return;
+  // Blink's NGFragmentItem::IsHiddenForPaint: a fragment with an empty shape draws nothing, decorations included.
+  if (f.textType() != layout::PhysicalTextFragment::TextType::FlowControl && f.shape().isEmpty()) return;
   const TextPaintStyle paint = resolveTextPaintStyle(s);
   const bool decorated = hasVisibleDecoration(f);
   const bool flowControl = f.textType() == layout::PhysicalTextFragment::TextType::FlowControl;

@@ -55,6 +55,9 @@ std::vector<gfx::DoubleQuad> mapLocalQuadsToViewport(const LayoutObject&, uint32
 gfx::DoubleQuad mapLocalRectToAncestor(const LayoutObject&, const PhysicalRect& local, const LayoutBox* ancestor,
                                        uint32_t flags);  // ancestor == null: viewport
 PhysicalOffset fragmentOffsetInRoot(const LayoutBox&, size_t fragmentIndex);  // untransformed, for paint offsets
+// CSS Position 3 §3.4: how far a sticky box is moved at its scroll container's current scroll offset (zero for any other box).
+// The one query the mapper and paint's property trees share.
+PhysicalOffset stickyOffsetOf(const LayoutBox&, size_t fragmentIndex = 0);
 // Text pieces: one quad per PhysicalTextFragment overlapping [start, end) of the node's DOM offsets.
 std::vector<gfx::DoubleQuad> textQuads(const LayoutText&, uint32_t domStart, uint32_t domEnd, uint32_t flags);
 

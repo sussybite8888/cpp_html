@@ -22,6 +22,7 @@
 #include "js/realm.h"
 #include "js/runtime.h"
 #include "js/script/script_host.h"
+#include "layout/geometry/geometry_mapper.h"
 #include "layout/layout_view.h"
 #include "loader/resource_loader.h"
 #include "paint/display_list.h"
@@ -99,6 +100,12 @@ Page::Page(const PageSettings& settings, PageClient* client)
   scriptHost_ = std::make_unique<js::ScriptHostImpl>(runtime_.get());
   storage_ = std::make_unique<webapi::StorageNamespace>();
   webapi::setStorageNamespaceResolver(&storageForContext);
+  // kIncludeChildFrameOffset walks from a frame's viewport to its owner element, which layout cannot know (it does not depend on
+  // browser): the frame is the DocumentHost of its document.
+  layout::setFrameOwnerLookup([](const layout::LayoutView& view) -> dom::Element* {
+    auto* frame = dynamic_cast<Frame*>(view.document().host());
+    return frame ? frame->owner() : nullptr;
+  });
   focus_ = std::make_unique<FocusController>(*this);
   scroll_ = std::make_unique<ScrollManager>(*this);
   scheduler_ = std::make_unique<RenderingScheduler>(*this);

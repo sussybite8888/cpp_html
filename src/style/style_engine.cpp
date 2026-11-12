@@ -25,6 +25,12 @@ namespace web::style {
 
 namespace {
 
+// Displays whose in-flow children become blockified items (flex, grid, -webkit-box).
+bool formatsItemsAsBlocks(EDisplay d) {
+  return d == EDisplay::Flex || d == EDisplay::InlineFlex || d == EDisplay::Grid || d == EDisplay::InlineGrid ||
+         d == EDisplay::WebkitBox || d == EDisplay::WebkitInlineBox;
+}
+
 SelectorInvalidationHandler* gInvalidationHandler = nullptr;
 
 // Keeps the resolver's @scope activations across one pass (style_resolver.h ScopeActivationCache).
@@ -429,6 +435,9 @@ void StyleEngine::recalcElement(dom::Element& rootElement, const ComputedStyle* 
         childFlags.force = true;
       }
       nonInheritedChanged = old && !old->nonInheritedEqual(*style);
+      // CSS Display 3 §2.7: the children of a flex or grid container are blockified, so they go stale when only the parent's
+      // display crosses that line (a script toggling a class from block to flex).
+      if (old && (formatsItemsAsBlocks(old->display()) != formatsItemsAsBlocks(style->display()))) childFlags.force = true;
     }
     // Dirty bits of shadow trees and slotted light children climb to the host through the DOM tree, not the flat
     // tree: a host whose descendants are dirty visits its whole flat subtree (restyling only what is dirty).

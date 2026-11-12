@@ -63,11 +63,31 @@ void LayoutObject::unregisterFromNode() {
   }
 }
 
+namespace {
+bool transformChanged(const style::ComputedStyle& a, const style::ComputedStyle& b) {
+  for (css::PropertyId id : {css::PropertyId::Transform, css::PropertyId::Translate, css::PropertyId::Rotate, css::PropertyId::Scale,
+                             css::PropertyId::TransformOrigin, css::PropertyId::TransformBox, css::PropertyId::Perspective})
+    if (!style::propertyEqual(id, a, b)) return true;
+  return false;
+}
+
+// Whether the box or anything inside it is an anchor (CSS Anchor Positioning 1 §2): a box anchored to it follows its transformed
+// border box, which only a layout of the anchored box finds out.
+bool containsAnchorName(const LayoutObject& root) {
+  for (const LayoutObject* o = &root; o; o = o->nextInPreOrder(&root))
+    if (!o->style().anchorName().empty()) return true;
+  return false;
+}
+}  // namespace
+
 void LayoutObject::setStyle(std::shared_ptr<const style::ComputedStyle> style, const style::StyleDifference& diff) {
   if (!style) return;
   std::shared_ptr<const style::ComputedStyle> old = std::move(style_);
   style_ = std::move(style);
-  if (diff.reattach || diff.layout || diff.positionedMovementOnly) setNeedsLayout();
+  // A change from one transform to another is no layout, but an anchored box positions itself by the transformed anchor.
+  const bool anchorMoved = old && !diff.layout && !diff.reattach && !diff.positionedMovementOnly && transformChanged(*old, *style_) &&
+                           containsAnchorName(*this);
+  if (diff.reattach || diff.layout || diff.positionedMovementOnly || anchorMoved) setNeedsLayout();
   if (diff.reattach || diff.layout) setIntrinsicSizesDirty();
   if (diff.paint || diff.textOrColor || diff.composite || diff.visualOverflow || diff.zIndex) setNeedsPaint();
   styleDidChange(old.get());
@@ -194,7 +214,10 @@ bool LayoutObject::canContainAbsolutePositionObjects() const {
 bool LayoutObject::isOutOfFlowPositioned() const {
   return isListMarker() || (isBox() && !isView() && style().hasOutOfFlowPosition());
 }
-bool LayoutObject::isBlockInInline() const { return isAnonymousBox() && parent_ && parent_->isInline(); }
+// Blink: an anonymous block in an inline. The anonymous inline-table made for a stray table part is no block (anon-inline-parent).
+bool LayoutObject::isBlockInInline() const {
+  return isAnonymousBox() && parent_ && parent_->isInline() && style().display() == style::EDisplay::Block;
+}
 bool LayoutObject::isLineBreak() const {
   static const AtomicString kBr("br");
   return isText() && node_ && node_->isElementNode() && static_cast<const dom::Element&>(*node_).localName() == kBr;
@@ -284,10 +307,25 @@ LayoutBox::LayoutBox(LayoutObjectKind kind, dom::Node* node, std::shared_ptr<con
 
 LayoutBox::~LayoutBox() = default;
 
+namespace {
+bool overflowScrolls(const style::ComputedStyle& s) {
+  using style::EOverflow;
+  auto scrolls = [](EOverflow o) { return o == EOverflow::Hidden || o == EOverflow::Scroll || o == EOverflow::Auto; };
+  return scrolls(s.overflowX()) || scrolls(s.overflowY());
+}
+}  // namespace
+
+// The area is made for any box whose own overflow scrolls; scrollableArea() answers only while the box is a scroll container,
+// which depends on the parent and the root's style (CSS Overflow 3 §3.3: <body> gives its overflow to the viewport), neither of
+// which is known when the box is built or changes with the box's own style.
 void LayoutBox::styleDidChange(const style::ComputedStyle*) {
-  const bool wants = isView() || isScrollContainer();
+  const bool wants = isView() || overflowScrolls(style());
   if (wants && !scrollableArea_) scrollableArea_ = std::make_unique<ScrollableArea>(*this);
   else if (!wants) scrollableArea_.reset();
+}
+
+ScrollableArea* LayoutBox::scrollableArea() const {
+  return isView() || isScrollContainer() ? scrollableArea_.get() : nullptr;
 }
 
 // CSS Display 3 §2: the inner display type selects the formatting context.
@@ -355,10 +393,9 @@ bool LayoutBox::hasInlineChildren() const {
   return anyInline;
 }
 
+// CSS Overflow 3 §3.3: a <body> whose overflow went to the viewport is not a scroll container (nor a clip).
 bool LayoutBox::isScrollContainer() const {
-  using style::EOverflow;
-  auto scrolls = [](EOverflow o) { return o == EOverflow::Hidden || o == EOverflow::Scroll || o == EOverflow::Auto; };
-  return !isView() && (scrolls(style().overflowX()) || scrolls(style().overflowY()));
+  return !isView() && overflowScrolls(style()) && !overflowPropagatesToViewport(*this);
 }
 
 const PhysicalBoxFragment* LayoutBox::firstFragment() const { return fragment(0); }

@@ -322,10 +322,11 @@ RefPtr<const InlineItemsData> buildFirstLineItems(LayoutBox& block, const Inline
   std::shared_ptr<const ComputedStyle> blockFirstLine =
       engine->ensureComputedStyle(*element, dom::PseudoKey(dom::PseudoId::FirstLine));
   if (!blockFirstLine) return nullptr;
-  // ::first-line rules elsewhere in the document give this element a style equal in everything lines depend on.
+  // ::first-line rules elsewhere in the document give this element a style equal in everything lines depend on (shaping,
+  // and the inherited properties the text paints with).
   const ComputedStyle& plain = block.style();
   if (sameFontAndSpacing(plain, *blockFirstLine) && plain.textTransform() == blockFirstLine->textTransform() &&
-      plain.lineHeight() == blockFirstLine->lineHeight()) {
+      plain.lineHeight() == blockFirstLine->lineHeight() && plain.inheritedEqual(*blockFirstLine)) {   // colour, among the rest, paints
     return nullptr;
   }
   // Inline boxes on the first line inherit from the first-line style of their parent (CSS Pseudo 4 §2.3.1).

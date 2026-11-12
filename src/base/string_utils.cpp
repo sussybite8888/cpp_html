@@ -114,14 +114,8 @@ std::optional<HTMLDimension> parseHTMLDimension(StringView s) {
     if (i < s.size() && s[i] == '+') ++i;
     if (i >= s.size()) return std::nullopt;
   }
-  while (i < s.size() && s[i] == '0') ++i;
-  if (i >= s.size()) return std::nullopt;  // all zeros: spec says error? ("0" -> 0 handled below)
-  if (!isASCIIDigit(s[i])) {
-    // Only zeros then a non-digit: value 0 unless we had no digits at all.
-    bool sawZero = i > 0 && s[i - 1] == '0';
-    if (!sawZero) return std::nullopt;
-    return HTMLDimension{0, s[i] == '%'};
-  }
+  // HTML "rules for parsing dimension values": a digit must follow (the zeros are digits: "0" is 0, not an error).
+  if (i >= s.size() || !isASCIIDigit(s[i])) return std::nullopt;
   double value = 0;
   while (i < s.size() && isASCIIDigit(s[i])) value = value * 10 + (s[i++] - '0');
   if (i < s.size() && s[i] == '.') {

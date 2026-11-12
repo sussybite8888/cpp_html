@@ -391,7 +391,6 @@ TEST(GridAnchors, AnchorsInItemsAndAreasReachTheGridFragment) {
 }
 
 TEST(GridAbspos, StaticPositionAgainstAnOuterContainingBlock) {
-  TEST_SKIP_UNTIL("layout-positioned");  // the wave-0 OutOfFlowLayoutPart does not read StaticPosition::edges
   Page p("<div class=g style='width:300px;height:200px;grid-template-columns:100px;grid-template-rows:60px'><div id=a style='position:absolute;width:10px;height:10px;justify-self:center;align-self:center'></div></div>");
   EXPECT_RECT(p.rect("a"), 145, 95, 10, 10);
 }
@@ -938,7 +937,6 @@ TEST(GridSeams, ContainedInlineSizeStillHasItsTracks) {
 }
 
 TEST(GridSeams, AspectRatioInBlockFlowBesideIt) {
-  TEST_SKIP_UNTIL("proto2-followups");  // length_utils.cpp computeInlineSizeForFragment: usesRatio goes the wrong way for StretchImplicit
   Page p("<div id=a style='height:100px;aspect-ratio:2'></div>");
   EXPECT_RECT(p.rect("a"), 0, 0, 200, 100);
 }

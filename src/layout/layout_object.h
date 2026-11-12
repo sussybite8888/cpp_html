@@ -248,7 +248,7 @@ class LayoutBox : public LayoutBoxModelObject {
   bool establishesNewFormattingContext() const;
   bool isBlockContainer() const;
   bool hasInlineChildren() const;  // every in-flow child is inline-level (an inline formatting context)
-  bool isScrollContainer() const;  // overflow-x or overflow-y is hidden|scroll|auto (CSS Overflow 3 §3)
+  bool isScrollContainer() const;  // overflow-x or overflow-y is hidden|scroll|auto (CSS Overflow 3 §3) and not given to the viewport (§3.3)
   // A foreign box (SVG root, MathML) supplies its own algorithm; null for CSS boxes.
   virtual ForeignLayoutAlgorithm* foreignLayoutAlgorithm() const { return nullptr; }
 
@@ -277,7 +277,7 @@ class LayoutBox : public LayoutBoxModelObject {
   // Per-formatting-context data owned by the algorithm package (grid placement, table structure, flex cache).
   LayoutAlgorithmData* algorithmData() const { return algorithmData_.get(); }
   void setAlgorithmData(std::unique_ptr<LayoutAlgorithmData>);
-  ScrollableArea* scrollableArea() const { return scrollableArea_.get(); }  // non-null for scroll containers
+  ScrollableArea* scrollableArea() const;  // non-null for scroll containers and the view
   // Static position recorded by the parent algorithm for out-of-flow boxes.
   const StaticPosition& staticPosition() const { return staticPosition_; }
   void setStaticPosition(const StaticPosition& p) { staticPosition_ = p; }

@@ -226,7 +226,9 @@ LayoutUnit computeInlineSizeForFragment(const ConstraintSpace& space, const Bloc
   const style::Length& main = logicalWidthLength(s, LengthKind::Main);
   const RatioInfo ratio = ratioOf(node);
   const style::Length& blockLength = logicalHeightLength(s, LengthKind::Main);
-  const bool usesRatio = ratio.has && space.inlineAutoBehavior() != AutoSizeBehavior::StretchImplicit &&
+  // CSS Sizing 4 §4.1: a definite block size gives an automatic inline size through the ratio, also in block flow (the implicit
+  // stretch); only an explicit stretch (alignment) wins over it.
+  const bool usesRatio = ratio.has && space.inlineAutoBehavior() != AutoSizeBehavior::StretchExplicit &&
                          !blockLengthUnresolvable(space, blockLength);
   LayoutUnit available = space.availableSize().inlineSize;
   // CSS Writing Modes 4 §7.3: an orthogonal flow root in an indefinite block size (a caller that has no parent style to
@@ -251,7 +253,7 @@ LayoutUnit computeInlineSizeForFragment(const ConstraintSpace& space, const Bloc
   const LayoutUnit maxSize = resolveInlineLength(space, s, bp, intrinsic, logicalWidthLength(s, LengthKind::Max), LengthKind::Max);
   // CSS Sizing 4 §5.1 automatic minimum size with an aspect ratio.
   if (usesRatio && autoSize && isAutoLike(logicalWidthLength(s, LengthKind::Min)) && !isScrollContainerAfterPropagation(*node.box()))
-    minSize = gfx::layoutMax(minSize, intrinsic().sizes.minSize);
+    minSize = gfx::layoutMax(minSize, gfx::layoutMin(intrinsic().sizes.minSize, maxSize));
   return gfx::layoutMax(gfx::layoutMax(minSize, gfx::layoutMin(extent, maxSize)), bp.inlineSum());
 }
 
@@ -280,7 +282,7 @@ LayoutUnit computeBlockSizeForFragment(const ConstraintSpace& space, const Block
   // CSS Sizing 4 §5.1: min-height auto with a ratio does not let the content overflow, unless the box scrolls.
   if (fromRatio && intrinsicBlockSize != kIndefiniteSize && isAutoLike(logicalHeightLength(s, LengthKind::Min)) &&
       !isScrollContainerAfterPropagation(*node.box())) {
-    limits.minSize = gfx::layoutMax(limits.minSize, intrinsicBlockSize);
+    limits.minSize = gfx::layoutMax(limits.minSize, gfx::layoutMin(intrinsicBlockSize, limits.maxSize));   // §5.1: capped by the maximum
   }
   return gfx::layoutMax(gfx::layoutMax(limits.minSize, gfx::layoutMin(extent, limits.maxSize)), bp.blockSum());
 }
@@ -575,7 +577,7 @@ LogicalOffset computeRelativeOffset(const style::ComputedStyle& s, WritingDirect
 static bool sizeContainmentApplies(const LayoutBox& box) {
   switch (box.formattingContextKind()) {
     case FormattingContextKind::Table: case FormattingContextKind::TableRowGroup: case FormattingContextKind::TableRow:
-    case FormattingContextKind::TableColumn: case FormattingContextKind::Ruby:
+    case FormattingContextKind::TableColumn: case FormattingContextKind::TableCell: case FormattingContextKind::Ruby:
       return false;
     default:
       return !box.isListMarker();
@@ -607,6 +609,20 @@ LayoutUnit overrideIntrinsicContentBlockSize(const LayoutBox& box) {
 
 // HTML "the percentage height calculation quirk": a percentage height goes up through boxes with an auto height, stopping
 // at table cells, absolutely positioned boxes and anything that is not a block container.
+LayoutUnit percentageBlockSizeOfChildren(const ConstraintSpace& space, const BlockNode& container, std::optional<LayoutUnit> inlineSize) {
+  const LayoutBox* box = container.box();
+  if (space.isAnonymous() || (box && box->isAnonymousBox())) return space.percentageResolutionSize().blockSize;
+  LayoutUnit size = kIndefiniteSize;
+  if (!space.isInitialBlockSizeIndefinite()) {
+    const BoxStrut bp = computeBorders(space, container) + computePadding(space, container.style());
+    size = computeBlockSizeForFragment(space, container, bp, kIndefiniteSize, inlineSize);
+    if (size != kIndefiniteSize) size = (size - (bp + computeScrollbars(space, container)).blockSum()).clampNegativeToZero();
+  }
+  if (size == kIndefiniteSize && box && !space.isTableCell() && usesParentPercentageResolutionBlockSizeForChildren(*box))
+    return space.percentageResolutionSize().blockSize;
+  return size;
+}
+
 bool usesParentPercentageResolutionBlockSizeForChildren(const LayoutBox& box) {
   if (!box.view().document().inQuirksMode()) return false;
   if (box.isView() || box.isOutOfFlowPositioned() || !box.isBlockContainer()) return false;
@@ -641,22 +657,10 @@ bool overflowPropagatesToViewport(const LayoutBox& box) {
          isHTMLElementNamed(static_cast<const LayoutBox&>(*parent), {"html"}) && !anyContainment(root) && !anyContainment(s);
 }
 
-bool isScrollContainerAfterPropagation(const LayoutBox& box) {
-  return box.isScrollContainer() && !overflowPropagatesToViewport(box);
-}
-
-// LayoutBox::establishesNewFormattingContext() goes by the box being a scroll container; the rest of its reasons are what is
-// left for a <body> that gave its overflow away.
-bool establishesNewFormattingContextAfterPropagation(const LayoutBox& box) {
-  if (!box.establishesNewFormattingContext()) return false;
-  if (box.isDocumentElement() || !box.isScrollContainer() || !overflowPropagatesToViewport(box)) return true;
-  const style::ComputedStyle& s = box.style();
-  const style::EDisplay display = s.display();
-  const FormattingContextKind parent = box.parentBox()->formattingContextKind();
-  return box.isFloating() || box.isOutOfFlowPositioned() || (display != style::EDisplay::Block && display != style::EDisplay::ListItem) ||
-         parent == FormattingContextKind::Flex || parent == FormattingContextKind::Grid || s.columnCount().has_value() ||
-         !s.columnWidth().isAuto();
-}
+// LayoutBox::isScrollContainer() and establishesNewFormattingContext() already take the propagation into account; these names
+// stay for the callers that spell it out.
+bool isScrollContainerAfterPropagation(const LayoutBox& box) { return box.isScrollContainer(); }
+bool establishesNewFormattingContextAfterPropagation(const LayoutBox& box) { return box.establishesNewFormattingContext(); }
 
 bool isQuirkyContainer(const LayoutBox& box) {
   if (box.isView() || !box.view().document().inQuirksMode()) return false;

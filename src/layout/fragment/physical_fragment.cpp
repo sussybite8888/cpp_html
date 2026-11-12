@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "layout/fragment/fragment_data.h"
+#include "layout/inline/inline_item.h"
 #include "layout/layout_object.h"
 #include "style/types/anchor.h"
 
@@ -17,6 +18,10 @@ const style::ComputedStyle& PhysicalFragment::style() const {
     const LayoutObject* cb = static_cast<const PhysicalLineBoxFragment*>(this)->containingBlockObject();
     return cb ? cb->style() : *style::ComputedStyle::initialStyle();
   }
+  // CSS Pseudo 4 §2.3: the text of the first formatted line takes the style of the ::first-line variant of the inline items (the
+  // fragment keeps that variant alive); the same for an inline box needs no more than the box's own style.
+  if (isFirstLineStyle_ && type_ == Type::Text && object_)
+    if (const style::ComputedStyle* firstLine = static_cast<const PhysicalTextFragment*>(this)->itemStyle()) return *firstLine;
   return object_ ? object_->style() : *style::ComputedStyle::initialStyle();
 }
 
@@ -53,6 +58,21 @@ RefPtr<const PhysicalTextFragment> PhysicalTextFragment::create(Init init) {
 
 PhysicalTextFragment::PhysicalTextFragment(Init&& i)
     : PhysicalFragment(Type::Text, i.text, i.size, i.isFirstLine), d_(std::move(i)) {}
+
+// The style of the item this fragment was cut from (a first-line fragment's differs from the object's own).
+const style::ComputedStyle* PhysicalTextFragment::itemStyle() const {
+  if (!d_.itemsData) return nullptr;
+  const std::vector<InlineItem>& items = d_.itemsData->items;
+  auto covers = [&](const InlineItem& item) {
+    return item.object == object_ && item.style && item.startOffset <= d_.startOffset && d_.startOffset < std::max(item.endOffset, item.startOffset + 1);
+  };
+  const uint32_t first = layoutText().firstItemIndex(), count = layoutText().itemCount();
+  for (uint32_t i = first; i < items.size() && i < first + count; ++i)
+    if (covers(items[i])) return items[i].style;
+  for (const InlineItem& item : items)   // the object's items moved since (a rebuilt tree): find it the long way
+    if (covers(item)) return item.style;
+  return nullptr;
+}
 
 const LayoutText& PhysicalTextFragment::layoutText() const { return static_cast<const LayoutText&>(*object_); }
 

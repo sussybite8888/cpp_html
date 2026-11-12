@@ -849,9 +849,17 @@ TEST(InlineItems, FirstLineVariant) {
     EXPECT_EQ(lines[1].lineStyle->computedFontSize(), 16);
   }
   {
-    // What does not change the layout needs no second set of items.
-    Fixture f(page(u"<style>#t::first-line{color:red}</style><div id=t>abc</div>"));
+    // What changes neither the layout nor an inherited property needs no second set of items.
+    Fixture f(page(u"<style>#t::first-line{background:red}</style><div id=t>abc</div>"));
     EXPECT_EQ(f.node("t").itemsData(true).get(), f.node("t").itemsData(false).get());
+  }
+  {
+    // The colour of the first line is painted from the first-line items (PhysicalFragment::style()): the variant keeps the shaping.
+    Fixture f(page(u"<style>#t::first-line{color:red}</style><div id=t>abc</div>"));
+    const RefPtr<const InlineItemsData> first = f.node("t").itemsData(true), plain = f.node("t").itemsData(false);
+    EXPECT_TRUE(first.get() != plain.get());
+    ASSERT_OR_RETURN((first->items.size()) >= (1u));
+    EXPECT_TRUE(first->items[0].style->color() != plain->items[0].style->color());
   }
 }
 

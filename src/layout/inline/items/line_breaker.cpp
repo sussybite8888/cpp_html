@@ -163,6 +163,14 @@ void LineBreaker::computeCanBreakAfter(InlineItemResult& r) const {
     return;
   }
   r.canBreakAfter = isBreakable(r.endOffset);
+  // An out-of-flow box is no place to break at (Chrome keeps the word and the box together): text up to one that is not followed
+  // by a space moves to the next line with it, as it does with a close tag that follows (csswg-drafts#8972).
+  if (r.canBreakAfter && r.item->type == Type::Text && r.endOffset == r.item->endOffset && r.endOffset > 0 &&
+      r.itemIndex + 1 < data_->items.size() && data_->items[r.itemIndex + 1].type == Type::OutOfFlowPositioned &&
+      !isBreakableSpace(text()[r.endOffset - 1])) {
+    r.canBreakAfter = false;
+    return;
+  }
   // As measured, what comes before an atomic inline breaks before it whatever it is: `(`, `"` and U+00A0 too, though
   // not before U+FFFC in text (UAX #14 LB20 comes after LB14 and LB19 there).
   const StringView t = text();
@@ -1046,8 +1054,10 @@ void LineBreaker::handleAtomicInline(const InlineItem& item, LineInfo& line) {
     // The space InlineLayoutAlgorithm lays atomic inlines out with, so that its layout hits the box's cache.
     const LayoutUnit available = opportunity_.availableFloatInlineSize();
     ConstraintSpaceBuilder b(space_, WritingDirectionMode(box->style().writingDirection()), true);
+    // The block percentage base is the container's own (height:100% on an inline-block, inline-flex or inline image).
+    const LayoutUnit percentBlock = node_.box() ? percentageBlockSizeOfChildren(space_, BlockNode(node_.box())) : kIndefiniteSize;
     b.setAvailableSize({available, kIndefiniteSize});
-    b.setPercentageResolutionSize({available, kIndefiniteSize});
+    b.setPercentageResolutionSize({available, percentBlock});
     b.setBaselineAlgorithmType(BaselineAlgorithmType::InlineBlock);
     const ConstraintSpace childSpace = b.toConstraintSpace();
     r.layoutResult = BlockNode(box).layout(childSpace);

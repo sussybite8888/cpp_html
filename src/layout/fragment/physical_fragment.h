@@ -151,6 +151,7 @@ class PhysicalTextFragment final : public PhysicalFragment {
   // Valid for the fragment's lifetime: the fragment keeps its InlineItemsData alive.
   StringView text() const;
   const RefPtr<const InlineItemsData>& itemsData() const { return d_.itemsData; }
+  const style::ComputedStyle* itemStyle() const;  // the style of the inline item the fragment is cut from, null when unknown
 
  private:
   explicit PhysicalTextFragment(Init&& init);

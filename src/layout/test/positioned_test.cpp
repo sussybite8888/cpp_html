@@ -189,9 +189,8 @@ TEST(PositionedProbe, ContainingBlocks) {
   expectLikeChrome("containing-blocks", {"]/span[1]@", "/div[43]/", "/div[79]/", "/div[49]/", "/div[73]/"});
 }
 TEST(PositionedProbe, StaticPositionInARelativeInlineAndAtTheEndOfAWrappedLine) {
-  // InlineLinesLayouter::placeOutOfFlowObjects: the line's top goes in without a relative inline's offset, and a box after the
-  // last word of a wrapped line goes in before that word.
-  TEST_SKIP_UNTIL("proto2-followups");
+  // InlineLinesLayouter::placeOutOfFlowObjects: the line's top goes in with a relative inline's offset, and a box after the last
+  // word of a wrapped line stays with that word (LineBreaker::computeCanBreakAfter).
   expectLikeChrome("containing-blocks", {"]/span[1]@"});
 }
 TEST(PositionedProbe, AnchorFunctions) { expectLikeChrome("anchor-functions"); }
@@ -200,7 +199,6 @@ TEST(PositionedProbe, AnchorScopes) {
   expectLikeChrome("scopes", {"/div[39]/"});
 }
 TEST(PositionedProbe, AnchorScopesInFlexItems) {
-  TEST_SKIP_UNTIL("layout-flex");
   expectLikeChrome("scopes");
 }
 TEST(PositionedProbe, TreeScopedAnchorNames) {
@@ -324,11 +322,9 @@ TEST(PositionedProbe, FlowRootsListsAndNesting) {
   expectLikeChrome("misc", {"/table["});
 }
 TEST(PositionedProbe, Tables) {
-  TEST_SKIP_UNTIL("layout-table");
   expectLikeChrome("misc");
 }
 TEST(PositionedProbe, StaticPositionInFlexAndGrid) {
-  TEST_SKIP_UNTIL("layout-flex");
   expectLikeChrome("static-flex-grid");
 }
 // The parts of static-flex-grid that are this package's (the rest waits for flex and grid layout).
@@ -356,7 +352,6 @@ TEST(PositionedProbe, Sticky) {
   for (const std::string& d : compareWithChrome("sticky", {"/table[", "/div[116]/"}, scrollAsTheProbeScriptDoes)) ADD_FAILURE() << d;
 }
 TEST(PositionedProbe, StickyInTables) {
-  TEST_SKIP_UNTIL("layout-table");
   for (const std::string& d : compareWithChrome("sticky", {}, scrollAsTheProbeScriptDoes)) ADD_FAILURE() << d;
 }
 
@@ -797,8 +792,7 @@ TEST(PositionedAnchors, TransformOfTheAnchorMovesTheBox) {
 }
 
 TEST(PositionedAnchors, ChangedTransformOfTheAnchorMovesTheBox) {
-  // A change from one transform to another is no layout (LayoutObject::setStyle): see the contract change request in the report.
-  TEST_SKIP_UNTIL("proto2-followups");
+  // A change from one transform to another is no layout, but the box anchored to it must follow (LayoutObject::setStyle).
   Page p(std::string(kHead) + "</style><div style='position:relative'><div id=a style='anchor-name:--a;width:10px;height:10px;transform:translateX(100px)'></div>"
          "<div id=q style='position:absolute;left:anchor(--a right);top:0'></div></div>");
   EXPECT_NEAR(p.rect("q").x, 110, 0.02);

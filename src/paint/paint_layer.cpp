@@ -5,6 +5,7 @@
 
 #include "dom/document.h"
 #include "layout/layout_object.h"
+#include "layout/length_utils.h"
 #include "layout/layout_view.h"
 #include "paint/effects/effects.h"
 #include "paint/stacking/z_order.h"
@@ -29,17 +30,9 @@ bool isZIndexedFlexOrGridItem(const layout::LayoutObject& o) {
 
 bool isPositioned(const layout::LayoutObject& o) { return o.style().position() != style::EPosition::Static; }
 
-// CSS Overflow 3 §3.3: the root element's overflow, or else <body>'s, applies to the viewport and not to the element.
-// Containment on either stops the propagation from <body> (CSS Contain 2 §3.2, §3.3).
+// CSS Overflow 3 §3.3: the root element's overflow, or else <body>'s, applies to the viewport and not to the element (layout's rule).
 bool overflowAppliesToViewport(const layout::LayoutObject& o) {
-  if (o.isDocumentElement()) return true;
-  const dom::Node* node = o.node();
-  if (!node || !o.parent() || !o.parent()->isDocumentElement()) return false;
-  if (node != o.view().document().body()) return false;
-  const style::ComputedStyle& root = o.parent()->style();
-  if (root.overflowX() != style::EOverflow::Visible || root.overflowY() != style::EOverflow::Visible) return false;
-  const style::ContainFlags rootContain = style::containFlags(root), bodyContain = style::containFlags(o.style());
-  return !rootContain.layout && !rootContain.paint && !bodyContain.layout && !bodyContain.paint;
+  return o.isBox() && layout::overflowPropagatesToViewport(static_cast<const layout::LayoutBox&>(o));
 }
 
 // CSS 2.1 §11.1.1 via CSS Overflow 3 §3: overflow applies to block containers, flex and grid containers; table rows and

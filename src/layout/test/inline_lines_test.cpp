@@ -288,8 +288,6 @@ TEST(InlineLinesProbe, RelativePositioningBlocksInInlinesAndClamping) {
 }
 
 TEST(InlineLinesProbe, RtlBlockLevelStaticPosition) {
-  TEST_SKIP_UNTIL("layout-positioned");
-  // StaticPositionEdges::Inline::End goes unread by the wave-0 OutOfFlowLayoutPart.
   const std::vector<std::string> differences = compareWithChrome("positioned-clamp");
   for (const std::string& d : differences)
     if (d.find("/div[6]/div[1]") != std::string::npos) ADD_FAILURE() << d;

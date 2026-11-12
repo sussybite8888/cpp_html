@@ -431,7 +431,6 @@ TEST(FlexStaticPosition, EdgesFromTheAlignmentProperties) {
 }
 
 TEST(FlexStaticPosition, TheBoxGoesWhereTheEdgeSays) {
-  TEST_SKIP_UNTIL("layout-positioned");
   // Chrome: tests/pages/flex/flex-abspos-01, -02.
   Page p("<div style='display:flex;position:relative;width:300px;height:100px;justify-content:center;align-items:center'><div id=o style='position:absolute;width:40px;height:40px'></div></div>");
   EXPECT_RECT(p.rect("o"), 130, 30, 40, 40);
@@ -660,8 +659,6 @@ TEST(FlexPasses, IncrementalEqualsFresh) {
 }
 
 TEST(FlexTree, AParentThatBecomesAFlexContainerBlockifiesItsChildren) {
-  // The style engine does not restyle the children when only the parent's display changes (src/style/style_engine.cpp).
-  TEST_SKIP_UNTIL("proto2-followups");
   Page p("<div id=p style='width:60px'>text<div id=k style='display:inline-flex;flex:2 1 40px'></div></div>");
   p.setStyle("p", "display:flex;flex-direction:column;width:60px");
   EXPECT_TRUE(p.box("k").style().display() == style::EDisplay::Flex);

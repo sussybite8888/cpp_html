@@ -1105,6 +1105,82 @@ TEST(BoxPaintDocument, HostileStylesNeverCrash) {
   EXPECT_TRUE(px != nullptr);
 }
 
+// CSS Tables 3 §3 and CSS 2.1 §17.5.1: the table's background and border go around its grid and not its caption, and the
+// background of a row is painted in its cells, so the gaps border-spacing leaves show the table's own.
+TEST(BoxPaintDocument, TableBackgroundsAndBordersFollowTheGridAndTheCells) {
+  Page page("#t{border:4px solid #00f;background:#0f0;border-spacing:10px}#t caption{height:20px;padding:0}"
+            "#t tr{background:#f00}#t td{width:20px;height:20px;padding:0}",
+            "<table id=t><caption></caption><tr><td></td><td></td></tr></table>", 120);
+  RefPtr<gfx::Bitmap> px = page.paint(120);
+  EXPECT_PIXEL(px, 2, 10, kWhite);    // the caption's rows hold no border
+  EXPECT_PIXEL(px, 40, 5, kWhite);
+  EXPECT_PIXEL(px, 2, 40, kBlue);     // the grid's left border
+  EXPECT_PIXEL(px, 40, 22, kBlue);    // and its top border, under the caption
+  EXPECT_PIXEL(px, 20, 44, kRed);     // the row in its first cell
+  EXPECT_PIXEL(px, 54, 44, kRed);     // and in its second
+  EXPECT_PIXEL(px, 39, 44, kGreen);   // the gap between the cells is the table's
+  EXPECT_PIXEL(px, 20, 29, kGreen);   // and so is the spacing above them
+}
+
+// CSS 2.1 §17.6.1.1: empty-cells: hide leaves the background of an empty cell out; the hidden flag keeps its subtree from paint too.
+TEST(BoxPaintDocument, EmptyCellsAreHiddenForPaint) {
+  Page page("#t{border-spacing:0;empty-cells:hide}#t td{width:20px;height:20px;padding:0;background:#f00}",
+            "<table id=t><tr><td></td><td><div style='width:10px;height:10px;background:#00f'></div></td></tr></table>");
+  RefPtr<gfx::Bitmap> px = page.paint();
+  EXPECT_PIXEL(px, 10, 10, kWhite);   // the empty cell
+  EXPECT_PIXEL(px, 25, 5, kBlue);     // the cell with content is shown
+  EXPECT_PIXEL(px, 35, 15, kRed);
+}
+
+// CSS Pseudo 4 §2.3: the text of the first formatted line takes ::first-line's colour (PhysicalFragment::style()).
+TEST(BoxPaintDocument, FirstLineColourIsPainted) {
+  Page page("p{margin:0;width:30px;font:20px/25px sans-serif;color:#00f}p::first-line{color:#f00}",
+            "<p>mmmm mmmm mmmm</p>", 100);
+  RefPtr<gfx::Bitmap> px = page.paint(100);
+  auto count = [&](int y0, int y1, bool red) {
+    int n = 0;
+    for (int y = y0; y < y1; ++y)
+      for (int x = 0; x < 100; ++x) {
+        gfx::Color c = px->pixel(x, y);
+        if (red ? (c.r8() > 200 && c.g8() < 80 && c.b8() < 80) : (c.b8() > 200 && c.r8() < 80 && c.g8() < 80)) ++n;
+      }
+    return n;
+  };
+  if (count(0, 25, true) + count(25, 100, false) == 0) TEST_SKIP_UNTIL("fonts-database");   // no system font here
+  EXPECT_TRUE(count(0, 25, true) > 20);
+  EXPECT_EQ(count(0, 25, false), 0);
+  EXPECT_TRUE(count(25, 100, false) > 20);
+  EXPECT_EQ(count(25, 100, true), 0);
+}
+
+// CSS UI 4 §4.3 (Blink's OutlinePainter): the outline of an inline box broken over lines is one shape around the line pieces, not
+// a ring per line, and it paints in the Outline phase, over the text.
+TEST(BoxPaintDocument, InlineOutlineIsOneShapeAroundTheLines) {
+  Page page("div{margin:10px;width:30px;font:16px/18px sans-serif;color:#000}span{outline:2px solid #f00}",
+            "<div><span>mmm mmm</span></div>", 100);
+  RefPtr<gfx::Bitmap> px = page.paint(100);
+  auto isRed = [](gfx::Color c) { return c.r8() > 200 && c.g8() < 60 && c.b8() < 60; };
+  int redTop = 0, redInside = 0;
+  for (int x = 12; x < 40; ++x) {
+    for (int y = 6; y < 11 && !redTop; ++y) redTop += isRed(px->pixel(x, y));
+    for (int y = 14; y < 44; ++y) redInside += isRed(px->pixel(x, y));
+  }
+  if (redTop == 0) TEST_SKIP_UNTIL("fonts-database");   // no inline layout or system font here
+  // The two lines touch: the outline goes around both and not between them (a ring per line would draw a line at their seam).
+  EXPECT_EQ(redInside, 0);
+}
+
+// CSS Overflow 3 §3.3: a <body> whose overflow went to the viewport neither clips nor scrolls.
+TEST(BoxPaintDocument, BodyThatGaveItsOverflowToTheViewportDoesNotClip) {
+  Page page("body{height:20px;overflow-x:hidden}#a{width:30px;height:60px;background:#f00}", "<div id=a></div>");
+  RefPtr<gfx::Bitmap> px = page.paint();
+  EXPECT_PIXEL(px, 10, 50, kRed);
+  Page clipped("#b{height:20px;overflow-x:hidden}#a{width:30px;height:60px;background:#f00}", "<div id=b><div id=a></div></div>");
+  px = clipped.paint();
+  EXPECT_PIXEL(px, 10, 10, kRed);
+  EXPECT_PIXEL(px, 10, 50, kWhite);
+}
+
 // A raster layer nested in another and away from the origin: the inner layer's bounds are mapped by a transform that
 // already contains the outer layer's offset and then shifted again by ExtCanvas, so nothing is visible. The fix belongs
 // to paint-core's rasterize (or gfx-effects-layers); background-blend-mode relies on nested layers.

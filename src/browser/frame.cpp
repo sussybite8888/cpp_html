@@ -259,6 +259,13 @@ void Frame::runPaint() {
   options.paintCaret = !page_.settings().headless;  // the caret is never painted in headless dumps (§8.5)
   options.animationTime = timelineTimeMs();
   options.cullRect = captureRect_;
+  options.deviceScaleFactor = page_.settings().deviceScaleFactor;
+  // paint.md §3.3 step 5: the display list of the frame an <iframe> or <frame> box hosts (the children paint before their parent).
+  options.childFrameList = [this](const layout::LayoutObject& o) -> RefPtr<const paint::DisplayList> {
+    for (const auto& child : children_)
+      if (child->owner() && child->owner()->layoutObject() == &o) return child->displayList();
+    return nullptr;
+  };
   displayList_ = paint::paintDocument(*layoutView_, *layers_, *trees_, options);
   lifecycle_ = DocumentLifecycle::PaintClean;
 }

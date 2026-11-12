@@ -85,6 +85,10 @@ LayoutUnit overrideIntrinsicContentBlockSize(const LayoutBox&);
 // Whether the percentage block size of a box's children passes through it (HTML quirks "percentage height calculation",
 // and a box with an indefinite height is transparent to it then).
 bool usesParentPercentageResolutionBlockSizeForChildren(const LayoutBox&);
+// What the atomic inlines, floats and blocks of a block container's lines resolve a percentage block size against (CSS 2.1
+// §10.5): the container's content-box block size when that does not depend on its content, else the quirk's pass-through or
+// indefinite. `space` is the container's own space; `inlineSize`, when known, serves a block size from an aspect-ratio.
+LayoutUnit percentageBlockSizeOfChildren(const ConstraintSpace& space, const BlockNode& container, std::optional<LayoutUnit> inlineSize = std::nullopt);
 // CSS Sizing 3 §3: `width: auto` of these fits the content even as block-level boxes (Blink's AutoWidthShouldFitContent).
 bool autoInlineSizeShouldFitContent(const LayoutBox&);
 // HTML quirks: the root and <body> fill the viewport; <body> and table cells ignore quirky margins at their edges.

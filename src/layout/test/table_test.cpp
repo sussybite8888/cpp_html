@@ -222,15 +222,12 @@ TEST(LayoutTableProbes, Cases) {
   // What depends on packages not on main yet, or on a contract change requested from another owner.
   const std::map<std::string, std::string> skipped = {
       {"flex-table", "layout-flex"}, {"flexbl", "layout-flex"}, {"x-tab-in-flex-col", "layout-flex"}, {"rm-flex-cell", "layout-flex"},
-      {"r-flexchild", "layout-flex"}, {"grid-table", "layout-grid"}, {"abs-table", "layout-positioned"}, {"s64", "layout-positioned"},
+      {"r-flexchild", "layout-flex"}, {"grid-table", "layout-grid"},
       {"img-pct", "layout-replaced-forms"}, {"rm-select-in-cell", "layout-replaced-forms"}, {"rc8", "layout-replaced-forms"},
       {"rc10", "layout-replaced-forms"}, {"rc15", "layout-replaced-forms"}, {"rc16", "layout-replaced-forms"},
       {"rc11", "no SVG in this test binary"}, {"rc12", "no SVG in this test binary"},
-      {"anon-inline-parent", "layout-tree: isBlockInInline of an anonymous inline-table"},
+      {"x-hn", "fonts: the 7pt text is 0.08px wider than Chrome's"},
       {"rule-attrs2", "html-elements-core: rules makes the table border-collapse: collapse"},
-      {"x-email", "base: parseHTMLDimension(\"0\")"}, {"x-hn", "base: parseHTMLDimension(\"0\")"},
-      {"g-13", "layout-inline-lines: percentage block sizes of atomic inlines"},
-      {"rm-contain-cell", "layout-block-sizing: no size containment on table cells"},
       // The position of an empty inline without a line box follows no fragment: see known gaps in the report.
       {"w-1", "layout-block-sizing"}, {"w-2", "layout-block-sizing"}, {"w-3", "layout-block-sizing"}, {"w-4", "layout-block-sizing"},
       {"rm-td-empty-text", "layout-block-sizing"},

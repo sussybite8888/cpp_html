@@ -83,4 +83,60 @@ void paintOutline(PaintContext& ctx, const style::ComputedStyle& s, const gfx::R
   paintBorderRing(b, ring);
 }
 
+// The ring between the union of the rects grown by offset + width and the union grown by offset, as the cells of the grid the
+// rect edges make: a right-angle region needs no boolean operations on paths.
+void paintOutlineAroundRects(PaintContext& ctx, const style::ComputedStyle& s, const std::vector<gfx::Rect>& rects, gfx::Color currentColor) {
+  if (s.outlineStyle() == style::EOutlineStyle::None || rects.empty()) return;
+  gfx::Color color = s.outlineColor().resolve(currentColor);
+  float width = s.outlineWidth(), offset = std::isfinite(s.outlineOffset()) ? s.outlineOffset() : 0;
+  if (color.isTransparent() || !(width > 0) || !std::isfinite(width)) return;
+  struct Box {
+    float l, t, r, b;
+  };
+  auto grown = [&](float by) {
+    std::vector<Box> out;
+    for (const gfx::Rect& r : rects) {
+      Box b{r.x - by, r.y - by, r.right() + by, r.bottom() + by};
+      if (b.r > b.l && b.b > b.t) out.push_back(b);
+    }
+    return out;
+  };
+  const std::vector<Box> outer = grown(offset + width), inner = grown(offset);
+  std::vector<float> xs, ys;
+  for (const auto* set : {&outer, &inner})
+    for (const Box& b : *set) {
+      xs.push_back(b.l);
+      xs.push_back(b.r);
+      ys.push_back(b.t);
+      ys.push_back(b.b);
+    }
+  for (auto* v : {&xs, &ys}) {
+    std::sort(v->begin(), v->end());
+    v->erase(std::unique(v->begin(), v->end()), v->end());
+  }
+  auto covered = [](const std::vector<Box>& set, float cx, float cy) {
+    for (const Box& b : set)
+      if (cx > b.l && cx < b.r && cy > b.t && cy < b.b) return true;
+    return false;
+  };
+  gfx::Path path;
+  for (size_t j = 0; j + 1 < ys.size(); ++j) {
+    const float cy = (ys[j] + ys[j + 1]) / 2;
+    float runStart = 0;
+    bool inRun = false;
+    for (size_t i = 0; i + 1 <= xs.size(); ++i) {
+      const bool ring = i + 1 < xs.size() && covered(outer, (xs[i] + xs[i + 1]) / 2, cy) && !covered(inner, (xs[i] + xs[i + 1]) / 2, cy);
+      if (ring && !inRun) {
+        inRun = true;
+        runStart = xs[i];
+      } else if (!ring && inRun) {
+        inRun = false;
+        path.addRect(gfx::Rect(runStart, ys[j], xs[i] - runStart, ys[j + 1] - ys[j]));
+      }
+    }
+  }
+  if (path.isEmpty()) return;
+  ctx.builder().fillPath(std::move(path), gfx::FillRule::NonZero, gfx::Paint::solid(color));
+}
+
 }  // namespace web::paint::box
