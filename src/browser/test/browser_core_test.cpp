@@ -1297,6 +1297,7 @@ TEST(Page, AParentHoldingARemovedFramesWindowSeesADetachedWindow) {
   if (!page.jsRuntime()) return;
   page.loadHTML("<!doctype html><body>", blankURL());
   runUntil(page, [&] { return page.isLoadComplete(); });
+  if (!jsAvailable(page)) return;   // a build without JS has a runtime stand-in and no script
   evalString(page, "var f = document.createElement('iframe'); f.srcdoc = '<p id=q>x</p><script>var inner = 5; function fn() { return inner; }<\\/script>'; "
                    "document.body.append(f); void 0");
   runUntil(page, [&] { return page.isLoadComplete(); });
