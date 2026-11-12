@@ -1,0 +1,21 @@
+[
+{
+"type": "mouseMoved",
+"x": 50,
+"y": 50,
+"buttons": 0
+},
+{
+"type": "mouseWheel",
+"x": 50,
+"y": 50,
+"deltaX": 0,
+"deltaY": 60
+},
+{
+"type": "mouseMoved",
+"x": 51,
+"y": 51,
+"buttons": 0
+}
+]

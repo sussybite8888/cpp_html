@@ -1,0 +1,13 @@
+[
+  "w pointerover   0 0 -1",
+  "w mouseover   0 0 0",
+  "w pointermove   0 0 -1",
+  "w mousemove   0 0 0",
+  "w wheel   0 0 0",
+  "w pointerout   0 0 -1",
+  "box pointerover   0 0 -1",
+  "w mouseout   0 0 0",
+  "box mouseover   0 0 0",
+  "box pointermove   0 0 -1",
+  "box mousemove   0 0 0"
+]

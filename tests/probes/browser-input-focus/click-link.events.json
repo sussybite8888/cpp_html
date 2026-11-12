@@ -1,0 +1,24 @@
+[
+{
+"type": "mouseMoved",
+"x": 30,
+"y": 30,
+"buttons": 0
+},
+{
+"type": "mousePressed",
+"x": 30,
+"y": 30,
+"button": "left",
+"clickCount": 1,
+"buttons": 1
+},
+{
+"type": "mouseReleased",
+"x": 30,
+"y": 30,
+"button": "left",
+"clickCount": 1,
+"buttons": 0
+}
+]

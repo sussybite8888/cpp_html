@@ -1,0 +1,58 @@
+[
+{
+"type": "keyDown",
+"key": "Tab",
+"code": "Tab",
+"windowsVirtualKeyCode": 9,
+"modifiers": 0
+},
+{
+"type": "keyUp",
+"key": "Tab",
+"code": "Tab",
+"windowsVirtualKeyCode": 9,
+"modifiers": 0
+},
+{
+"type": "keyDown",
+"key": "Tab",
+"code": "Tab",
+"windowsVirtualKeyCode": 9,
+"modifiers": 0
+},
+{
+"type": "keyUp",
+"key": "Tab",
+"code": "Tab",
+"windowsVirtualKeyCode": 9,
+"modifiers": 0
+},
+{
+"type": "keyDown",
+"key": "Tab",
+"code": "Tab",
+"windowsVirtualKeyCode": 9,
+"modifiers": 0
+},
+{
+"type": "keyUp",
+"key": "Tab",
+"code": "Tab",
+"windowsVirtualKeyCode": 9,
+"modifiers": 0
+},
+{
+"type": "keyDown",
+"key": "Tab",
+"code": "Tab",
+"windowsVirtualKeyCode": 9,
+"modifiers": 0
+},
+{
+"type": "keyUp",
+"key": "Tab",
+"code": "Tab",
+"windowsVirtualKeyCode": 9,
+"modifiers": 0
+}
+]

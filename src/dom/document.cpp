@@ -137,6 +137,9 @@ void Document::tearDown() {
   selection_ = nullptr;  // its range holds this document (a cycle while the selection is non-empty)
   if (customElements_) customElements_->setAssociatedDocument(nullptr);
   focusedElement_ = hoverElement_ = activeElement_ = cssTarget_ = fullscreenElement_ = currentScript_ = nullptr;
+  hoverChain_.clear();
+  activeChain_.clear();
+  pendingRemovedFocus_.clear();
   topLayer_.clear();
   removeAllChildren();
   // After the teardown removals, which may have signalled slots or queued
@@ -416,19 +419,92 @@ void Document::setFocusedElement(RefPtr<Element> element) {
   if (focusedElement_) focusedElement_->setFocused(true);
 }
 
+namespace {
+
+// CSS Selectors 4 §9.1-§9.2: an element is :hover (:active) when it or a flat-tree descendant is the designated element.
+// The chain is recorded so that the bits come off exactly the elements they were put on, wherever DOM moves took them.
+std::vector<RefPtr<Element>> flatTreeChain(Element* element) {
+  std::vector<RefPtr<Element>> chain;
+  for (Element* e = element; e && chain.size() < 4096; e = FlatTreeTraversal::parentElement(*e)) chain.push_back(e);
+  return chain;
+}
+
+template <typename Set>
+void replaceChain(std::vector<RefPtr<Element>>& chain, Element* element, Set set) {
+  std::vector<RefPtr<Element>> next = flatTreeChain(element);
+  std::vector<RefPtr<Element>> old = std::move(chain);
+  chain = next;
+  // Bits shared by both chains stay set (no invalidation churn); the rest of the old chain is cleared first.
+  for (const RefPtr<Element>& e : old)
+    if (std::find(next.begin(), next.end(), e) == next.end()) set(*e, false);
+  for (const RefPtr<Element>& e : next) set(*e, true);
+}
+
+Document::FocusedElementRemovedHook gFocusedElementRemovedHook = nullptr;
+Document::CurrentEventHooks* gCurrentEventHooks = nullptr;
+Document::IndicatedElementHook gIndicatedElementHook = nullptr;
+
+}  // namespace
+
+void Document::setFocusedElementRemovedHook(FocusedElementRemovedHook hook) { gFocusedElementRemovedHook = hook; }
+void Document::setCurrentEventHooks(CurrentEventHooks* hooks) { gCurrentEventHooks = hooks; }
+void Document::setIndicatedElementHook(IndicatedElementHook hook) { gIndicatedElementHook = hook; }
+Document::CurrentEventHooks* Document::currentEventHooks() { return gCurrentEventHooks; }
+
 void Document::setHoverElement(RefPtr<Element> element) {
-  if (hoverElement_ == element) return;
-  // Hover chain: ancestors of the hovered element are :hover too.
-  for (Element* e = hoverElement_.get(); e; e = FlatTreeTraversal::parentElement(*e)) e->setHovered(false);
-  hoverElement_ = std::move(element);
-  for (Element* e = hoverElement_.get(); e; e = FlatTreeTraversal::parentElement(*e)) e->setHovered(true);
+  if (hoverElement_ == element && (!element || (!hoverChain_.empty() && hoverChain_.front() == element))) return;
+  hoverElement_ = element;
+  replaceChain(hoverChain_, element.get(), [](Element& e, bool v) { e.setHovered(v); });
 }
 
 void Document::setActiveHoverElement(RefPtr<Element> element) {
-  if (activeElement_ == element) return;
-  for (Element* e = activeElement_.get(); e; e = FlatTreeTraversal::parentElement(*e)) e->setActive(false);
-  activeElement_ = std::move(element);
-  for (Element* e = activeElement_.get(); e; e = FlatTreeTraversal::parentElement(*e)) e->setActive(true);
+  if (activeElement_ == element && (!element || (!activeChain_.empty() && activeChain_.front() == element))) return;
+  activeElement_ = element;
+  replaceChain(activeChain_, element.get(), [](Element& e, bool v) { e.setActive(v); });
+}
+
+// Runs inside the DOM's insert/remove algorithms (incrementTreeVersion), so it only records what changed: no style
+// invalidation and no script here. The focused element is dropped at once (HTML §6.6.4 "focus fixup": the document's
+// focused area becomes its viewport), the rest waits for a microtask.
+void Document::checkInteractionTargetsConnected() {
+  auto gone = [](const RefPtr<Element>& e) { return e && !e->isConnected(); };
+  RefPtr<Element> removedFocus;
+  if (gone(focusedElement_)) removedFocus = std::move(focusedElement_);
+  if (!removedFocus && !gone(hoverElement_) && !gone(activeElement_)) return;
+  if (!host_ || tearingDown_) {
+    // An inert document has no rendering and no script to tell: settle everything now.
+    if (removedFocus) removedFocus->setFocused(false);
+    if (gone(hoverElement_)) setHoverElement(nullptr);
+    if (gone(activeElement_)) setActiveHoverElement(nullptr);
+    return;
+  }
+  if (removedFocus) pendingRemovedFocus_.push_back(std::move(removedFocus));
+  if (interactionRepairQueued_) return;
+  interactionRepairQueued_ = true;
+  RefPtr<Document> keep(this);
+  eventLoop().queueMicrotask([keep] {
+    keep->interactionRepairQueued_ = false;
+    std::vector<RefPtr<Element>> removed = std::move(keep->pendingRemovedFocus_);
+    for (RefPtr<Element>& e : removed) keep->repairInteractionChains(std::move(e));
+    if (removed.empty()) keep->repairInteractionChains(nullptr);
+  });
+}
+
+void Document::repairInteractionChains(RefPtr<Element> removedFocus) {
+  // Blink's HoveredElementDetached: the state moves to the nearest element of the recorded chain still in the document;
+  // the elements that left lose their bits.
+  auto repair = [](RefPtr<Element>& designated, std::vector<RefPtr<Element>>& chain, auto set) {
+    if (!designated || designated->isConnected()) return;
+    size_t i = 0;
+    for (; i < chain.size() && !chain[i]->isConnected(); ++i) set(*chain[i], false);
+    chain.erase(chain.begin(), chain.begin() + static_cast<long>(i));
+    designated = chain.empty() ? nullptr : chain.front();
+  };
+  repair(hoverElement_, hoverChain_, [](Element& e, bool v) { e.setHovered(v); });
+  repair(activeElement_, activeChain_, [](Element& e, bool v) { e.setActive(v); });
+  if (!removedFocus) return;
+  if (focusedElement_ != removedFocus) removedFocus->setFocused(false);
+  if (gFocusedElementRemovedHook && host_) gFocusedElementRemovedHook(*this, *removedFocus);
 }
 
 void Document::setCSSTarget(RefPtr<Element> element) {
@@ -436,6 +512,10 @@ void Document::setCSSTarget(RefPtr<Element> element) {
   if (cssTarget_ && renderingHost_) renderingHost_->pseudoStateChanged(*cssTarget_, PseudoState::Target);
   cssTarget_ = std::move(element);
   if (cssTarget_ && renderingHost_) renderingHost_->pseudoStateChanged(*cssTarget_, PseudoState::Target);
+  if (cssTarget_ && host_ && gIndicatedElementHook) {
+    RefPtr<Element> target = cssTarget_;
+    gIndicatedElementHook(*this, *target);
+  }
 }
 
 void Document::addToTopLayer(Element& element) {

@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset=utf-8>
+<style>html,body{margin:0}</style>
+<script src="common.js"></script>
+<button id=before>before</button><div id=host></div><button id=after>after</button>
+<script>
+const r = host.attachShadow({mode: 'open', delegatesFocus: true}); r.innerHTML = '<span>t</span><input id=si><slot></slot><button id=sb>sb</button>'; host.innerHTML = '<button id=slotted>slotted</button>';
+</script>

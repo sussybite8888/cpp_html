@@ -1,0 +1,14 @@
+[
+  "r1 pointerover   0 0 -1",
+  "r1 mouseover   0 0 0",
+  "r1 pointermove   0 0 -1",
+  "r1 mousemove   0 0 0",
+  "r1 pointerdown   1 0 0",
+  "r1 mousedown   1 1 0",
+  "r1 focus    0 ",
+  "r1 focusin    0 ",
+  "r1 pointerup   0 0 0",
+  "r1 mouseup   0 1 0",
+  "r1 click   0 1 0",
+  "r1 change     "
+]

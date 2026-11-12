@@ -1,0 +1,15 @@
+[
+  "gap pointerover   0 0 -1",
+  "gap mouseover   0 0 0",
+  "gap pointermove   0 0 -1",
+  "gap mousemove   0 0 0",
+  "gap pointerdown   1 0 0",
+  "gap mousedown   1 1 0",
+  "gap pointerup   0 0 0",
+  "gap mouseup   0 1 0",
+  "gap click   0 1 0",
+  "body keydown Tab Tab  0 ",
+  "t2 focus    0 ",
+  "t2 focusin    0 ",
+  "t2 keyup Tab Tab  0 "
+]

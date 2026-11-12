@@ -1,0 +1,19 @@
+[
+  "lnk pointerover   0 0 -1",
+  "lnk mouseover   0 0 0",
+  "lnk pointermove   0 0 -1",
+  "lnk mousemove   0 0 0",
+  "lnk pointerdown   1 0 0",
+  "lnk mousedown   1 1 0",
+  "lnk focus    0 ",
+  "lnk focusin    0 ",
+  "lnk pointerup   0 0 0",
+  "lnk mouseup   0 1 0",
+  "lnk click   0 1 0",
+  "lnk blur    0 ",
+  "lnk focusout    0 ",
+  "lnk pointerout   0 0 -1",
+  "html pointerover   0 0 -1",
+  "lnk mouseout   0 0 0",
+  "html mouseover   0 0 0"
+]

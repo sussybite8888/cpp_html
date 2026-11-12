@@ -1,0 +1,56 @@
+[
+{
+"type": "mouseMoved",
+"x": 50,
+"y": 50,
+"buttons": 0
+},
+{
+"type": "mousePressed",
+"x": 50,
+"y": 50,
+"button": "left",
+"clickCount": 1,
+"buttons": 1
+},
+{
+"type": "mouseReleased",
+"x": 50,
+"y": 50,
+"button": "left",
+"clickCount": 1,
+"buttons": 0
+},
+{
+"type": "mousePressed",
+"x": 50,
+"y": 50,
+"button": "left",
+"clickCount": 2,
+"buttons": 1
+},
+{
+"type": "mouseReleased",
+"x": 50,
+"y": 50,
+"button": "left",
+"clickCount": 2,
+"buttons": 0
+},
+{
+"type": "mousePressed",
+"x": 50,
+"y": 50,
+"button": "left",
+"clickCount": 3,
+"buttons": 1
+},
+{
+"type": "mouseReleased",
+"x": 50,
+"y": 50,
+"button": "left",
+"clickCount": 3,
+"buttons": 0
+}
+]

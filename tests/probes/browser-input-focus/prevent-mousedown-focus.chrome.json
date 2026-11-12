@@ -1,0 +1,15 @@
+[
+  "c pointerover   0 0 -1",
+  "c pointerenter   0 0 -1",
+  "c pointerenter   0 0 -1",
+  "c mouseover   0 0 0",
+  "c mouseenter   0 0 0",
+  "c mouseenter   0 0 0",
+  "c pointermove   0 0 -1",
+  "c mousemove   0 0 0",
+  "c pointerdown   1 0 0",
+  "c mousedown   1 1 0",
+  "c pointerup   0 0 0",
+  "c mouseup   0 1 0",
+  "c click   0 1 0"
+]

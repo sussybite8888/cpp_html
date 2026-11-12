@@ -1,0 +1,13 @@
+[
+  "btn pointerover   0 0 -1",
+  "btn mouseover   0 0 0",
+  "btn pointermove   0 0 -1",
+  "btn mousemove   0 0 0",
+  "btn pointerdown   1 0 0",
+  "btn mousedown   1 1 0",
+  "btn focus    0 ",
+  "btn focusin    0 ",
+  "btn pointerup   0 0 0",
+  "btn mouseup   0 1 0",
+  "btn click   0 1 0"
+]

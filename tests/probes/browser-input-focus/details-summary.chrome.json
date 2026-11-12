@@ -1,0 +1,14 @@
+[
+  "s pointerover   0 0 -1",
+  "s mouseover   0 0 0",
+  "s pointermove   0 0 -1",
+  "s mousemove   0 0 0",
+  "s pointerdown   1 0 0",
+  "s mousedown   1 1 0",
+  "s focus    0 ",
+  "s focusin    0 ",
+  "s pointerup   0 0 0",
+  "s mouseup   0 1 0",
+  "s click   0 1 0",
+  "d toggle     "
+]

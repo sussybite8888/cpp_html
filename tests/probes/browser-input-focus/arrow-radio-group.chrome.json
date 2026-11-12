@@ -1,0 +1,22 @@
+[
+  "body keydown Tab Tab  0 ",
+  "g1 focus    0 ",
+  "g1 focusin    0 ",
+  "g1 keyup Tab Tab  0 ",
+  "g1 keydown ArrowRight ArrowRight  0 ",
+  "g1 blur    0 ",
+  "g1 focusout    0 ",
+  "g2 focus    0 ",
+  "g2 focusin    0 ",
+  "g2 click   0 0 0",
+  "g2 change     ",
+  "g2 keyup ArrowRight ArrowRight  0 ",
+  "g2 keydown ArrowRight ArrowRight  0 ",
+  "g2 blur    0 ",
+  "g2 focusout    0 ",
+  "g3 focus    0 ",
+  "g3 focusin    0 ",
+  "g3 click   0 0 0",
+  "g3 change     ",
+  "g3 keyup ArrowRight ArrowRight  0 "
+]

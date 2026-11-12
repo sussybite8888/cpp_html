@@ -295,10 +295,36 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   Element* activeElement() const;  // focused element retargeted, body fallback
   Element* focusedElement() const { return focusedElement_.get(); }
   void setFocusedElement(RefPtr<Element> element);  // browser focus controller
+  // The hover and active chains (CSS Selectors 4 §9.1-9.2 :hover/:active): the element and its flat-tree ancestors, as
+  // they were when it was set. The bits are cleared on that recorded chain, so an ancestor a DOM move left behind loses
+  // :hover too. A hovered or active element that leaves the document hands its state to its nearest ancestor of the
+  // recorded chain that is still connected (Blink's HoveredElementDetached).
   Element* hoverElement() const { return hoverElement_.get(); }
   void setHoverElement(RefPtr<Element> element);
   Element* activeHoverElement() const { return activeElement_.get(); }
   void setActiveHoverElement(RefPtr<Element> element);
+  // Called when a tree mutation disconnected the focused, hovered or active element (checked on every tree change).
+  // The focused element is dropped at once (HTML §6.6.4 focus fixup: activeElement falls back to the body), and the
+  // FocusedElementRemovedHook runs from a microtask, where the browser fires blur/focusout at the removed element as
+  // Chrome does; the hover and active chains are repaired from the same microtask.
+  using FocusedElementRemovedHook = void (*)(Document&, Element& removed);
+  static void setFocusedElementRemovedHook(FocusedElementRemovedHook hook);
+  // HTML §7.4.6.3 "scroll to the fragment": setCSSTarget with a new element is the moment the fragment indicates it; the
+  // browser runs the focusing steps for it from this hook (navigation sets :target there).
+  using IndicatedElementHook = void (*)(Document&, Element& target);
+  static void setIndicatedElementHook(IndicatedElementHook hook);
+  // DOM §2.10 "inner invoke" steps 8-10 and 13: the Window's current event (window.event) around each listener call. The
+  // browser installs the hook, which maps a listener to its realm's global Window; dom only calls it.
+  class CurrentEventHooks {
+   public:
+    virtual ~CurrentEventHooks() = default;
+    // The global of the listener's callback realm when it is a Window (as an EventTarget), else null.
+    virtual EventTarget* windowForListener(EventListener& listener) = 0;
+    virtual Event* currentEvent(EventTarget& window) = 0;
+    virtual void setCurrentEvent(EventTarget& window, Event* event) = 0;
+  };
+  static void setCurrentEventHooks(CurrentEventHooks* hooks);
+  static CurrentEventHooks* currentEventHooks();
   Element* pointerLockElement() const { return nullptr; }
   Element* fullscreenElement() const { return fullscreenElement_.get(); }
   void setFullscreenElement(RefPtr<Element> element) { fullscreenElement_ = std::move(element); }
@@ -383,7 +409,10 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
 
   // --- tree version & observers ----------------------------------------------------
   uint64_t domTreeVersion() const { return treeVersion_; }
-  void incrementTreeVersion() { ++treeVersion_; }
+  void incrementTreeVersion() {
+    ++treeVersion_;
+    if (focusedElement_ || hoverElement_ || activeElement_) checkInteractionTargetsConnected();
+  }
   uint64_t styleVersion() const { return styleVersion_; }
   void incrementStyleVersion() { ++styleVersion_; }
   // Live Range registry for boundary-point updates (DOM §5.2 "live range").
@@ -527,7 +556,12 @@ class Document : public ContainerNode, public TreeScope, public ExecutionContext
   RefPtr<CustomElementRegistry> customElements_;
   std::unique_ptr<DOMImplementation> implementation_;
   RefPtr<Document> templateDocument_;
+  void checkInteractionTargetsConnected();
+  void repairInteractionChains(RefPtr<Element> removedFocus);
   RefPtr<Element> focusedElement_, hoverElement_, activeElement_, cssTarget_, fullscreenElement_;
+  std::vector<RefPtr<Element>> hoverChain_, activeChain_;  // the chains as recorded by setHover/ActiveHoverElement
+  std::vector<RefPtr<Element>> pendingRemovedFocus_;      // removed while focused, waiting for the microtask
+  bool interactionRepairQueued_ = false;
   std::vector<RefPtr<Element>> topLayer_;
   std::set<Range*> ranges_;
   std::vector<RefPtr<NodeIterator>> nodeIterators_;

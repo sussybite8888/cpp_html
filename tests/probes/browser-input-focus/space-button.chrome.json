@@ -1,0 +1,10 @@
+[
+  "body keydown Tab Tab  0 ",
+  "btn focus    0 ",
+  "btn focusin    0 ",
+  "btn keyup Tab Tab  0 ",
+  "btn keydown   Space  0 ",
+  "btn keypress   Space  0 ",
+  "btn keyup   Space  0 ",
+  "btn click   0 0 0"
+]

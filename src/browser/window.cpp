@@ -6,18 +6,21 @@
 
 #include "base/base64.h"
 #include "browser/bar_prop.h"
+#include "browser/focus/focus_controller.h"
 #include "browser/frame.h"
 #include "browser/media_query_list.h"
 #include "browser/navigation/frame_loader.h"
 #include "browser/navigation/location.h"
 #include "browser/page.h"
 #include "browser/screen.h"
+#include "browser/scroll/scroll_manager.h"
 #include "browser/visual_viewport.h"
 #include "css/om/css_style_declaration.h"
 #include "dom/custom_elements.h"
 #include "dom/document.h"
 #include "dom/events/ui_events.h"
 #include "dom/range.h"
+#include "js/callback.h"
 #include "js/realm.h"
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"
@@ -31,7 +34,35 @@ namespace web::browser {
 Window::Window(Frame& frame, dom::Document& document)
     : frame_(&frame), document_(&document), visualViewport_(VisualViewport::create(frame)) {}
 
-RefPtr<Window> Window::create(Frame& frame, dom::Document& document) { return adoptRef(new Window(frame, document)); }
+namespace {
+
+// DOM §2.10 inner invoke steps 8-10 and 13 (window.event): the Window of a listener's callback realm.
+class WindowCurrentEvent final : public dom::Document::CurrentEventHooks {
+ public:
+  dom::EventTarget* windowForListener(dom::EventListener& listener) override {
+#if CPP_HTML_ENABLE_JS
+    auto* callback = dynamic_cast<js::JSEventListener*>(&listener);
+    js::Realm* realm = callback ? callback->callbackRealm() : nullptr;
+    if (!realm || !realm->isAlive() || realm->globalKind() != js::Realm::GlobalKind::Window) return nullptr;
+    return dynamic_cast<Window*>(&realm->globalObject());
+#else
+    (void)listener;
+    return nullptr;
+#endif
+  }
+  dom::Event* currentEvent(dom::EventTarget& window) override { return static_cast<Window&>(window).currentEvent(); }
+  void setCurrentEvent(dom::EventTarget& window, dom::Event* event) override {
+    static_cast<Window&>(window).setCurrentEvent(event);
+  }
+};
+
+}  // namespace
+
+RefPtr<Window> Window::create(Frame& frame, dom::Document& document) {
+  static WindowCurrentEvent hooks;
+  dom::Document::setCurrentEventHooks(&hooks);
+  return adoptRef(new Window(frame, document));
+}
 
 Window::~Window() {
   for (MediaQueryList* list : mediaQueryLists_) list->detachFromWindow();
@@ -260,12 +291,18 @@ RefPtr<Promise> Window::scrollTo(const ScrollToOptions& options) {
   return scrollFinished();
 }
 
+// CSSOM View §12.1 scrollBy(): ScrollManager::scrollBy snaps only among the positions past the current one in the
+// direction of the delta (CSS Scroll Snap 1 §6.1), which a scrollTo to the sum would not.
 RefPtr<Promise> Window::scrollBy(const ScrollToOptions& options) {
+  if (!frame_ || !frame_->hasLayoutView()) return scrollFinished();
+  frame_->updateStyleAndLayout();
+  if (!frame_ || !frame_->hasLayoutView()) return scrollFinished();
   auto finite = [](double v) { return std::isfinite(v) ? v : 0.0; };
-  ScrollToOptions absolute = options;
-  absolute.left = scrollX() + (options.left ? finite(*options.left) : 0);
-  absolute.top = scrollY() + (options.top ? finite(*options.top) : 0);
-  return scrollTo(absolute);
+  gfx::Point delta(static_cast<float>(options.left ? finite(*options.left) : 0.0),
+                   static_cast<float>(options.top ? finite(*options.top) : 0.0));
+  frame_->page().scrollManager().scrollBy(frame_->layoutView().viewportScroller(), delta, options.behavior);
+  frame_->scheduleRenderingUpdate();
+  return scrollFinished();
 }
 
 // Selection API §5: the document's selection (null without a browsing context).
@@ -379,7 +416,11 @@ void Window::stop() {
 }
 
 // The page has system focus while it runs headless; interactive window focus belongs to the platform window.
-void Window::focus() {}
+// HTML §7.2.2.1 window.focus(): the focusing steps for the window's navigable (its viewport). The headless page has system
+// focus; the interactive window's platform focus belongs to the platform window.
+void Window::focus() {
+  if (frame_ && !frame_->isDetached()) frame_->page().focusController().focusFrame(*frame_);
+}
 void Window::blur() {}
 
 dom::CustomElementRegistry* Window::customElements() {

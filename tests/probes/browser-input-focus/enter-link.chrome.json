@@ -1,0 +1,11 @@
+[
+  "body keydown Tab Tab  0 ",
+  "lnk focus    0 ",
+  "lnk focusin    0 ",
+  "lnk keyup Tab Tab  0 ",
+  "lnk keydown Enter Enter  0 ",
+  "lnk click   0 0 0",
+  "lnk blur    0 ",
+  "lnk focusout    0 ",
+  "body keyup Enter Enter  0 "
+]

@@ -1,0 +1,17 @@
+[
+{
+"type": "keyDown",
+"key": "a",
+"code": "KeyA",
+"windowsVirtualKeyCode": 65,
+"modifiers": 0,
+"text": "a"
+},
+{
+"type": "keyUp",
+"key": "a",
+"code": "KeyA",
+"windowsVirtualKeyCode": 65,
+"modifiers": 0
+}
+]

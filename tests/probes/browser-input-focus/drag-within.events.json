@@ -1,0 +1,38 @@
+[
+{
+"type": "mouseMoved",
+"x": 40,
+"y": 40,
+"buttons": 0
+},
+{
+"type": "mousePressed",
+"x": 40,
+"y": 40,
+"button": "left",
+"clickCount": 1,
+"buttons": 1
+},
+{
+"type": "mouseMoved",
+"x": 45,
+"y": 45,
+"buttons": 1,
+"button": "left"
+},
+{
+"type": "mouseMoved",
+"x": 50,
+"y": 50,
+"buttons": 1,
+"button": "left"
+},
+{
+"type": "mouseReleased",
+"x": 50,
+"y": 50,
+"button": "left",
+"clickCount": 1,
+"buttons": 0
+}
+]

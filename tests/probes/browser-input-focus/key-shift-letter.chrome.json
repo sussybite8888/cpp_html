@@ -1,0 +1,7 @@
+[
+  "body keydown Shift ShiftLeft  0 ",
+  "body keydown A KeyA  0 ",
+  "body keypress A KeyA  0 ",
+  "body keyup A KeyA  0 ",
+  "body keyup Shift ShiftLeft  0 "
+]

@@ -1,0 +1,14 @@
+[
+  "cb pointerover   0 0 -1",
+  "cb mouseover   0 0 0",
+  "cb pointermove   0 0 -1",
+  "cb mousemove   0 0 0",
+  "cb pointerdown   1 0 0",
+  "cb mousedown   1 1 0",
+  "cb focus    0 ",
+  "cb focusin    0 ",
+  "cb pointerup   0 0 0",
+  "cb mouseup   0 1 0",
+  "cb click   0 1 0",
+  "cb change     "
+]

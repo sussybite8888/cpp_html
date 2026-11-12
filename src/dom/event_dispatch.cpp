@@ -236,7 +236,7 @@ class EventDispatcher {
   }
 
   // DOM "inner invoke"; returns whether a listener of the event's type exists.
-  static bool innerInvoke(Event& event, EventTarget& target, size_t count, bool capturing) {
+  static bool innerInvoke(Event& event, EventTarget& target, size_t count, bool capturing, bool inShadowTree) {
     bool found = false;
     for (size_t i = 0; i < count && i < target.listeners_.size(); ++i) {
       if (target.listeners_[i].removed || target.listeners_[i].type != event.type()) continue;
@@ -246,7 +246,14 @@ class EventDispatcher {
       bool passive = target.listeners_[i].passive;
       if (target.listeners_[i].once) target.removeListenerAt(i);
       if (passive) event.setInPassiveListener(true);
+      // Steps 8-10: the Window's current event is this event while the listener runs, unless the invocation target is
+      // in a shadow tree (window.event stays what it was); step 13 restores it.
+      Document::CurrentEventHooks* hooks = Document::currentEventHooks();
+      RefPtr<EventTarget> global = hooks ? hooks->windowForListener(*callback) : nullptr;
+      Event* previous = global ? hooks->currentEvent(*global) : nullptr;
+      if (global && !inShadowTree) hooks->setCurrentEvent(*global, &event);
       callback->handleEvent(target, event);
+      if (global) hooks->setCurrentEvent(*global, previous);
       event.setInPassiveListener(false);
       if (event.stopImmediatePropagationFlag()) break;
     }
@@ -264,7 +271,8 @@ class EventDispatcher {
     event.setCurrentTarget(current.get());
     // Listeners added during this invoke are not run: clone by count.
     size_t count = current->listeners_.size();
-    bool found = innerInvoke(event, *current, count, capturing);
+    bool inShadowTree = path[index].invocationTargetInShadowTree;
+    bool found = innerInvoke(event, *current, count, capturing, inShadowTree);
     if (found || !event.isTrusted()) return;
     // Legacy-prefixed types (DOM §2.10 invoke step 8).
     static const char* const kLegacy[][2] = {{"animationend", "webkitAnimationEnd"}, {"animationiteration", "webkitAnimationIteration"},
@@ -273,7 +281,7 @@ class EventDispatcher {
       if (event.type() != pair[0]) continue;
       AtomicString original = event.type();
       event.setTypeForDispatch(AtomicString(pair[1]));
-      innerInvoke(event, *current, count, capturing);
+      innerInvoke(event, *current, count, capturing, inShadowTree);
       event.setTypeForDispatch(original);
       return;
     }

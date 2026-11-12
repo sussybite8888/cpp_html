@@ -8,6 +8,8 @@
 #include "browser/editing/editor.h"
 #include "browser/focus/focus_controller.h"
 #include "browser/input/event_handler.h"
+#include "browser/input/input_bindings.h"
+#include "browser/scroll/scroll_manager.h"
 #include "browser/navigation/frame_loader.h"
 #include "browser/navigator.h"
 #include "browser/rendering.h"
@@ -111,6 +113,7 @@ void Frame::installDocument(RefPtr<dom::Document> doc) {
     realm_->addRoot(*doc);  // the document wrapper is a realm root (ARCHITECTURE.md §6.3)
     if (page_.settings().deterministic && realm_->isAlive())
       js::runClassicScript(*realm_, String(kDeterministicScript), url::URL::parse(std::string_view("about:blank")), 1);
+    installInputBindings(*this);  // Element pointer capture members and, in script tests, cpp_html_test
   }
   scheduleRenderingUpdate();
 }
@@ -119,6 +122,7 @@ void Frame::installDocument(RefPtr<dom::Document> doc) {
 void Frame::teardownDocument() {
   if (!document_) return;
   RefPtr<dom::Document> doc = document_;
+  eventHandler_->documentDetached();
   doc->setDocumentHasLoadEventPending(nullptr);
   for (auto& child : children_) {
     child->detach();
@@ -143,6 +147,7 @@ void Frame::detach() {
   if (detached_) return;
   detached_ = true;
   for (const auto& child : children_) child->detach();
+  page_.focusController().frameDetached(*this);
   loader_->stopAllLoaders();
   loader_->resetParsers();
   teardownDocument();
@@ -211,10 +216,15 @@ void Frame::runLayout() {
   layoutView_->setViewportSize(gfx::LayoutSize(gfx::LayoutUnit(size.width), gfx::LayoutUnit(size.height)));
   if (lifecycle_ >= DocumentLifecycle::LayoutClean && !layoutView_->needsLayout() && !layoutView_->childNeedsLayout()) return;
   lifecycle_ = DocumentLifecycle::InLayout;
+  // browser.md §7: scroll anchoring picks its anchors before the layout and adjusts after it; snap containers re-snap.
+  page_.scrollManager().willLayout(*this);
   layoutView_->layout();
   document_->setNeedsLayout(false);
   updateChildFrameSizes();
   lifecycle_ = DocumentLifecycle::LayoutClean;
+  page_.scrollManager().didLayout(*this);
+  // Content may have moved under a still mouse: the hover state follows at the next rendering update.
+  eventHandler_->updateHoverAfterLayout();
 }
 
 // HTML §4.8.5: a child navigable's viewport is its container's content box (0x0 without a box: display: none).
@@ -305,6 +315,7 @@ gfx::Point Frame::ownerContentOrigin() const {
 
 void Frame::invalidatePaint() {
   if (lifecycle_ > DocumentLifecycle::LayoutClean) lifecycle_ = DocumentLifecycle::LayoutClean;
+  if (eventHandler_) eventHandler_->updateHoverAfterLayout();  // a scroll moved content under the mouse
   for (const auto& child : children_) child->invalidatePaint();
 }
 
@@ -474,8 +485,13 @@ void Frame::setCursor(const String& cursor) {
   if (page_.client()) page_.client()->setCursor(cursor);
 }
 
+// HTML §6.6.4: focus() runs the focusing steps, blur() (null) the unfocusing steps for this frame's document.
 void Frame::requestFocusChange(dom::Element* element) {
-  page_.focusController().setFocusedElement(element, FocusType::Script, FocusOptions());
+  if (detached_ || page_.isTornDown()) return;
+  if (element)
+    page_.focusController().setFocusedElement(element, FocusType::Script, FocusOptions());
+  else
+    page_.focusController().unfocus(*this);
 }
 
 // --- html::FrameOwnerHost ----------------------------------------------------------------------------

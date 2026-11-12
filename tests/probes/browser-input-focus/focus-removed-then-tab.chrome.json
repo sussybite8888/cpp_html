@@ -1,0 +1,21 @@
+[
+  "body keydown Tab Tab  0 ",
+  "r1 focus    0 ",
+  "r1 focusin    0 ",
+  "r1 keyup Tab Tab  0 ",
+  "r1 keydown Tab Tab  0 ",
+  "r1 blur    0 ",
+  "r1 focusout    0 ",
+  "r2 focus    0 ",
+  "r2 focusin    0 ",
+  "r2 keyup Tab Tab  0 ",
+  "r2 keydown x KeyX  0 ",
+  "r2 blur    0 ",
+  "r2 focusout    0 ",
+  "body keypress x KeyX  0 ",
+  "body keyup x KeyX  0 ",
+  "body keydown Tab Tab  0 ",
+  "r3 focus    0 ",
+  "r3 focusin    0 ",
+  "r3 keyup Tab Tab  0 "
+]

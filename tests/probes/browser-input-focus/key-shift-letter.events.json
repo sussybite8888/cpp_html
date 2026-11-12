@@ -1,0 +1,33 @@
+[
+{
+"type": "keyDown",
+"key": "Shift",
+"code": "ShiftLeft",
+"windowsVirtualKeyCode": 16,
+"modifiers": 8,
+"location": 1
+},
+{
+"type": "keyDown",
+"key": "A",
+"code": "KeyA",
+"windowsVirtualKeyCode": 65,
+"modifiers": 8,
+"text": "A"
+},
+{
+"type": "keyUp",
+"key": "A",
+"code": "KeyA",
+"windowsVirtualKeyCode": 65,
+"modifiers": 8
+},
+{
+"type": "keyUp",
+"key": "Shift",
+"code": "ShiftLeft",
+"windowsVirtualKeyCode": 16,
+"modifiers": 0,
+"location": 1
+}
+]

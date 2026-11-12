@@ -1,0 +1,16 @@
+[
+  "body keydown Tab Tab  0 ",
+  "cb focus    0 ",
+  "cb focusin    0 ",
+  "cb keyup Tab Tab  0 ",
+  "cb keydown   Space  0 ",
+  "cb keypress   Space  0 ",
+  "cb keyup   Space  0 ",
+  "cb click   0 0 0",
+  "cb change     ",
+  "cb keydown   Space  0 ",
+  "cb keypress   Space  0 ",
+  "cb keyup   Space  0 ",
+  "cb click   0 0 0",
+  "cb change     "
+]
