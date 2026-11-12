@@ -160,6 +160,7 @@ struct EditorState {
   Position anchorStart, anchorEnd;
   RefPtr<dom::Range> paintRange;
   RefPtr<dom::Selection> scriptSelection;  // see activeSelection
+  RefPtr<dom::Element> focusSeen;  // the focused element when an edit last looked (see contextOf)
   bool applying = false;  // inside a DOM change: nested edits from synchronous script are refused
 
   // A new document: nothing of the old one's editing state applies (and none of it keeps the old document alive).
@@ -172,6 +173,7 @@ struct EditorState {
     mouseActive = false;
     paintRange = nullptr;
     scriptSelection = nullptr;
+    focusSeen = nullptr;
     verticalNode = nullptr;
     anchorStart = anchorEnd = Position();
     goalX = kNaN;
@@ -358,6 +360,16 @@ DocSelection documentSelection(EditorState& s, dom::Document& doc) {
   d.start = forward ? d.anchor : d.focus;
   d.end = forward ? d.focus : d.anchor;
   d.valid = editing::isValidPosition(d.anchor) && editing::isValidPosition(d.focus);
+  // Blink's VisibleSelection::AdjustSelectionToAvoidCrossingEditingBoundaries: a selection based in an editing host
+  // that reaches out of it, or into non-editable content inside it, is pulled back to the host's editable content.
+  if (dom::Element* host = d.valid ? editing::editingHostOf(*d.anchor.node) : nullptr;
+      host && (editing::editingHostOf(*d.focus.node) != host || editing::nonEditableIslandOf(*d.focus.node, *host))) {
+    d.start = editing::clampToEditingHost(d.start, *host, false);
+    d.end = editing::clampToEditingHost(d.end, *host, true);
+    if (editing::comparePositions(d.start, d.end) > 0) d.end = d.start;
+    d.anchor = forward ? d.start : d.end;
+    d.focus = forward ? d.end : d.start;
+  }
   return d;
 }
 
@@ -383,6 +395,7 @@ static Context contextOf(Frame& frame, EditorState& s, bool placeCaret) {
   if (current.valid) {
     dom::Element* host = editing::editingHostOf(*current.focus.node);
     if (host && editing::editingHostOf(*current.anchor.node) == host) {
+      s.focusSeen = focused;
       c.kind = Context::Kind::Rich;
       c.host = host;
       c.editability = editing::editabilityOf(*current.focus.node);
@@ -390,9 +403,16 @@ static Context contextOf(Frame& frame, EditorState& s, bool placeCaret) {
     }
   }
   // A focused editing host (or a designMode document) without the selection in it: the caret goes to its start
-  // (Blink's Element::UpdateSelectionOnFocus).
+  // (Blink's Element::UpdateSelectionOnFocus, done here on the first edit after the focus moved). A selection that is
+  // inside the host but in non-editable content (a contenteditable=false island), or that script or the user put
+  // elsewhere after the focus, is not editable: nothing happens (Chrome).
   dom::Element* host = focused && focused->isConnected() ? editing::editingHostOf(*focused) : nullptr;
   if (!host && doc->designMode() == "on" && bodyOrRoot(*doc)) host = editing::editingHostOf(*bodyOrRoot(*doc));
+  const bool focusMoved = focused != s.focusSeen.get();
+  if (placeCaret) s.focusSeen = focused;
+  if (host && current.valid &&
+      (!focusMoved || host->contains(current.focus.node.get()) || host->contains(current.anchor.node.get())))
+    host = nullptr;
   if (host && doc->getSelection()) {
     if (!placeCaret) {
       c.kind = Context::Kind::Rich;
@@ -846,8 +866,10 @@ static bool undoOrRedo(Editor& editor, EditorState& s, bool undo, bool user) {
     if (isDocumentPosition(a, *doc) && isDocumentPosition(f, *doc)) setDocumentSelection(s, *doc, a, f);
   }
   s.applying = false;
+  // email and number fired their own input event from the value setter (see the report's request for a silent one).
+  const bool ownInput = step.control && firesOwnInput(*step.control);
   (undo ? s.redo : s.undo).push_back(std::move(step));
-  if (target->isConnected() && !(step.control && firesOwnInput(*step.control)))
+  if (target->isConnected() && !ownInput)
     fireInputEvent(*target, "input", inputType, String(), false);
   editor.revealSelection();
   return true;
@@ -1099,7 +1121,7 @@ String Editor::selectedText() const {
   dom::Node* scope = editing::enclosingBlock(*common, nullptr);
   if (!scope) scope = common;
   FlatText flat;
-  flat.build(*scope);
+  flat.build(*scope, false);
   const size_t a = flat.indexOf(sel.start), b = flat.indexOf(sel.end);
   if (b <= a) return String::emptyString();
   const String part = flat.text().substring(a, b - a);

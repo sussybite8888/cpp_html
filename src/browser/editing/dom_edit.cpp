@@ -146,7 +146,7 @@ RefPtr<dom::Node> shallowClone(dom::Node& n) {
 // Splits the ancestors between `pos` and `ancestor` (exclusive) so that the position becomes a boundary between two
 // children of `ancestor` (Blink's SplitTreeToNode); returns that child index.
 std::optional<unsigned> splitTreeAt(EditRecorder& rec, const Position& pos, dom::Node& ancestor) {
-  if (!isValidPosition(pos) || !ancestor.contains(pos.node.get()) || pos.node == &ancestor && pos.node->isTextNode())
+  if (!isValidPosition(pos) || !ancestor.contains(pos.node.get()) || (pos.node == &ancestor && pos.node->isTextNode()))
     return std::nullopt;
   RefPtr<dom::Node> c;
   unsigned k;
@@ -460,6 +460,17 @@ Position deleteContents(EditRecorder& rec, dom::Element& host, const Position& s
   if (!isValidPosition(start) || !isValidPosition(end)) return startIn;
   if (comparePositions(start, end) > 0) std::swap(start, end);
   if (comparePositions(start, end) == 0 || !host.contains(start.node.get()) || !host.contains(end.node.get())) return start;
+  // A non-editable island (contenteditable=false inside the host) the range reaches into goes whole: its own content
+  // is never edited (HTML §6.8.5).
+  if (dom::Element* island = nonEditableIslandOf(*start.node, host)) start = {island->parentNode(), childIndex(*island)};
+  if (dom::Element* island = nonEditableIslandOf(*end.node, host)) end = {island->parentNode(), childIndex(*island) + 1};
+  // A start between blocks moves into the first block it precedes (Blink's canonical position), so that block keeps a
+  // placeholder line instead of the whole content going (select all, delete: <p><br></p>).
+  for (int guard = 0; guard < 256 && start.node->isElementNode(); ++guard) {
+    dom::Node* next = childAt(*start.node, start.offset);
+    if (!next || !next->isElementNode() || !isBlockLevel(*next) || isAtomic(*next) || nonEditableIslandOf(*next, host)) break;
+    start = {next, 0};
+  }
   RefPtr<dom::Element> startBlock = enclosingBlock(*start.node, &host);
   RefPtr<dom::Element> endBlock = enclosingBlock(*end.node, &host);
   if (start.node == end.node && start.node->isTextNode()) {

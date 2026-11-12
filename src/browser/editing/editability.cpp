@@ -143,6 +143,29 @@ dom::Element* editingHostOf(const dom::Node& node) {
   return host;
 }
 
+dom::Element* nonEditableIslandOf(const dom::Node& node, const dom::Element& host) {
+  if (&node == &host || !host.contains(&node)) return nullptr;
+  // The chain below the host, top down: editability only changes at elements with a contenteditable attribute, so
+  // the first non-editable element of the chain is the island.
+  static const dom::QualifiedName kContentEditable = dom::QualifiedName::attribute(AtomicString("contenteditable"));
+  std::vector<dom::Element*> chain;
+  for (dom::Element* e = const_cast<dom::Element*>(elementOf(node)); e && e != &host && chain.size() < 4096; e = e->parentElement())
+    chain.push_back(e);
+  for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+    if ((*it)->hasAttribute(kContentEditable) && !isEditable(**it)) return *it;
+  return nullptr;
+}
+
+Position clampToEditingHost(const Position& p, dom::Element& host, bool endSide) {
+  if (!isValidPosition(p)) return p;
+  if (!host.contains(p.node.get())) return endSide ? Position{&host, dom::nodeLength(host)} : Position{&host, 0};
+  dom::Element* island = nonEditableIslandOf(*p.node, host);
+  dom::ContainerNode* parent = island ? island->parentNode() : nullptr;
+  if (!parent) return p;
+  const unsigned index = childIndex(*island);
+  return {parent, endSide ? index : index + 1};
+}
+
 bool isBlockLevel(const dom::Node& n) {
   if (!n.isElementNode()) return false;
   if (const layout::LayoutObject* lo = n.layoutObject()) return !lo->isText() && !lo->isInlineLevel();

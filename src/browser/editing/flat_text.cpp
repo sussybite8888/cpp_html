@@ -32,8 +32,9 @@ const layout::OffsetMapping* mappingOf(const layout::LayoutText& text) {
 
 }  // namespace
 
-void FlatText::build(dom::Node& root) {
+void FlatText::build(dom::Node& root, bool editingBoundaries) {
   root_ = &root;
+  boundaries_ = editingBoundaries && isEditable(root);
   buffer_.clear();
   segs_.clear();
   textSegs_.clear();
@@ -42,7 +43,7 @@ void FlatText::build(dom::Node& root) {
   lastEnd_ = {&root, 0};
   needsSeparator_ = false;
   if (root.isTextNode()) emitText(static_cast<dom::Text&>(root));
-  else walk(root, 0);
+  else walk(root, 0, boundaries_);
   blockEnd();
   // The last line break of the scope never opens a line of its own.
   if (!segs_.empty() && segs_.back().kind == Kind::LineBreak) popLastBreak();
@@ -51,7 +52,8 @@ void FlatText::build(dom::Node& root) {
   buffer_.shrink_to_fit();
 }
 
-void FlatText::walk(dom::Node& container, int depth) {
+void FlatText::walk(dom::Node& container, int depth, bool editable) {
+  static const dom::QualifiedName kContentEditable = dom::QualifiedName::attribute(AtomicString("contenteditable"));
   if (depth > 512) return;
   for (dom::Node* child = container.firstChild(); child; child = child->nextSibling()) {
     if (buffer_.size() >= kMaxLength) {
@@ -64,24 +66,32 @@ void FlatText::walk(dom::Node& container, int depth) {
     }
     if (!child->isElementNode()) continue;
     auto& e = static_cast<dom::Element&>(*child);
+    // Editability changes only at a contenteditable attribute (HTML §6.8.5); a non-editable element inside editable
+    // content is an editing boundary: one object the caret steps over and deletion removes whole (Blink).
+    const bool island = editable && e.hasAttribute(kContentEditable) && !isEditable(e);
     if (!e.layoutObject()) {
       // display: contents keeps its children in the flow; display: none (and unrendered elements) hide them.
-      if (const style::ComputedStyle* s = e.computedStyle().get(); s && s->isDisplayContents()) walk(e, depth + 1);
+      if (const style::ComputedStyle* s = e.computedStyle().get(); s && s->isDisplayContents() && !island) walk(e, depth + 1, editable);
       continue;
     }
     dom::ContainerNode* parent = e.parentNode();
     const unsigned index = childIndex(e);
-    if (isHTMLTag(e, "br")) {
+    if (island) {
+      const bool block = isBlockLevel(e);
+      if (block) blockStart(e);
+      emitSynthetic(Kind::Object, &e, {parent, index}, {parent, index + 1}, kObject);
+      if (block) blockEnd();
+    } else if (isHTMLTag(e, "br")) {
       emitSynthetic(Kind::LineBreak, &e, {parent, index}, {parent, index + 1}, u'\n');
       pendingBrEnd_ = true;
     } else if (isAtomic(e)) {
       emitSynthetic(Kind::Object, &e, {parent, index}, {parent, index + 1}, kObject);
     } else if (isBlockLevel(e)) {
       blockStart(e);
-      walk(e, depth + 1);
+      walk(e, depth + 1, editable);
       blockEnd();
     } else {
-      walk(e, depth + 1);
+      walk(e, depth + 1, editable);
     }
   }
 }

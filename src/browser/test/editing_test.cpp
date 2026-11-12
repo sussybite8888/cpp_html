@@ -4,6 +4,7 @@
 // execCommand subset, undo and redo, the clipboard events, mouse selection, Selection.modify, painting data, and
 // robustness against listeners that tear the document apart (with a seeded random command sweep).
 // JS-level tests are in tests/bindings/editing.
+#include <algorithm>
 #include <functional>
 #include <limits>
 #include <random>
@@ -356,6 +357,18 @@ TEST(EditingTextControl, EmailAndNumberKeepTheirOwnCaret) {
   EXPECT_EQ(d.value("n"), std::string("4"));
 }
 
+TEST(EditingTextControl, UndoInEmailFiresOneInputEvent) {
+  EditDoc d("<input id=e type=email>");
+  d.focus("e");
+  d.type("ab");
+  d.record({"input"});
+  EXPECT_TRUE(d.editor().undo());
+  EXPECT_EQ(d.value("e"), std::string(""));
+  const std::string log = d.take();
+  EXPECT_EQ(std::count(log.begin(), log.end(), ','), 0);
+  EXPECT_TRUE(log.rfind("input ", 0) == 0);
+}
+
 // --- contenteditable --------------------------------------------------------------------------------------------------------
 
 TEST(EditingContentEditable, TypingSpacesAndInputEvents) {
@@ -462,6 +475,98 @@ TEST(EditingContentEditable, EmptyListItemEndsTheList) {
   EXPECT_EQ(d.html("e"), std::string("<ul><li>a</li><li><br></li></ul>"));
   d.press("Enter", 0, "\r");
   EXPECT_EQ(d.html("e"), std::string("<ul><li>a</li></ul><div><br></div>"));
+}
+
+// HTML §6.8.5: a contenteditable=false island inside the host is an editing boundary. The caret steps over it, deletion
+// removes it whole, its own text is never edited, and a selection reaching into it is pulled back to the boundary.
+TEST(EditingContentEditable, NonEditableIslandsAreEditingBoundaries) {
+  const char* kHtml = "<div id=e contenteditable>ab<span id=s contenteditable=false>XYZ</span>cd</div>";
+  const std::string kOriginal = "ab<span id=\"s\" contenteditable=\"false\">XYZ</span>cd";
+  EditDoc d(kHtml);
+  d.focus("e");
+  dom::Node* ab = d.text("e", 0);
+  dom::Node* cd = d.text("e", 2);
+  RefPtr<dom::Selection> sel = d.document().getSelection();
+  d.caret(cd, 1);
+  d.press("ArrowLeft");
+  d.press("ArrowLeft");
+  EXPECT_FALSE(d.byId("s")->contains(sel->anchorNode()));
+  EXPECT_TRUE(sel->anchorNode() == d.byId("e") && sel->anchorOffset() == 1u);
+  d.press("ArrowLeft");
+  EXPECT_TRUE(sel->anchorNode() == ab && sel->anchorOffset() == 1u);
+  d.press("ArrowRight");
+  EXPECT_TRUE(sel->anchorNode() == d.byId("e") && sel->anchorOffset() == 1u);
+  d.press("ArrowRight");
+  EXPECT_TRUE(sel->anchorNode() == cd && sel->anchorOffset() == 0u);
+  // Backspace after the island removes it whole; the next one deletes the character before it.
+  d.press("Backspace");
+  EXPECT_EQ(d.html("e"), std::string("abcd"));
+  d.press("Backspace");
+  EXPECT_EQ(d.html("e"), std::string("acd"));
+  EXPECT_TRUE(d.editor().undo());
+  EXPECT_EQ(d.html("e"), kOriginal);
+  // Delete before it.
+  d.caret(d.text("e", 0), 2);
+  d.press("Delete");
+  EXPECT_EQ(d.html("e"), std::string("abcd"));
+  EXPECT_TRUE(d.editor().undo());
+  EXPECT_EQ(d.html("e"), kOriginal);
+  // A caret inside the island is not editable: typing, Backspace and Enter do nothing (no caret jump to the start).
+  d.caret(d.byId("s")->firstChild(), 1);
+  d.type("Q");
+  d.press("Backspace");
+  d.press("Enter", 0, "\r");
+  EXPECT_EQ(d.html("e"), kOriginal);
+  // A selection from editable text into the island deletes up to the boundary only.
+  d.select(d.text("e", 0), 1, d.byId("s")->firstChild(), 1);
+  d.press("Backspace");
+  EXPECT_EQ(d.html("e"), std::string("a<span id=\"s\" contenteditable=\"false\">XYZ</span>cd"));
+  // A selection over the island removes it whole.
+  d.select(d.text("e", 0), 0, d.text("e", 2), 1);
+  d.press("Delete");
+  EXPECT_EQ(d.html("e"), std::string("d"));
+  // Copy keeps the island's text.
+  EditDoc c(kHtml);
+  c.focus("e");
+  c.select(c.text("e", 0), 1, c.text("e", 2), 1);
+  EXPECT_EQ(utf8(c.editor().selectedText()), std::string("bXYZc"));
+}
+
+TEST(EditingContentEditable, BlockIslandsAndHostsNestedInIslands) {
+  EditDoc d("<div id=e contenteditable><p>ab</p><div id=s contenteditable=false>X<span id=n contenteditable>in</span></div>"
+            "<p id=c>cd</p></div>");
+  d.focus("e");
+  // Backspace from the end never edits the island's content: it stays whole or goes whole.
+  d.caret(d.text("c"), 2);
+  for (int i = 0; i < 8; ++i) {
+    d.press("Backspace");
+    dom::Element* island = d.byId("s");
+    if (island && island->isConnected()) EXPECT_EQ(d.html("s"), std::string("X<span id=\"n\" contenteditable=\"\">in</span>"));
+  }
+  EXPECT_TRUE(d.byId("s") == nullptr || !d.byId("s")->isConnected() || d.byId("s")->parentNode() == d.byId("e"));
+  // The host nested inside the island is its own editing host.
+  EditDoc n("<div id=e contenteditable>a<span id=s contenteditable=false>X<b id=n contenteditable>in</b></span>b</div>");
+  n.focus("n");
+  n.caret(n.text("n"), 2);
+  n.type("Q");
+  EXPECT_EQ(n.html("n"), std::string("inQ"));
+  // Select all over a host that starts with an island, then delete.
+  EditDoc a("<div id=e contenteditable><span contenteditable=false>X</span>ab</div>");
+  a.focus("e");
+  a.caret(a.text("e", 1), 1);
+  a.editor().selectAll();
+  a.press("Backspace");
+  EXPECT_EQ(a.html("e"), std::string(""));  // as for a host of text only
+}
+
+TEST(EditingContentEditable, SelectAllChildrenThenDeleteKeepsAParagraph) {
+  EditDoc d("<div id=e contenteditable><p>one</p><p>two</p></div>");
+  d.focus("e");
+  d.select(d.byId("e"), 0, d.byId("e"), 2);
+  d.press("Backspace");
+  EXPECT_EQ(d.html("e"), std::string("<p><br></p>"));
+  d.type("x");
+  EXPECT_EQ(d.html("e"), std::string("<p>x</p>"));
 }
 
 TEST(EditingContentEditable, ArrowKeysMoveThroughBlocks) {

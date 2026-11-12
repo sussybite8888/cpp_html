@@ -105,7 +105,10 @@ std::vector<gfx::DoubleRect> rangeRects(const Position& start, const Position& e
 class FlatText {
  public:
   static constexpr char16_t kObject = 0xFFFC;
-  void build(dom::Node& root);
+  // With `editingBoundaries` and an editable root, non-editable content inside it (a contenteditable=false island
+  // such as a mention chip, HTML §6.8.5) is one U+FFFC object with caret stops only before and after it (Blink's
+  // editing boundaries). Without, its text is emitted as ordinary text (copy, read-only selections).
+  void build(dom::Node& root, bool editingBoundaries = true);
   const String& text() const { return text_; }
   size_t length() const { return text_.length(); }
   dom::Node* root() const { return root_.get(); }
@@ -125,7 +128,7 @@ class FlatText {
     uint32_t flatStart = 0, flatLength = 0;
     Position before, after;            // non-Text: the positions around the synthetic character
   };
-  void walk(dom::Node& container, int depth);
+  void walk(dom::Node& container, int depth, bool editable);
   void emitText(dom::Text&);
   void emitSynthetic(Kind, dom::Node* node, Position before, Position after, char16_t c);
   void blockStart(dom::Element&);
@@ -145,6 +148,7 @@ class FlatText {
   bool pendingBrEnd_ = false;  // the last character is a <br> newline that would end its block
   bool needsSeparator_ = false;  // a block boundary was crossed since the last character
   bool truncated_ = false;
+  bool boundaries_ = false;  // islands of non-editable content are single objects
 };
 
 // --- caret movement ----------------------------------------------------------------------------------------------------
@@ -227,5 +231,12 @@ EditRange unlink(EditRecorder&, dom::Element& host, const Position& start, const
 int comparePositions(const Position& a, const Position& b);
 bool isValidPosition(const Position&);
 unsigned childIndex(const dom::Node&);
+// The outermost non-editable element (HTML §6.8.5: contenteditable=false, or a nested editing host's surroundings)
+// that holds `node` inside `host`'s editable content, else null: an editing boundary edits never enter.
+dom::Element* nonEditableIslandOf(const dom::Node& node, const dom::Element& host);
+// Blink's AdjustSelectionToAvoidCrossingEditingBoundaries for a position on the start or end side of a selection based
+// in `host`: outside the host it is capped at the host's start or end, inside an island it moves out of it (after the
+// island for the start, before it for the end).
+Position clampToEditingHost(const Position&, dom::Element& host, bool endSide);
 
 }  // namespace web::browser::editing

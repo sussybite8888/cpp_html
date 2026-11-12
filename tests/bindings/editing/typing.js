@@ -194,3 +194,35 @@ test(() => {
   assert_false(document.body.contains(input));
   assert_equals(input.value, 'y');
 }, 'listeners that remove the edited element do not break later input');
+
+test(() => {
+  setup('<div id=e contenteditable>ab<span id=s contenteditable=false>XYZ</span>cd</div>');
+  e.focus();
+  const cd = e.lastChild;
+  getSelection().collapse(cd, 1);
+  cpp_html_test.press('ArrowLeft');
+  cpp_html_test.press('ArrowLeft');
+  assert_false(s.contains(getSelection().anchorNode), 'ArrowLeft steps over the island');
+  getSelection().collapse(cd, 0);
+  cpp_html_test.press('Backspace');
+  assert_equals(e.innerHTML, 'abcd');
+  cpp_html_test.press('Backspace');
+  assert_equals(e.innerHTML, 'acd');
+}, 'Backspace and the arrow keys treat a contenteditable=false span as one unit');
+
+test(() => {
+  setup('<div id=e contenteditable>ab<span id=s contenteditable=false>XYZ</span>cd</div>');
+  e.focus();
+  getSelection().collapse(e.firstChild, 2);
+  cpp_html_test.press('Delete');
+  assert_equals(e.innerHTML, 'abcd');
+}, 'Delete before a contenteditable=false span removes it whole');
+
+test(() => {
+  setup('<div id=e contenteditable>ab<span id=s contenteditable=false>XYZ</span>cd</div>');
+  e.focus();
+  getSelection().collapse(s.firstChild, 1);
+  cpp_html_test.type('Q');
+  cpp_html_test.press('Backspace');
+  assert_equals(e.innerHTML, 'ab<span id="s" contenteditable="false">XYZ</span>cd');
+}, 'typing with the caret inside a contenteditable=false span changes nothing');
