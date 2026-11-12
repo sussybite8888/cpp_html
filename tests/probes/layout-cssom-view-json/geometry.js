@@ -13,7 +13,7 @@ for (const el of document.querySelectorAll('[id]')) {
   o.cv = [el.checkVisibility(), el.checkVisibility({checkOpacity: true}), el.checkVisibility({checkVisibilityCSS: true}), el.checkVisibility({contentVisibilityAuto: true})];
   const cs = getComputedStyle(el);
   o.style = props.map((p) => cs.getPropertyValue(p));
-  out[el.id] = o;
+  out[el.id] = JSON.stringify(o);  // one line per element keeps the recorded result small
 }
 // scrolling
 const sc1 = document.getElementById('sc1');
@@ -51,4 +51,5 @@ out._range4 = [rect(range.getBoundingClientRect()), Array.from(range.getClientRe
 range.selectNode(document.getElementById('none'));
 out._range5 = [rect(range.getBoundingClientRect()), Array.from(range.getClientRects(), rect)];
 out._types = [typeof document.getElementById('plain').scrollTo(0,0), String(window.scrollTo(0,0)), typeof Element.prototype.getBoxQuads, 'scrollParent' in HTMLElement.prototype, 'currentCSSZoom' in Element.prototype, document.getElementById('plain').currentCSSZoom];
+for (const k of Object.keys(out)) if (k[0] === '_') out[k] = JSON.stringify(out[k]);
 return out;

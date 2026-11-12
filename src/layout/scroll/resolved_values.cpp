@@ -264,6 +264,13 @@ class LayoutResolvedValueProvider final : public style::ResolvedValueProvider {
     const PhysicalBoxFragment* f = box ? box->firstFragment() : nullptr;
     switch (id) {
       case P::Width: case P::Height: {
+        if (!box && o->isForeign() && !(o->parent() && o->parent()->isForeign())) {
+          // The root of an SVG or MathML subtree is a replaced box in Blink: its used size, from the foreign geometry.
+          const std::vector<gfx::DoubleQuad> quads = mapLocalQuadsToViewport(*o);
+          if (quads.empty()) return std::nullopt;
+          const gfx::DoubleRect r = quads.front().boundingBox();
+          return px(id == P::Width ? r.width : r.height, zoom);
+        }
         if (!f || box->isView()) return std::nullopt;
         // CSSOM §9: the used value; Blink's SizingBox: the border box with border-box sizing, else the content box.
         const bool borderBox = style.boxSizing() == style::EBoxSizing::BorderBox;

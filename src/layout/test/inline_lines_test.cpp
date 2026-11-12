@@ -122,10 +122,10 @@ bool sameRect(const JsonValue& a, const JsonValue& b) {
 }
 
 // The differences between the page's Chrome reference and what we do, for paths not in `skip`. Offsets of text are the
-// layout JSON's business (layout-cssom-view-json), so only rectangles count. With `firstFragmentIsLetter`, Chrome's
-// first fragment of a Text is its ::first-letter text, which ours dumps elsewhere for now (same owner).
+// layout JSON's business (layout-cssom-view-json), so only rectangles count. The ::first-letter text is the
+// first fragment of its Text node in the layout JSON, as in Chrome (the parameter that once allowed for it is unused).
 std::vector<std::string> compareWithChrome(const std::string& name, const std::set<std::string>& skip = {},
-                                           bool firstFragmentIsLetter = false) {
+                                           bool /*firstFragmentIsLetter*/ = false) {
   std::vector<std::string> out;
   std::string error;
   std::optional<JsonValue> expected = JsonValue::parse(readFile(probePath(name + ".expected.json")), &error);
@@ -165,7 +165,7 @@ std::vector<std::string> compareWithChrome(const std::string& name, const std::s
     }
     if (!e.has("text")) continue;
     for (const auto& [child, fragments] : e["text"].asObject()) {
-      const size_t first = firstFragmentIsLetter ? 1 : 0;
+      const size_t first = 0;  // Chrome's first fragment of a Text is its ::first-letter text; the JSON writer reports it there too
       const auto theirs = ourText.find(child);
       const size_t ourCount = theirs == ourText.end() ? 0 : theirs->second->size();
       if (ourCount + first != fragments.size()) {

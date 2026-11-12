@@ -108,14 +108,11 @@ RefPtr<dom::DOMRectList> rectListOf(const std::vector<gfx::DoubleQuad>& quads) {
 
 // --- Range rects (CSSOM View §6.5, Blink's Range::GetBorderAndTextQuads) ---------------------------------------------
 
-// Whether `node` lies wholly inside the range (DOM §5.5 "contained"). Boundary points in other trees give a
-// deterministic order from compareBoundaryPoints, never a crash.
+// Whether `node`, met between the first and the last node of the range, lies wholly inside it (DOM §5.5 "contained"):
+// everything in that stretch of the tree is except the ancestors of the boundary containers, which only hold a boundary
+// point. O(depth), so a range over many siblings stays linear.
 bool containedInRange(const dom::Range& range, const dom::Node& node) {
-  dom::Node* parent = node.parentNode();
-  if (!parent) return false;
-  const unsigned index = dom::NodeTraversal::index(node);
-  const dom::BoundaryPoint before{parent, index}, after{parent, index + 1};
-  return dom::compareBoundaryPoints(before, range.start()) >= 0 && dom::compareBoundaryPoints(after, range.end()) <= 0;
+  return !node.contains(range.startContainer()) && !node.contains(range.endContainer());
 }
 
 dom::Node* childAtOffset(dom::Node& n, unsigned offset) {
@@ -265,6 +262,16 @@ bool isViewportBox(dom::Element& e) {
 }
 }  // namespace
 
+// The border box of the root of a foreign (SVG, MathML) subtree, which has no CSS fragment: its first quad from the
+// ForeignGeometryProvider through the mapper. Only the root is a box for client*/scroll* (Blink's LayoutSVGRoot).
+std::optional<gfx::DoubleRect> foreignRootBox(dom::Element& e) {
+  const LayoutObject* o = e.layoutObject();
+  if (!o || !o->isForeign() || (o->parent() && o->parent()->isForeign())) return std::nullopt;
+  std::vector<gfx::DoubleQuad> quads = mapLocalQuadsToViewport(*o);
+  if (quads.empty()) return std::nullopt;
+  return quads.front().boundingBox();
+}
+
 double clientTop(dom::Element& e) {
   const PhysicalBoxFragment* f = blockFragment(e);
   return f ? snapSize(f->borders().top) : 0;
@@ -275,13 +282,19 @@ double clientLeft(dom::Element& e) {
 }
 double clientWidth(dom::Element& e) {
   const PhysicalBoxFragment* f = blockFragment(e);
-  if (!f) return 0;
+  if (!f) {
+    std::optional<gfx::DoubleRect> r = foreignRootBox(e);
+    return r ? std::lround(r->width) : 0;
+  }
   if (isViewportBox(e)) return e.layoutObject()->view().viewportSize().width.toInt();
   return snapSize(f->paddingBoxRect().width());
 }
 double clientHeight(dom::Element& e) {
   const PhysicalBoxFragment* f = blockFragment(e);
-  if (!f) return 0;
+  if (!f) {
+    std::optional<gfx::DoubleRect> r = foreignRootBox(e);
+    return r ? std::lround(r->height) : 0;
+  }
   if (isViewportBox(e)) return e.layoutObject()->view().viewportSize().height.toInt();
   return snapSize(f->paddingBoxRect().height());
 }
@@ -328,7 +341,10 @@ namespace {
 int scrollExtent(dom::Element& e, bool horizontal) {
   LayoutObject* o = updatedLayoutObject(e);
   const LayoutBox* box = asBox(o);
-  if (!box) return 0;
+  if (!box) {
+    std::optional<gfx::DoubleRect> r = foreignRootBox(e);
+    return r ? static_cast<int>(std::lround(horizontal ? r->width : r->height)) : 0;
+  }
   const PhysicalBoxFragment* f = box->firstFragment();
   if (!f) return 0;
   if (scrollsViewport(e)) {

@@ -11,6 +11,7 @@
 #include "base/utf.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "framework/test.h"
 #include "html/elements/html_element.h"
@@ -303,9 +304,19 @@ TEST(PositionedProbe, PseudoElementsHaveTheirOriginatingElementAsImplicitAnchor)
     const auto it = chrome.find(n["class"].asString());
     if (it == chrome.end()) continue;
     const JsonValue& container = (*containers[std::stoi(n["path"].asString().substr(body.size()))])["box"];
-    const JsonValue& box = n["pseudo"].asArray()[0]["box"];
-    EXPECT_NEAR(box[0].asNumber() - container[0].asNumber(), it->second.first, 0.1);
-    EXPECT_NEAR(box[1].asNumber() - container[1].asNumber(), it->second.second, 0.1);
+    // The JSON's pseudo `box` is the reference's (the last text rect, zeros without text), so the pseudo-element's own
+    // box is read from its layout object.
+    const std::string type = n["pseudo"].asArray()[0]["type"].asString();
+    dom::Element* host = nullptr;
+    for (dom::Element* e = dom::ElementTraversal::firstWithin(*page.doc); e && !host; e = dom::ElementTraversal::next(*e))
+      if (e->getAttribute(AtomicString("class")) == AtomicString(String::fromUtf8(n["class"].asString()))) host = e;
+    ASSERT_TRUE(host != nullptr);
+    const LayoutObject* pseudoObject = host->pseudoElementLayoutObject(
+        dom::PseudoKey(type == "::after" ? dom::PseudoId::After : dom::PseudoId::Before));
+    ASSERT_TRUE(pseudoObject != nullptr);
+    const gfx::DoubleRect box = mapLocalQuadsToViewport(*pseudoObject).front().boundingBox();
+    EXPECT_NEAR(box.x - container[0].asNumber(), it->second.first, 0.1);
+    EXPECT_NEAR(box.y - container[1].asNumber(), it->second.second, 0.1);
     ++seen;
   }
   EXPECT_EQ(seen, chrome.size());

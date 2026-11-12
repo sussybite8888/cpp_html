@@ -87,3 +87,27 @@ promise_test(async (t) => {
   assert_equals(rs[2].top - rs[1].top, 20);
   assert_equals(r.getBoundingClientRect().height, rs[2].bottom - rs[0].top);
 }, 'text on several lines');
+
+promise_test(async (t) => {
+  // §6.5: only the outermost selected elements contribute their border boxes (their descendants' boxes are inside).
+  const d = await makeDoc(t, '<div id=p style="width:300px;font:20px/20px monospace"><span id=o style="display:inline-block;width:100px;height:20px"><b id=i style="display:inline-block;width:30px;height:10px"></b>ab</span></div>');
+  const r = d.createRange();
+  r.selectNodeContents($(d, 'p'));
+  const rs = r.getClientRects();
+  const widths = Array.from(rs, (x) => x.width);
+  assert_true(widths.includes(100), 'the outer element');
+  assert_false(widths.includes(30), 'the nested element is not added');
+  r.selectNodeContents($(d, 'o'));
+  assert_true(Array.from(r.getClientRects(), (x) => x.width).includes(30), 'but it is when its parent is not selected');
+}, 'nested selected elements');
+
+promise_test(async (t) => {
+  // A range whose boundary is inside an element does not add that element, only the text it selects.
+  const d = await makeDoc(t, '<div id=p style="width:300px;font:20px/20px monospace"><span id=o style="display:inline-block;width:100px">abcdef</span></div>');
+  const r = d.createRange();
+  r.setStart($(d, 'o').firstChild, 2);
+  r.setEnd($(d, 'o').firstChild, 4);
+  const rs = r.getClientRects();
+  assert_equals(rs.length, 1);
+  assert_less_than(rs[0].width, 100);
+}, 'boundary points inside an element');
