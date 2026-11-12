@@ -90,6 +90,12 @@ void drawBorder(gfx::ExtCanvas& canvas, const DrawBorderItem& b) {
 }
 
 gfx::Rect imageSourceRect(const gfx::Image& image, const gfx::Rect& fallback) {
+  // `src` is in image pixel space. A bitmap decoded for a density d (srcset 2x, image-set()) has an intrinsic size of
+  // its pixel size / d, so the whole bitmap is its pixel rect, not the intrinsic one.
+  if (image.isBitmap()) {
+    const gfx::Bitmap& b = static_cast<const gfx::BitmapImage&>(image).firstFrame();
+    if (b.width() > 0 && b.height() > 0) return {0, 0, static_cast<float>(b.width()), static_cast<float>(b.height())};
+  }
   gfx::IntrinsicSize s = image.intrinsicSize();
   if (s.width && s.height) return {0, 0, *s.width, *s.height};
   return {0, 0, fallback.width, fallback.height};

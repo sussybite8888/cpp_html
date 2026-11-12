@@ -1380,6 +1380,38 @@ TEST(PaintRaster, TiledImagesCoverLargeAreasWithTinyTiles) {
   EXPECT_PIXEL(px, 399, 399, kRed);    // 160,000 tiles
 }
 
+// srcset 2x and image-set(): a bitmap decoded for density 2 has half its pixel size as intrinsic size, and the whole
+// bitmap still fills the box (it once sampled only the top-left quarter, so Retina pages showed cropped, blurry images).
+TEST(PaintRaster, HighDensityImagesDrawTheWholeBitmap) {
+  auto bitmap = makeRef<gfx::Bitmap>(4, 4);
+  for (int y = 0; y < 4; ++y)
+    for (int x = 0; x < 4; ++x) {
+      uint8_t* p = bitmap->row(y) + x * 4;
+      p[x < 2 ? 0 : 1] = 255;   // left half red, right half green
+      p[3] = 255;
+    }
+  RefPtr<gfx::BitmapImage> image = gfx::BitmapImage::create(bitmap);
+  image->density = 2;
+  DisplayListBuilder b;
+  DrawImageItem item;
+  item.image = image;
+  item.dest = gfx::Rect(0, 0, 40, 40);
+  b.drawImage(std::move(item));
+  DrawImageTiledItem tiled;
+  tiled.image = image;
+  tiled.tile = gfx::Rect(0, 50, 20, 20);
+  tiled.area = gfx::Rect(0, 50, 40, 20);
+  b.drawImageTiled(tiled);
+  RefPtr<gfx::Bitmap> px = raster(*b.finish(), 40, 70);
+  EXPECT_PIXEL(px, 5, 20, kRed);
+  EXPECT_PIXEL(px, 35, 20, kGreen);
+  EXPECT_PIXEL(px, 35, 35, kGreen);
+  EXPECT_PIXEL(px, 3, 60, kRed);     // each tile holds the whole bitmap
+  EXPECT_PIXEL(px, 17, 60, kGreen);
+  EXPECT_PIXEL(px, 23, 60, kRed);
+  EXPECT_PIXEL(px, 37, 60, kGreen);
+}
+
 // A nest of full-screen groups must not take memory without limit (hostile pages): past the budget, groups draw on what is there.
 RefPtr<gfx::Bitmap> rasterWithBudget(const DisplayList& list, int w, int h, float dsf, int64_t budget, int64_t* peak) {
   ::Canvas canvas(w, h);
