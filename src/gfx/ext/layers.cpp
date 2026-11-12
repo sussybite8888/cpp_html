@@ -7,8 +7,8 @@
 // The composite pipeline at endLayer, in the order CSS applies the properties:
 //   1. filter chain on the layer pixels (Filter Effects 1 section 6: filter is applied before clip, mask and opacity)
 //   2. clip-path coverage, then mask (alpha or luminance) multiply the alpha (CSS Masking 1 sections 5 and 6)
-//   3. backdrop-filter: the destination under the layer is read, filtered with mirrored blur edges and blended back
-//      through the same shape coverage (Filter Effects 2 `backdrop-filter`)
+//   3. backdrop-filter: the destination under the layer is read, filtered with mirrored blur edges and drawn back source-over
+//      with the same shape coverage as its alpha (Filter Effects 2 `backdrop-filter`)
 //   4. the layer transform: integer translations are copied, anything else (rotation, scale, skew, mirror for
 //      -webkit-box-reflect, 3D with perspective) is an inverse-mapped bilinear warp of the layer plane
 //   5. blend mode and opacity against the backdrop, through the target's clip
@@ -397,13 +397,14 @@ void ExtCanvas::endLayer() {
             const uint8_t* filt = filtered->row(dyp - region.y) + (dxp - region.x) * 4;
             uint8_t* d = result->row(y) + x * 4;
             float c = sr.contains(IntPoint(dxp, dyp)) ? shape.bitmap->row(dyp - sr.y)[(dxp - sr.x) * 4 + 3] / 255.f : 0.f;
-            // lerp(original, filtered, coverage) on premultiplied colour
-            float oa = orig[3] / 255.f, fa = filt[3] / 255.f;
-            float ra = oa + (fa - oa) * c;
+            // The filtered backdrop goes over the original, source-over, with the shape's coverage as its alpha (Filter Effects 2:
+            // the backdrop root image is replaced by the filtered image, clipped to the border box, over the page below).
+            float oa = orig[3] / 255.f, fa = filt[3] / 255.f * c;
+            float ra = fa + oa * (1.f - fa);
             if (ra <= 0) continue;
             for (int ch = 0; ch < 3; ++ch) {
-              float op = orig[ch] / 255.f * oa, fp = filt[ch] / 255.f * fa;
-              d[ch] = static_cast<uint8_t>(std::clamp((op + (fp - op) * c) / ra * 255.f + 0.5f, 0.f, 255.f));
+              float op = orig[ch] / 255.f * oa, fp = filt[ch] / 255.f * (filt[3] / 255.f) * c;
+              d[ch] = static_cast<uint8_t>(std::clamp((fp + op * (1.f - fa)) / ra * 255.f + 0.5f, 0.f, 255.f));
             }
             d[3] = static_cast<uint8_t>(std::clamp(ra * 255.f + 0.5f, 0.f, 255.f));
           }

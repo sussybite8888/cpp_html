@@ -1,2 +1,2 @@
-# Raised by props-fonts-text (the `font` shorthand parses, FontBuilder resolves real fonts).
-image_pages >= 0.21
+# Raised by props-fonts-text (the `font` shorthand parses, FontBuilder resolves real fonts), then by proto2-followups to the measured 1.000.
+image_pages >= 1.00

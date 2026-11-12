@@ -54,15 +54,9 @@ float resolvedThickness(const Line& d, const fonts::Font& font, float dsf) {
 // rows for the 2.8 px auto thickness of a 28 px font), the position stays that of the unsnapped thickness.
 float snappedThickness(float t) { return std::max(1.0f, std::floor(t)); }
 
-// Blink FontDescription::GetScript: the language of the text picks the script-specific default. `lang` does not reach
-// the font description's locale yet, so the DOM's language stands in for it.
-bool usesKanaOrHangul(const layout::LayoutObject& text, const style::ComputedStyle& s) {
-  String language = s.fontDescription().locale;
-  for (const layout::LayoutObject* o = text.parent(); o && language.isEmpty(); o = o->parent())
-    if (dom::Node* node = o->node(); node && node->isElementNode()) {
-      language = static_cast<dom::Element*>(node)->computeInheritedLanguage().string();
-      break;
-    }
+// Blink FontDescription::GetScript: the language of the text (its -webkit-locale, from `lang`) picks the script-specific default.
+bool usesKanaOrHangul(const layout::LayoutObject&, const style::ComputedStyle& s) {
+  const String language = s.fontDescription().locale;
   const StringView v = language.view();
   return (v.substr(0, 2) == u"ja" || v.substr(0, 2) == u"ko") && (v.size() == 2 || v[2] == u'-');
 }

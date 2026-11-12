@@ -808,7 +808,22 @@ const css::CSSPropertyValueSet* StyleEngine::inlineStyle(const dom::Element& ele
 }
 
 RefPtr<css::CSSPropertyValueSet> StyleEngine::presentationalHints(const dom::Element& element) {
-  return collectPresentationalHints(element);
+  RefPtr<css::CSSPropertyValueSet> hints = collectPresentationalHints(element);
+  // HTML §15.3.3 / §3.2.6.2 and Blink's MapLanguageAttributeToLocale: the lang attribute is the element's -webkit-locale, which
+  // reaches FontDescription::locale (locl shaping, CJK fallback). An empty value is "auto" (no language).
+  const AtomicString& lang = element.getAttribute(dom::QualifiedName::attribute("lang"));
+  if (lang.isNull() || !element.isHTMLElement()) return hints;
+  if (!hints) hints = css::CSSPropertyValueSet::create(css::ParserMode::PresentationAttribute);
+  css::ParserContext ctx;
+  ctx.mode = css::ParserMode::PresentationAttribute;
+  std::u16string quoted(1, u'"');
+  for (char16_t c : lang.string().view()) {
+    if (c == u'"' || c == u'\\') quoted += u'\\';
+    quoted += c < 0x20 ? u' ' : c;
+  }
+  quoted += u'"';
+  hints->setFromString(css::PropertyId::WebkitLocale, AtomicString(), lang.isEmpty() ? std::u16string_view(u"auto") : std::u16string_view(quoted), false, ctx);
+  return hints;
 }
 
 // --- dom::RenderingHost -----------------------------------------------------------------------------------------

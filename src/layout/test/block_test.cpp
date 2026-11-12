@@ -506,6 +506,19 @@ TEST(BlockSizing, PercentageHeightsResolveAgainstTheContainer) {
   EXPECT_NEAR(p.rect("c").height, 0, 0.01);   // an auto-height container gives no base
 }
 
+// HTML §3.2.6.2: the lang attribute is the element's language for shaping and font fallback: it reaches -webkit-locale and the
+// font description, and what is inside inherits it.
+TEST(BlockSizing, LangReachesTheFontLocale) {
+  Page p("<div lang=ja id=a><span id=b>x</span><i lang=en-US id=c>y</i><u lang='' id=d>z</u></div><div id=e>w</div>");
+  auto locale = [&](const char* id) { return p.el(id).computedStyle()->webkitLocale().toUtf8(); };
+  EXPECT_EQ(locale("a"), "ja");
+  EXPECT_EQ(locale("b"), "ja");
+  EXPECT_EQ(locale("c"), "en-US");
+  EXPECT_EQ(locale("d"), "");
+  EXPECT_EQ(locale("e"), "");
+  EXPECT_EQ(p.el("b").computedStyle()->fontDescription().locale.toUtf8(), "ja");
+}
+
 TEST(BlockInInline, FirstThingInAParentCollapsesThroughIt) {
   // Chrome.
   Page link("<body id=body><a href=x><h1 id=h style='margin:21.44px 0;font-size:32px'>Title</h1></a>");

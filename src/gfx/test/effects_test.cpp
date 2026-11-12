@@ -706,6 +706,18 @@ TEST(Layers, BackdropFilterBlursBackdropMirrored) {
   EXPECT_GT(layerPixel(*b, 17, 20).r, 240);
 }
 
+// Step 3 draws the filtered backdrop over the original, source-over: a filter that lowers alpha leaves the original showing through
+// (it was lerped by coverage before, which made the backdrop itself translucent).
+TEST(Layers, BackdropFilterIsDrawnSourceOver) {
+  LayerOptions o;
+  o.backdropFilters = FilterChain{FilterOp{FilterOp::Kind::Opacity, 0.5f}};
+  o.bounds = IntRect(16, 16, 32, 32);
+  auto b = renderLayer(o, [](ExtCanvas& e) { e.fillRect(Rect(0, 0, 64, 64), rgba8(255, 255, 255, 1)); }, [](ExtCanvas&) {});
+  EXPECT_EQ(layerPixel(*b, 32, 32).a, 255);   // lerp(1, 0.5) would leave 128
+  EXPECT_GT(layerPixel(*b, 32, 32).r, 250);
+  EXPECT_EQ(layerPixel(*b, 8, 8).a, 255);
+}
+
 TEST(Layers, AffineTransformMovesPixels) {
   // Rotate 90 degrees clockwise about (32, 32): the top-left square lands top-right.
   LayerOptions o;

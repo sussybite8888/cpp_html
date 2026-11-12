@@ -24,6 +24,7 @@
 #include "js/script/script_host.h"
 #include "layout/geometry/geometry_mapper.h"
 #include "layout/layout_view.h"
+#include "layout/positioned/out_of_flow_layout_part.h"
 #include "loader/resource_loader.h"
 #include "paint/display_list.h"
 #include "style/animation/animation_engine.h"
@@ -122,6 +123,8 @@ Page::~Page() {
   // Step 5: destroy the frames (Windows, realms, retired documents), then the runtime and the loop.
   for (auto& [window, realm] : retiredWindows_) realm.reset();
   retiredWindows_.clear();
+  for (auto& [window, realm] : staleChildWindows_) realm.reset();
+  staleChildWindows_.clear();
   retiredFrames_.clear();
   mainFrame_.reset();
   scheduler_.reset();
@@ -162,7 +165,7 @@ webapi::StorageNamespace& Page::storage() { return *storage_; }
 
 void Page::retireFrame(std::unique_ptr<Frame> frame) {
   if (!frame) return;
-  frame->takeWindows(retiredWindows_);
+  frame->takeWindows(retiredWindows_, staleChildWindows_);
   retiredFrames_.push_back(std::move(frame));
   if (tornDown_) return;
   scheduleRetiredRelease();
@@ -170,8 +173,12 @@ void Page::retireFrame(std::unique_ptr<Frame> frame) {
 
 // Destruction frees JS objects and must not happen under script or a DOM mutation (ARCHITECTURE.md §6.3): a later task
 // does it, the realm before its Window (js.md §2), then collects what the old page left in cycles.
-void Page::retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm) {
+void Page::retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm, bool mainFrame) {
   retiredWindows_.emplace_back(std::move(window), std::move(realm));
+  if (mainFrame) {
+    for (auto& entry : staleChildWindows_) retiredWindows_.push_back(std::move(entry));
+    staleChildWindows_.clear();
+  }
   if (tornDown_) return;
   scheduleRetiredRelease();
 }
@@ -322,6 +329,11 @@ void Page::updateRendering(double frameTimeMs) {
       ro.gatherActiveObservationsAtDepth(depth);
     }
     if (stillShows(frame, doc) && ro.hasSkippedObservations()) ro.deliverLoopLimitError();
+  });
+  // CSS Anchor Positioning 1 §5.2: the position option that worked is remembered once per rendering update, after the layout the
+  // ResizeObservers ran on and never on a forced layout, so a script's measurement does not change which fallback is "last".
+  forEach([](Frame& frame, dom::Document&, double) {
+    if (frame.hasLayoutView()) layout::recordLastSuccessfulPositionOptions(frame.layoutView());
   });
   // 14. content-visibility: auto relevance is computed by layout itself. 15. Intersection observations.
   forEach([](Frame&, dom::Document& doc, double docTime) {

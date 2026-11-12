@@ -150,7 +150,10 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
 
   // The Window and realm of the current and earlier documents of a frame being destroyed (Page::retireFrame).
   using WindowAndRealm = std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>;
-  void takeWindows(std::vector<WindowAndRealm>& out);
+  // A frame whose window or document a script asked for (contentWindow, frames[i], contentDocument) may be held by that script
+  // after the frame is gone: its windows go to `kept` (a detached window the script can still call), the others to `released`.
+  void takeWindows(std::vector<WindowAndRealm>& released, std::vector<WindowAndRealm>& kept);
+  void markWindowExposed() { windowExposed_ = true; }
 
  private:
   void teardownDocument();  // the current document's hosts and rendering objects (navigation or detach)
@@ -174,6 +177,7 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   RefPtr<Window> window_;
   std::unique_ptr<js::Realm> realm_;
   std::vector<std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>> retired_;  // see the deviation note
+  bool windowExposed_ = false;  // a script in another document may hold this frame's window or document
   std::unique_ptr<FrameLoader> loader_;
   std::unique_ptr<EventHandler> eventHandler_;
   std::unique_ptr<Editor> editor_;

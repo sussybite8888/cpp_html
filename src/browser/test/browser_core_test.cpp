@@ -886,6 +886,38 @@ TEST(HeadlessRenderer, BodyOverflowGoesToTheViewportAndDoesNotClipTheBody) {
   EXPECT_TRUE(bitmap->pixel(10, 300).r8() > 240 && bitmap->pixel(10, 300).g8() < 20);
 }
 
+// Blink allows one level of self-reference (HTMLFrameElementBase::IsURLAllowed): a page embedding its own URL loads once, and the
+// copy cannot embed it again.
+TEST(HeadlessRenderer, ASelfReferencingIframeLoadsOnce) {
+  useBindings();
+  std::string path = tempFile("self_ref.html", "<!doctype html><body><iframe src='self_ref.html#x'></iframe>");
+  HeadlessOptions options;
+  HeadlessRenderer r(options);
+  ASSERT_TRUE(r.load(path, nullptr));
+  r.waitUntilSettled();
+  // The child is there with the page, and its own iframe was refused: that frame stays on its initial about:blank document.
+  ASSERT_EQ(r.page().mainFrame().children().size(), 1u);
+  Frame& child = *r.page().mainFrame().children()[0];
+  ASSERT_TRUE(child.document() != nullptr);
+  EXPECT_TRUE(child.document()->url().serialize(true).find("self_ref.html") != std::string::npos);
+  ASSERT_EQ(child.children().size(), 1u);
+  ASSERT_TRUE(child.children()[0]->document() != nullptr);
+  EXPECT_EQ(child.children()[0]->document()->url().serialize(), std::string("about:blank"));
+}
+
+// HTML §7.2.2.3: window[i] answers with the window's own child navigables, whichever realm reads it (`parent.frames[1]` from a child).
+TEST(Page, IndexedFramesResolveAgainstTheOwningWindow) {
+  useBindings();
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><iframe id=a srcdoc=\"<script>parent.seen = [parent.frames[1] === parent.document.getElementById('b').contentWindow, "
+                "parent.length, window.length].join()</script>\"></iframe><iframe id=b srcdoc='<p>b'></iframe>",
+                blankURL());
+  settle(page);
+  if (!jsAvailable(page)) return;
+  EXPECT_EQ(evalString(page, "window.seen"), "true,2,0");
+  EXPECT_EQ(evalString(page, "String(frames[0] === document.getElementById('a').contentWindow && frames[1].length === 0)"), "true");
+}
+
 // A navigation replaces the main frame's Window, realm and document; the old ones go away once the task that committed it
 // has finished, and nothing from the old page survives (no growth over many navigations).
 TEST(Page, MainFrameNavigationsReleaseTheOldPage) {

@@ -16,6 +16,8 @@
 #include "generated/bindings/wrapper_types.h"
 #include "js/cross_origin.h"
 #include "js/exceptions.h"
+#include "js/quickjs_interop.h"
+#include "js/runtime.h"
 #include "js/script/script_host.h"
 #include "js/window_properties.h"
 #include "webapi/crypto/crypto.h"
@@ -125,6 +127,7 @@ std::vector<AtomicString> childNames(js::Realm& window) {
 }
 
 JSValue proxyInRealm(js::Realm& accessing, browser::Frame& child) {
+  child.markWindowExposed();   // a script now holds this child's window: it stays (detached) when the child goes
   js::Realm::Scope scope(accessing);
   return windowProxy(js::context(accessing), child.windowIfExists());
 }
@@ -152,12 +155,18 @@ const js::WindowNamedFrames kNamedFrames = {&childNames, &childByName, &childCou
 // HTML §7.2.2.3: window[i] is the i-th child navigable. There is no WindowProxy to answer it, so the global gets an own
 // getter per index when a child is added; the getter reads the current list, so a removal needs no JS work (it runs inside
 // a DOM mutation) and an index past the end reads undefined.
-JSValue indexedFrameGetter(JSContext* ctx, JSValueConst, int, JSValueConst*, int, JSValue* data) {
-  js::Realm* realm = js::realmFor(ctx);
-  if (!realm) return JS_UNDEFINED;
+JSValue indexedFrameGetter(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*, int, JSValue* data) {
+  // A C function with data runs in the realm that calls it (QuickJS), which is not the one whose frames are asked for when a script
+  // reads `parent.frames[0]` or `iframe.contentWindow[0]`: the window is `this`, the caller's realm only wraps the answer.
+  js::Realm* accessing = js::realmFor(ctx);
+  if (!accessing) return JS_UNDEFINED;
+  js::Realm* owner = nullptr;
+  if (JS_IsObject(thisVal))
+    if (js::Runtime* runtime = js::runtimeFor(ctx)) owner = runtime->realmForGlobal(JS_VALUE_GET_PTR(thisVal));
+  if (!owner || !owner->isAlive()) owner = accessing;
   int32_t index = 0;
   JS_ToInt32(ctx, &index, data[0]);
-  return childAt(*realm, *realm, static_cast<size_t>(index));
+  return childAt(*owner, *accessing, static_cast<size_t>(index));
 }
 
 void childFrameAdded(browser::Frame& parent) {

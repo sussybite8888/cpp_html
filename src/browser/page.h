@@ -119,7 +119,8 @@ class Page {
   // objects, which DOM mutation algorithms (and EventLoop::clear) must never do (ARCHITECTURE.md §6.3).
   void retireFrame(std::unique_ptr<Frame> frame);
   // The same for the Window and realm of a document a navigation replaced (Frame::retireWindow), in any frame.
-  void retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm);
+  // `mainFrame`: nothing in the new page can refer to what the old page's other frames kept, so those go too.
+  void retireWindow(RefPtr<Window> window, std::unique_ptr<js::Realm> realm, bool mainFrame);
   void scheduleRetiredRelease();
   // §8.4 step 3: "flush autofocus candidates", installed by the focus code (browser-input-focus).
   void setAutofocusFlusher(std::function<void(dom::Document&)> flusher) { autofocusFlusher_ = std::move(flusher); }
@@ -143,6 +144,7 @@ class Page {
   std::unique_ptr<Frame> mainFrame_;
   std::vector<std::unique_ptr<Frame>> retiredFrames_;
   std::vector<std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>> retiredWindows_;
+  std::vector<std::pair<RefPtr<Window>, std::unique_ptr<js::Realm>>> staleChildWindows_;  // removed frames a script may still hold
   bool releaseScheduled_ = false;
   std::function<void(dom::Document&)> autofocusFlusher_;
   TaskGroup tasks_;  // page-level tasks (retired frame destruction)

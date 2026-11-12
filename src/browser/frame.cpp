@@ -148,20 +148,21 @@ void Frame::detach() {
   teardownDocument();
 }
 
-// A frame's previous Window is destroyed by the Page after this task (timers and tasks were cancelled with the document). A
-// script that kept the old global (a parent holding an iframe's contentWindow) sees a detached window; keeping every retired
-// realm until the page navigates cost about a megabyte per navigation of a child frame.
+// A frame's previous Window is destroyed by the Page after this task (timers and tasks were cancelled with the document), which
+// cost a megabyte per navigation when it was kept. A child frame's whose window a script asked for stays instead (HTML §7.4: a
+// parent holding the old contentWindow sees a detached window and calls it): until the Page's main frame navigates.
 void Frame::retireWindow() {
   if (!window_) return;
-  if (page_.jsRuntime())
-    page_.retireWindow(std::move(window_), std::move(realm_));
+  if (page_.jsRuntime() && !(parent_ && windowExposed_))
+    page_.retireWindow(std::move(window_), std::move(realm_), !parent_);
   else
     retired_.emplace_back(std::move(window_), std::move(realm_));
   window_ = nullptr;
   realm_ = nullptr;
 }
 
-void Frame::takeWindows(std::vector<WindowAndRealm>& out) {
+void Frame::takeWindows(std::vector<WindowAndRealm>& released, std::vector<WindowAndRealm>& kept) {
+  std::vector<WindowAndRealm>& out = windowExposed_ ? kept : released;
   for (auto& entry : retired_) out.push_back(std::move(entry));
   retired_.clear();
   if (window_) out.emplace_back(std::move(window_), std::move(realm_));
@@ -541,6 +542,7 @@ void Frame::navigateFrameOwner(html::HTMLFrameOwnerElement& owner, const html::F
 dom::Document* Frame::contentDocument(const html::HTMLFrameOwnerElement& owner) {
   Frame* child = childFor(owner);
   if (!child) return nullptr;
+  child->markWindowExposed();
   return isSameOrigin(*child) ? child->document() : nullptr;
 }
 
@@ -550,15 +552,24 @@ unsigned Frame::frameDepth(const html::HTMLFrameOwnerElement&) {
   return depth;
 }
 
+// HTML §4.8.5 "process the iframe attributes" refuses a URL an ancestor already shows only as a loop guard; Chrome (Blink's
+// HTMLFrameElementBase::IsURLAllowed) deviates by allowing one level of self-reference, "because some sites depend on that": a
+// page that embeds its own URL (also `src="#x"`, `src=location.href`) loads once, and its inner copy cannot embed it again. The
+// comparison ignores the fragment, so `#x` is the document itself. Here `this` is the embedding frame, the first ancestor.
 bool Frame::ancestorHasURL(const html::HTMLFrameOwnerElement&, const url::URL& u) {
-  std::string wanted = u.serialize(true);
-  for (Frame* f = this; f; f = f->parent_)
-    if (f->document_ && f->document_->url().serialize(true) == wanted) return true;
+  const std::string wanted = u.serialize(true);
+  bool foundSelfReference = false;
+  for (Frame* f = this; f; f = f->parent_) {
+    if (!f->document_ || f->document_->url().serialize(true) != wanted) continue;
+    if (foundSelfReference) return true;
+    foundSelfReference = true;
+  }
   return false;
 }
 
 dom::EventTarget* Frame::contentWindow(const html::HTMLFrameOwnerElement& owner) {
   Frame* child = childFor(owner);
+  if (child) child->markWindowExposed();
   return child ? child->windowIfExists() : nullptr;
 }
 
