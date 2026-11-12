@@ -238,9 +238,15 @@ void mergeParagraphs(EditRecorder& rec, dom::Element& host, const Position& care
                                                       : dom::NodeTraversal::nextSkippingChildren(*caret.node, &host);
   for (int guard = 0; n && guard < 4096; ++guard) {
     if (n->isTextNode() && !hasVisibleContent(*n) && n->nextSibling()) n = n->nextSibling();
-    else if (n->isElementNode() && isBlockLevel(*n) && !isAtomic(*n) && n->firstChild()) n = n->firstChild();
+    else if (n->isElementNode() && isBlockLevel(*n) && !isAtomic(*n) && n->firstChild() && !nonEditableIslandOf(*n, host))
+      n = n->firstChild();
     else break;
   }
+  // A block-level non-editable island (contenteditable=false) is never merged into or out of: its content is not
+  // editable, so the paragraph after the range stays where it is (Chrome keeps the island's block). An inline island
+  // moves whole with its paragraph.
+  if (dom::Element* island = n ? nonEditableIslandOf(*n, host) : nullptr; island && (island != n || isBlockLevel(*island)))
+    n = nullptr;
   if (n && host.contains(n) && !n->contains(caret.node.get())) {
     std::vector<RefPtr<dom::Node>> run;
     RefPtr<dom::Node> terminator;
@@ -860,21 +866,23 @@ EditRange createLink(EditRecorder& rec, dom::Element& host, const Position& star
   return whole;
 }
 
-// The execCommand spec's unlink: every <a href> the range touches is replaced by its children.
+// The execCommand spec's unlink: every editable <a href> the range touches is replaced by its children (a link inside a
+// contenteditable=false island stays, as with the inline styles).
 EditRange unlink(EditRecorder& rec, dom::Element& host, const Position& start, const Position& end) {
   if (!isValidPosition(start) || !isValidPosition(end)) return {start, end};
   std::vector<RefPtr<dom::Element>> links;
   auto addAncestors = [&](dom::Node* n) {
     for (dom::Element* a = n->isElementNode() ? static_cast<dom::Element*>(n) : n->parentElement(); a && a != &host && host.contains(a);
          a = a->parentElement())
-      if (isLink(*a) && std::find(links.begin(), links.end(), a) == links.end()) links.push_back(a);
+      if (isLink(*a) && !nonEditableIslandOf(*a, host) && std::find(links.begin(), links.end(), a) == links.end()) links.push_back(a);
   };
   addAncestors(start.node.get());
   addAncestors(end.node.get());
   int budget = kBudget;
   for (dom::Node* n = start.node.get(); n && budget-- > 0; n = dom::NodeTraversal::next(*n, &host)) {
     if (comparePositions({n, 0}, end) >= 0) break;
-    if (isLink(*n) && std::find(links.begin(), links.end(), n) == links.end()) links.push_back(static_cast<dom::Element*>(n));
+    if (isLink(*n) && !nonEditableIslandOf(*n, host) && std::find(links.begin(), links.end(), n) == links.end())
+      links.push_back(static_cast<dom::Element*>(n));
   }
   // The positions are kept in text nodes where possible: unwrapping moves nodes but not text inside them.
   for (const RefPtr<dom::Element>& a : links) rec.unwrap(*a);

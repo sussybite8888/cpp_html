@@ -123,6 +123,7 @@ void Frame::teardownDocument() {
   if (!document_) return;
   RefPtr<dom::Document> doc = document_;
   eventHandler_->documentDetached();
+  editor_->documentDetached();
   doc->dropPendingFocusRemovals();
   doc->setDocumentHasLoadEventPending(nullptr);
   for (auto& child : children_) {
@@ -279,7 +280,19 @@ void Frame::runPaint() {
       if (child->owner() && child->owner()->layoutObject() == &o) return child->displayList();
     return nullptr;
   };
+  options.selection = editor_->selectionForPainting();  // CSS Pseudo 4 ::selection
   displayList_ = paint::paintDocument(*layoutView_, *layers_, *trees_, options);
+  // The caret of the focused frame's collapsed editable selection, over the page (never in headless dumps, §8.5). The
+  // page's list is wrapped as a child list so that the caret item can follow it.
+  if (options.paintCaret && &page_.focusController().focusedFrame() == this) {
+    const CaretRect caret = editor_->caretRectInViewport();
+    if (caret.visible && caret.rect.height > 0 && displayList_) {
+      paint::DisplayListBuilder builder;
+      builder.drawChildFrame({displayList_, gfx::Rect(), gfx::Point()});
+      builder.drawCaret({caret.rect, caret.color});
+      displayList_ = builder.finish();
+    }
+  }
   lifecycle_ = DocumentLifecycle::PaintClean;
 }
 
@@ -489,10 +502,10 @@ void Frame::setCursor(const String& cursor) {
 // HTML §6.6.4: focus() runs the focusing steps, blur() (null) the unfocusing steps for this frame's document.
 void Frame::requestFocusChange(dom::Element* element) {
   if (detached_ || page_.isTornDown()) return;
-  if (element)
-    page_.focusController().setFocusedElement(element, FocusType::Script, FocusOptions());
-  else
-    page_.focusController().unfocus(*this);
+  if (!element) return page_.focusController().unfocus(*this);
+  RefPtr<dom::Element> keep(element);
+  page_.focusController().setFocusedElement(element, FocusType::Script, FocusOptions());
+  if (!detached_) editor_->elementFocused(*element);
 }
 
 void Frame::requestFocusWithOptions(dom::Element* element, bool preventScroll, std::optional<bool> focusVisible) {
@@ -505,7 +518,9 @@ void Frame::requestFocusWithOptions(dom::Element* element, bool preventScroll, s
   options.preventScroll = preventScroll;
   options.focusVisibleSpecified = focusVisible.has_value();
   options.focusVisible = focusVisible.value_or(false);
+  RefPtr<dom::Element> keep(element);
   page_.focusController().setFocusedElement(element, FocusType::Script, options);
+  if (!detached_) editor_->elementFocused(*element);
 }
 
 // --- html::FrameOwnerHost ----------------------------------------------------------------------------

@@ -20,7 +20,9 @@
 #include "dom/document.h"
 #include "dom/events/ui_events.h"
 #include "dom/range.h"
+#if CPP_HTML_ENABLE_JS
 #include "js/callback.h"
+#endif
 #include "js/realm.h"
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"

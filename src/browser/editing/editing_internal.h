@@ -117,6 +117,8 @@ class FlatText {
   size_t indexOf(const Position&) const;
   // Whether character `i` is a synthetic block separator (no DOM character behind it).
   bool isBlockSeparator(size_t i) const;
+  // The element behind character `i` when it is an object (U+FFFC: an atomic element or a non-editable island).
+  dom::Node* objectAt(size_t i) const;
   bool truncated() const { return truncated_; }
 
  private:

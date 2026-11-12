@@ -231,6 +231,9 @@ bool EventHandler::keydownDefault(const PlatformKeyEvent& e, dom::Element* targe
   // HTML §6.7.1 close requests: Escape processes the close watchers (modal dialogs, popovers, CloseWatcher).
   if (keyIs(e, "Escape")) return html::CloseWatcherManager::of(*doc).processCloseWatchers();
   Editor& editor = frame_.editor();
+  // The platform's editing commands (Command on macOS, or Control): copy, cut, paste, undo, redo, select all, and bold,
+  // italic, underline in rich text. Other combinations fall through to the defaults below.
+  if ((e.modifiers & (kModifierMeta | kModifierControl)) && editor.handleKeyboardShortcut(e.key, e.modifiers)) return true;
   if (isEditable(target)) {
     const bool word = e.modifiers & kModifierAlt;
     TextGranularity granularity = word ? TextGranularity::Word : TextGranularity::Character;

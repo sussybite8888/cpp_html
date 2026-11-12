@@ -226,3 +226,81 @@ test(() => {
   cpp_html_test.press('Backspace');
   assert_equals(e.innerHTML, 'ab<span id="s" contenteditable="false">XYZ</span>cd');
 }, 'typing with the caret inside a contenteditable=false span changes nothing');
+
+const kBlockIsland = '<div id=e contenteditable><p id=a>one</p><div id=s contenteditable=false>BL<b>O</b>CK</div><p id=b>two</p></div>';
+const kIslandOuter = '<div id="s" contenteditable="false">BL<b>O</b>CK</div>';
+
+test(() => {
+  setup(kBlockIsland);
+  e.focus();
+  getSelection().collapse(a.firstChild, 3);
+  cpp_html_test.press('Delete');
+  assert_equals(e.innerHTML, '<p id="a">one</p><p id="b">two</p>');
+  assert_equals(getSelection().anchorNode, a.firstChild);
+  assert_equals(getSelection().anchorOffset, 3);
+  setup(kBlockIsland);
+  e.focus();
+  getSelection().collapse(a.firstChild, 3);
+  assert_true(document.execCommand('forwardDelete'));
+  assert_equals(e.innerHTML, '<p id="a">one</p><p id="b">two</p>');
+}, 'Delete before a block contenteditable=false island removes it whole and keeps both paragraphs');
+
+test(() => {
+  setup(kBlockIsland);
+  e.focus();
+  getSelection().collapse(b.firstChild, 0);
+  cpp_html_test.press('Backspace');
+  assert_equals(e.innerHTML, '<p id="a">one</p><p id="b">two</p>');
+  assert_equals(getSelection().anchorNode, b.firstChild);
+  setup(kBlockIsland);
+  e.focus();
+  getSelection().collapse(b.firstChild, 0);
+  assert_true(document.execCommand('delete'));
+  assert_equals(e.innerHTML, '<p id="a">one</p><p id="b">two</p>');
+}, 'Backspace after a block island removes it whole on the first press');
+
+test(() => {
+  setup('<div id=e contenteditable><p id=a>one</p><p id=s contenteditable=false>BLOCK</p><p id=b>two</p></div>');
+  e.focus();
+  getSelection().collapse(a.firstChild, 3);
+  cpp_html_test.press('Delete');
+  assert_equals(e.innerHTML, '<p id="a">one</p><p id="b">two</p>');
+  setup('<div id=e contenteditable><p id=a>one</p><div id=s contenteditable=false>BLOCK</div></div>');
+  e.focus();
+  getSelection().collapse(a.firstChild, 3);
+  cpp_html_test.press('Delete');
+  assert_equals(e.innerHTML, '<p id="a">one</p>');
+}, 'a <p contenteditable=false> island and a trailing island go whole');
+
+test(() => {
+  setup(kBlockIsland);
+  e.focus();
+  getSelection().setBaseAndExtent(a.firstChild, 1, s.firstChild, 2);
+  cpp_html_test.press('Backspace');
+  assert_equals(e.innerHTML, '<p id="a">o</p>' + kIslandOuter + '<p id="b">two</p>');
+  assert_equals(s.outerHTML, kIslandOuter);
+}, 'a selection from a paragraph into a block island deletes up to the island and leaves it untouched');
+
+test(() => {
+  setup('<div id=e contenteditable>abc</div><p id=o>outside</p>');
+  e.focus();
+  assert_equals(getSelection().anchorNode, e.firstChild, 'focus() puts the caret at the start of the host');
+  getSelection().collapse(o.firstChild, 2);
+  cpp_html_test.type('Q');
+  assert_equals(e.innerHTML, 'abc');
+  assert_equals(o.innerHTML, 'outside');
+}, 'a selection moved out of the host after focus() makes typing do nothing');
+
+test(() => {
+  setup('<input id=i value=abc>');
+  i.focus();
+  i.select();
+  const kMeta = 8;
+  cpp_html_test.press('x', kMeta);
+  assert_equals(i.value, '');
+  cpp_html_test.press('v', kMeta);
+  cpp_html_test.press('v', kMeta);
+  assert_equals(i.value, 'abcabc');
+  cpp_html_test.press('z', kMeta);
+  assert_equals(i.value, 'abc');
+}, 'Command+X, V and Z cut, paste and undo in a text field');

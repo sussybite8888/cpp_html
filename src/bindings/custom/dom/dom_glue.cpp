@@ -173,8 +173,10 @@ RefPtr<dom::Node> importNode(dom::Document& document, dom::Node& node,
   return document.importNode(node, deep, es);
 }
 
-// Selection API: one Selection per document, created on first use and kept as a document supplement.
+// Selection API: one Selection per document, the one the editor uses (Document::getSelection). A document without a
+// browsing context has none there; it gets its own, created on first use and kept as a document supplement.
 dom::Selection* getSelection(dom::Document& document) {
+  if (RefPtr<dom::Selection> selection = document.getSelection()) return selection.get();
   if (RefCountedBase* existing = document.supplement(&kSelectionKey)) return static_cast<dom::Selection*>(existing);
   RefPtr<dom::Selection> selection = makeRef<dom::Selection>(document);
   document.setSupplement(&kSelectionKey, selection);

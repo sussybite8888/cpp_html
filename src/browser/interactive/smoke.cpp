@@ -3,6 +3,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -168,6 +169,38 @@ struct Runner {
         if (p[0] != 255 || p[1] != 255 || p[2] != 255) ++n;
     return n;
   }
+  // Pixels of a viewport rectangle (CSS px) on the window surface, counted by `match`.
+  template <typename Match>
+  uint64_t countIn(const gfx::Rect& r, Match match) {
+    RefPtr<gfx::Bitmap> c = w.composite();
+    if (!c) return 0;
+    const float dsf = w.deviceScaleFactor();
+    const int top = static_cast<int>(AddressStrip::kHeight * dsf);
+    const int x0 = std::max(0, static_cast<int>(r.x * dsf)), x1 = std::min(c->width(), static_cast<int>((r.x + r.width) * dsf));
+    const int y0 = std::max(top, top + static_cast<int>(r.y * dsf)), y1 = std::min(c->height(), top + static_cast<int>((r.y + r.height) * dsf));
+    uint64_t n = 0;
+    for (int y = y0; y < y1; ++y)
+      for (int x = x0; x < x1; ++x)
+        if (match(c->row(y) + x * 4)) ++n;
+    return n;
+  }
+  uint64_t darkIn(const gfx::Rect& r) {
+    return countIn(r, [](const uint8_t* p) { return p[0] < 128 && p[1] < 128 && p[2] < 128; });
+  }
+  // The ::selection background (the active or the inactive platform color).
+  uint64_t selectionIn(const gfx::Rect& r) {
+    auto near = [](const uint8_t* p, int red, int green, int blue) {
+      return std::abs(p[0] - red) <= 4 && std::abs(p[1] - green) <= 4 && std::abs(p[2] - blue) <= 4;
+    };
+    return countIn(r, [&](const uint8_t* p) { return near(p, 179, 215, 255) || near(p, 220, 220, 220); });
+  }
+  // An element's border box shrunk by 3px (inside its border), in viewport CSS px.
+  gfx::Rect contentRectOf(const char* id) {
+    dom::Element* e = doc() ? doc()->getElementById(AtomicString(id)) : nullptr;
+    RefPtr<dom::DOMRect> r = e ? layout::getBoundingClientRect(*e) : nullptr;
+    if (!r) return gfx::Rect();
+    return gfx::Rect(static_cast<float>(r->x() + 3), static_cast<float>(r->y() + 3), static_cast<float>(r->width() - 6), static_cast<float>(r->height() - 6));
+  }
   void expectSurfaceMatchesRepaint(const std::string& after) {
     w.renderNow();
     uint64_t diff = w.fullRepaintDifference();
@@ -226,20 +259,47 @@ struct Runner {
     check(scrollY() == 0, "scrolling back reaches the top", "scrollY " + std::to_string(scrollY()));
     expectSurfaceMatchesRepaint("scrolling back");
 
-    // Typing into a field: click it, then type.
+    // Typing into a field: click it, then type. The text and the caret are painted; Backspace deletes; select all and
+    // typing replace the value; the selection is highlighted.
+    const uint16_t primaryKey =
+#ifdef __APPLE__
+        KMOD_LGUI;
+#else
+        KMOD_LCTRL;
+#endif
     check(centerOf("name", x, y), "found the input");
     click(x, y);
     settle();
     dom::Element* input = doc()->getElementById(AtomicString("name"));
     check(page().focusController().focusedElement() == input, "clicking the input focuses it");
+    const CaretRect caret = page().mainFrame().editor().caretRectInViewport();
+    const gfx::Rect caretColumn(caret.rect.x - 1, caret.rect.y + 2, 3, caret.rect.height - 4);
+    const uint64_t caretInk = countIn(caretColumn, [](const uint8_t* p) { return p[0] < 200 && p[1] < 200 && p[2] < 200; });
+    check(caret.visible && caretInk * 2 >= static_cast<uint64_t>(caretColumn.height * w.deviceScaleFactor()),
+          "the caret is painted in the focused input", std::to_string(caretInk) + " caret pixels");
+    const uint64_t inkBefore = darkIn(contentRectOf("name"));
     type("hello");
     settle();
     auto* field = dynamic_cast<html::HTMLInputElement*>(input);
-    if (!page().mainFrame().editor().queryCommandSupported(String("insertText")))
-      skip("typing reaches the input value", "the editor is not available yet (browser-editing)");
-    else
-      check(field && field->value() == "hello", "typed text reaches the input", field ? field->value().toUtf8() : "no input");
+    check(field && field->value() == "hello", "typed text reaches the input", field ? field->value().toUtf8() : "no input");
+    const uint64_t inkAfter = darkIn(contentRectOf("name"));
+    check(inkAfter > inkBefore + 40, "the typed text is painted in the input",
+          std::to_string(inkBefore) + " -> " + std::to_string(inkAfter) + " dark pixels");
     expectSurfaceMatchesRepaint("typing");
+    tap(SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE);
+    settle();
+    check(field && field->value() == "hell", "Backspace deletes the last character", field ? field->value().toUtf8() : "no input");
+    const uint64_t highlightBefore = selectionIn(contentRectOf("name"));  // antialiased text has some grey of its own
+    tap(SDL_SCANCODE_A, SDLK_a, primaryKey);
+    settle();
+    const uint64_t highlightAfter = selectionIn(contentRectOf("name"));
+    check(highlightAfter > highlightBefore + 100, "select all highlights the input's text",
+          std::to_string(highlightBefore) + " -> " + std::to_string(highlightAfter) + " highlight pixels");
+    expectSurfaceMatchesRepaint("selecting");
+    type("xy");
+    settle();
+    check(field && field->value() == "xy", "typing replaces the selected value", field ? field->value().toUtf8() : "no input");
+    expectSurfaceMatchesRepaint("replacing the value");
 
     // Follow the link with a synthesized click.
     check(centerOf("link", x, y), "found the link again");

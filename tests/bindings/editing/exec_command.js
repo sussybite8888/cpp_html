@@ -129,3 +129,11 @@ test(() => {
   assert_false(nested);
   assert_equals(e.textContent, 'abc');
 }, 'a nested execCommand from an input listener does nothing');
+
+test(() => {
+  setup('<div id=e contenteditable>ab<span id=s contenteditable=false>X<a href=h>Y</a>Z</span>c<a href=k>d</a></div>');
+  e.focus();
+  getSelection().selectAllChildren(e);
+  assert_true(document.execCommand('unlink'));
+  assert_equals(e.innerHTML, 'ab<span id="s" contenteditable="false">X<a href="h">Y</a>Z</span>cd');
+}, 'unlink leaves links inside a contenteditable=false island');

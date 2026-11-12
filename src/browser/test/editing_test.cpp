@@ -22,6 +22,7 @@
 #include "browser/input/key_tables.h"
 #include "browser/page.h"
 #include "browser/rendering.h"
+#include "canvas.h"
 #include "dom/character_data.h"
 #include "dom/document.h"
 #include "dom/element.h"
@@ -31,11 +32,15 @@
 #include "dom/node_traversal.h"
 #include "dom/range.h"
 #include "framework/test.h"
+#include "gfx/bitmap.h"
+#include "gfx/canvas_ext.h"
 #include "html/elements/forms/html_input_element.h"
 #include "html/elements/forms/html_textarea_element.h"
 #include "html/elements/scripting/document_apis.h"
 #include "html/serializer.h"
 #include "layout/cssom_view.h"
+#include "paint/display_list.h"
+#include "paint/raster.h"
 
 using namespace web;
 using namespace web::browser;
@@ -58,14 +63,15 @@ std::string utf8(const String& s) { return s.toUtf8(); }
 struct EditDoc {
   Page page;
   std::vector<std::string> log;
-  explicit EditDoc(const std::string& html, int w = 400, int h = 300) : page(settings(w, h), nullptr) {
+  explicit EditDoc(const std::string& html, int w = 400, int h = 300, bool headless = true) : page(settings(w, h, headless), nullptr) {
     initializeEngine();
     page.loadHTML(String::fromUtf8("<!doctype html><style>body{margin:0;font:16px monospace}</style>" + html), blankURL());
     runUntil(page, [&] { return page.isLoadComplete(); });
     frame().updateStyleAndLayout();
   }
-  static PageSettings settings(int w, int h) {
+  static PageSettings settings(int w, int h, bool headless) {
     PageSettings s;
+    s.headless = headless;
     s.viewportWidth = w;
     s.viewportHeight = h;
     return s;
@@ -533,17 +539,65 @@ TEST(EditingContentEditable, NonEditableIslandsAreEditingBoundaries) {
 }
 
 TEST(EditingContentEditable, BlockIslandsAndHostsNestedInIslands) {
-  EditDoc d("<div id=e contenteditable><p>ab</p><div id=s contenteditable=false>X<span id=n contenteditable>in</span></div>"
-            "<p id=c>cd</p></div>");
-  d.focus("e");
-  // Backspace from the end never edits the island's content: it stays whole or goes whole.
-  d.caret(d.text("c"), 2);
-  for (int i = 0; i < 8; ++i) {
-    d.press("Backspace");
-    dom::Element* island = d.byId("s");
-    if (island && island->isConnected()) EXPECT_EQ(d.html("s"), std::string("X<span id=\"n\" contenteditable=\"\">in</span>"));
+  const char* kHtml = "<div id=e contenteditable><p id=a>one</p><div id=s contenteditable=false>BL<b>O</b>CK</div><p id=b>two</p></div>";
+  const std::string kOriginal =
+      "<p id=\"a\">one</p><div id=\"s\" contenteditable=\"false\">BL<b>O</b>CK</div><p id=\"b\">two</p>";
+  const std::string kWithout = "<p id=\"a\">one</p><p id=\"b\">two</p>";
+  // Delete at the end of the paragraph before a block island removes the island whole and keeps the caret; its content
+  // never joins the editable paragraph (Chrome).
+  {
+    EditDoc d(kHtml);
+    d.focus("e");
+    d.caret(d.text("a"), 3);
+    d.press("Delete");
+    EXPECT_EQ(d.html("e"), kWithout);
+    EXPECT_TRUE(d.document().getSelection()->anchorNode() == d.text("a") && d.document().getSelection()->anchorOffset() == 3u);
+    EXPECT_TRUE(d.editor().undo());
+    EXPECT_EQ(d.html("e"), kOriginal);
+    d.caret(d.text("a"), 3);
+    EXPECT_TRUE(d.editor().execCommand(String("forwardDelete"), false, String()));
+    EXPECT_EQ(d.html("e"), kWithout);
   }
-  EXPECT_TRUE(d.byId("s") == nullptr || !d.byId("s")->isConnected() || d.byId("s")->parentNode() == d.byId("e"));
+  // Backspace at the start of the paragraph after it, and execCommand('delete'), do the same.
+  {
+    EditDoc d(kHtml);
+    d.focus("e");
+    d.caret(d.text("b"), 0);
+    d.press("Backspace");
+    EXPECT_EQ(d.html("e"), kWithout);
+    EXPECT_TRUE(d.document().getSelection()->anchorNode() == d.text("b") && d.document().getSelection()->anchorOffset() == 0u);
+    EXPECT_TRUE(d.editor().undo());
+    EXPECT_EQ(d.html("e"), kOriginal);
+    d.caret(d.text("b"), 0);
+    EXPECT_TRUE(d.editor().execCommand(String("delete"), false, String()));
+    EXPECT_EQ(d.html("e"), kWithout);
+  }
+  // A <p contenteditable=false> island, and a trailing island.
+  {
+    EditDoc d("<div id=e contenteditable><p id=a>one</p><p id=s contenteditable=false>BLOCK</p><p id=b>two</p></div>");
+    d.focus("e");
+    d.caret(d.text("a"), 3);
+    d.press("Delete");
+    EXPECT_EQ(d.html("e"), kWithout);
+    EditDoc t("<div id=e contenteditable><p id=a>one</p><div id=s contenteditable=false>BLOCK</div></div>");
+    t.focus("e");
+    t.caret(t.text("a"), 3);
+    t.press("Delete");
+    EXPECT_EQ(t.html("e"), std::string("<p id=\"a\">one</p>"));
+    t.press("Delete");
+    EXPECT_EQ(t.html("e"), std::string("<p id=\"a\">one</p>"));
+  }
+  // A selection from an editable paragraph into the island deletes up to the island, which stays untouched.
+  {
+    EditDoc d(kHtml);
+    d.focus("e");
+    d.select(d.text("a"), 1, d.byId("s")->firstChild(), 2);
+    d.press("Backspace");
+    EXPECT_EQ(d.html("e"), std::string("<p id=\"a\">o</p><div id=\"s\" contenteditable=\"false\">BL<b>O</b>CK</div><p id=\"b\">two</p>"));
+    d.select(d.text("a"), 1, d.byId("s")->firstChild(), 1);
+    d.press("Delete");
+    EXPECT_EQ(d.html("s"), std::string("BL<b>O</b>CK"));
+  }
   // The host nested inside the island is its own editing host.
   EditDoc n("<div id=e contenteditable>a<span id=s contenteditable=false>X<b id=n contenteditable>in</b></span>b</div>");
   n.focus("n");
@@ -557,6 +611,12 @@ TEST(EditingContentEditable, BlockIslandsAndHostsNestedInIslands) {
   a.editor().selectAll();
   a.press("Backspace");
   EXPECT_EQ(a.html("e"), std::string(""));  // as for a host of text only
+  // An inline island in the next paragraph moves whole with it when the paragraphs merge.
+  EditDoc m("<div id=e contenteditable><p id=a>one</p><p>x<span id=s contenteditable=false>Y</span>z</p></div>");
+  m.focus("e");
+  m.caret(m.text("a"), 3);
+  m.press("Delete");
+  EXPECT_EQ(m.html("e"), std::string("<p id=\"a\">onex<span id=\"s\" contenteditable=\"false\">Y</span>z</p>"));
 }
 
 TEST(EditingContentEditable, SelectAllChildrenThenDeleteKeepsAParagraph) {
@@ -634,6 +694,15 @@ TEST(EditingExecCommand, LinksAndUnlink) {
   EXPECT_EQ(d.html("e"), std::string("<a href=\"u\">u</a>one two"));
 }
 
+TEST(EditingExecCommand, UnlinkLeavesLinksInsideIslands) {
+  EditDoc d("<div id=e contenteditable>ab<span id=s contenteditable=false>X<a href=h>Y</a>Z</span>c<a href=k>d</a></div>");
+  d.focus("e");
+  ExceptionState es;
+  d.document().getSelection()->selectAllChildren(*d.byId("e"), es);
+  EXPECT_TRUE(d.editor().execCommand(String("unlink"), false, String()));
+  EXPECT_EQ(d.html("e"), std::string("ab<span id=\"s\" contenteditable=\"false\">X<a href=\"h\">Y</a>Z</span>cd"));
+}
+
 TEST(EditingExecCommand, InsertTextDeleteAndEnablement) {
   EditDoc d("<div id=e contenteditable>abc</div><p id=p>static</p><input id=i value=xy>");
   ExceptionState es;
@@ -700,6 +769,33 @@ TEST(EditingClipboard, CopyCutPasteEvents) {
   EXPECT_EQ(d.html("e"), std::string("xyz"));
 }
 
+// Command (or Control) shortcuts reach the editor from the keyboard: select all, copy, cut, paste, undo, redo, bold.
+TEST(EditingClipboard, KeyboardShortcuts) {
+  EditDoc d("<input id=i value=abc><div id=e contenteditable>xyz</div>");
+  d.focus("i");
+  Editor::setClipboardText(String("old"));
+  d.press("a", kModifierMeta);
+  d.press("c", kModifierMeta);
+  EXPECT_EQ(utf8(Editor::clipboardText()), std::string("abc"));
+  d.press("x", kModifierMeta);
+  EXPECT_EQ(d.value("i"), std::string(""));
+  d.press("v", kModifierMeta);
+  d.press("v", kModifierControl);
+  EXPECT_EQ(d.value("i"), std::string("abcabc"));
+  d.press("z", kModifierMeta);
+  EXPECT_EQ(d.value("i"), std::string("abc"));
+  d.press("Z", kModifierMeta | kModifierShift);
+  EXPECT_EQ(d.value("i"), std::string("abcabc"));
+  d.focus("e");
+  d.select(d.text("e"), 0, d.text("e"), 2);
+  d.press("b", kModifierMeta);
+  EXPECT_EQ(d.html("e"), std::string("<b>xy</b>z"));
+  // A page that cancels the keydown keeps the shortcut from running.
+  d.on(d.document().windowEventTarget(), "keydown", [](dom::Event& e) { e.preventDefault(); });
+  d.press("i", kModifierMeta);
+  EXPECT_EQ(d.html("e"), std::string("<b>xy</b>z"));
+}
+
 TEST(EditingClipboard, MultiLinePasteMakesParagraphsAndPasswordsDoNotCopy) {
   EditDoc d("<div id=e contenteditable>a</div><input id=pw type=password value=secret>");
   d.focus("e");
@@ -717,6 +813,24 @@ TEST(EditingClipboard, MultiLinePasteMakesParagraphsAndPasswordsDoNotCopy) {
 }
 
 // --- selection --------------------------------------------------------------------------------------------------------------
+
+// Script focus() puts the caret in an editing host at once (Blink's UpdateSelectionOnFocus), so a selection script makes
+// afterwards outside the host makes typing do nothing; one already inside the host stays.
+TEST(EditingSelection, ScriptFocusPlacesTheCaretAtOnce) {
+  EditDoc d("<div id=e contenteditable>abc</div><p id=o>outside</p>");
+  d.frame().requestFocusChange(d.byId("e"));
+  RefPtr<dom::Selection> sel = d.document().getSelection();
+  EXPECT_TRUE(sel->anchorNode() == d.text("e") && sel->anchorOffset() == 0u);
+  d.caret(d.text("o"), 2);
+  d.type("Q");
+  EXPECT_EQ(d.html("e"), std::string("abc"));
+  EXPECT_EQ(d.html("o"), std::string("outside"));
+  d.caret(d.text("e"), 2);
+  d.frame().requestFocusWithOptions(d.byId("e"), false, std::nullopt);
+  EXPECT_TRUE(sel->anchorNode() == d.text("e") && sel->anchorOffset() == 2u);
+  d.type("Q");
+  EXPECT_EQ(d.html("e"), std::string("abQc"));
+}
 
 TEST(EditingSelection, ModifyByWordCharacterAndBoundaries) {
   EditDoc d("<p id=p>hello world foo</p>");
@@ -807,6 +921,52 @@ TEST(EditingSelection, PaintingDataAndCaret) {
   ASSERT_TRUE(r != nullptr);
   EXPECT_TRUE(r->startContainer()->isInShadowTree());
   EXPECT_EQ(r->endOffset(), 5u);
+}
+
+// Interactive mode paints what the editor reports: the typed text and the caret of the focused field, and the ::selection
+// highlight of a selected range (headless dumps never show the caret).
+TEST(EditingSelection, TypedTextCaretAndSelectionArePainted) {
+  EditDoc d("<input id=i style='position:absolute;left:10px;top:10px;width:200px;height:30px;font:20px monospace;border:0;"
+            "padding:0;outline:none;color:black;background:white'>"
+            "<div id=e contenteditable style='position:absolute;left:10px;top:60px;font:20px monospace;outline:none'>select me</div>",
+            300, 120, false);
+  auto render = [&] {
+    d.frame().invalidatePaint();
+    d.frame().updateLifecycle(LifecycleTarget::Paint);
+    ::Canvas canvas = ::Canvas::createVirtual(300, 120);
+    gfx::ExtCanvas ext(canvas);
+    if (RefPtr<const paint::DisplayList> list = d.frame().displayList()) paint::rasterize(*list, ext, paint::RasterOptions());
+    return ext.readPixels(gfx::IntRect(0, 0, 300, 120));
+  };
+  auto count = [](const RefPtr<gfx::Bitmap>& b, gfx::IntRect r, auto match) {
+    int n = 0;
+    for (int y = std::max(0, r.y); b && y < std::min(b->height(), r.y + r.height); ++y)
+      for (int x = std::max(0, r.x); x < std::min(b->width(), r.x + r.width); ++x)
+        if (match(b->row(y) + x * 4)) ++n;
+    return n;
+  };
+  auto inked = [](const uint8_t* p) { return p[0] < 200 && p[1] < 200 && p[2] < 200; };
+  d.focus("i");
+  d.type("hello");
+  EXPECT_EQ(d.value("i"), std::string("hello"));
+  const CaretRect caret = d.editor().caretRectInViewport();
+  ASSERT_TRUE(caret.visible);
+  RefPtr<gfx::Bitmap> focused = render();
+  EXPECT_GT(count(focused, gfx::IntRect(10, 10, static_cast<int>(caret.rect.x) - 12, 30), inked), 60);  // the text
+  const gfx::IntRect column(static_cast<int>(caret.rect.x) - 1, static_cast<int>(caret.rect.y) + 2, 3, static_cast<int>(caret.rect.height) - 4);
+  d.page.focusController().unfocus(d.frame());
+  RefPtr<gfx::Bitmap> blurred = render();
+  EXPECT_GE(count(focused, column, inked) - count(blurred, column, inked), column.height);  // the caret bar
+  // A selected range shows the selection color (the active or the inactive platform highlight).
+  d.focus("e");
+  d.select(d.text("e"), 0, d.text("e"), 6);
+  RefPtr<gfx::Bitmap> selected = render();
+  auto highlight = [](const uint8_t* p) {
+    auto near = [p](int red, int green, int blue) { return std::abs(p[0] - red) <= 4 && std::abs(p[1] - green) <= 4 && std::abs(p[2] - blue) <= 4; };
+    return near(179, 215, 255) || near(220, 220, 220);
+  };
+  // (the unselected text's antialiasing has some grey of its own)
+  EXPECT_GT(count(selected, gfx::IntRect(10, 60, 80, 24), highlight) - count(blurred, gfx::IntRect(10, 60, 80, 24), highlight), 200);
 }
 
 TEST(EditingSelection, TypingRevealsTheCaretInAScroller) {

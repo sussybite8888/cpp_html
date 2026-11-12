@@ -241,4 +241,10 @@ bool FlatText::isBlockSeparator(size_t i) const {
   return it != segs_.begin() && (it - 1)->kind == Kind::BlockSeparator;
 }
 
+dom::Node* FlatText::objectAt(size_t i) const {
+  if (i >= text_.length() || segs_.empty()) return nullptr;
+  auto it = std::upper_bound(segs_.begin(), segs_.end(), i, [](size_t v, const Seg& s) { return v < s.flatStart; });
+  return it != segs_.begin() && (it - 1)->kind == Kind::Object ? (it - 1)->node.get() : nullptr;
+}
+
 }  // namespace web::browser::editing

@@ -18,9 +18,11 @@
 #include <vector>
 
 #include "base/string.h"
+#include "gfx/color.h"
 #include "gfx/geometry.h"
 
 namespace web::dom {
+class Element;
 class Node;
 class Range;
 }  // namespace web::dom
@@ -35,6 +37,7 @@ enum class SelectionDirection : uint8_t { Forward, Backward, Left, Right, Up, Do
 struct CaretRect {
   gfx::Rect rect;  // CSS px, document coordinates
   bool visible = false;
+  gfx::Color color = gfx::Color::black();  // caret-color (auto: the element's color); addition (browser-editing)
 };
 
 class Editor {
@@ -94,9 +97,13 @@ class Editor {
   CaretRect caretRectInViewport() const;
   // Scrolls the focus end of the selection into view (each scroll container, then the viewport).
   void revealSelection();
-  // The frame's document went away (navigation or detach): the undo stack and every reference into it are dropped.
-  // Until Frame::teardownDocument calls this (a request in the report) the next edit in the new document does it.
+  // The frame's document went away (navigation or detach): the undo stack and every reference into it are dropped
+  // (Frame::teardownDocument).
   void documentDetached();
+  // Script focus() moved the focus to `element` (Blink's Element::UpdateSelectionOnFocus): an editing host whose
+  // editable content does not hold the selection gets a caret at its start now, so a selection script makes after the
+  // focus() decides where typing goes.
+  void elementFocused(dom::Element& element);
 
  private:
   friend struct EditorState;

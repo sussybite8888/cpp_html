@@ -159,7 +159,6 @@ struct EditorState {
   unsigned controlAnchorStart = 0, controlAnchorEnd = 0;
   Position anchorStart, anchorEnd;
   RefPtr<dom::Range> paintRange;
-  RefPtr<dom::Selection> scriptSelection;  // see activeSelection
   RefPtr<dom::Element> focusSeen;  // the focused element when an edit last looked (see contextOf)
   bool applying = false;  // inside a DOM change: nested edits from synchronous script are refused
 
@@ -172,7 +171,6 @@ struct EditorState {
     pseudoControl = mouseControl = nullptr;
     mouseActive = false;
     paintRange = nullptr;
-    scriptSelection = nullptr;
     focusSeen = nullptr;
     verticalNode = nullptr;
     anchorStart = anchorEnd = Position();
@@ -316,25 +314,8 @@ struct Context {
 
 dom::Element* bodyOrRoot(dom::Document& doc) { return doc.body() ? doc.body() : doc.documentElement(); }
 
-// The Selection script sees. bindings-dom keeps its own per-document Selection object (dom_glue.cpp) instead of
-// Document::getSelection() (a contract request in the report); until they are one object the editor finds the
-// script's one through the back pointer of its live range and, from then on, uses it as the document's selection.
-dom::Selection* scriptSelection(dom::Document& doc, const dom::Selection* own) {
-  for (dom::Range* r : dom::Range::allLiveRanges())
-    if (r->selection() && r->selection() != own && &r->ownerDocument() == &doc) return r->selection();
-  return nullptr;
-}
-
-RefPtr<dom::Selection> activeSelection(EditorState& s, dom::Document& doc) {
-  if (s.scriptSelection && s.document == &doc) return s.scriptSelection;
-  RefPtr<dom::Selection> own = doc.getSelection();
-  if (!own) return nullptr;
-  if (dom::Selection* script = scriptSelection(doc, own.get())) {
-    if (s.document == &doc) s.scriptSelection = script;
-    return script;
-  }
-  return own;
-}
+// The document's selection: the one script sees (document.getSelection() forwards to Document::getSelection).
+RefPtr<dom::Selection> activeSelection(EditorState&, dom::Document& doc) { return doc.getSelection(); }
 
 void setDocumentSelection(EditorState& s, dom::Document& doc, const Position& anchor, const Position& focus) {
   RefPtr<dom::Selection> sel = activeSelection(s, doc);
@@ -503,6 +484,27 @@ void Editor::documentDetached() {
   if (!state_->applying) state_->reset();
 }
 
+void Editor::elementFocused(dom::Element& element) {
+  EditorState& s = *state_;
+  RefPtr<dom::Document> doc = frame_.document();
+  if (!doc || s.applying || frame_.isDetached() || doc->focusedElement() != &element || !element.isConnected()) return;
+  if (s.document != doc) {
+    s.reset();
+    s.document = doc;
+  }
+  if (editing::isTextControl(&element) || editing::editingHostOf(element) != &element) return;
+  s.focusSeen = &element;
+  const DocSelection current = documentSelection(s, *doc);
+  if (current.valid && editing::editingHostOf(*current.focus.node) == &element) return;
+  doc->updateStyleAndLayoutIfNeeded();
+  if (doc->focusedElement() != &element || !element.isConnected()) return;
+  FlatText flat;
+  flat.build(element);
+  Position p = flat.positionAt(0);
+  if (!isDocumentPosition(p, *doc)) p = {&element, 0};
+  setDocumentSelection(s, *doc, p, p);
+}
+
 const String& Editor::clipboardText() { return clipboard(); }
 void Editor::setClipboardText(const String& text) { clipboard() = text.isNull() ? String::emptyString() : text; }
 
@@ -640,6 +642,7 @@ static bool editRich(Editor& editor, EditorState& s, Context& ctx, const Command
   const String inputType = inputTypeOf(cmd, false);
   struct Plan {
     Position start, end, anchor, focus;
+    Position keepCaret;  // a block island removed whole: the caret stays where it was
     bool valid = false;
   };
   auto plan = [&]() {
@@ -661,10 +664,23 @@ static bool editRich(Editor& editor, EditorState& s, Context& ctx, const Command
       double goal = kNaN;
       const size_t to = editing::moveIndex(model, at, cmd.op == Op::DeleteForward, cmd.granularity, goal);
       if (to == at) return p;
-      p.start = flat.positionAt(std::min(at, to));
-      p.end = flat.positionAt(std::max(at, to));
+      const size_t lo = std::min(at, to), hi = std::max(at, to);
+      p.start = flat.positionAt(lo);
+      p.end = flat.positionAt(hi);
       if (cmd.op == Op::DeleteForward) p.start = sel.start;
       else p.end = sel.start;
+      // Deleting the paragraph boundary next to a block-level contenteditable=false island removes the island whole and
+      // leaves both paragraphs as they are (Chrome); its content never joins the editable paragraph.
+      bool boundaryOnly = true;
+      for (size_t i = lo; i < hi && boundaryOnly; ++i) boundaryOnly = flat.isBlockSeparator(i);
+      const size_t beyond = cmd.op == Op::DeleteForward ? hi : lo - 1;
+      dom::Node* object = boundaryOnly && (cmd.op == Op::DeleteForward || lo > 0) ? flat.objectAt(beyond) : nullptr;
+      if (object && object->parentNode() && editing::nonEditableIslandOf(*object, *host) == object && editing::isBlockLevel(*object)) {
+        const unsigned index = editing::childIndex(*object);
+        p.start = {object->parentNode(), index};
+        p.end = {object->parentNode(), index + 1};
+        if (sel.start.node != object->parentNode()) p.keepCaret = sel.start;  // its offset does not shift
+      }
     }
     const bool needsRange = cmd.op == Op::DeleteBackward || cmd.op == Op::DeleteForward || cmd.op == Op::DeleteByCut;
     if (needsRange && editing::comparePositions(p.start, p.end) == 0) return p;
@@ -740,6 +756,8 @@ static bool editRich(Editor& editor, EditorState& s, Context& ctx, const Command
     case Op::DeleteForward:
     case Op::DeleteByCut:
       anchor = focus = editing::deleteContents(rec, *host, p.start, p.end);
+      if (p.keepCaret.node && isDocumentPosition(p.keepCaret, *doc) && host->contains(p.keepCaret.node.get()))
+        anchor = focus = p.keepCaret;
       break;
     case Op::Format: {
       const bool on = !editing::rangeHasInlineStyle(*host, p.start, p.end, cmd.style);
@@ -1423,6 +1441,16 @@ CaretRect Editor::caretRectInViewport() const {
   if (!r) return out;
   out.rect = gfx::Rect(static_cast<float>(r->x), static_cast<float>(r->y), 1, static_cast<float>(r->height));
   out.visible = editable;
+  // CSS Basic UI 4 §5.1 caret-color: auto is currentColor (Chrome).
+  const dom::Node* at = focused && editing::isTextControl(focused) ? editing::innerEditor(*focused) : nullptr;
+  if (!at) {
+    if (RefPtr<dom::Selection> sel = activeSelection(s, *doc)) at = sel->focusNode();
+  }
+  const dom::Element* element = at && !at->isElementNode() ? at->parentElement() : static_cast<const dom::Element*>(at);
+  if (const style::ComputedStyle* cs = element ? element->computedStyle().get() : nullptr) {
+    const gfx::Color current = cs->visitedDependentColor(css::PropertyId::Color);
+    out.color = cs->caretColor().isAuto ? current : cs->caretColor().color.resolve(current);
+  }
   return out;
 }
 
