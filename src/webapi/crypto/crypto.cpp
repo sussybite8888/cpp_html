@@ -4,6 +4,13 @@
 #include <memory>
 #include <random>
 
+#include "js/realm.h"
+#include "webapi/crypto/sha.h"
+
+#if CPP_HTML_ENABLE_JS
+#include "js/quickjs_interop.h"
+#endif
+
 namespace web::webapi {
 
 namespace {
@@ -71,12 +78,53 @@ SubtleCrypto& Crypto::subtle() {
   return *subtle_;
 }
 
-RefPtr<Promise> SubtleCrypto::digest(const String&, ByteSpan) { return notSupported("digest"); }
+namespace {
+// WebCrypto §18.4.4 "normalize an algorithm": the registered name of an AlgorithmIdentifier. A string is the name; an
+// object is a dictionary whose `name` member is converted to a DOMString (undefined -> TypeError).
+std::optional<String> algorithmName(const AlgorithmIdentifier& algorithm, String& typeError) {
+  if (const String* name = std::get_if<String>(&algorithm)) return *name;
+#if CPP_HTML_ENABLE_JS
+  const js::ScriptValue& object = std::get<js::ScriptValue>(algorithm);
+  if (js::Realm* realm = js::Realm::current()) {
+    JSContext* ctx = js::context(*realm);
+    JSValue name = JS_GetPropertyStr(ctx, js::raw(object), "name");
+    if (JS_IsException(name)) {
+      JS_FreeValue(ctx, JS_GetException(ctx));
+    } else if (!JS_IsUndefined(name)) {
+      std::optional<String> text = js::toStringValue(ctx, name);
+      if (!text) JS_FreeValue(ctx, JS_GetException(ctx));
+      JS_FreeValue(ctx, name);
+      if (text) return text;
+      typeError = "Algorithm: name: Failed to convert the value to a string.";
+      return std::nullopt;
+    } else {
+      JS_FreeValue(ctx, name);
+    }
+  }
+#endif
+  typeError = "Algorithm: name: Missing required property";
+  return std::nullopt;
+}
+}  // namespace
 
-RefPtr<Promise> SubtleCrypto::notSupported(const char* operation) {
+RefPtr<Promise> SubtleCrypto::digest(const AlgorithmIdentifier& algorithm, const Bytes& data) {
+  String typeError;
+  std::optional<String> name = algorithmName(algorithm, typeError);
+  if (!name) {
+    PromiseRejection r;
+    r.kind = ExceptionState::Kind::TypeError;
+    r.message = String("Failed to execute 'digest' on 'SubtleCrypto': ") + typeError;
+    return Promise::rejected(std::move(r));
+  }
+  std::optional<ShaAlgorithm> sha = shaAlgorithmFromName(name->toUtf8());
+  if (!sha) return notSupported("digest");
+  return Promise::resolved(PromiseValue(shaDigest(*sha, data)));
+}
+
+// Chrome's message for an algorithm (or operation) this implementation lacks.
+RefPtr<Promise> SubtleCrypto::notSupported(const char*) {
   RefPtr<Promise> p = Promise::create();
-  p->rejectWithDOMException(DOMExceptionCode::NotSupportedError,
-                            String("Failed to execute '") + operation + "' on 'SubtleCrypto': Algorithm: Unrecognized name");
+  p->rejectWithDOMException(DOMExceptionCode::NotSupportedError, "Algorithm: Unrecognized name");
   return p;
 }
 

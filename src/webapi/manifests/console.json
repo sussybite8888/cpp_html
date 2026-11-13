@@ -1,0 +1,16 @@
+{
+ "interfaces": {
+  "console": {
+   "idl": [
+    "console.idl"
+   ],
+   "freeFunctions": "web::webapi::consolens",
+   "header": "webapi/console/console.h",
+   "members": {
+    "assert": {
+     "impl": "assertion"
+    }
+   }
+  }
+ }
+}

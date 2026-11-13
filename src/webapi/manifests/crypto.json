@@ -1,0 +1,58 @@
+{
+ "interfaces": {
+  "Crypto": {
+   "idl": [
+    "webcrypto.idl"
+   ],
+   "header": "webapi/crypto/crypto.h",
+   "class": "web::webapi::Crypto",
+   "members": {
+    "getRandomValues": {
+     "custom": true
+    }
+   }
+  },
+  "SubtleCrypto": {
+   "idl": [
+    "webcrypto.idl"
+   ],
+   "header": "webapi/crypto/crypto.h",
+   "class": "web::webapi::SubtleCrypto",
+   "members": {
+    "encrypt": {
+     "custom": true
+    },
+    "decrypt": {
+     "custom": true
+    },
+    "sign": {
+     "custom": true
+    },
+    "verify": {
+     "custom": true
+    },
+    "generateKey": {
+     "custom": true
+    },
+    "deriveKey": {
+     "custom": true
+    },
+    "deriveBits": {
+     "custom": true
+    },
+    "importKey": {
+     "custom": true
+    },
+    "exportKey": {
+     "custom": true
+    },
+    "wrapKey": {
+     "custom": true
+    },
+    "unwrapKey": {
+     "custom": true
+    }
+   }
+  }
+ }
+}

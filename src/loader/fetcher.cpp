@@ -8,6 +8,7 @@
 #include "loader/http/http_loader.h"
 #include "loader/integrity.h"
 #include "loader/memory_cache.h"
+#include "loader/fetcher.h"
 #include "loader/resource_loader.h"
 
 namespace web::loader {
@@ -208,7 +209,28 @@ RefPtr<Resource> ResourceFetcher::makeResource(const ResourceRequest& request) {
 
 ResourceFetcher::ResourceFetcher(EventLoop& loop) : loop_(loop), impl_(std::make_unique<Impl>()) {}
 
+// The Resource Timing sinks, by fetcher (main thread only).
+namespace {
+std::map<const ResourceFetcher*, ResourceTimingSink>& timingSinks() {
+  static auto* sinks = new std::map<const ResourceFetcher*, ResourceTimingSink>();
+  return *sinks;
+}
+void reportTiming(const ResourceFetcher* fetcher, const RefPtr<Resource>& resource, double start, double responseStart, double end,
+                  bool fromCache) {
+  auto it = timingSinks().find(fetcher);
+  if (it == timingSinks().end()) return;
+  ResourceTimingSink sink = it->second;  // the sink may remove itself
+  sink(ResourceTimingEvent{resource, start, responseStart, end, fromCache});
+}
+}  // namespace
+
+void setResourceTimingSink(ResourceFetcher& fetcher, ResourceTimingSink sink) {
+  if (sink) timingSinks()[&fetcher] = std::move(sink);
+  else timingSinks().erase(&fetcher);
+}
+
 ResourceFetcher::~ResourceFetcher() {
+  timingSinks().erase(this);
   // Silent teardown: clients may already be gone.
   *impl_->alive = false;
   impl_->tasks.cancelAll();
@@ -338,6 +360,8 @@ RefPtr<Resource> ResourceFetcher::fetch(const ResourceRequest& request, Resource
             [this, alive, cached, client] {
               if (!*alive) return;
               --impl_->pendingReplays;
+              const double now = loop_.now();
+              reportTiming(this, cached, now, now, now, true);
               deliverTo(cached, client);
             },
             &st.tasks);
@@ -398,6 +422,8 @@ void ResourceFetcher::finishLoad(const RefPtr<Resource>& res, const std::string&
   res->response_.endTime = loop_.now();
   res->impl_->armTimeout = nullptr;  // it names this fetcher; a finished resource outlives it in its clients' hands
   if (res->response_.responseStartTime == 0) res->response_.responseStartTime = res->response_.endTime;
+  if (res->error_ != LoadError::Cancelled)
+    reportTiming(this, res, res->response_.startTime, res->response_.responseStartTime, res->response_.endTime, false);
   Impl& st = *impl_;
   st.inflight.erase(std::remove(st.inflight.begin(), st.inflight.end(), res), st.inflight.end());
   if (!key.empty()) st.joinable.erase(key);
@@ -526,11 +552,13 @@ RefPtr<Resource> ResourceFetcher::fetchSync(const ResourceRequest& request) {
     RefPtr<Resource> cached = impl_->cache.lookup(request.url, request.cache, revalidate, loop_.now());
     if (cached && !revalidate && cached->status() == Resource::Status::Finished && integrityHolds(request, *cached)) return cached;
   }
+  const double syncStart = loop_.now();
   loadWithOwnCookies(*res);
   if (res->status_ == Resource::Status::Loading) {
     res->status_ = Resource::Status::Failed;
     res->error_ = LoadError::NetworkError;
   }
+  reportTiming(this, res, syncStart, syncStart, loop_.now(), false);
   if (res->status_ == Resource::Status::Finished && request.cache != CacheMode::NoStore && request.method == "GET" &&
       isLocallyCacheable(request.url))
     impl_->cache.store(request.url, res, loop_.now());

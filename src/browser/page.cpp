@@ -3,6 +3,7 @@
 #include "browser/page.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 
 #include "browser/engine.h"
@@ -25,12 +26,17 @@
 #include "layout/geometry/geometry_mapper.h"
 #include "layout/layout_view.h"
 #include "layout/positioned/out_of_flow_layout_part.h"
+#include "loader/fetcher.h"
 #include "loader/resource_loader.h"
 #include "paint/display_list.h"
 #include "style/animation/animation_engine.h"
 #include "style/style_engine.h"
+#include "base/log.h"
+#include "layout/layout_object.h"
+#include "webapi/console/console.h"
 #include "webapi/crypto/crypto.h"
 #include "webapi/observers/observers.h"
+#include "webapi/performance/resource_timing.h"
 #include "webapi/storage/storage.h"
 
 namespace web::browser {
@@ -54,6 +60,30 @@ webapi::StorageNamespace* storageForContext(dom::ExecutionContext& context) {
   dom::Document* doc = context.responsibleDocument();
   if (!doc || !doc->host()) return nullptr;
   return &static_cast<Frame*>(doc->host())->page().storage();
+}
+
+// The Page whose client receives the console messages of every document (one process-wide console sink).
+Page* g_consoleOwner = nullptr;
+
+// Resource Timing 2 §4.1: a fetch ends in the document that started it. The loader does not say which one that is, so the
+// request's referrer (the document's URL, which the fetch sites compute) names it; an unmatched one belongs to the main frame.
+Frame* frameWithURL(Frame& frame, const std::string& url) {
+  if (frame.document() && frame.document()->url().serialize(true) == url) return &frame;
+  for (const auto& child : frame.children())
+    if (Frame* found = frameWithURL(*child, url)) return found;
+  return nullptr;
+}
+
+// Paint Timing §3.1 "contentful": a rendered box with text (not just white space) or a replaced element such as an image.
+bool hasContentfulBox(const layout::LayoutObject& root) {
+  int budget = 20000;  // a hostile tree costs time, not memory
+  for (const layout::LayoutObject* o = &root; o && budget-- > 0; o = o->nextInPreOrder(&root)) {
+    if (o->kind() == layout::LayoutObjectKind::Replaced) return true;
+    if (o->kind() == layout::LayoutObjectKind::Text && !static_cast<const layout::LayoutText*>(o)->isWhitespaceOnly() &&
+        o->style().visibility() == style::EVisibility::Visible)
+      return true;
+  }
+  return false;
 }
 
 // Script run inside a rendering step can remove `frame` (its Window goes at once, Frame::takeWindows) or navigate it.
@@ -92,6 +122,23 @@ Page::Page(const PageSettings& settings, PageClient* client)
   EventLoop::setCurrent(loop_.get());
   if (settings_.virtualTime) loop_->setVirtualTime(true);
   fetcher_ = std::make_unique<loader::ResourceFetcher>(*loop_);
+  loader::setResourceTimingSink(*fetcher_, [this](const loader::ResourceTimingEvent& event) {
+    if (tornDown_ || !mainFrame_ || !webapi::reportsResourceTiming(*event.resource)) return;
+    Frame* frame = frameWithURL(*mainFrame_, event.resource->request().referrer.serialize(true));
+    dom::Document* document = (frame ? frame : mainFrame_.get())->document();
+    if (!document) return;
+    webapi::PerformanceTimeline& timeline = webapi::PerformanceTimeline::of(*document);
+    timeline.queueEntry(webapi::makeResourceTimingEntry(timeline, event, document->origin()));
+  });
+  // console.* of every document goes to the client; headless filters like html_render --log-level (the process log threshold).
+  g_consoleOwner = this;
+  webapi::Console::setSink([this](const webapi::ConsoleMessage& message) {
+    using webapi::ConsoleLevel;
+    const int level = message.level == ConsoleLevel::Error ? 2 : message.level == ConsoleLevel::Warn ? 1 : 0;
+    if (settings_.headless && level < (logThreshold() == LogLevel::Error ? 2 : logThreshold() == LogLevel::Warning ? 1 : 0)) return;
+    if (client_) client_->consoleMessage(level, message.text);
+    else std::fprintf(stderr, "%s\n", message.text.toUtf8().c_str());
+  });
   // navigator.userAgent and the User-Agent header are one string.
   fetcher_->setPolicy(std::make_unique<UserAgentPolicy>(settings_.userAgent.empty() ? Navigator::defaultUserAgent().toUtf8() : settings_.userAgent));
   if (settings_.scriptingEnabled) {
@@ -138,6 +185,10 @@ Page::~Page() {
   loop_.reset();
   // The seeded crypto source is process-global; a later non-deterministic Page must get real randomness again.
   if (settings_.deterministic) webapi::Crypto::setRandomSource(nullptr);
+  if (g_consoleOwner == this) {
+    g_consoleOwner = nullptr;
+    webapi::Console::setSink(nullptr);
+  }
 }
 
 // ARCHITECTURE.md §6.9 teardown order.
@@ -340,6 +391,13 @@ void Page::updateRendering(double frameTimeMs) {
   forEach([](Frame&, dom::Document& doc, double docTime) {
     webapi::IntersectionObserverController& io = webapi::IntersectionObserverController::of(doc);
     if (io.needsUpdate()) io.updateObservations(doc, docTime);
+  });
+  // Paint Timing §3.1: the first rendering update with content queues "first-paint" and "first-contentful-paint".
+  forEach([&](Frame& frame, dom::Document& doc, double) {
+    webapi::PerformanceTimeline& timeline = webapi::PerformanceTimeline::of(doc);
+    if (timeline.hasPaint(true) || !frame.hasLayoutView() || !hasContentfulBox(frame.layoutView())) return;
+    timeline.recordPaint(false, frameTimeMs / 1000.0);
+    timeline.recordPaint(true, frameTimeMs / 1000.0);
   });
   // 16. View transition capture (before paint).
   forEach([&](Frame& frame, dom::Document& doc, double) {

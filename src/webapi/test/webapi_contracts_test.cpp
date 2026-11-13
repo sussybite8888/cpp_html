@@ -109,7 +109,7 @@ TEST(MessagePort, MessagesQueueUntilStartAndArriveAsTasks) {
   EXPECT_EQ(received, 1);
 }
 
-TEST(ObserverControllers, NeutralWithoutGeometry) {
+TEST(ObserverControllers, DocumentsWithoutLayout) {
   RefPtr<dom::Document> doc = makeDocument();
   ResizeObserverController& ro = ResizeObserverController::of(*doc);
   EXPECT_EQ(&ro, &ResizeObserverController::of(*doc));
@@ -124,7 +124,11 @@ TEST(ObserverControllers, NeutralWithoutGeometry) {
   observer->observe(*target);
   EXPECT_TRUE(io.needsUpdate());
   io.updateObservations(*doc, 0);
-  EXPECT_TRUE(observer->takeRecords().empty());
+  // A target with no layout box is reported once as not intersecting (Intersection Observer §3.2.9; the geometry itself is
+  // tested in observers_test.cpp).
+  std::vector<RefPtr<IntersectionObserverEntry>> records = observer->takeRecords();
+  ASSERT_EQ(records.size(), 1u);
+  EXPECT_FALSE(records[0]->isIntersecting());
   observer->disconnect();
   EXPECT_FALSE(io.needsUpdate());
 }

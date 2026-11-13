@@ -372,7 +372,7 @@ JSValue Crypto_getRandomValues(JSContext* ctx, JSValueConst thisVal, int argc, J
   auto* self = support::thisAs<webapi::Crypto>(ctx, thisVal, &kCryptoWrapperTypeInfo, es);
   if (!self) return js::throwException(ctx, es);
   if (argc < 1) return support::throwNotEnoughArguments(ctx, prefix, 1, argc);
-  std::optional<js::ArrayBufferViewRef> view = js::toArrayBufferViewRef(ctx, argv[0], es);
+  std::optional<js::ArrayBufferViewRef> view = JS_IsArrayBuffer(argv[0]) ? std::nullopt : js::toArrayBufferViewRef(ctx, argv[0], es);
   if (es.hadException() || !view) {
     if (!es.hadException()) es.throwTypeError("parameter 1 is not of type 'ArrayBufferView'.");
     support::prefixException(es, prefix);
@@ -389,6 +389,35 @@ JSValue Crypto_getRandomValues(JSContext* ctx, JSValueConst thisVal, int argc, J
   }
   return JS_DupValue(ctx, argv[0]);
 }
+
+// WebCrypto §14.3: every SubtleCrypto operation but digest() is not implemented; each returns a promise rejected with
+// NotSupportedError (Chrome's message for an unrecognized algorithm) and never throws (WebIDL §3.6.9).
+static JSValue subtleNotSupported(JSContext* ctx, JSValueConst thisVal, const char* operation) {
+  js::BindingCallScope scope(ctx);
+  ExceptionState es;
+  auto* self = support::thisAs<webapi::SubtleCrypto>(ctx, thisVal, &kSubtleCryptoWrapperTypeInfo, es);
+  RefPtr<Promise> promise;
+  if (self) {
+    promise = self->notSupported(operation);
+  } else {
+    promise = Promise::rejected(PromiseRejection::from(es));
+  }
+  return js::toJSPromise(support::relevantRealm(ctx, thisVal), *promise);
+}
+#define WEBAPI_SUBTLE_UNSUPPORTED(name) \
+  JSValue SubtleCrypto_##name(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*) { return subtleNotSupported(ctx, thisVal, #name); }
+WEBAPI_SUBTLE_UNSUPPORTED(encrypt)
+WEBAPI_SUBTLE_UNSUPPORTED(decrypt)
+WEBAPI_SUBTLE_UNSUPPORTED(sign)
+WEBAPI_SUBTLE_UNSUPPORTED(verify)
+WEBAPI_SUBTLE_UNSUPPORTED(generateKey)
+WEBAPI_SUBTLE_UNSUPPORTED(deriveKey)
+WEBAPI_SUBTLE_UNSUPPORTED(deriveBits)
+WEBAPI_SUBTLE_UNSUPPORTED(importKey)
+WEBAPI_SUBTLE_UNSUPPORTED(exportKey)
+WEBAPI_SUBTLE_UNSUPPORTED(wrapKey)
+WEBAPI_SUBTLE_UNSUPPORTED(unwrapKey)
+#undef WEBAPI_SUBTLE_UNSUPPORTED
 
 // CSSOM View §4.2 addListener(callback) / removeListener(callback): `change` listeners, null ignored.
 static JSValue mqlListener(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, bool add) {

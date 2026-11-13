@@ -26,10 +26,7 @@
     "IdleDeadline": {"strict": true, "idl": ["requestidlecallback.idl"], "header": "browser/animation_frame.h", "class": "web::browser::IdleDeadline"},
     "Scheduler": {"strict": true, "idl": ["scheduling-apis.idl"], "header": "browser/animation_frame.h", "class": "web::browser::Scheduler",
                   "members": {"yield": {"impl": "yield"}}},
-    "External": {"idl": ["html.idl"], "custom": true, "header": "browser/bar_prop.h", "class": "web::browser::External"},
-    "Performance": {"strict": true, "idl": ["hr-time.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::Performance"},
-    "Crypto": {"strict": true, "idl": ["webcrypto.idl"], "header": "webapi/crypto/crypto.h", "class": "web::webapi::Crypto",
-               "members": {"subtle": {"hidden": true}, "getRandomValues": {"custom": true}}}
+    "External": {"idl": ["html.idl"], "custom": true, "header": "browser/bar_prop.h", "class": "web::browser::External"}
   },
   "partials": {
     "Document": {

@@ -1,0 +1,79 @@
+{
+ "interfaces": {
+  "IntersectionObserver": {
+   "idl": [
+    "intersection-observer.idl"
+   ],
+   "header": "webapi/observers/observers.h",
+   "class": "web::webapi::IntersectionObserver",
+   "active": true
+  },
+  "IntersectionObserverEntry": {
+   "idl": [
+    "intersection-observer.idl"
+   ],
+   "header": "webapi/observers/observers.h",
+   "class": "web::webapi::IntersectionObserverEntry",
+   "members": {
+    "constructor": {
+     "hidden": true
+    }
+   }
+  },
+  "ResizeObserver": {
+   "idl": [
+    "resize-observer.idl"
+   ],
+   "header": "webapi/observers/observers.h",
+   "class": "web::webapi::ResizeObserver",
+   "active": true
+  },
+  "ResizeObserverEntry": {
+   "idl": [
+    "resize-observer.idl"
+   ],
+   "header": "webapi/observers/observers.h",
+   "class": "web::webapi::ResizeObserverEntry"
+  },
+  "ResizeObserverSize": {
+   "idl": [
+    "resize-observer.idl"
+   ],
+   "header": "webapi/observers/observers.h",
+   "class": "web::webapi::ResizeObserverSize"
+  }
+ },
+ "dictionaries": {
+  "IntersectionObserverInit": {
+   "header": "webapi/observers/observers.h",
+   "struct": "web::webapi::IntersectionObserverInit"
+  },
+  "ResizeObserverOptions": {
+   "header": "webapi/observers/observers.h",
+   "struct": "web::webapi::ResizeObserverOptions"
+  }
+ },
+ "enums": {
+  "ResizeObserverBoxOptions": {
+   "header": "webapi/observers/observers.h",
+   "enum": "web::webapi::ResizeObserverBoxOptions",
+   "values": {
+    "border-box": "BorderBox",
+    "content-box": "ContentBox",
+    "device-pixel-content-box": "DevicePixelContentBox"
+   }
+  }
+ },
+ "callbacks": {
+  "IntersectionObserverCallback": {
+   "header": "webapi/observers/observers.h",
+   "class": "web::webapi::IntersectionObserverCallback",
+   "method": "call"
+  },
+  "ResizeObserverCallback": {
+   "header": "webapi/observers/observers.h",
+   "class": "web::webapi::ResizeObserverCallback",
+   "method": "call"
+  }
+ }
+}

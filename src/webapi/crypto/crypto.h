@@ -1,7 +1,6 @@
 // Web Cryptography (subset): Crypto (getRandomValues in place, randomUUID) and SubtleCrypto.digest (SHA-1/256/384/
-// 512 in-tree); every other SubtleCrypto method rejects with NotSupportedError. The random source is injectable
-// (seeded deterministically under html_render --deterministic). Owner after wave 0: webapi-observers-perf.
-// Wave 0: getRandomValues/randomUUID are real over the injectable source; digest rejects.
+// 512 in-tree, webapi/crypto/sha.h); every other SubtleCrypto method rejects with NotSupportedError. The random source
+// is injectable (seeded deterministically under html_render --deterministic). Owner: webapi-observers-perf.
 #pragma once
 
 #include <functional>
@@ -10,13 +9,19 @@
 
 namespace web::webapi {
 
+// WebCrypto §12 AlgorithmIdentifier: (object or DOMString). The object form is a dictionary with a `name` member.
+using AlgorithmIdentifier = std::variant<js::ScriptValue, String>;
+
 class SubtleCrypto final : public RefCounted<SubtleCrypto>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  // algorithm is the normalized name ("SHA-256"); data is the BufferSource bytes.
-  RefPtr<Promise> digest(const String& algorithm, ByteSpan data);
-  RefPtr<Promise> notSupported(const char* operation);  // encrypt, decrypt, sign, verify, generateKey, ...
+  // §14.3.5 digest(algorithm, data): resolves with an ArrayBuffer of the hash, rejects with NotSupportedError for any
+  // algorithm other than SHA-1/256/384/512 (the name matched ASCII case-insensitively) and with TypeError when a
+  // dictionary has no usable `name`.
+  RefPtr<Promise> digest(const AlgorithmIdentifier& algorithm, const Bytes& data);
+  // encrypt, decrypt, sign, verify, generateKey, ...: a promise rejected with NotSupportedError.
+  RefPtr<Promise> notSupported(const char* operation);
 };
 
 class Crypto final : public RefCounted<Crypto>, public ScriptWrappable {
@@ -24,10 +29,10 @@ class Crypto final : public RefCounted<Crypto>, public ScriptWrappable {
 
  public:
   static RefPtr<Crypto> create(dom::ExecutionContext&) { return makeRef<Crypto>(); }
-  // bufferMode "inPlace": fills the caller's integer typed array (QuotaExceededError above 65536 bytes); the
-  // binding returns the same array object.
+  // §10.1.1: fills the caller's integer typed array in place (QuotaExceededError above 65536 bytes); the binding
+  // (custom, bufferMode inPlace) returns the same array object.
   void getRandomValues(std::span<uint8_t> array, ExceptionState&);
-  String randomUUID();  // RFC 4122 §4.4 version 4, lowercase
+  String randomUUID();     // §10.1.2: RFC 4122 §4.4 version 4, lowercase
   SubtleCrypto& subtle();  // [SameObject]
 
   using RandomSource = std::function<void(std::span<uint8_t>)>;

@@ -21,6 +21,7 @@
 #include "js/script/script_host.h"
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"
+#include "webapi/performance/resource_timing.h"
 
 namespace web::browser {
 
@@ -66,6 +67,33 @@ std::optional<html::RefreshDirective> declarativeRefreshOf(dom::Document& docume
 bool hasDelayedDeclarativeRefresh(dom::Document& document) {
   std::optional<html::RefreshDirective> directive = declarativeRefreshOf(document);
   return directive && directive->seconds > 0;
+}
+
+}  // namespace
+
+namespace {
+// Navigation Timing 2 §4.1: domInteractive and domComplete follow the readyState changes; the DOMContentLoaded event is
+// bracketed by its first listener (registered here, before any script's) and a task that runs right after it.
+void recordNavigationMilestones(dom::Document& document, EventLoop& eventLoop) {
+  using Milestone = webapi::PerformanceTimeline::Milestone;
+  dom::Document* raw = &document;
+  EventLoop* loop = &eventLoop;
+  document.addEventListener(AtomicString("readystatechange"),
+                            makeRef<dom::NativeEventListener>([raw, loop](dom::Event&) {
+                              webapi::PerformanceTimeline& timeline = webapi::PerformanceTimeline::of(*raw);
+                              if (raw->readyState() == dom::DocumentReadyState::Interactive) timeline.recordMilestone(Milestone::DOMInteractive, loop->now());
+                              else if (raw->readyState() == dom::DocumentReadyState::Complete) timeline.recordMilestone(Milestone::DOMComplete, loop->now());
+                            }),
+                            dom::AddEventListenerOptions());
+  document.addEventListener(AtomicString("DOMContentLoaded"),
+                            makeRef<dom::NativeEventListener>([raw, loop](dom::Event&) {
+                              webapi::PerformanceTimeline::of(*raw).recordMilestone(Milestone::DOMContentLoadedStart, loop->now());
+                              RefPtr<webapi::PerformanceTimeline> timeline(&webapi::PerformanceTimeline::of(*raw));
+                              loop->postTask(
+                                  TaskSource::DOMManipulation, [timeline, loop] { timeline->recordMilestone(Milestone::DOMContentLoadedEnd, loop->now()); },
+                                  &raw->taskGroup());
+                            }),
+                            dom::AddEventListenerOptions());
 }
 
 }  // namespace
@@ -640,6 +668,14 @@ void FrameLoader::responseReceived(loader::Resource& resource, const loader::Res
   provisional_ = nullptr;
   const std::string& mime = response.mimeType;
   commitDocument(u, kind, mime.empty() ? std::string("text/html") : mime, response.charset);
+  // Navigation Timing 2: the document's navigation entry, from the fetch that produced it.
+  if (frame_.document()) {
+    using Kind = NavigationRequest::Kind;
+    webapi::recordNavigationFetch(*frame_.document(), *documentLoad_,
+                                  pending_.kind == Kind::Reload ? webapi::NavigationTimingType::Reload
+                                  : pending_.kind == Kind::BackForward ? webapi::NavigationTimingType::BackForward
+                                                                       : webapi::NavigationTimingType::Navigate);
+  }
   navigating_ = false;
   if (std::optional<std::string> refresh = response.headers.get("refresh")) applyRefreshHeader(*refresh);
   if (kind == DocumentKind::Image || kind == DocumentKind::Media) {
@@ -694,6 +730,7 @@ void FrameLoader::appendText(ByteSpan chunk, bool final) {
 
 void FrameLoader::loadFinished(loader::Resource& resource) {
   if (&resource != documentLoad_.get()) return;
+  if (frame_.document()) webapi::recordNavigationFetch(*frame_.document(), resource, webapi::PerformanceTimeline::of(*frame_.document()).milestones().type);
   documentLoad_ = nullptr;
   finishParsing();
 }
@@ -849,6 +886,7 @@ void FrameLoader::commitDocument(const url::URL& u, DocumentKind kind, const std
   if (js::Realm* realm = frame_.realm()) installDocumentOpenSteps(*realm);
   if (parent) ensureCrossOriginAccess();
   dom::Document* raw = doc.get();
+  recordNavigationMilestones(*raw, frame_.page().eventLoop());
   doc->setDocumentHasLoadEventPending([this, raw] {
     if (frame_.document() == raw) scheduleLoadEventSteps();
   });
@@ -953,7 +991,9 @@ void FrameLoader::runLoadEventSteps(dom::Document* document) {
     }
   }
   RefPtr<dom::EventTarget> window = document->windowEventTarget();
+  webapi::PerformanceTimeline::of(*document).recordMilestone(webapi::PerformanceTimeline::Milestone::LoadStart, frame_.page().eventLoop().now());
   if (window) window->dispatchEvent(*dom::Event::create(AtomicString("load")));
+  webapi::PerformanceTimeline::of(*document).recordMilestone(webapi::PerformanceTimeline::Milestone::LoadEnd, frame_.page().eventLoop().now());
   // Blink's LocalDOMWindow::DispatchLoadEvent: the owner hears `load` inside the document's load event, so a navigation its handler
   // starts still finds the document not completely loaded (and replaces the entry).
   if (frame_.document() == document) frame_.didFireLoadEvent();
