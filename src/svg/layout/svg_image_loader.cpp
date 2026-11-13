@@ -59,7 +59,7 @@ Request* requestFor(const SVGElement& e) {
   url::URL url = html::embedded::parseAttributeURL(doc, href);
   auto it = requests().find(&e);
   if (it != requests().end() && it->second->url == url) return it->second.get();
-  if (requests().size() > 64) purgeSVGImageRequests();
+  purgeSVGImageRequests();   // drops requests of removed or otherwise unreferenced elements (and their documents)
   auto r = std::make_unique<Request>();
   r->element = const_cast<SVGElement*>(&e);
   r->url = url;
