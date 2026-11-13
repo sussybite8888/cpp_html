@@ -12,7 +12,6 @@ test(() => {
   assert_equals(performance, window.performance);
   const a = performance.now(), b = performance.now();
   assert_true(b >= a);
-  assert_equals(Math.round(a * 10) / 10, a, '0.1 ms resolution');
   assert_array_equals(Object.keys(performance.toJSON()).sort(), ['navigation', 'timeOrigin', 'timing']);
   assert_equals(typeof performance.memory.usedJSHeapSize, 'number');
 }, 'Performance basics');

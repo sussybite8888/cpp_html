@@ -288,7 +288,7 @@ class PerformanceTimeline final : public RefCounted<PerformanceTimeline>, public
   // Performance Timeline §5.2 "queue a PerformanceEntry" followed by "add to the performance entry buffer" for the types
   // that are buffered (mark, measure, resource, navigation, paint).
   void queueEntry(RefPtr<PerformanceEntry> entry);
-  double now() const;         // ms since timeOrigin, on the EventLoop clock, coarsened as HR Time §7 allows (100 µs)
+  double now() const;         // ms since timeOrigin, on the EventLoop clock (the clock Frame timestamps share)
   double timeOrigin() const;  // ms since the Unix epoch of the clock origin
   // Loop-clock seconds -> milliseconds since the time origin (never negative).
   double toRelativeMs(double loopSeconds) const;
@@ -309,6 +309,9 @@ class PerformanceTimeline final : public RefCounted<PerformanceTimeline>, public
   void setResourceTimingBufferSize(unsigned maxSize);
   void clearResourceTimings();
   void setPerformance(Performance* performance) { performance_ = performance; }
+  void clearPerformance(const Performance* performance) {
+    if (performance_ == performance) performance_ = nullptr;
+  }
 
   // Navigation Timing 2: the navigation entry is created by the first call and updated by the later ones. `info` is
   // relative to the time origin; milestones are set one by one as the document reaches them.

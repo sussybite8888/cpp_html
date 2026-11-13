@@ -17,7 +17,9 @@ namespace web::webapi {
 
 namespace {
 
-// HR Time §7 "Clock resolution": 100 microseconds (Chrome's resolution for pages that are not cross-origin isolated).
+// HR Time §7 "Clock resolution": Chrome rounds the time origin to 100 microseconds. The clock itself (now(), entry times
+// and the animation frame timestamps, which share it) is not coarsened: rounding it would put performance.now() below the
+// timestamp of a frame that has already started, and the loop clock is virtual in headless mode anyway.
 double coarsen(double ms) { return std::floor(ms * 10.0 + 1e-6) / 10.0; }
 
 std::vector<RefPtr<PerformanceEntry>> filterEntries(const std::vector<RefPtr<PerformanceEntry>>& all,
@@ -341,11 +343,11 @@ void PerformanceTimeline::contextDestroyed(dom::ExecutionContext& context) {
 
 // HR Time §5.1 "current high resolution time": ms since the time origin on the loop clock (virtual headless).
 double PerformanceTimeline::now() const {
-  return context_ ? coarsen((context_->eventLoop().now() - originLoopSeconds_) * 1000.0) : frozenNow_;
+  return context_ ? (context_->eventLoop().now() - originLoopSeconds_) * 1000.0 : frozenNow_;
 }
 double PerformanceTimeline::timeOrigin() const { return originWallMs_; }
 double PerformanceTimeline::toRelativeMs(double loopSeconds) const {
-  return std::max(0.0, coarsen((loopSeconds - originLoopSeconds_) * 1000.0));
+  return std::max(0.0, (loopSeconds - originLoopSeconds_) * 1000.0);
 }
 
 void PerformanceTimeline::registerObserver(PerformanceObserver& observer) {
@@ -543,7 +545,7 @@ Performance::Performance(dom::ExecutionContext& context) : timeline_(&Performanc
   timeline_->setPerformance(this);
 }
 
-Performance::~Performance() { timeline_->setPerformance(nullptr); }
+Performance::~Performance() { timeline_->clearPerformance(this); }
 
 void Performance::traceJS(JSTracer& tracer) const {
   handlers_.trace(tracer);

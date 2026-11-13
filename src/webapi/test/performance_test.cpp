@@ -1,5 +1,6 @@
 // High Resolution Time, User Timing, Performance Timeline observers, Resource Timing, Navigation Timing and Paint Timing
 // (docs/design/webapi.md §1). Expected error texts are Chrome's (tests/probes/webapi-observers-perf/perf.js).
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -449,15 +450,14 @@ TEST(NavigationTiming, EntryLegacyTimingAndPaint) {
   EXPECT_EQ(e.perf->getEntriesByName("first-contentful-paint", std::nullopt).size(), 1u);
 }
 
-TEST(HighResolutionTime, ClockIsCoarsenedAndMonotonic) {
+TEST(HighResolutionTime, ClockFollowsTheLoopAndTheOriginIsCoarse) {
   Env e;
   const double t0 = e.perf->now();
   e.advance(0.0777);  // 77.7 microseconds
-  const double t1 = e.perf->now();
-  EXPECT_TRUE(t1 >= t0);
+  EXPECT_NEAR(e.perf->now() - t0, 0.0777, 1e-6);
   e.advance(12.3456);
-  EXPECT_NEAR(e.perf->now() - t0, 12.4, 0.11);
-  const double scaled = e.perf->now() * 10.0;
-  EXPECT_NEAR(scaled, std::floor(scaled + 0.5), 1e-6);  // a multiple of 0.1 ms
+  EXPECT_NEAR(e.perf->now() - t0, 12.4233, 1e-6);
+  const double origin = e.perf->timeOrigin() * 10.0;
+  EXPECT_NEAR(origin, std::floor(origin + 0.5), 1e-3);  // a multiple of 0.1 ms
   EXPECT_TRUE(e.perf->timeOrigin() > 1.0e12);           // epoch milliseconds
 }
