@@ -2,6 +2,7 @@
 #include "svg/paint/svg_paint_server.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <unordered_set>
 
@@ -244,6 +245,36 @@ std::optional<SVGPatternGeometry> resolvePattern(const SVGElement& pattern, cons
   return out;
 }
 
+// --- SVGServerTileCache ----------------------------------------------------------------------------------------------
+
+namespace {
+std::atomic<int64_t> gCachedTilePixels{0};
+// Tile renders in progress on this thread (a nested pattern renders inside its parent's tile) and the pixels they used.
+thread_local int tTileDepth = 0;
+thread_local double tTilePixels = 0;
+}  // namespace
+
+SVGServerTileCache::~SVGServerTileCache() {
+  if (bitmap_) gCachedTilePixels -= static_cast<int64_t>(width_) * height_;
+}
+
+int64_t SVGServerTileCache::cachedPixels() { return gCachedTilePixels.load(); }
+
+RefPtr<gfx::Bitmap> SVGServerTileCache::lookup(int width, int height) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return bitmap_ && width_ == width && height_ == height ? bitmap_ : nullptr;
+}
+
+void SVGServerTileCache::store(int width, int height, RefPtr<gfx::Bitmap> bitmap) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const int64_t old = bitmap_ ? static_cast<int64_t>(width_) * height_ : 0, pixels = static_cast<int64_t>(width) * height;
+  if (gCachedTilePixels.load() - old + pixels > kMaxCachedPixels) return;
+  gCachedTilePixels += pixels - old;
+  width_ = width;
+  height_ = height;
+  bitmap_ = std::move(bitmap);
+}
+
 // --- SVGPaintServerImage ---------------------------------------------------------------------------------------------
 
 RefPtr<SVGPaintServerImage> SVGPaintServerImage::create(SVGServer server, gfx::Path path, gfx::FillRule rule,
@@ -279,20 +310,31 @@ std::optional<gfx::Paint> SVGPaintServerImage::devicePaint(const gfx::AffineTran
   const int w = std::max(1, static_cast<int>(std::ceil(pattern.tileRect.width * scale)));
   const int h = std::max(1, static_cast<int>(std::ceil(pattern.tileRect.height * scale)));
   if (w > 8192 || h > 8192) return std::nullopt;
-  ::Canvas surface = ::Canvas::createVirtual(w, h);
-  gfx::ExtCanvas tileCanvas(surface);
-  paint::RasterOptions options;
-  options.deviceScaleFactor = 1;
-  options.baseBackground = gfx::Color::transparent();
-  // The tile's own pixel grid: tile units scaled to fill w x h exactly.
-  paint::DisplayListBuilder scaled;
-  scaled.save();
-  scaled.transform(gfx::AffineTransform::scaling(w / pattern.tileRect.width, h / pattern.tileRect.height));
-  scaled.drawChildFrame({pattern.tile, gfx::Rect(), gfx::Point()});
-  scaled.restore();
-  paint::rasterize(*scaled.finish(), tileCanvas, options);
-  RefPtr<gfx::Bitmap> pixels = tileCanvas.readPixels(gfx::IntRect(0, 0, w, h));
-  if (!pixels) return std::nullopt;
+  RefPtr<gfx::Bitmap> pixels = pattern.cache ? pattern.cache->lookup(w, h) : nullptr;
+  if (!pixels) {
+    // A nested tile renders inside its parent's: all of them together stay within one budget.
+    if (tTileDepth == 0) tTilePixels = 0;
+    const double area = static_cast<double>(w) * h;
+    if (tTileDepth > 0 && tTilePixels + area > kMaxNestedTilePixels) return std::nullopt;
+    tTilePixels += area;
+    ::Canvas surface = ::Canvas::createVirtual(w, h);
+    gfx::ExtCanvas tileCanvas(surface);
+    paint::RasterOptions options;
+    options.deviceScaleFactor = 1;
+    options.baseBackground = gfx::Color::transparent();
+    // The tile's own pixel grid: tile units scaled to fill w x h exactly.
+    paint::DisplayListBuilder scaled;
+    scaled.save();
+    scaled.transform(gfx::AffineTransform::scaling(w / pattern.tileRect.width, h / pattern.tileRect.height));
+    scaled.drawChildFrame({pattern.tile, gfx::Rect(), gfx::Point()});
+    scaled.restore();
+    ++tTileDepth;
+    paint::rasterize(*scaled.finish(), tileCanvas, options);
+    --tTileDepth;
+    pixels = tileCanvas.readPixels(gfx::IntRect(0, 0, w, h));
+    if (!pixels) return std::nullopt;
+    if (pattern.cache) pattern.cache->store(w, h, pixels);
+  }
   gfx::Paint p;
   p.kind = gfx::Paint::Kind::Image;
   p.image = std::move(pixels);

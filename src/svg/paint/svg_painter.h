@@ -6,8 +6,12 @@
 // blending) correct at any nesting.
 #pragma once
 
+#include <array>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
+#include <tuple>
 #include <vector>
 
 #include "gfx/geometry.h"
@@ -17,6 +21,7 @@
 #include "style/computed_style.h"
 
 namespace web::paint {
+class PaintContext;
 class PropertyTrees;
 }
 
@@ -46,19 +51,45 @@ struct SVGPaintTarget {
   uint32_t plane = 0;
   uint32_t transformNode = 0;
   double animationTime = 0;
+  // The CSS paint context of the main walk, for foreignObject content (CSS boxes); null in resource recordings.
+  paint::PaintContext* context = nullptr;
+};
+
+struct SVGServerTileCache;
+
+// What one paint of an outermost svg shares with every mask, pattern and marker recording nested in it: the work
+// budget, which counts painted elements and the expansion of every reused record, the resource instances recorded,
+// and the records of pattern tiles and marker contents for reuse (Blink caches a resource's content record the same
+// way, which keeps nested references linear instead of exponential).
+struct SVGPaintShared {
+  struct Record {
+    RefPtr<const paint::DisplayList> list;
+    std::shared_ptr<SVGServerTileCache> tiles;   // patterns: the rasterized tile, shared by every use of the record
+    size_t weight = 1;                           // the work the record expands to when it is drawn
+  };
+  // (resource element, context element, the geometry the content was recorded for)
+  using Key = std::tuple<const void*, const void*, std::array<double, 10>>;
+  size_t work = 0;
+  size_t instances = 0;
+  std::map<Key, Record> records;
 };
 
 class SVGPainter {
  public:
   explicit SVGPainter(SVGPaintTarget target);
+  // A painter recording resource content for `parent`, sharing its budget, its records and its cycle guard.
+  SVGPainter(SVGPaintTarget target, const SVGPainter& parent);
   // Paints the children of an outermost svg (or of any container) under `state`.
   void paintChildren(const dom::Element& container, const SVGPaintState& state);
   void paintElement(const SVGElement& element, const SVGPaintState& state);
   // Paints `outline` with SVG fill/stroke semantics for `style` (used for shapes and by svg-text).
   void paintOutline(const SVGElement& element, const style::ComputedStyle& style, const gfx::Path& outline,
                     const gfx::DoubleRect& bbox, const SVGPaintState& state, bool markers);
-  // Runs `fn` with `state`'s clips applied and `transform` as the builder's current transform.
-  void withState(const SVGPaintState& state, const gfx::AffineTransform& transform, const std::function<void()>& fn);
+  // Runs `fn` with `state`'s clips applied and `transform` as the builder's current transform. With `localBounds` (what
+  // fn draws, in the space of `transform`), rectangle clips that contain it are left out, and with nothing left to
+  // apply no save is recorded: each clip and save costs the raster a coverage mask copy of the canvas.
+  void withState(const SVGPaintState& state, const gfx::AffineTransform& transform, const std::function<void()>& fn,
+                 const std::optional<gfx::Rect>& localBounds = std::nullopt);
   // Records the content of a <mask> for an element with bounding box `bbox` into `builder` under `ctm`; false when
   // `mask` cannot be used (not a mask, a reference cycle).
   bool recordMask(const SVGElement& mask, const gfx::DoubleRect& bbox, const gfx::AffineTransform& ctm, paint::DisplayListBuilder& builder);
@@ -69,7 +100,13 @@ class SVGPainter {
   bool missingLayoutObjects() const { return missingObjects_ > 0; }
 
   static constexpr int kMaxDepth = 256;
-  static constexpr size_t kMaxElements = 500000;   // painted per outermost svg; beyond it the rest is not painted
+  // Per outermost svg, nested resource recordings included: painted elements plus the expansion of reused records;
+  // beyond it the rest is not painted.
+  static constexpr size_t kMaxElements = 1000000;
+  // Mask, pattern-tile and marker-content recordings per outermost svg (hostile nesting multiplies them).
+  static constexpr size_t kMaxResourceInstances = 10000;
+  size_t work() const { return shared_->work; }
+  size_t resourceInstances() const { return shared_->instances; }
 
  private:
   struct Resolved {
@@ -91,12 +128,15 @@ class SVGPainter {
   void paintText(const SVGElement& element, const style::ComputedStyle& style, const SVGPaintState& state);
   std::optional<paint::LayerParams> effectLayer(const SVGElement& element, const style::ComputedStyle& style,
                                                 const SVGPaintState& state, const std::function<gfx::DoubleRect()>& bbox);
+  void paintForeignObject(const SVGElement& element, const style::ComputedStyle& style, const SVGPaintState& state);
   bool enterResource(const dom::Element& resource);
   void leaveResource(const dom::Element& resource);
+  // Room for one more resource recording (counted); false once the paint has used up its instances or work.
+  bool takeInstance();
 
   SVGPaintTarget target_;
   std::vector<const dom::Element*> resources_;   // patterns, masks and markers being recorded (cycle guard)
-  size_t painted_ = 0;
+  std::shared_ptr<SVGPaintShared> shared_;
   size_t missingObjects_ = 0;
 };
 

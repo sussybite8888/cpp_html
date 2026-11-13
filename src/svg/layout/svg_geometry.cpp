@@ -225,9 +225,14 @@ std::optional<gfx::Path> shapePath(const SVGElement& e, const style::ComputedSty
   const AtomicString& n = e.localName();
   gfx::Path path;
   if (n == "path") {
-    // §9.3: `d` is a property; `none` (or no geometry) renders nothing.
-    if (s.d().isNone()) return std::nullopt;
-    path = s.d().toPath();
+    // §9.3: `d` is a property; `none` (or no geometry) renders nothing. A d attribute with an error does not map to the
+    // property, yet §9.5.4 renders its path up to the error (as Chrome does, getBBox included).
+    if (s.d().isNone()) {
+      const AtomicString& d = e.getAttribute(AtomicString("d"));
+      if (d.isNull() || parsePathData(d.view(), path) || path.isEmpty()) return std::nullopt;
+    } else {
+      path = s.d().toPath();
+    }
   } else if (n == "rect") {
     // §9.2: width/height auto compute to 0; zero or negative disables rendering. rx/ry auto take the other value,
     // then clamp to half the width/height.

@@ -17,6 +17,7 @@
 #include "style/types/svg.h"
 #include "svg/elements/svg_elements.h"
 #include "svg/elements/svg_svg_element.h"
+#include "svg/layout/layout_svg_foreign_object.h"
 #include "svg/layout/layout_svg_root.h"
 #include "svg/layout/svg_geometry.h"
 #include "svg/layout/svg_image_loader.h"
@@ -88,9 +89,54 @@ bool hitBox(const style::ComputedStyle& s, const gfx::DoubleRect& r, gfx::Double
   return p.x >= r.x && p.x < r.right() && p.y >= r.y && p.y < r.bottom();
 }
 
-const SVGElement* hitElement(const SVGElement& e, const gfx::AffineTransform& parent, gfx::DoublePoint p, int depth);
+// The element of the topmost CSS box or text of a foreignObject's content at `p` (in the space of `f`, at `offset`):
+// boxes and line content back to front, deepest first. Visibility and pointer-events: none are honoured.
+const dom::Element* elementOf(const layout::LayoutObject* o) {
+  const dom::Node* n = o ? o->node() : nullptr;
+  if (!n || o->isPseudoElement()) return nullptr;
+  if (n->isElementNode()) return static_cast<const dom::Element*>(n);
+  return dom::FlatTreeTraversal::parentElement(*n);
+}
 
-const SVGElement* hitChildren(const dom::Element& container, const gfx::AffineTransform& ctm, gfx::DoublePoint p, int depth) {
+bool hittable(const layout::LayoutObject* o) {
+  return o && o->style().pointerEvents() != style::EPointerEvents::None && o->style().visibility() == style::EVisibility::Visible;
+}
+
+bool inside(layout::PhysicalOffset at, layout::PhysicalSize size, gfx::DoublePoint p) {
+  return p.x >= at.left.toDouble() && p.y >= at.top.toDouble() && p.x < (at.left + size.width).toDouble() &&
+         p.y < (at.top + size.height).toDouble();
+}
+
+const dom::Element* hitForeignContent(const layout::PhysicalBoxFragment& f, layout::PhysicalOffset offset, gfx::DoublePoint p, int depth) {
+  if (depth > 256) return nullptr;
+  const auto& children = f.children();
+  for (size_t i = children.size(); i-- > 0;) {
+    const layout::PhysicalFragmentLink& link = children[i];
+    const layout::PhysicalOffset at = offset + link.offset;
+    const layout::PhysicalFragment& c = *link.fragment;
+    if (c.isLineBox()) {
+      const auto& items = static_cast<const layout::PhysicalLineBoxFragment&>(c).children();
+      for (size_t j = items.size(); j-- > 0;) {
+        const layout::PhysicalOffset itemAt = at + items[j].offset;
+        const layout::PhysicalFragment& item = *items[j].fragment;
+        if (item.isBox()) {
+          if (const dom::Element* hit = hitForeignContent(static_cast<const layout::PhysicalBoxFragment&>(item), itemAt, p, depth + 1)) return hit;
+        }
+        if (hittable(item.layoutObject()) && inside(itemAt, item.size(), p))
+          if (const dom::Element* e = elementOf(item.layoutObject())) return e;
+      }
+    } else if (c.isBox()) {
+      if (const dom::Element* hit = hitForeignContent(static_cast<const layout::PhysicalBoxFragment&>(c), at, p, depth + 1)) return hit;
+      if (hittable(c.layoutObject()) && inside(at, c.size(), p))
+        if (const dom::Element* e = elementOf(c.layoutObject())) return e;
+    }
+  }
+  return nullptr;
+}
+
+const dom::Element* hitElement(const SVGElement& e, const gfx::AffineTransform& parent, gfx::DoublePoint p, int depth);
+
+const dom::Element* hitChildren(const dom::Element& container, const gfx::AffineTransform& ctm, gfx::DoublePoint p, int depth) {
   if (isSVGElementNamed(container, "switch")) {
     const SVGElement* selected = static_cast<const SVGSwitchElement&>(container).selectedChild();
     return selected ? hitElement(*selected, ctm, p, depth + 1) : nullptr;
@@ -99,11 +145,11 @@ const SVGElement* hitChildren(const dom::Element& container, const gfx::AffineTr
   for (dom::Element* c = dom::FlatTreeTraversal::firstChildElement(container); c; c = dom::FlatTreeTraversal::nextSiblingElement(*c))
     if (c->isSVGElement()) children.push_back(c);
   for (size_t i = children.size(); i-- > 0;)   // the last painted is on top
-    if (const SVGElement* hit = hitElement(static_cast<const SVGElement&>(*children[i]), ctm, p, depth + 1)) return hit;
+    if (const dom::Element* hit = hitElement(static_cast<const SVGElement&>(*children[i]), ctm, p, depth + 1)) return hit;
   return nullptr;
 }
 
-const SVGElement* hitElement(const SVGElement& e, const gfx::AffineTransform& parent, gfx::DoublePoint p, int depth) {
+const dom::Element* hitElement(const SVGElement& e, const gfx::AffineTransform& parent, gfx::DoublePoint p, int depth) {
   if (depth > SVGPainter::kMaxDepth) return nullptr;
   const SVGRenderKind kind = renderKindOf(e);
   if (kind == SVGRenderKind::NotRendered || kind == SVGRenderKind::TextContent || kind == SVGRenderKind::OuterSVG) return nullptr;
@@ -128,8 +174,15 @@ const SVGElement* hitElement(const SVGElement& e, const gfx::AffineTransform& pa
       const gfx::DoubleRect vp = imageViewport(e, *s, svgImageNaturalSize(e).value_or(gfx::DoubleSize()));
       return hitBox(*s, vp, user) ? &e : nullptr;
     }
-    case SVGRenderKind::ForeignObject:
-      return hitBox(*s, foreignObjectViewport(e, *s), user) ? &e : nullptr;
+    case SVGRenderKind::ForeignObject: {
+      // §12.4: the CSS boxes inside, in the box's space (origin at the viewport's corner); the rest of the viewport is
+      // the foreignObject's own block.
+      const gfx::DoubleRect vp = foreignObjectViewport(e, *s);
+      if (!hitBox(*s, vp, user)) return nullptr;
+      if (auto* box = dynamic_cast<const LayoutSVGForeignObject*>(e.layoutObject()); box && box->firstFragment())
+        if (const dom::Element* hit = hitForeignContent(*box->firstFragment(), {}, {user.x - vp.x, user.y - vp.y}, 0)) return hit;
+      return &e;
+    }
     case SVGRenderKind::Text:
       if (SVGTextLayoutHooks* hooks = svgTextLayoutHooks()) return hooks->hitTest(e, user);
       return nullptr;
@@ -192,7 +245,7 @@ void SVGForeignPainter::paint(const layout::LayoutObject& object, layout::Physic
   const style::ComputedStyle& s = root->style();
   if (s.overflowX() != style::EOverflow::Visible || s.overflowY() != style::EOverflow::Visible)
     addClipRect(state, gfx::Rect(0, 0, static_cast<float>(content->width), static_cast<float>(content->height)), box);
-  SVGPaintTarget target{&ctx.builder(), &ctx.trees(), ctx.builder().plane(), ctx.state().transform, ctx.options().animationTime};
+  SVGPaintTarget target{&ctx.builder(), &ctx.trees(), ctx.builder().plane(), ctx.state().transform, ctx.options().animationTime, &ctx};
   SVGPainter painter(target);
   painter.paintChildren(svg, state);
   // Only dirty bits change here (no cached result is dropped), so the paint in progress is unaffected.
@@ -212,9 +265,9 @@ bool SVGForeignPainter::hitTest(const layout::LayoutObject& object, gfx::LayoutP
   const bool clips = s.overflowX() != style::EOverflow::Visible || s.overflowY() != style::EOverflow::Visible;
   if (clips && !(p.x >= co.x && p.y >= co.y && p.x < co.x + content->width && p.y < co.y + content->height)) return false;
   const auto& svg = *static_cast<const dom::Element*>(root->node());
-  const SVGElement* hit = hitChildren(svg, *m, p, 0);
+  const dom::Element* hit = hitChildren(svg, *m, p, 0);
   if (!hit) return false;
-  auto* element = const_cast<SVGElement*>(hit);
+  auto* element = const_cast<dom::Element*>(hit);
   if (!result.layoutObject) {
     result.innerNode = element;
     result.innerElement = element;
@@ -324,8 +377,10 @@ void updateLayout(const dom::Element& e) {
 }  // namespace
 
 std::optional<gfx::DoubleRect> SVGLayoutBridgeImpl::boundingBox(const SVGGraphicsElement& e, const SVGBoundingBoxOptions& options) {
-  // A disconnected element keeps svg-dom's attribute answer (Blink answers the empty rect there; see the report).
-  if (!e.document().renderingHost() || !e.isConnected()) return std::nullopt;
+  // A document without rendering keeps svg-dom's attribute answer; a disconnected element has no layout object, and
+  // Blink answers the empty rect for it (tests/probes/svg-layout-paint/bbox.chrome.json "detached").
+  if (!e.document().renderingHost()) return std::nullopt;
+  if (!e.isConnected()) return gfx::DoubleRect();
   updateLayout(e);
   // Blink: a rendered document's element without a layout object (display: none, failed conditional processing)
   // answers the empty rect.

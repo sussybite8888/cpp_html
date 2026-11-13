@@ -2,6 +2,7 @@
 // clipping, masking, markers, opacity groups, nested viewports and use instances (pixels through the real raster),
 // hit testing, the geometry provider and the SVGLayoutBridge (getBBox, getScreenCTM), SVG as an image at device scale,
 // use-instance styling, and robustness against hostile documents (docs/design/svg.md §3, §4, §7).
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -27,9 +28,11 @@
 #include "style/types/svg.h"
 #include "svg/elements/svg_elements.h"
 #include "svg/elements/svg_svg_element.h"
+#include "svg/layout/layout_svg_foreign_object.h"
 #include "svg/layout/layout_svg_root.h"
 #include "svg/layout/svg_geometry.h"
 #include "svg/paint/svg_paint_server.h"
+#include "svg/paint/svg_painter.h"
 #include "svg/registration.h"
 #include "svg/svg_image.h"
 
@@ -539,4 +542,162 @@ TEST(SvgPaint, CssBoxesUseSvgClipPathsAndMasks) {
   EXPECT_PIXEL(px, 20, 60, kGreen);
   EXPECT_PIXEL(px, 5, 60, kWhite);
   EXPECT_PIXEL(px, 50, 60, kWhite);
+}
+
+// --- nested resources stay linear (Blink caches each resource's content record) ------------------------------------------
+
+namespace {
+// Paints the outermost svg `id` straight through an SVGPainter, which reports what the paint used.
+struct DirectPaint {
+  size_t work = 0, instances = 0;
+  double ms = 0;
+};
+DirectPaint paintDirect(Page& p, const char* id) {
+  paint::DisplayListBuilder builder;
+  SVGPainter painter(SVGPaintTarget{&builder});
+  const auto start = std::chrono::steady_clock::now();
+  painter.paintChildren(p.el(id), SVGPaintState{});
+  RefPtr<const paint::DisplayList> list = builder.finish();
+  DirectPaint out;
+  out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  out.work = painter.work();
+  out.instances = painter.resourceInstances();
+  return out;
+}
+std::string fourRects(const std::string& attribute, const std::string& url, int size) {
+  std::string out;
+  for (int i = 0; i < 4; ++i)
+    out += "<rect x='" + std::to_string(i * size) + "' width='" + std::to_string(size) + "' height='" + std::to_string(size) + "' " + (attribute == "fill" ? "" : "fill='white' ") +
+           attribute + "='url(#" + url + ")'/>";
+  return out;
+}
+}  // namespace
+
+TEST(SvgRobustness, NestedMasksPatternsAndMarkersStayBounded) {
+  // The verifier's cases: masks nested 9 deep with 4 masked rects per level (4^9 recordings without a bound), patterns
+  // nested 10 deep in object-bounding-box units (no two tiles alike), markers nested 9 deep at 3 vertices per level.
+  std::string masks = "<mask id=m0><rect width=400 height=400 fill='white'/></mask>";
+  for (int k = 1; k <= 9; ++k) masks += "<mask id=m" + std::to_string(k) + " maskUnits=userSpaceOnUse x=-1000 y=-1000 width=4000 height=4000>" +
+                                        fourRects("mask", "m" + std::to_string(k - 1), 10) + "</mask>";
+  std::string patterns = "<pattern id=p0 width=0.5 height=0.5><rect width=2 height=2 fill='red'/></pattern>";
+  for (int k = 1; k <= 10; ++k) patterns += "<pattern id=p" + std::to_string(k) + " width=0.5 height=0.5>" +
+                                            fourRects("fill", "p" + std::to_string(k - 1), 5) + "</pattern>";
+  std::string markers = "<marker id=k0 markerWidth=4 markerHeight=4><rect width=2 height=2 fill='blue'/></marker>";
+  for (int k = 1; k <= 9; ++k) {
+    const std::string inner = "url(#k" + std::to_string(k - 1) + ")";
+    markers += "<marker id=k" + std::to_string(k) + " markerWidth=40 markerHeight=40 markerUnits=userSpaceOnUse><path d='M1 1 L5 5 L9 1' fill=none "
+               "stroke=black marker-start='" + inner + "' marker-mid='" + inner + "' marker-end='" + inner + "'/></marker>";
+  }
+  Page p("<svg id=a width=200 height=100><defs>" + masks + "</defs><rect width=100 height=100 fill=blue mask='url(#m9)'/></svg>"
+         "<svg id=b width=200 height=100><defs>" + patterns + "</defs><rect width=200 height=100 fill='url(#p10)'/></svg>"
+         "<svg id=c width=200 height=100><defs>" + markers + "</defs><path d='M10 10 L50 50 L90 10' fill=none stroke=black marker-start='url(#k9)' "
+         "marker-mid='url(#k9)' marker-end='url(#k9)'/></svg>", "", 200, 300);
+  DirectPaint m = paintDirect(p, "a"), pt = paintDirect(p, "b"), mk = paintDirect(p, "c");
+  std::cout << "masks: " << m.work << " work, " << m.instances << " recordings, " << m.ms << " ms; patterns: " << pt.work << ", "
+            << pt.instances << ", " << pt.ms << " ms; markers: " << mk.work << ", " << mk.instances << ", " << mk.ms << " ms\n";
+  EXPECT_LE(m.instances, SVGPainter::kMaxResourceInstances);
+  EXPECT_LE(pt.instances, SVGPainter::kMaxResourceInstances);
+  // Markers: one recording per (marker, content transform, marked shape): ten markers, ten recordings.
+  EXPECT_EQ(mk.instances, 10u);
+  EXPECT_LE(m.work, SVGPainter::kMaxElements + 1);
+  // Through the whole pipeline, rasterized (run under memcap: no runaway memory).
+  RefPtr<gfx::Bitmap> px = p.paint();
+  ASSERT_TRUE(px != nullptr);
+  int blue = 0;   // the innermost markers paint
+  for (int y = 200; y < 300; ++y)
+    for (int x = 0; x < 200; ++x) blue += near(px->pixel(x, y), kBlue, 40);
+  EXPECT_GT(blue, 4);
+}
+
+TEST(SvgRobustness, PatternTilesAndMarkerRecordsAreShared) {
+  // One hatch pattern on many bars renders one tile; a marker on a long polyline is recorded once.
+  std::string bars;
+  for (int i = 0; i < 200; ++i) bars += "<rect x='" + std::to_string(i) + "' width=1 height=50 fill='url(#h)'/>";
+  std::string points;
+  for (int i = 0; i < 20000; ++i) points += std::to_string(i % 200) + "," + std::to_string(60 + (i % 7)) + " ";
+  Page p("<svg id=a width=200 height=100><defs><pattern id=h width=4 height=4 patternUnits=userSpaceOnUse>"
+         "<rect width=2 height=4 fill='rgb(0,0,255)'/></pattern></defs>" + bars + "</svg>"
+         "<svg id=b width=200 height=100><defs><marker id=dot markerWidth=2 markerHeight=2><rect width=1 height=1 fill='red'/></marker></defs>"
+         "<polyline fill=none stroke=black stroke-width=0.1 marker-mid='url(#dot)' points='" + points + "'/></svg>", "", 200, 200);
+  DirectPaint a = paintDirect(p, "a"), b = paintDirect(p, "b");
+  std::cout << "pattern bars: " << a.instances << " recordings, " << a.ms << " ms; 20000 markers: " << b.instances << " recordings, " << b.work
+            << " work, " << b.ms << " ms\n";
+  EXPECT_EQ(a.instances, 1u);
+  EXPECT_EQ(b.instances, 1u);
+  EXPECT_LT(b.work, 2 * 20000u + 100);   // each placement: the record's rect and the record itself
+  const auto start = std::chrono::steady_clock::now();
+  RefPtr<gfx::Bitmap> px = p.paint();
+  std::cout << "paint + raster: " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << " ms\n";
+  EXPECT_PIXEL(px, 0, 20, kBlue);
+  EXPECT_PIXEL(px, 2, 20, kWhite);
+  EXPECT_PIXEL(px, 100, 20, kBlue);
+}
+
+// --- foreignObject (SVG 2 §12.4) -----------------------------------------------------------------------------------------
+
+TEST(SvgForeignObject, CssContentIsLaidOutPaintedAndHit) {
+  Page p("<svg id=s width=200 height=100><foreignObject id=fo x=20 y=10 width=100 height=50>"
+         "<div id=d style='background:rgb(0,0,255);width:60px;height:30px'>Hi</div>"
+         "<div id=wide style='background:rgb(0,128,0);width:300px;height:10px'></div></foreignObject></svg>"
+         "<svg id=t width=200 height=100 viewBox='0 0 100 50'><foreignObject x=10 y=5 width=50 height=20>"
+         "<div id=e style='background:rgb(255,0,0);width:30px;height:15px'></div></foreignObject></svg>",
+         "", 200, 200);
+  // The CSS boxes exist, in the layout JSON's mapping: at the viewport origin, in user units.
+  expectRect(p.box("d"), 20, 10, 60, 30);
+  expectRect(p.box("fo"), 20, 10, 100, 50);
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 70, 35, kBlue);
+  EXPECT_PIXEL(px, 85, 20, kWhite);
+  EXPECT_PIXEL(px, 100, 45, kGreen);
+  EXPECT_PIXEL(px, 130, 45, kWhite);   // overflow: hidden clips at the viewport
+  // Under the viewBox scale (2): the div paints at (20, 110) and is 60 x 30.
+  EXPECT_PIXEL(px, 22, 112, kRed);
+  EXPECT_PIXEL(px, 78, 138, kRed);
+  EXPECT_PIXEL(px, 82, 112, kWhite);
+  // Hit testing reaches the CSS content; the rest of the viewport is the foreignObject.
+  EXPECT_EQ(p.hit(30, 20), &p.el("d"));
+  EXPECT_EQ(p.hit(100, 30), &p.el("fo"));
+  EXPECT_EQ(p.hit(30, 130), &p.el("e"));
+  // Content added later gets its boxes.
+  ExceptionState es;
+  RefPtr<dom::Element> late = p.doc->createElement(AtomicString("p"), es);
+  late->setAttribute(dom::QualifiedName::attribute(AtomicString("id")), AtomicString("late"));
+  late->setAttribute(dom::QualifiedName::attribute(AtomicString("style")), AtomicString("margin:0;height:5px;background:rgb(0,0,255)"));
+  p.el("fo").appendChild(late, es);
+  p.update();
+  expectRect(p.box("late"), 20, 10 + 30 + 10, 100, 5);
+}
+
+TEST(SvgForeignObject, ElementStyleEffectsStayWithTheSvgPainter) {
+  // The box style drops transform, opacity and overflow clipping (the SVG painter applies them), so CSS layers do not
+  // paint the content a second time at the untransformed place.
+  Page p("<svg width=200 height=100><foreignObject id=fo x=0 y=0 width=40 height=40 transform='translate(100 0)' opacity='0.999'>"
+         "<div style='background:rgb(0,0,255);width:40px;height:40px'></div></foreignObject></svg>");
+  auto* box = dynamic_cast<LayoutSVGForeignObject*>(p.el("fo").layoutObject());
+  ASSERT_TRUE(box != nullptr);
+  EXPECT_TRUE(box->style().transform().empty());
+  EXPECT_EQ(box->style().overflowX(), style::EOverflow::Visible);
+  EXPECT_EQ(box->sourceStyle().get(), p.el("fo").computedStyle().get());
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 110, 10, kBlue);
+  EXPECT_PIXEL(px, 10, 10, kWhite);
+}
+
+TEST(SvgGeometry, DetachedElementsHaveAnEmptyBBox) {
+  // tests/probes/svg-layout-paint/bbox.chrome.json "detached": Blink answers 0 for an element without layout.
+  Page p("<svg width=10 height=10></svg>");
+  ExceptionState es;
+  RefPtr<dom::Element> r = p.doc->createElementNS(AtomicString("http://www.w3.org/2000/svg"), AtomicString("rect"), es);
+  r->setAttribute(dom::QualifiedName::attribute(AtomicString("width")), AtomicString("7"));
+  std::optional<gfx::DoubleRect> box = svgLayoutBridge()->boundingBox(static_cast<SVGGraphicsElement&>(*r), {});
+  ASSERT_TRUE(box.has_value());
+  EXPECT_EQ(box->width, 0.0);
+}
+
+TEST(SvgGeometry, PathDataRendersUpToTheFirstError) {
+  // SVG 2 §9.5.4 (Chrome: getBBox of 'M0 0 L10 0 L5 x' is 10 wide): the attribute does not map to the d property.
+  Page p("<svg width=100 height=50><path id=p d='M0 10 L60 10 L60 40 L0 40 L5 x' fill='blue'/></svg>");
+  expectRect(*boundingBoxOf(p.svgEl("p")), 0, 10, 60, 30);
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 30, 25, kBlue);
 }

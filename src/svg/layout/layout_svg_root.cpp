@@ -11,8 +11,10 @@
 #include "layout/fragment/physical_fragment.h"
 #include "layout/layout_algorithm.h"
 #include "layout/layout_input_node.h"
+#include "layout/layout_view.h"
 #include "svg/elements/svg_elements.h"
 #include "svg/elements/svg_svg_element.h"
+#include "svg/layout/layout_svg_foreign_object.h"
 #include "svg/layout/svg_geometry.h"
 #include "svg/dom_types/svg_length_context.h"
 #include "svg/parsing/svg_parsing.h"
@@ -21,14 +23,51 @@
 namespace web::svg {
 namespace {
 
+// The foreignObject boxes below the root (not those of svg roots nested in their HTML content).
+std::vector<LayoutSVGForeignObject*> foreignObjectsOf(layout::LayoutObject& root) {
+  std::vector<LayoutSVGForeignObject*> out;
+  for (layout::LayoutObject* o = root.firstChild(); o;) {
+    if (auto* f = dynamic_cast<LayoutSVGForeignObject*>(o)) {
+      out.push_back(f);
+      o = o->nextInPreOrderAfterChildren(&root);
+    } else {
+      o = o->nextInPreOrder(&root);
+    }
+  }
+  return out;
+}
+
+bool isSVGObject(const layout::LayoutObject* o) {
+  return dynamic_cast<const LayoutSVGModelObject*>(o) || dynamic_cast<const LayoutSVGForeignObject*>(o);
+}
+
+std::unique_ptr<layout::LayoutObject> makeObject(dom::Element& e) {
+  if (renderKindOf(e) == SVGRenderKind::ForeignObject) return std::make_unique<LayoutSVGForeignObject>(e, e.computedStyle());
+  return std::make_unique<LayoutSVGModelObject>(e, e.computedStyle());
+}
+
 // The replaced sizing of CSS 2.1 §10.3.2 / §10.6.2 sizes the box; the subtree's objects are reconciled first, so an
 // element inserted straight into the svg (which the tree builder cannot reach: a replaced box has no box-tree
 // children) gets its object. A reconciliation that changes nothing touches no dirty bit.
 class SVGRootLayoutAlgorithm final : public layout::ForeignLayoutAlgorithm {
  public:
   RefPtr<const layout::LayoutResult> layout(const layout::BlockNode& node, const layout::ConstraintSpace& space) override {
-    if (auto* root = dynamic_cast<LayoutSVGRoot*>(node.box())) syncSVGLayoutTree(*root);
-    return layout::layoutReplaced(node, space, nullptr);
+    auto* root = dynamic_cast<LayoutSVGRoot*>(node.box());
+    if (!root) return layout::layoutReplaced(node, space, nullptr);
+    syncSVGLayoutTree(*root);
+    std::vector<LayoutSVGForeignObject*> foreign = foreignObjectsOf(*root);
+    layout::LayoutObject* top = root;
+    while (top->parent()) top = top->parent();
+    if (top->isView())
+      for (LayoutSVGForeignObject* f : foreign) f->attachContentIfNeeded(static_cast<layout::LayoutView&>(*top));
+    RefPtr<const layout::LayoutResult> result = layout::layoutReplaced(node, space, nullptr);
+    if (!foreign.empty() && result->status() == layout::LayoutResult::Status::Success) {
+      // The foreignObject boxes are laid out in user space, which the root's new content box defines: the result goes
+      // in early (BlockNode::layout stores it again).
+      root->setLayoutResult(result, 0);
+      for (LayoutSVGForeignObject* f : foreign) f->layoutInRoot(*root);
+    }
+    return result;
   }
   layout::MinMaxSizesResult computeMinMaxSizes(const layout::BlockNode& node, const layout::ConstraintSpace& space,
                                                layout::MinMaxSizesType type) override {
@@ -72,6 +111,8 @@ bool reconcile(layout::LayoutObject& rootObject, const dom::Element& rootElement
   while (!stack.empty()) {
     Item item = stack.back();
     stack.pop_back();
+    // A foreignObject's children are CSS boxes, which the tree builder keeps.
+    if (dynamic_cast<LayoutSVGForeignObject*>(item.object)) continue;
     std::vector<dom::Element*> wanted = item.depth < kMaxObjectDepth ? wantedChildren(*item.element) : std::vector<dom::Element*>();
     if (count + wanted.size() > kMaxObjects) wanted.resize(count < kMaxObjects ? kMaxObjects - count : 0);
     count += wanted.size();
@@ -79,7 +120,8 @@ bool reconcile(layout::LayoutObject& rootObject, const dom::Element& rootElement
     bool same = true;
     layout::LayoutObject* c = item.object->firstChild();
     for (dom::Element* e : wanted) {
-      if (!c || c->node() != e || !dynamic_cast<LayoutSVGModelObject*>(c)) {
+      if (!c || c->node() != e || !isSVGObject(c) ||
+          (renderKindOf(*e) == SVGRenderKind::ForeignObject) != (dynamic_cast<LayoutSVGForeignObject*>(c) != nullptr)) {
         same = false;
         break;
       }
@@ -92,7 +134,7 @@ bool reconcile(layout::LayoutObject& rootObject, const dom::Element& rootElement
       std::unordered_map<const dom::Node*, std::unique_ptr<layout::LayoutObject>> mine;
       while (layout::LayoutObject* child = item.object->firstChild()) {
         std::unique_ptr<layout::LayoutObject> owned = item.object->removeChild(*child);
-        if (dynamic_cast<LayoutSVGModelObject*>(owned.get()) && std::find(wanted.begin(), wanted.end(), owned->node()) != wanted.end())
+        if (isSVGObject(owned.get()) && std::find(wanted.begin(), wanted.end(), owned->node()) != wanted.end())
           mine[owned->node()] = std::move(owned);
         // anything else is destroyed here (its node's registration goes with it)
       }
@@ -102,10 +144,12 @@ bool reconcile(layout::LayoutObject& rootObject, const dom::Element& rootElement
         std::unique_ptr<layout::LayoutObject> o;
         if (auto it = mine.find(e); it != mine.end()) {
           o = std::move(it->second);
-        } else if (layout::LayoutObject* existing = e->layoutObject(); existing && dynamic_cast<LayoutSVGModelObject*>(existing)) {
+        } else if (layout::LayoutObject* existing = e->layoutObject(); existing && isSVGObject(existing)) {
           if (layout::LayoutObject* p = existing->parent()) o = p->removeChild(*existing);
         }
-        if (!o) o = std::make_unique<LayoutSVGModelObject>(*e, e->computedStyle());
+        // A foreignObject that stopped (or started) being one changes its kind of object.
+        if (o && (renderKindOf(*e) == SVGRenderKind::ForeignObject) != (dynamic_cast<LayoutSVGForeignObject*>(o.get()) != nullptr)) o.reset();
+        if (!o) o = makeObject(*e);
         kept.push_back(std::move(o));
       }
       for (auto& o : kept) item.object->insertChild(std::move(o), nullptr);
@@ -113,7 +157,9 @@ bool reconcile(layout::LayoutObject& rootObject, const dom::Element& rootElement
     for (layout::LayoutObject* child = item.object->firstChild(); child; child = child->nextSibling()) {
       // A changed style object reaches the object here when the tree builder had no change record for it.
       auto* e = static_cast<dom::Element*>(child->node());
-      if (e->computedStyle() && e->computedStyle() != child->styleRef()) child->setStyle(e->computedStyle(), {});
+      const auto* fo = dynamic_cast<LayoutSVGForeignObject*>(child);
+      const std::shared_ptr<const style::ComputedStyle>& current = fo ? fo->sourceStyle() : child->styleRef();
+      if (e->computedStyle() && e->computedStyle() != current) child->setStyle(e->computedStyle(), {});
       stack.push_back({child, e, item.depth + 1});
     }
   }
@@ -196,7 +242,7 @@ std::unique_ptr<layout::LayoutObject> createSVGLayoutObject(dom::Element& elemen
   dom::Element* parent = svgParentElement(element);
   if (!parent || !dynamic_cast<LayoutSVGModelObject*>(parent->layoutObject())) return nullptr;
   if (parent && isSVGElementNamed(*parent, "switch") && static_cast<SVGSwitchElement*>(parent)->selectedChild() != &element) return nullptr;
-  return std::make_unique<LayoutSVGModelObject>(element, element.computedStyle());
+  return makeObject(element);
 }
 
 void registerSVGLayout() {

@@ -10,12 +10,16 @@
 #include "dom/node_traversal.h"
 #include "layout/layout_object.h"
 #include "paint/effects/effects.h"
+#include "paint/paint_context.h"
+#include "paint/paint_layer.h"
 #include "paint/property_trees.h"
+#include "paint/stacking/layer_painter.h"
 #include "style/types/backgrounds.h"
 #include "style/types/shapes.h"
 #include "style/types/svg.h"
 #include "svg/dom_types/svg_length_context.h"
 #include "svg/elements/svg_elements.h"
+#include "svg/layout/layout_svg_foreign_object.h"
 #include "svg/layout/svg_geometry.h"
 #include "svg/layout/svg_image_loader.h"
 #include "svg/layout/svg_text_hooks.h"
@@ -120,12 +124,34 @@ void addClipRect(SVGPaintState& state, const gfx::Rect& userRect, const gfx::Aff
   addClipOutline(state, p, gfx::FillRule::NonZero, ctm);
 }
 
-SVGPainter::SVGPainter(SVGPaintTarget target) : target_(target) {}
+SVGPainter::SVGPainter(SVGPaintTarget target) : target_(target), shared_(std::make_shared<SVGPaintShared>()) {}
 
-void SVGPainter::withState(const SVGPaintState& state, const gfx::AffineTransform& transform, const std::function<void()>& fn) {
+SVGPainter::SVGPainter(SVGPaintTarget target, const SVGPainter& parent)
+    : target_(target), resources_(parent.resources_), shared_(parent.shared_) {}
+
+bool SVGPainter::takeInstance() {
+  if (shared_->instances >= kMaxResourceInstances || shared_->work >= kMaxElements) return false;
+  ++shared_->instances;
+  return true;
+}
+
+void SVGPainter::withState(const SVGPaintState& state, const gfx::AffineTransform& transform, const std::function<void()>& fn,
+                           const std::optional<gfx::Rect>& localBounds) {
+  std::optional<gfx::Rect> drawn;
+  if (localBounds) {
+    const gfx::Rect r = transform.mapRect(*localBounds).inflated(2, 2);   // antialiasing fringe
+    if (std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height)) drawn = r;
+  }
+  auto needed = [&](const SVGClip& c) { return !(c.rect && drawn && c.rect->contains(*drawn)); };
+  const bool anyClip = std::any_of(state.clips.begin(), state.clips.end(), needed);
   paint::DisplayListBuilder& b = *target_.builder;
+  if (!anyClip && transform.isIdentity()) {
+    fn();
+    return;
+  }
   b.save();
   for (const SVGClip& c : state.clips) {
+    if (!needed(c)) continue;
     if (c.rect) b.clipRect(*c.rect);
     else b.clipPath(c.path, c.rule);
   }
@@ -152,7 +178,7 @@ void SVGPainter::paintChildren(const dom::Element& container, const SVGPaintStat
     return;
   }
   for (dom::Element* c = dom::FlatTreeTraversal::firstChildElement(container); c; c = dom::FlatTreeTraversal::nextSiblingElement(*c)) {
-    if (painted_ >= kMaxElements) return;
+    if (shared_->work >= kMaxElements) return;
     if (c->isSVGElement()) paintElement(static_cast<const SVGElement&>(*c), state);
   }
 }
@@ -176,6 +202,12 @@ std::optional<paint::LayerParams> SVGPainter::effectLayer(const SVGElement& e, c
   }
   // CSS Masking 1 §7: mask: url(#m) on an SVG element is a <mask> rendered over the element's group.
   if (const SVGElement* mask = maskElementOf(e, s)) {
+    // Out of mask recordings (hostile nesting): the element is not painted rather than painted unmasked.
+    if (!takeInstance()) {
+      paint::LayerParams hidden;
+      hidden.opacity = 0;
+      return hidden;
+    }
     paint::DisplayListBuilder mb(target_.trees, {}, target_.plane);
     if (target_.trees) mb.setState(paint::PropertyTreeState{target_.transformNode, 0, 0});
     if (recordMask(*mask, bbox(), st.ctm, mb)) {
@@ -206,13 +238,13 @@ std::optional<paint::LayerParams> SVGPainter::effectLayer(const SVGElement& e, c
 }
 
 void SVGPainter::paintElement(const SVGElement& e, const SVGPaintState& state) {
-  if (state.depth > kMaxDepth || painted_ >= kMaxElements) return;
+  if (state.depth > kMaxDepth || shared_->work >= kMaxElements) return;
   const SVGRenderKind kind = renderKindOf(e);
   if (kind == SVGRenderKind::NotRendered || kind == SVGRenderKind::TextContent || kind == SVGRenderKind::OuterSVG) return;
   const style::ComputedStyle* s = renderedStyle(e);
   if (!s) return;
-  ++painted_;
-  if (resources_.empty() && !e.layoutObject() && painted_ < 200000) ++missingObjects_;
+  ++shared_->work;
+  if (resources_.empty() && !e.layoutObject()) ++missingObjects_;
   SVGPaintState st = state;
   st.depth = state.depth + 1;
   st.ctm = state.ctm * elementTransform(e, *s);
@@ -259,9 +291,7 @@ void SVGPainter::paintElement(const SVGElement& e, const SVGPaintState& state) {
     case SVGRenderKind::Switch:
       paintChildren(e, st);
       break;
-    case SVGRenderKind::ForeignObject:
-      // §12.4: the CSS boxes of foreignObject content are not laid out by this engine yet (see the package report).
-      break;
+    case SVGRenderKind::ForeignObject: paintForeignObject(e, *s, st); break;
     default:
       break;
   }
@@ -324,18 +354,32 @@ void SVGPainter::drawWithServer(const SVGElement& referencing, const SVGElement&
   std::optional<gfx::Color> solid;
   if (isSVGElementNamed(server, "pattern")) {
     std::optional<SVGPatternGeometry> geometry = resolvePattern(server, bbox, viewport);
-    if (!geometry || !enterResource(server)) return;
-    // §14.3: the tile content is recorded in tile space, clipped to the tile.
-    paint::DisplayListBuilder tile;
-    SVGPainter content(SVGPaintTarget{&tile, nullptr, 0, 0, target_.animationTime});
-    content.resources_ = resources_;
-    SVGPaintState ts;
-    ts.ctm = geometry->contentTransform;
-    ts.depth = state.depth + 1;
-    addClipRect(ts, gfx::Rect(0, 0, geometry->tileRect.width, geometry->tileRect.height), gfx::AffineTransform());
-    content.paintChildren(*geometry->contentElement, ts);
-    leaveResource(server);
-    made = SVGPatternServer{tile.finish(), geometry->tileRect, geometry->patternToUser};
+    if (!geometry) return;
+    // §14.3: the tile content is recorded in tile space, clipped to the tile, once per tile geometry for the paint.
+    const gfx::Rect& t = geometry->tileRect;
+    const gfx::AffineTransform& ct = geometry->contentTransform;
+    const SVGPaintShared::Key key{&server, nullptr, {t.x, t.y, t.width, t.height, ct.a, ct.b, ct.c, ct.d, ct.e, ct.f}};
+    auto it = shared_->records.find(key);
+    if (it != shared_->records.end()) {
+      shared_->work += 1;   // the tile is rendered once (SVGServerTileCache)
+    } else {
+      if (!enterResource(server)) return;
+      if (!takeInstance()) {
+        leaveResource(server);
+        return;
+      }
+      paint::DisplayListBuilder tile;
+      SVGPainter content(SVGPaintTarget{&tile, nullptr, 0, 0, target_.animationTime}, *this);
+      SVGPaintState ts;
+      ts.ctm = ct;
+      ts.depth = state.depth + 1;
+      addClipRect(ts, gfx::Rect(0, 0, t.width, t.height), gfx::AffineTransform());
+      const size_t before = shared_->work;
+      content.paintChildren(*geometry->contentElement, ts);
+      leaveResource(server);
+      it = shared_->records.emplace(key, SVGPaintShared::Record{tile.finish(), std::make_shared<SVGServerTileCache>(), shared_->work - before + 1}).first;
+    }
+    made = SVGPatternServer{it->second.list, t, geometry->patternToUser, it->second.tiles};
   } else {
     SVGGradientResult g = buildGradient(server, bbox, viewport);
     if (g.server) made = std::move(*g.server);
@@ -346,7 +390,7 @@ void SVGPainter::drawWithServer(const SVGElement& referencing, const SVGElement&
     withState(state, drawTransform, [&] {
       if (stroke) target_.builder->strokePath(path, *stroke, gfx::Paint::solid(c));
       else target_.builder->fillPath(path, rule, gfx::Paint::solid(c));
-    });
+    }, stroke ? path.strokeBounds(*stroke) : path.bounds());
     return;
   }
   if (!made) return;
@@ -356,7 +400,8 @@ void SVGPainter::drawWithServer(const SVGElement& referencing, const SVGElement&
   item.src = item.dest;
   item.opacity = opacity;
   item.image = std::move(image);
-  withState(state, drawTransform, [&] { target_.builder->drawImage(std::move(item)); });
+  const gfx::Rect bounds = item.dest;
+  withState(state, drawTransform, [&] { target_.builder->drawImage(std::move(item)); }, bounds);
 }
 
 void SVGPainter::paintShapeLayer(const SVGElement& e, const style::ComputedStyle& s, const gfx::Path& path, const gfx::DoubleRect& bbox,
@@ -390,7 +435,7 @@ void SVGPainter::paintShapeLayer(const SVGElement& e, const style::ComputedStyle
     withState(state, drawTransform, [&] {
       if (stroke) target_.builder->strokePath(use, *stroke, gfx::Paint::solid(c));
       else target_.builder->fillPath(use, rule, gfx::Paint::solid(c));
-    });
+    }, stroke ? use.strokeBounds(*stroke) : use.bounds());
     return;
   }
   drawWithServer(r.paintSource ? *r.paintSource : e, *r.server, bbox, use, rule, stroke, opacity, state, serverToCurrent, drawTransform);
@@ -416,18 +461,51 @@ void SVGPainter::paintOutline(const SVGElement& e, const style::ComputedStyle& s
 
 void SVGPainter::paintMarkers(const SVGElement& e, const style::ComputedStyle& s, const gfx::Path& path, const gfx::DoubleRect&,
                               const SVGPaintState& state) {
+  // The content of a marker is recorded once per (marker, content transform, context element) and drawn at every
+  // placement with its own transform and clip: a long polyline costs one draw per vertex, and markers nested in
+  // markers stay linear.
   for (const SVGMarkerPlacement& m : markerPlacements(e, s, path)) {
-    if (!enterResource(*m.marker)) continue;
+    if (shared_->work >= kMaxElements) return;
     const gfx::AffineTransform viewport = state.ctm * m.viewportToUser;
-    if (usable(viewport)) {
-      SVGPaintState ms = state;
+    if (!usable(viewport)) continue;
+    const gfx::AffineTransform& ct = m.contentTransform;
+    const SVGPaintShared::Key key{m.marker, &e, {ct.a, ct.b, ct.c, ct.d, ct.e, ct.f, 0, 0, 0, 0}};
+    auto it = shared_->records.find(key);
+    if (it != shared_->records.end()) {
+      shared_->work += it->second.weight;
+    } else {
+      if (!enterResource(*m.marker)) continue;   // a marker inside its own content
+      if (!takeInstance()) {
+        leaveResource(*m.marker);
+        return;
+      }
+      paint::DisplayListBuilder content;
+      SVGPainter painter(SVGPaintTarget{&content, nullptr, 0, 0, target_.animationTime}, *this);
+      SVGPaintState ms;
+      ms.ctm = ct;
       ms.context = &e;   // §13.3: context-fill / context-stroke of the marked shape
       ms.depth = state.depth + 1;
-      if (m.clip) addClipRect(ms, *m.clip, viewport);
-      ms.ctm = viewport * m.contentTransform;
-      paintChildren(*m.marker, ms);
+      const size_t before = shared_->work;
+      painter.paintChildren(*m.marker, ms);
+      leaveResource(*m.marker);
+      it = shared_->records.emplace(key, SVGPaintShared::Record{content.finish(), nullptr, shared_->work - before + 1}).first;
     }
-    leaveResource(*m.marker);
+    const RefPtr<const paint::DisplayList>& list = it->second.list;
+    if (!list || list->items().empty()) continue;
+    SVGPaintState ms = state;
+    // The record is in the marker's viewport space: a clip that contains all of it is left out (a clip costs the raster
+    // a coverage mask per placement).
+    if (m.clip && !m.clip->contains(list->bounds())) addClipRect(ms, *m.clip, viewport);
+    // A translated placement inside every clip (the common dot or arrow without orient) is one child-frame item.
+    if (viewport.a == 1 && viewport.b == 0 && viewport.c == 0 && viewport.d == 1) {
+      const gfx::Rect drawn = viewport.mapRect(list->bounds()).inflated(2, 2);
+      const bool inside = std::all_of(ms.clips.begin(), ms.clips.end(), [&](const SVGClip& c) { return c.rect && c.rect->contains(drawn); });
+      if (inside) {
+        target_.builder->drawChildFrame({list, gfx::Rect(), gfx::Point(static_cast<float>(viewport.e), static_cast<float>(viewport.f))});
+        continue;
+      }
+    }
+    withState(ms, viewport, [&] { target_.builder->drawChildFrame({list, gfx::Rect(), gfx::Point()}); }, list->bounds());
   }
 }
 
@@ -458,7 +536,38 @@ void SVGPainter::paintImage(const SVGElement& e, const style::ComputedStyle& s, 
     default: item.sampling = gfx::ImageSampling::HighQuality; break;
   }
   item.animationTime = target_.animationTime;
-  withState(st, st.ctm, [&] { target_.builder->drawImage(std::move(item)); });
+  const gfx::Rect imageBounds = item.dest;
+  withState(st, st.ctm, [&] { target_.builder->drawImage(std::move(item)); }, imageBounds);
+}
+
+// --- foreignObject (§12.4) -------------------------------------------------------------------------------------------
+
+void SVGPainter::paintForeignObject(const SVGElement& e, const style::ComputedStyle& s, const SVGPaintState& state) {
+  // Only the main walk paints CSS boxes (Blink does not render foreignObject content inside masks and patterns either).
+  auto* box = dynamic_cast<const LayoutSVGForeignObject*>(e.layoutObject());
+  if (!box || !target_.context || !resources_.empty() || s.visibility() == style::EVisibility::Collapse) return;
+  const layout::PhysicalBoxFragment* fragment = box->firstFragment();
+  const gfx::DoubleRect vp = box->viewport();
+  if (!fragment || !(vp.width > 0) || !(vp.height > 0)) return;
+  // The content is recorded in the box's own space (user units, origin at the viewport's corner) without property
+  // trees or culling, then drawn under the CTM: CSS Appendix E phases as for an atomic box.
+  paint::DisplayListBuilder content;
+  paint::PropertyTrees trees;
+  paint::PaintOptions options = target_.context->options();
+  options.cullRect = {};
+  {
+    paint::PaintContext ctx(content, options, trees, target_.context->layers(), target_.context->view());
+    for (paint::PaintPhase phase : {paint::PaintPhase::BlockBackground, paint::PaintPhase::Float, paint::PaintPhase::Foreground,
+                                    paint::PaintPhase::Outline})
+      paint::paintFragmentPhase(*fragment, layout::PhysicalOffset(), phase, ctx);
+  }
+  RefPtr<const paint::DisplayList> list = content.finish();
+  if (list->items().empty()) return;
+  SVGPaintState st = state;
+  // The UA sheet's overflow: hidden clips the content at the viewport.
+  if (s.overflowX() != style::EOverflow::Visible || s.overflowY() != style::EOverflow::Visible) addClipRect(st, toRect(vp), st.ctm);
+  withState(st, st.ctm * gfx::AffineTransform::translation(vp.x, vp.y),
+            [&] { target_.builder->drawChildFrame({std::move(list), gfx::Rect(), gfx::Point()}); });
 }
 
 void SVGPainter::paintText(const SVGElement& e, const style::ComputedStyle&, const SVGPaintState& state) {
@@ -498,8 +607,7 @@ bool SVGPainter::recordMask(const SVGElement& mask, const gfx::DoubleRect& bbox,
     w *= bbox.width;
     h *= bbox.height;
   }
-  SVGPainter content(SVGPaintTarget{&builder, target_.trees, target_.plane, target_.transformNode, target_.animationTime});
-  content.resources_ = resources_;
+  SVGPainter content(SVGPaintTarget{&builder, target_.trees, target_.plane, target_.transformNode, target_.animationTime}, *this);
   if (w > 0 && h > 0 && !(contentBBox && (bbox.width <= 0 || bbox.height <= 0))) {
     SVGPaintState ms;
     ms.ctm = ctm;

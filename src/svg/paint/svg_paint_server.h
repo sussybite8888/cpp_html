@@ -8,6 +8,8 @@
 // Pattern tiles are rendered then too, at the device resolution, from a display list recorded in tile space.
 #pragma once
 
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <variant>
 
@@ -25,11 +27,31 @@ struct SVGGradientServer {
   gfx::Gradient gradient;               // geometry in gradient space (the units' coordinates); transform unset
   gfx::AffineTransform gradientToUser;  // units transform * gradientTransform
 };
+// The device-resolution bitmap of one recorded pattern tile, shared by every shape painted with that record, so a
+// pattern used by many shapes (or nested in another pattern's tile) is rendered once per device size. Process-wide at
+// most kMaxCachedPixels are kept; a tile beyond that is rendered for each draw.
+struct SVGServerTileCache {
+  static constexpr int64_t kMaxCachedPixels = 8 * 1024 * 1024;
+  ~SVGServerTileCache();
+  RefPtr<gfx::Bitmap> lookup(int width, int height);
+  void store(int width, int height, RefPtr<gfx::Bitmap>);
+  static int64_t cachedPixels();
+
+ private:
+  std::mutex mutex_;
+  int width_ = 0, height_ = 0;
+  RefPtr<gfx::Bitmap> bitmap_;
+};
+
 struct SVGPatternServer {
   RefPtr<const paint::DisplayList> tile;   // content in tile space, origin at the tile's top left
   gfx::Rect tileRect;                      // in pattern space (x, y, width, height)
   gfx::AffineTransform patternToUser;      // patternTransform
+  std::shared_ptr<SVGServerTileCache> cache;   // optional
 };
+// Device pixels the tiles rendered while one top-level pattern tile renders may use together (nested patterns render
+// their tiles inside it); a nested tile beyond the budget paints nothing.
+inline constexpr double kMaxNestedTilePixels = 16.0 * 1024 * 1024;
 using SVGServer = std::variant<SVGGradientServer, SVGPatternServer>;
 
 // The paint of a shape by a server. The path is in the current (recording) space; `serverToCurrent` maps the
