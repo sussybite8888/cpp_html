@@ -1,0 +1,473 @@
+{
+ "interfaces": {
+  "SVGElement": {
+   "idl": [
+    "SVG.idl",
+    "html.idl",
+    "pointerevents.idl",
+    "css-animations.idl",
+    "css-transitions.idl",
+    "touch-events.idl",
+    "selection-api.idl"
+   ],
+   "header": "svg/elements/svg_element.h",
+   "class": "web::svg::SVGElement",
+   "members": {
+    "ontouchstart": {
+     "hidden": true
+    },
+    "ontouchend": {
+     "hidden": true
+    },
+    "ontouchmove": {
+     "hidden": true
+    },
+    "ontouchcancel": {
+     "hidden": true
+    },
+    "className": {
+     "get": "svgClassName"
+    }
+   }
+  },
+  "SVGGraphicsElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_element.h",
+   "class": "web::svg::SVGGraphicsElement"
+  },
+  "SVGGeometryElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_element.h",
+   "class": "web::svg::SVGGeometryElement"
+  },
+  "SVGNumber": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_values.h",
+   "class": "web::svg::SVGNumber"
+  },
+  "SVGLength": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_values.h",
+   "class": "web::svg::SVGLength"
+  },
+  "SVGAngle": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_values.h",
+   "class": "web::svg::SVGAngle"
+  },
+  "SVGPreserveAspectRatio": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_values.h",
+   "class": "web::svg::SVGPreserveAspectRatio"
+  },
+  "SVGTransform": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_values.h",
+   "class": "web::svg::SVGTransform"
+  },
+  "SVGUnitTypes": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_values.h",
+   "class": "web::svg::SVGUnitTypes"
+  },
+  "SVGNumberList": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_lists.h",
+   "class": "web::svg::SVGNumberList"
+  },
+  "SVGLengthList": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_lists.h",
+   "class": "web::svg::SVGLengthList"
+  },
+  "SVGStringList": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_lists.h",
+   "class": "web::svg::SVGStringList"
+  },
+  "SVGPointList": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_lists.h",
+   "class": "web::svg::SVGPointList"
+  },
+  "SVGTransformList": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_lists.h",
+   "class": "web::svg::SVGTransformList"
+  },
+  "SVGAnimatedBoolean": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedBoolean"
+  },
+  "SVGAnimatedEnumeration": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedEnumeration"
+  },
+  "SVGAnimatedInteger": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedInteger"
+  },
+  "SVGAnimatedNumber": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedNumber"
+  },
+  "SVGAnimatedLength": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedLength"
+  },
+  "SVGAnimatedAngle": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedAngle"
+  },
+  "SVGAnimatedString": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedString"
+  },
+  "SVGAnimatedRect": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedRect"
+  },
+  "SVGAnimatedNumberList": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedNumberList"
+  },
+  "SVGAnimatedLengthList": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedLengthList"
+  },
+  "SVGAnimatedTransformList": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedTransformList"
+  },
+  "SVGAnimatedPreserveAspectRatio": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/dom_types/svg_animated.h",
+   "class": "web::svg::SVGAnimatedPreserveAspectRatio"
+  },
+  "SVGSVGElement": {
+   "idl": [
+    "SVG.idl",
+    "svg-animations.idl",
+    "html.idl"
+   ],
+   "header": "svg/elements/svg_svg_element.h",
+   "class": "web::svg::SVGSVGElement"
+  },
+  "SVGGElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGGElement"
+  },
+  "SVGDefsElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGDefsElement"
+  },
+  "SVGDescElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGDescElement"
+  },
+  "SVGMetadataElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGMetadataElement"
+  },
+  "SVGTitleElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGTitleElement"
+  },
+  "SVGSymbolElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGSymbolElement"
+  },
+  "SVGUseElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGUseElement"
+  },
+  "SVGSwitchElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGSwitchElement"
+  },
+  "SVGStyleElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGStyleElement"
+  },
+  "SVGRectElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGRectElement"
+  },
+  "SVGCircleElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGCircleElement"
+  },
+  "SVGEllipseElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGEllipseElement"
+  },
+  "SVGLineElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGLineElement"
+  },
+  "SVGPolylineElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGPolylineElement"
+  },
+  "SVGPolygonElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGPolygonElement"
+  },
+  "SVGTextContentElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGTextContentElement"
+  },
+  "SVGTextPositioningElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGTextPositioningElement"
+  },
+  "SVGTextElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGTextElement"
+  },
+  "SVGTSpanElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGTSpanElement"
+  },
+  "SVGTextPathElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGTextPathElement"
+  },
+  "SVGImageElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGImageElement"
+  },
+  "SVGForeignObjectElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGForeignObjectElement"
+  },
+  "SVGMarkerElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGMarkerElement"
+  },
+  "SVGGradientElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGGradientElement"
+  },
+  "SVGLinearGradientElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGLinearGradientElement"
+  },
+  "SVGRadialGradientElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGRadialGradientElement"
+  },
+  "SVGStopElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGStopElement"
+  },
+  "SVGPatternElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGPatternElement"
+  },
+  "SVGScriptElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGScriptElement"
+  },
+  "SVGAElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGAElement"
+  },
+  "SVGViewElement": {
+   "idl": [
+    "SVG.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGViewElement"
+  },
+  "SVGPathElement": {
+   "idl": [
+    "svg-paths.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGPathElement",
+   "members": {
+    "getPathSegmentAtLength": {
+     "hidden": true
+    },
+    "getPathData": {
+     "hidden": true
+    },
+    "setPathData": {
+     "hidden": true
+    }
+   }
+  },
+  "SVGClipPathElement": {
+   "idl": [
+    "css-masking.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGClipPathElement"
+  },
+  "SVGMaskElement": {
+   "idl": [
+    "css-masking.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGMaskElement"
+  }
+ },
+ "dictionaries": {
+  "SVGBoundingBoxOptions": {
+   "header": "svg/elements/svg_element.h",
+   "struct": "web::svg::SVGBoundingBoxOptions"
+  }
+ }
+}

@@ -5,6 +5,10 @@
 #include "svg/elements/svg_elements.h"
 #include "svg/parsing/svg_parsing.h"
 
+#define W SVGLengthMode::Width
+#define H SVGLengthMode::Height
+#define O SVGLengthMode::Other
+
 namespace web::svg {
 namespace {
 
@@ -25,10 +29,10 @@ gfx::Path pointsPath(const SVGElement& e, bool close) {
 // §9.2: a negative or zero width/height disables rendering; rx/ry default to each other ("auto") and clamp to half
 // the box.
 gfx::Path SVGRectElement::toPath() const {
-  double x = lengthValue("x"), y = lengthValue("y"), w = lengthValue("width"), h = lengthValue("height");
+  double x = lengthValue("x", 0, W), y = lengthValue("y", 0, H), w = lengthValue("width", 0, W), h = lengthValue("height", 0, H);
   gfx::Path path;
   if (w <= 0 || h <= 0) return path;
-  double rx = lengthValue("rx", -1), ry = lengthValue("ry", -1);
+  double rx = lengthValue("rx", -1, W), ry = lengthValue("ry", -1, H);
   if (rx < 0) rx = ry;
   if (ry < 0) ry = rx;
   rx = std::clamp(rx, 0.0, w / 2);
@@ -41,14 +45,14 @@ gfx::Path SVGRectElement::toPath() const {
 }
 
 gfx::Path SVGCircleElement::toPath() const {
-  double cx = lengthValue("cx"), cy = lengthValue("cy"), r = lengthValue("r");
+  double cx = lengthValue("cx", 0, W), cy = lengthValue("cy", 0, H), r = lengthValue("r", 0, O);
   gfx::Path path;
   if (r > 0) path.addEllipse(gfx::Rect(static_cast<float>(cx - r), static_cast<float>(cy - r), static_cast<float>(2 * r), static_cast<float>(2 * r)));
   return path;
 }
 
 gfx::Path SVGEllipseElement::toPath() const {
-  double cx = lengthValue("cx"), cy = lengthValue("cy"), rx = lengthValue("rx", -1), ry = lengthValue("ry", -1);
+  double cx = lengthValue("cx", 0, W), cy = lengthValue("cy", 0, H), rx = lengthValue("rx", -1, W), ry = lengthValue("ry", -1, H);
   if (rx < 0) rx = ry;
   if (ry < 0) ry = rx;
   gfx::Path path;
@@ -59,8 +63,8 @@ gfx::Path SVGEllipseElement::toPath() const {
 
 gfx::Path SVGLineElement::toPath() const {
   gfx::Path path;
-  path.moveTo(gfx::Point(static_cast<float>(lengthValue("x1")), static_cast<float>(lengthValue("y1"))));
-  path.lineTo(gfx::Point(static_cast<float>(lengthValue("x2")), static_cast<float>(lengthValue("y2"))));
+  path.moveTo(gfx::Point(static_cast<float>(lengthValue("x1", 0, W)), static_cast<float>(lengthValue("y1", 0, H))));
+  path.lineTo(gfx::Point(static_cast<float>(lengthValue("x2", 0, W)), static_cast<float>(lengthValue("y2", 0, H))));
   return path;
 }
 

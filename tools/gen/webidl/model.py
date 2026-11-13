@@ -75,6 +75,10 @@ class Dictionary:
         return list(reversed(out))
 
 
+# Interface aliases (WebIDL [LegacyWindowAlias]) that IDL files use as type names (svg-dom change request).
+LEGACY_WINDOW_ALIAS_TYPES = {"SVGPoint": "DOMPoint", "SVGRect": "DOMRect", "SVGMatrix": "DOMMatrix"}
+
+
 class ModelError(Exception):
     pass
 
@@ -255,6 +259,12 @@ class Model:
             # declares no typedef for it; Blink (and so Chrome) uses DOMString.
             out = t.copy()
             out.name = "DOMString"
+            return out
+        if t.name in LEGACY_WINDOW_ALIAS_TYPES and t.name not in self.interfaces and t.name not in self.typedefs:
+            # Geometry Interfaces 1: DOMPoint, DOMRect and DOMMatrix carry [LegacyWindowAlias=SVGPoint / SVGRect /
+            # SVGMatrix], and SVG.idl names its types by those aliases (SVGRect getBBox(), SVGPoint currentTranslate).
+            out = t.copy()
+            out.name = LEGACY_WINDOW_ALIAS_TYPES[t.name]
             return out
         td = self.typedefs.get(t.name)
         if td is None:

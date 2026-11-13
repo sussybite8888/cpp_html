@@ -1,0 +1,37 @@
+/*
+ * The default style sheet used to render SVG (Blink's core/css/svg.css as of Chrome 156, transcribed; the rules that
+ * Blink hard-codes in C++ instead -- the 0 0 transform-origin of SVG elements, the non-rendering of resource
+ * elements -- live in the style adjuster and the layout tree builder, which creates no box for them).
+ *
+ * Copyright (C) 2005 Apple Computer, Inc.  All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+ * following conditions are met: 1. Redistributions of source code must retain the above copyright notice, this list
+ * of conditions and the following disclaimer. 2. Redistributions in binary form must reproduce the above copyright
+ * notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided
+ * with the distribution.
+ */
+
+@namespace "http://www.w3.org/2000/svg";
+
+/* SVG 2 §5.5 / CSS Overflow: viewport-establishing and clipped elements clip their content (the outermost svg
+   scrolls only through its CSS box). */
+svg:not(:root), symbol, image, marker, pattern, foreignObject {
+    overflow: hidden
+}
+
+/* A focused SVG element draws the focus ring (outline) like HTML does. */
+svg:focus-visible, svg *:focus-visible {
+    outline: auto 1px -webkit-focus-ring-color;
+    outline-offset: 0
+}
+
+/* Text is selectable and shows the I-beam. */
+text, tspan, textPath {
+    cursor: text
+}
+
+/* SVG links are pointers. */
+a:-webkit-any-link {
+    cursor: pointer
+}

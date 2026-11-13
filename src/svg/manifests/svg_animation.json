@@ -1,0 +1,48 @@
+{
+ "interfaces": {
+  "SVGAnimationElement": {
+   "idl": [
+    "SVG.idl",
+    "svg-animations.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGAnimationElement"
+  },
+  "SVGAnimateElement": {
+   "idl": [
+    "svg-animations.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGAnimateElement"
+  },
+  "SVGSetElement": {
+   "idl": [
+    "svg-animations.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGSetElement"
+  },
+  "SVGAnimateMotionElement": {
+   "idl": [
+    "svg-animations.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGAnimateMotionElement"
+  },
+  "SVGMPathElement": {
+   "idl": [
+    "SVG.idl",
+    "svg-animations.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGMPathElement"
+  },
+  "SVGAnimateTransformElement": {
+   "idl": [
+    "svg-animations.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGAnimateTransformElement"
+  }
+ }
+}

@@ -13,11 +13,13 @@
 
 namespace web::svg {
 
-// One transform function of a `transform` attribute, already reduced to its matrix.
+// One transform function of a `transform` attribute, already reduced to its matrix. `args` are the arguments as
+// written (after the defaults of SVG 2 §8.5 are applied), which the DOM needs to keep the transform's type and centre.
 struct ParsedTransform {
   SVGTransformType type = SVGTransformType::Matrix;
   double angle = 0;
   gfx::AffineTransform matrix;
+  double cx = 0, cy = 0;  // rotate(angle cx cy)
 };
 
 // SVG 2 §4.3.1: <number> with optional exponent, comma/whitespace separated lists.
@@ -39,5 +41,21 @@ bool parsePreserveAspectRatio(StringView text, SVGPreserveAspectRatioValue& out)
 bool parseTransformList(StringView text, std::vector<ParsedTransform>& out);
 // SVG 2 §9.3 path data; delegates to gfx::Path::parseSvgPathData.
 bool parsePathData(StringView text, gfx::Path& out);
+// SVG 1.1 §"number-optional-number" (stdDeviation, kernelUnitLength, baseFrequency, radius, order): one or two
+// numbers; `b` equals `a` when only one is given.
+bool parseNumberOptionalNumber(StringView text, double& a, double& b);
+// SVG 2 §4.3.5 <number> with an optional percentage ("50%" is 0.5), the stop `offset` grammar.
+bool parseNumberOrPercentage(StringView text, double& out);
+// Whitespace- or comma-separated tokens (SVGStringList: systemLanguage, requiredExtensions).
+std::vector<String> splitTokens(StringView text, bool commaSeparated);
+
+// --- serialisation (the forms Blink writes back when script changes an SVG DOM value) ---------------------------
+// A number the way Blink serialises a float: the shortest decimal that reads back as the same 32-bit float.
+String formatSVGNumber(double v);
+String serializeLength(const SVGLengthValue& v);
+String serializeNumberList(const std::vector<double>& numbers);
+String serializePoints(const std::vector<gfx::DoublePoint>& points);
+String serializeViewBox(const gfx::DoubleRect& box);
+String serializePreserveAspectRatio(const SVGPreserveAspectRatioValue& v);
 
 }  // namespace web::svg

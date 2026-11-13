@@ -2,10 +2,14 @@
 // (any other code unit becomes '?' and fails the syntax check, which all of these grammars treat as an error).
 #include "svg/parsing/svg_parsing.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
+
+#include "svg/dom_types/svg_length_context.h"
 
 namespace web::svg {
 namespace {
@@ -215,7 +219,13 @@ bool parseTransformList(StringView text, std::vector<ParsedTransform>& out) {
       case SVGTransformType::Rotate: {
         t.angle = a[0];
         t.matrix = AffineTransform::rotation(a[0] * kDegToRad);
-        if (a.size() == 3) t.matrix = AffineTransform::translation(a[1], a[2]) * t.matrix * AffineTransform::translation(-a[1], -a[2]);
+        // rotate(a cx cy) = translate(cx cy) rotate(a) translate(-cx -cy); two arguments are a syntax error (§8.5).
+        if (a.size() == 2) return false;
+        if (a.size() == 3) {
+          t.cx = a[1];
+          t.cy = a[2];
+          t.matrix = AffineTransform::translation(a[1], a[2]) * t.matrix * AffineTransform::translation(-a[1], -a[2]);
+        }
         break;
       }
       case SVGTransformType::SkewX: t.angle = a[0]; t.matrix = AffineTransform(1, 0, std::tan(a[0] * kDegToRad), 1, 0, 0); break;
@@ -231,6 +241,86 @@ bool parseTransformList(StringView text, std::vector<ParsedTransform>& out) {
 bool parsePathData(StringView text, gfx::Path& out) {
   out.clear();
   return out.parseSvgPathData(toAscii(text));
+}
+
+bool parseNumberOptionalNumber(StringView text, double& a, double& b) {
+  std::vector<double> n;
+  if (!parseNumberList(text, n) || n.empty() || n.size() > 2) return false;
+  a = n[0];
+  b = n.size() == 2 ? n[1] : n[0];
+  return true;
+}
+
+bool parseNumberOrPercentage(StringView text, double& out) {
+  Scanner sc(text);
+  sc.skipSpace();
+  if (!sc.number(out)) return false;
+  if (sc.word("%")) out /= 100;
+  sc.skipSpace();
+  return sc.atEnd();
+}
+
+std::vector<String> splitTokens(StringView text, bool commaSeparated) {
+  std::vector<String> out;
+  size_t start = 0;
+  auto isSep = [&](char16_t c) { return commaSeparated ? c == ',' : (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'); };
+  for (size_t i = 0; i <= text.size(); ++i) {
+    if (i < text.size() && !isSep(text[i])) continue;
+    String token(text.substr(start, i - start));
+    if (commaSeparated) token = token.stripWhitespace();
+    if (!token.isEmpty()) out.push_back(token);
+    start = i + 1;
+  }
+  return out;
+}
+
+String formatSVGNumber(double v) {
+  // Blink writes numbers with six significant digits (WTF::String::Number): 1/3 is "0.333333", 100 is "100".
+  if (!std::isfinite(v) || v == 0) return "0";
+  int exponent = static_cast<int>(std::floor(std::log10(std::fabs(v))));
+  int decimals = std::clamp(5 - exponent, 0, 30);
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
+  std::string s = buf;
+  if (s.find('.') != std::string::npos) {
+    while (s.back() == '0') s.pop_back();
+    if (s.back() == '.') s.pop_back();
+  }
+  if (s == "-0" || s.empty()) s = "0";
+  return String(s.c_str());
+}
+
+String serializeLength(const SVGLengthValue& v) { return formatSVGNumber(v.number) + svgLengthSuffix(v.unit); }
+
+String serializeNumberList(const std::vector<double>& numbers) {
+  StringBuilder b;
+  for (size_t i = 0; i < numbers.size(); ++i) {
+    if (i) b.append(u' ');
+    b.append(formatSVGNumber(numbers[i]).view());
+  }
+  return b.releaseString();
+}
+
+String serializePoints(const std::vector<gfx::DoublePoint>& points) {
+  StringBuilder b;
+  for (size_t i = 0; i < points.size(); ++i) {
+    if (i) b.append(u' ');
+    b.append(formatSVGNumber(points[i].x).view());
+    b.append(u',');
+    b.append(formatSVGNumber(points[i].y).view());
+  }
+  return b.releaseString();
+}
+
+String serializeViewBox(const gfx::DoubleRect& box) {
+  return serializeNumberList({box.x, box.y, box.width, box.height});
+}
+
+String serializePreserveAspectRatio(const SVGPreserveAspectRatioValue& v) {
+  static const char* kAligns[] = {"", "none", "xMinYMin", "xMidYMin", "xMaxYMin", "xMinYMid", "xMidYMid", "xMaxYMid", "xMinYMax", "xMidYMax", "xMaxYMax"};
+  String s(kAligns[static_cast<size_t>(v.align)]);
+  if (v.meetOrSlice == SVGMeetOrSlice::Slice) s = s + " slice";
+  return s;
 }
 
 }  // namespace web::svg

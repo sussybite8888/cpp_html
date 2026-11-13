@@ -1,0 +1,194 @@
+{
+ "interfaces": {
+  "SVGFilterElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFilterElement"
+  },
+  "SVGFEBlendElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEBlendElement"
+  },
+  "SVGFEColorMatrixElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEColorMatrixElement"
+  },
+  "SVGFEComponentTransferElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEComponentTransferElement"
+  },
+  "SVGComponentTransferFunctionElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGComponentTransferFunctionElement"
+  },
+  "SVGFEFuncRElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEFuncRElement"
+  },
+  "SVGFEFuncGElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEFuncGElement"
+  },
+  "SVGFEFuncBElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEFuncBElement"
+  },
+  "SVGFEFuncAElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEFuncAElement"
+  },
+  "SVGFECompositeElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFECompositeElement"
+  },
+  "SVGFEConvolveMatrixElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEConvolveMatrixElement"
+  },
+  "SVGFEDiffuseLightingElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEDiffuseLightingElement"
+  },
+  "SVGFEDistantLightElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEDistantLightElement"
+  },
+  "SVGFEPointLightElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEPointLightElement"
+  },
+  "SVGFESpotLightElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFESpotLightElement"
+  },
+  "SVGFEDisplacementMapElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEDisplacementMapElement"
+  },
+  "SVGFEDropShadowElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEDropShadowElement"
+  },
+  "SVGFEFloodElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEFloodElement"
+  },
+  "SVGFEGaussianBlurElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEGaussianBlurElement"
+  },
+  "SVGFEImageElement": {
+   "idl": [
+    "SVG.idl",
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEImageElement"
+  },
+  "SVGFEMergeElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEMergeElement"
+  },
+  "SVGFEMergeNodeElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEMergeNodeElement"
+  },
+  "SVGFEMorphologyElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEMorphologyElement"
+  },
+  "SVGFEOffsetElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFEOffsetElement"
+  },
+  "SVGFESpecularLightingElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFESpecularLightingElement"
+  },
+  "SVGFETileElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFETileElement"
+  },
+  "SVGFETurbulenceElement": {
+   "idl": [
+    "filter-effects.idl"
+   ],
+   "header": "svg/elements/svg_elements.h",
+   "class": "web::svg::SVGFETurbulenceElement"
+  }
+ }
+}
