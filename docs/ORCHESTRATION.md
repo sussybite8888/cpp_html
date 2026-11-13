@@ -373,3 +373,32 @@ LOC: 486,472 counted. The check agents run loc.py --projection without --merged 
 again (1.02M); with the merged ids passed the projection is 620,072 against the 980,000 gate. Change requests from all three
 runs are in _tools/notes/proto3-followups.txt (a candidate list, not scheduled). Deferred gaps that real pages still show: SVG,
 complex shaping, IntersectionObserver/ResizeObserver (Wikipedia stays client-nojs without them).
+
+### Part obs1, test apps and the Accept header (2026-11-12)
+
+- Part obs1 (0.73M tokens, plus about 0.4M for a first attempt stopped by a Mac restart): webapi-observers-perf merged at 8bdb1d7
+  (IntersectionObserver, ResizeObserver, the Performance timeline with PerformanceObserver, console namespace, crypto digest).
+  Whole-tree check: JS on 53/53; JS off misses only the known positioned floors. tools/loc.py: 491,383 engine lines. Cloudflare
+  Turnstile no longer fails on performance.getEntries; it now stops later on a different error (not yet traced). Correction to
+  the proto3 note: Wikipedia stays client-nojs because MediaWiki's isCompatible() needs localStorage (webapi-storage-idb), not
+  because of the observers.
+- Framework test apps (7c8d7cb): React 19, Vue 3 and Next.js 16 apps under tests/data/apps with a ?selftest protocol, and
+  tools/run_apps.py (ours vs Chrome; not in ctest). Chrome passes 13/13 in each. Ours: React 13/13 after obs1; Vue failed on
+  `SVGElement is not defined` (svg-dom); Next fails on `ReadableStream is not defined` (webapi-streams, deferred).
+- Orchestrator commit 2571bcc, made directly with no independent review: the loader no longer advertises image/avif in Accept.
+  Image CDNs that negotiate the format from that header sent AVIF, which cannot be decoded, for .jpg and .png URLs.
+
+### Part img1 (2026-11-12), img1b running
+
+The user asked for SVG and PNG to work on real pages. Part img1 ran svg-dom, props-svg and an orchestrator-defined package,
+image-color (brief _tools/briefs/image-color.md: ICC/gAMA/cHRM color management for PNG, JPEG and WebP, checked against Chrome on
+PngSuite and macOS-profile fixtures), then svg-layout-paint and svg-text.
+- props-svg merged at 0fed191 and image-color at 2a7eb3a. Both passed their verifiers and gates.
+- svg-dom passed its verifier, but the gate rejected it three times: it makes SVG documents match Chrome, and browser_unit's
+  NavigationBehaviour test still listed that as a known difference. The fix is outside svg-dom's paths, so neither the gate
+  fixer nor the merger could make it, and svg-layout-paint and svg-text never started. The orchestrator stopped the run at its
+  final check and committed the one-line test edit on pkg/svg-dom (67b408e, no independent review beyond the gate), and approved
+  svg-dom's additive LegacyWindowAlias table in tools/gen/webidl/model.py.
+- Part img1b merges svg-dom (preVerified), then runs svg-layout-paint (also given src/style/style_resolver.{h,cpp} for author-rule
+  matching of <use> instance elements only) and svg-text. Change requests: _tools/img1_ccrs.json, routed to
+  notes/svg-layout-paint.txt and notes/svg-text.txt.
