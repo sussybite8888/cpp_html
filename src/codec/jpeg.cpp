@@ -5,6 +5,7 @@
 
 #include "base/event_loop.h"
 #include "base/worker_pool.h"
+#include "codec/color/transform.h"
 #include "codec/jpeg/decoder.h"
 
 namespace web::codec {
@@ -15,14 +16,31 @@ struct Pixels {
   Bytes rgba;
 };
 
+// Chrome converts a JPEG with an embedded ICC profile to sRGB. The profile must match the file's components
+// (Gray, RGB/YCbCr, CMYK/YCCK) and be parseable; otherwise the file is decoded as untagged.
+std::unique_ptr<color::Transform> profileTransform(const jpeg::Decoder& dec) {
+  Bytes icc = dec.iccProfile();
+  if (icc.empty()) return nullptr;
+  auto profile = color::parseIcc(icc);
+  if (!profile) return nullptr;
+  int n = dec.info().components;
+  color::Space want = n == 1 ? color::Space::Gray : n == 3 ? color::Space::Rgb : color::Space::Cmyk;
+  if (profile->space != want) return nullptr;
+  auto t = color::Transform::create(*profile);
+  if (t && want != color::Space::Cmyk && t->isSrgbEquivalent()) return nullptr;
+  return t;
+}
+
 // Pure function of the input bytes: safe to run on a pool thread (no refcounted objects are created).
 std::unique_ptr<Pixels> decodePixels(ByteSpan data) {
   jpeg::Decoder dec(data);
   if (!dec.parse(true) || !dec.sawScan()) return nullptr;
   auto px = std::make_unique<Pixels>();
-  if (!dec.render(px->rgba)) return nullptr;
+  auto toSrgb = profileTransform(dec);
+  if (!dec.render(px->rgba, toSrgb && toSrgb->space() == color::Space::Cmyk ? toSrgb.get() : nullptr)) return nullptr;
   px->width = dec.info().width;
   px->height = dec.info().height;
+  if (toSrgb && toSrgb->space() != color::Space::Cmyk) toSrgb->convertRgba(px->rgba.data(), px->rgba.size() / 4);
   jpeg::applyOrientation(px->rgba, px->width, px->height, dec.info().orientation);
   return px;
 }

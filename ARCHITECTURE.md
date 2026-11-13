@@ -298,8 +298,10 @@ Backdrop write-back is replace = `clearRect` (no clip active) + `putImageData`
 `image_decoder.h` (`sniffImageFormat`, `readImageHeader`, `decodeImage(ByteSpan, densityHint) ->
 RefPtr<gfx::BitmapImage>`), `inflate.h` (raw/zlib/gzip inflate and deflate, streaming `Inflater`), `png.h` (decode
 and encode; real), `brotli.h` (wrapper over vendored decoder; real), `jpeg.h`, `gif.h`, `webp.h`, `bmp.h` (real decoders since wave 2:
-codec-jpeg, codec-webp, codec-gif-bmp-png). Decoders output straight-alpha RGBA8 in sRGB; embedded color profiles are ignored except that
-EXIF orientation is applied (CSS `image-orientation: from-image` default).
+codec-jpeg, codec-webp, codec-gif-bmp-png). Decoders output straight-alpha RGBA8 in sRGB. Embedded color information is converted to sRGB at decode time the way
+Chrome/skcms does with `--force-color-profile=srgb` (package `image-color`, `src/codec/color/`): PNG cICP, sRGB, iCCP, gAMA(+cHRM), JPEG
+APP2 ICC (RGB, Gray, CMYK/YCCK through the A2B lookup), WebP ICCP; alpha is never transformed, untagged and sRGB-equivalent images are untouched,
+and malformed profiles are ignored. EXIF orientation is applied (CSS `image-orientation: from-image` default).
 
 ### 3.7 fonts (`src/fonts/`)
 
@@ -1682,7 +1684,8 @@ Web-platform API decisions (each either has an owner or is excluded):
 Out of scope (not exposed to pages unless listed as a denial stub): audio/video decoding and playback, Media Source,
 WebCodecs, WebAudio, WebRTC, MediaStreams/capture, WebGL/WebGPU (`getContext('webgl')` returns null), service workers,
 shared workers, push/notifications/payment/credentials/WebAuthn, Bluetooth/USB/HID/Serial/NFC, WebXR, speech,
-printing/PDF output, accessibility tree, spellcheck, `hyphens: auto` dictionaries, ICC color management, CSS Paint/
+printing/PDF output, accessibility tree, spellcheck, `hyphens: auto` dictionaries, ICC color management beyond decoded
+images (CSS colors, canvas, video and SVG stay sRGB; images are covered by package `image-color`, section 3.6), CSS Paint/
 Layout/Animation worklets, Houdini custom layout, paged media layout, extensions, DevTools protocol. Denial stubs
 (deterministic, `webapi-device-stubs`): Permissions (`query` -> denied), Geolocation (error PERMISSION_DENIED),
 Notifications (`permission` "denied"), Clipboard read (rejects; write works in-process), `navigator.vibrate` (false),

@@ -5,7 +5,8 @@
 // (undecoded MCUs come out mid-gray, like Chrome). Arithmetic coding, lossless
 // and 12-bit streams are out of scope (browsers reject them too). Output is
 // opaque RGBA8; the IDCT, chroma upsampling and color conversion follow
-// libjpeg-turbo exactly (jidctint, fancy upsampling, jdcolor).
+// libjpeg-turbo exactly (jidctint, fancy upsampling, jdcolor). An embedded ICC profile
+// (APP2, assembled like iccjpeg.c) converts Gray, RGB and CMYK/YCCK files to sRGB (codec/color/).
 // The encoder is a baseline 4:2:0 JFIF writer for canvas toDataURL("image/jpeg").
 #pragma once
 

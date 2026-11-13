@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
+#include "codec/color/transform.h"
 #include "codec/webp/alpha.h"
 #include "codec/webp/vp8.h"
 #include "codec/webp/vp8l.h"
@@ -64,7 +66,8 @@ struct FrameInfo {
 };
 
 struct Container {
-  bool vp8x = false, animated = false, alphaFlag = false;
+  bool vp8x = false, animated = false, alphaFlag = false, iccFlag = false;
+  ByteSpan icc;  // ICCP chunk payload (only honored when the VP8X ICC flag is set, like libwebp's demuxer)
   int canvasWidth = 0, canvasHeight = 0;
   int loopCount = 0;
   ImageData image;  // still image
@@ -117,9 +120,12 @@ bool parseContainer(ByteSpan data, Container& c) {
       const uint8_t flags = chunk.payload[0];
       c.animated = flags & 0x02;
       c.alphaFlag = flags & 0x10;
+      c.iccFlag = flags & 0x20;
       c.canvasWidth = static_cast<int>(le24(&chunk.payload[4])) + 1;
       c.canvasHeight = static_cast<int>(le24(&chunk.payload[7])) + 1;
       if (static_cast<size_t>(c.canvasWidth) * c.canvasHeight > kMaxCanvasPixels) return false;
+    } else if (chunk.tag == fourcc("ICCP")) {
+      if (c.icc.empty()) c.icc = chunk.payload;
     } else if (chunk.tag == fourcc("ANIM")) {
       if (chunk.payload.size() >= 6) c.loopCount = chunk.payload[4] | (chunk.payload[5] << 8);
     } else if (chunk.tag == fourcc("ANMF") && c.animated) {
@@ -154,6 +160,16 @@ bool parseContainer(ByteSpan data, Container& c) {
   c.canvasHeight = h;
   c.alphaFlag = c.vp8x ? (c.alphaFlag || alpha) : alpha;
   return true;
+}
+
+// The embedded ICC profile as a converter to sRGB (Chrome applies it to every frame); nullptr when absent, not an RGB
+// profile, unparseable, or equivalent to sRGB.
+std::unique_ptr<color::Transform> profileTransform(const Container& c) {
+  if (!c.iccFlag || c.icc.empty()) return nullptr;
+  auto profile = color::parseIcc(c.icc);
+  if (!profile || profile->space != color::Space::Rgb) return nullptr;
+  auto t = color::Transform::create(*profile);
+  return t && !t->isSrgbEquivalent() ? std::move(t) : nullptr;
 }
 
 // Decodes one VP8 / VP8L (+ ALPH) image to straight RGBA. Data that ends early
@@ -206,6 +222,7 @@ void blendRow(uint8_t* src, const uint8_t* dst, int count) {
 }
 
 RefPtr<gfx::BitmapImage> decodeAnimation(const Container& c) {
+  const auto toSrgb = profileTransform(c);
   const int cw = c.canvasWidth, ch = c.canvasHeight;
   const size_t canvasBytes = static_cast<size_t>(cw) * ch * 4;
   Bytes canvas(canvasBytes), prevDisposed(canvasBytes, 0);
@@ -218,6 +235,7 @@ RefPtr<gfx::BitmapImage> decodeAnimation(const Container& c) {
     int w, h;
     Bytes pixels;
     if (!decodeImage(f.image, w, h, pixels) || w != f.width || h != f.height) break;
+    if (toSrgb) toSrgb->convertRgba(pixels.data(), pixels.size() / 4);
     // libwebp anim_decode.c IsKeyFrame: frames that can ignore the canvas below them.
     const bool fullFrame = f.width == cw && f.height == ch;
     bool key;
@@ -292,6 +310,7 @@ RefPtr<gfx::BitmapImage> decodeWebP(ByteSpan data) {
   int w = 0, h = 0;
   Bytes rgba;
   if (!decodeImage(c.image, w, h, rgba)) return nullptr;
+  if (auto toSrgb = profileTransform(c)) toSrgb->convertRgba(rgba.data(), rgba.size() / 4);
   return gfx::BitmapImage::create(makeRef<gfx::Bitmap>(w, h, std::move(rgba)));
 }
 

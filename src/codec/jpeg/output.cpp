@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <new>
 
+#include "codec/color/transform.h"
 #include "codec/jpeg/decoder.h"
 
 namespace web::codec::jpeg {
@@ -180,7 +181,7 @@ inline uint8_t mul255(int a, int b) { return static_cast<uint8_t>((a * b + 127) 
 
 }  // namespace
 
-bool Decoder::render(Bytes& rgba) {
+bool Decoder::render(Bytes& rgba, const color::Transform* cmykProfile) {
   if (!haveFrame_ || scanCount_ == 0) return false;
   const int W = info_.width, H = info_.height;
   try {
@@ -212,7 +213,8 @@ bool Decoder::render(Bytes& rgba) {
   for (int y = 0; y < std::min(H, info_.validRows); ++y) {  // the rows below stay transparent (truncated file)
     const uint8_t* p[4] = {};
     for (int i = 0; i < nc; ++i) p[i] = upsampleRow(comps_[static_cast<size_t>(i)], y, W, hmax_, vmax_, scratch[i]);
-    uint8_t* o = rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(W) * 4;
+    uint8_t* const rowStart = rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(W) * 4;
+    uint8_t* o = rowStart;
     for (int x = 0; x < W; ++x, o += 4) {
       o[3] = 255;
       switch (cs) {
@@ -225,7 +227,12 @@ bool Decoder::render(Bytes& rgba) {
           o[2] = clamp8(yy + tab.cbB[cb]);
           break;
         }
-        case ColorSpace::CMYK: {  // Adobe-style inverted CMYK (255 = no ink), as Chrome/Skia assume: R = C*K/255
+        case ColorSpace::CMYK: {
+          if (cmykProfile) {  // raw samples; the whole row is converted below
+            o[0] = p[0][x]; o[1] = p[1][x]; o[2] = p[2][x]; o[3] = p[3][x];
+            break;
+          }
+          // Adobe-style inverted CMYK (255 = no ink), as Chrome/Skia assume: R = C*K/255
           int k = p[3][x];
           o[0] = mul255(p[0][x], k);
           o[1] = mul255(p[1][x], k);
@@ -234,6 +241,13 @@ bool Decoder::render(Bytes& rgba) {
         }
         case ColorSpace::YCCK: {  // ycck_cmyk_convert: C = 255 - R(ycc) ..., K passes through
           int yy = p[0][x], cb = p[1][x], cr = p[2][x], k = p[3][x];
+          if (cmykProfile) {
+            o[0] = 255 - clamp8(yy + tab.crR[cr]);
+            o[1] = 255 - clamp8(yy + ((tab.cbG[cb] + tab.crG[cr]) >> 16));
+            o[2] = 255 - clamp8(yy + tab.cbB[cb]);
+            o[3] = static_cast<uint8_t>(k);
+            break;
+          }
           o[0] = mul255(255 - clamp8(yy + tab.crR[cr]), k);
           o[1] = mul255(255 - clamp8(yy + ((tab.cbG[cb] + tab.crG[cr]) >> 16)), k);
           o[2] = mul255(255 - clamp8(yy + tab.cbB[cb]), k);
@@ -241,6 +255,7 @@ bool Decoder::render(Bytes& rgba) {
         }
       }
     }
+    if (cmykProfile && (cs == ColorSpace::CMYK || cs == ColorSpace::YCCK)) cmykProfile->convertCmyk(rowStart, static_cast<size_t>(W), rowStart);
   }
   return true;
 }

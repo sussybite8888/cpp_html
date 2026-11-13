@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstring>
 
+#include <memory>
+
+#include "codec/color/transform.h"
 #include "codec/inflate.h"
 #include "codec/png/partial_inflate.h"
 
@@ -184,7 +187,7 @@ void writePixels(const std::vector<uint8_t>& raw, const Header& h, int passWidth
 // Decodes a zlib-compressed image (or APNG frame) stream. Truncated or corrupt streams yield the scanlines that
 // could be recovered (the rest stays transparent); nullptr when no scanline survives.
 RefPtr<gfx::Bitmap> decodeImageData(const Bytes& idat, const Header& h, const std::vector<uint8_t>& palette,
-                                    const std::vector<uint8_t>& trns) {
+                                    const std::vector<uint8_t>& trns, const color::Transform* toSrgb) {
   int channels = channelsFor(h.colorType);
   if (!channels) return nullptr;
   int bitsPerPixel = channels * h.bitDepth;
@@ -230,7 +233,65 @@ RefPtr<gfx::Bitmap> decodeImageData(const Bytes& idat, const Header& h, const st
     }
     if (good < static_cast<size_t>(p.hgt)) break;
   }
-  return any ? bitmap : nullptr;
+  if (!any) return nullptr;
+  if (toSrgb) toSrgb->convertRgba(bitmap->data(), static_cast<size_t>(h.width) * static_cast<size_t>(h.height));
+  return bitmap;
+}
+
+// Color management, in Chrome's precedence (Blink PNGImageDecoder over libpng): a usable cICP chunk (H.273 code points,
+// full-range RGB; probed: it beats sRGB, iCCP and gAMA); an sRGB chunk means sRGB and overrides everything below;
+// otherwise a usable iCCP profile; otherwise gAMA, with cHRM when it is also present (cHRM alone is ignored). A gAMA-only file whose gamma is within 5% of 1/2.2 counts as sRGB, which is what Chrome does (probed with
+// gAMA 43182..47727). A profile whose color space does not match the image (RGB profile on a gray image) is unusable.
+// Returns nullptr when the pixels already are sRGB or the color information is unusable.
+std::unique_ptr<color::Transform> pngTransform(const std::vector<Chunk>& chunks, const Header& h) {
+  bool srgb = false;
+  const ByteSpan* cicp = nullptr;
+  const ByteSpan* iccp = nullptr;
+  const ByteSpan* gama = nullptr;
+  const ByteSpan* chrm = nullptr;
+  for (const Chunk& c : chunks) {
+    if (c.type == tag("IDAT")) break;  // color chunks must precede the image data
+    if (c.type == tag("sRGB")) srgb = true;
+    if (c.type == tag("cICP") && c.data.size() >= 4 && !cicp) cicp = &c.data;
+    if (c.type == tag("iCCP") && !iccp) iccp = &c.data;
+    if (c.type == tag("gAMA") && c.data.size() >= 4 && !gama) gama = &c.data;
+    if (c.type == tag("cHRM") && c.data.size() >= 32 && !chrm) chrm = &c.data;
+  }
+  const bool grayImage = h.colorType == 0 || h.colorType == 4;
+  std::optional<color::Profile> profile;
+  if (cicp && (*cicp)[2] == 0 && (*cicp)[3] == 1) profile = color::profileFromCicp((*cicp)[0], (*cicp)[1]);
+  if (!profile && srgb) return nullptr;
+  if (!profile && iccp) {
+    ByteSpan d = *iccp;
+    size_t nameLen = 0;
+    while (nameLen < d.size() && d[nameLen] != 0) ++nameLen;
+    if (nameLen >= 1 && nameLen <= 79 && nameLen + 2 < d.size() && d[nameLen + 1] == 0) {
+      Bytes icc;
+      inflateZlibPartial(d.subspan(nameLen + 2), color::kMaxProfileBytes + 1, icc);
+      if (icc.size() <= color::kMaxProfileBytes) profile = color::parseIcc(icc);
+      if (profile && profile->space != (grayImage ? color::Space::Gray : color::Space::Rgb)) profile.reset();
+    }
+  }
+  if (!profile && gama) {
+    ByteReader g(*gama);
+    uint32_t value = g.u32be();
+    if (value == 0 || value > 0x7FFFFFFFu) return nullptr;
+    double gamma = value / 100000.0;
+    std::optional<color::Chromaticities> xy;
+    if (chrm) {
+      ByteReader r(*chrm);
+      double v[8];
+      for (double& x : v) x = r.u32be() / 100000.0;
+      color::Chromaticities c{v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]};
+      if (color::chromaticitiesValid(c)) xy = c;
+    }
+    if (!xy && std::fabs(gamma - 1 / 2.2) <= 0.05 / 2.2) return nullptr;
+    profile = color::profileFromGamma(gamma, xy ? &*xy : nullptr);
+  }
+  if (!profile) return nullptr;
+  auto t = color::Transform::create(*profile);
+  if (!t || t->isSrgbEquivalent()) return nullptr;
+  return t;
 }
 
 bool parseHeader(const std::vector<Chunk>& chunks, Header& h) {
@@ -296,7 +357,8 @@ RefPtr<gfx::Bitmap> decodePng(ByteSpan data) {
     else if (c.type == tag("tRNS")) trns.assign(c.data.begin(), c.data.end());
   }
   if (idat.empty()) return nullptr;
-  return decodeImageData(idat, h, palette, trns);
+  auto toSrgb = pngTransform(chunks, h);
+  return decodeImageData(idat, h, palette, trns, toSrgb.get());
 }
 
 namespace {
@@ -368,8 +430,9 @@ RefPtr<gfx::BitmapImage> decodePngImage(ByteSpan data) {
     }
   }
   if (idat.empty() && frames.empty()) return nullptr;
+  auto toSrgb = pngTransform(chunks, h);
   if (!haveActl || frames.empty()) {
-    auto bitmap = idat.empty() ? nullptr : decodeImageData(idat, h, palette, trns);
+    auto bitmap = idat.empty() ? nullptr : decodeImageData(idat, h, palette, trns, toSrgb.get());
     return bitmap ? gfx::BitmapImage::create(std::move(bitmap)) : nullptr;
   }
 
@@ -388,7 +451,7 @@ RefPtr<gfx::BitmapImage> decodePngImage(ByteSpan data) {
     Header fh = h;
     fh.width = static_cast<int>(f.width);
     fh.height = static_cast<int>(f.height);
-    auto pixels = decodeImageData(f.data, fh, palette, trns);
+    auto pixels = decodeImageData(f.data, fh, palette, trns, toSrgb.get());
     if (!pixels) break;
     if (prev) {
       int op = prev->dispose;
@@ -412,7 +475,7 @@ RefPtr<gfx::BitmapImage> decodePngImage(ByteSpan data) {
     prev = &f;
   }
   if (out.empty()) {
-    auto bitmap = idat.empty() ? nullptr : decodeImageData(idat, h, palette, trns);
+    auto bitmap = idat.empty() ? nullptr : decodeImageData(idat, h, palette, trns, toSrgb.get());
     return bitmap ? gfx::BitmapImage::create(std::move(bitmap)) : nullptr;
   }
   if (out.size() == 1) return gfx::BitmapImage::create(out[0].bitmap);

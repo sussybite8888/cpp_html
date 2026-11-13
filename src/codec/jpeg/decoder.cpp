@@ -52,6 +52,10 @@ bool Decoder::parse(bool scans) {
       case 0xE1:  // APP1 Exif
         if (!exifSeen_ && n >= 6 && std::memcmp(s, "Exif\0\0", 6) == 0) parseExif(s + 6, n - 6);
         break;
+      case 0xE2:  // APP2 "ICC_PROFILE\0", sequence number, chunk count (ICC.1 Annex B.4)
+        if (n > 14 && std::memcmp(s, "ICC_PROFILE\0", 12) == 0 && iccChunks_.size() < 256)
+          iccChunks_.push_back({s[12], s[13], ByteSpan(s + 14, n - 14)});
+        break;
       case 0xEE:  // APP14 Adobe: "Adobe", version, flags0, flags1, transform
         if (n >= 12 && std::memcmp(s, "Adobe", 5) == 0) {
           adobe_ = true;
@@ -186,6 +190,22 @@ bool Decoder::parseFrame(const uint8_t* s, size_t n, int marker) {
   info_.progressive = marker == 0xC2;
   haveFrame_ = true;
   return true;
+}
+
+Bytes Decoder::iccProfile() const {
+  if (iccChunks_.empty()) return {};
+  const int count = iccChunks_[0].count;
+  std::array<const IccChunk*, 256> bySeq{};
+  for (const IccChunk& c : iccChunks_) {
+    if (c.count != count || c.seq < 1 || c.seq > count || bySeq[static_cast<size_t>(c.seq)]) return {};  // iccjpeg.c rejects these
+    bySeq[static_cast<size_t>(c.seq)] = &c;
+  }
+  Bytes out;
+  for (int i = 1; i <= count; ++i) {
+    if (!bySeq[static_cast<size_t>(i)]) return {};  // missing chunk
+    out.insert(out.end(), bySeq[static_cast<size_t>(i)]->data.begin(), bySeq[static_cast<size_t>(i)]->data.end());
+  }
+  return out;
 }
 
 // Chooses the output color space the way libjpeg's default_decompress_parms does (jdapimin.c).

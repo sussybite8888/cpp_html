@@ -2,7 +2,9 @@
 // type patterns) and dispatches to the matching decoder. Every decoder is
 // written in-tree: PNG/APNG (png.h), JPEG baseline + progressive (jpeg.h),
 // GIF with animation (gif.h), WebP lossy/lossless/animated (webp.h), BMP and
-// ICO/CUR (bmp.h). AVIF, HEIC and TIFF are recognised (AVIF/HEIC) or ignored and never decoded. SVG is handled by the svg module, not here.
+// ICO/CUR (bmp.h). PNG, JPEG and WebP carry color management (embedded profiles and
+// PNG gamma/chromaticity/cICP chunks) and always return sRGB pixels; see codec/color/transform.h.
+// AVIF, HEIC and TIFF are recognised (AVIF/HEIC) or ignored and never decoded. SVG is handled by the svg module, not here.
 //
 // Decoders are tolerant: truncated or corrupt data yields the frames that
 // could be decoded, or nullptr if nothing usable was found. They never

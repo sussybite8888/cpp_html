@@ -1,7 +1,7 @@
 // PNG codec (ISO/IEC 15948). Decoder handles every color type and bit depth,
-// palettes with tRNS, Adam7 interlacing, gAMA/sRGB ignored (colors are taken
-// as sRGB like browsers do), and APNG animation (acTL/fcTL/fdAT). Output is a
-// straight-alpha RGBA8 Bitmap. The encoder writes 8-bit RGBA (or RGB when the
+// palettes with tRNS, Adam7 interlacing, color management (cICP, sRGB, iCCP, gAMA
+// with cHRM, converted to sRGB the way Chrome does; see codec/color/), and APNG animation
+// (acTL/fcTL/fdAT). Output is a straight-alpha RGBA8 Bitmap. The encoder writes 8-bit RGBA (or RGB when the
 // image is opaque) with adaptive per-row filtering and zlib compression.
 #pragma once
 

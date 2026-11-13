@@ -828,13 +828,13 @@ same-wave merge order of §1.1.
 - **Tests**: small test images (generated with `sips` or Chrome canvas) compared against reference RGBA dumps decoded by
   Chrome (store expected PNGs); corruption sweep.
 - **Acceptance**: `ctest --no-tests=error -R '^codec_unit$'`; max per-channel error <= 2 versus Chrome's decode on the test set.
-- **Out of scope**: color management, arithmetic coding, 12-bit.
+- **Out of scope**: color management (done by `image-color`), arithmetic coding, 12-bit.
 
 ### codec-webp: VP8, VP8L, alpha, animation
 
 - **Model** sonnet, high, verifier opus, est 5,000.
 - **Owns**: `src/codec/webp.{h,cpp}`, `src/codec/webp/**`, `src/codec/test/webp_test.cpp`, `tests/data/images/webp/**`.
-- **Scope**: RIFF container (VP8, VP8L, VP8X with ALPH, ANIM/ANMF, ICCP/EXIF ignored except orientation), VP8 lossy
+- **Scope**: RIFF container (VP8, VP8L, VP8X with ALPH, ANIM/ANMF, ICCP applied by `image-color`, EXIF ignored except orientation), VP8 lossy
   decoding per RFC 6386 (boolean decoder, intra prediction, DCT/WHT, loop filter simple and normal, segment maps,
   YUV420 to RGB with libwebp's upsampling), VP8L lossless (prefix codes, color cache, transforms: predictor, color,
   subtract-green, color-indexing), alpha plane (filtering, compressed/uncompressed), animation frames with blend and
@@ -851,7 +851,7 @@ same-wave merge order of §1.1.
 - **Scope**: GIF87a/89a LZW, interlace, transparency, disposal methods, NETSCAPE loop count, Chrome's 10 ms -> 100 ms
   delay rule; BMP (all header versions, 1/4/8/16/24/32 bpp, RLE4/RLE8, bitfields, top-down) and ICO/CUR (largest
   entry, PNG-in-ICO); PNG: Adam7 interlace, 16-bit, gray+alpha, tRNS, APNG (acTL/fcTL/fdAT with blend/dispose), gAMA/
-  iCCP ignored; `sniffImageFormat` for all formats incl. AVIF/HEIC detection (reported unsupported).
+  iCCP applied by `image-color`; `sniffImageFormat` for all formats incl. AVIF/HEIC detection (reported unsupported).
 - **Acceptance**: `ctest --no-tests=error -R '^codec_unit$'`; PngSuite-style cases (hand-picked small files) decode exactly.
 - **Out of scope**: AVIF, HEIC, TIFF (unsupported: decode returns null and `<img>` shows broken).
 

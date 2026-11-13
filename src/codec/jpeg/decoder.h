@@ -13,6 +13,10 @@
 #include "codec/jpeg/bitreader.h"
 #include "codec/jpeg/tables.h"
 
+namespace web::codec::color {
+class Transform;
+}
+
 namespace web::codec::jpeg {
 
 enum class ColorSpace : uint8_t { Gray, YCbCr, RGB, CMYK, YCCK };
@@ -49,7 +53,13 @@ class Decoder {
   bool sawScan() const { return scanCount_ > 0; }
 
   // Runs IDCT, upsampling and color conversion into straight-alpha RGBA (opaque), no orientation applied.
-  bool render(Bytes& rgba);
+  // `cmykProfile` (CMYK and YCCK files only) replaces the naive CMYK -> RGB formula with the profile's A2B transform.
+  bool render(Bytes& rgba, const color::Transform* cmykProfile = nullptr);
+
+  // The embedded ICC profile assembled from the APP2 "ICC_PROFILE" markers seen before the first scan, following
+  // libjpeg's iccjpeg.c (the reader Chrome uses): every chunk 1..N present exactly once with a consistent count, in any
+  // order; otherwise empty.
+  Bytes iccProfile() const;
 
  private:
   int nextMarker();
@@ -63,7 +73,13 @@ class Decoder {
   bool needsContextRows() const;
   void chooseColorSpace();
 
+  struct IccChunk {
+    int seq, count;
+    ByteSpan data;
+  };
+
   ByteSpan d_;
+  std::vector<IccChunk> iccChunks_;
   size_t pos_ = 0;
   StreamInfo info_;
   bool haveFrame_ = false;
