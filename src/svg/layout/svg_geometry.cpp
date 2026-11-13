@@ -305,31 +305,32 @@ gfx::AffineTransform elementTransform(const SVGElement& e, const style::Computed
   // CSS Transforms 1 §6.1 transform-box: SVG elements default to view-box, the nearest viewport at the user-space
   // origin; fill-box and content-box use the object bounding box, stroke-box and border-box the stroke box.
   gfx::DoubleRect reference;
+  // An attribute transform about the user-space origin (the UA default) needs no reference box.
+  const style::TransformOrigin zeroOrigin{style::Length::fixed(0), style::Length::fixed(0), 0};
+  const bool needsReference = css || !(s.transformOrigin() == zeroOrigin);
   switch (s.transformBox()) {
     case style::ETransformBox::FillBox:
     case style::ETransformBox::ContentBox:
-      if (css || !(s.transformOrigin() == style::TransformOrigin())) reference = objectBoundingBoxOf(e).value_or(gfx::DoubleRect());
+      if (needsReference) reference = objectBoundingBoxOf(e).value_or(gfx::DoubleRect());
       break;
     case style::ETransformBox::StrokeBox:
     case style::ETransformBox::BorderBox:
-      if (css || !(s.transformOrigin() == style::TransformOrigin())) reference = boundingBoxOf(e, {true, true, false, false}).value_or(gfx::DoubleRect());
+      if (needsReference) reference = boundingBoxOf(e, {true, true, false, false}).value_or(gfx::DoubleRect());
       break;
     case style::ETransformBox::ViewBox: {
       // Only percentages need the size (an attribute transform about the initial origin needs nothing).
       const bool percentages = s.transformOrigin().x.hasPercent() || s.transformOrigin().y.hasPercent() || s.transform().hasPercent() ||
                                (s.translate() && s.translate()->hasPercent());
-      if ((css || !(s.transformOrigin() == style::TransformOrigin())) && percentages) {
+      if (needsReference && percentages) {
         const gfx::DoubleSize vp = viewportSizeFor(e);
         reference = {0, 0, vp.width, vp.height};
       }
       break;
     }
   }
-  // Blink's svg.css gives SVG elements `transform-origin: 0 0`, which the UA sheet here does not carry yet, so the
-  // computed 50% 50% is ambiguous. Under a `transform` attribute it stands for that UA rule; with CSS transforms it is
-  // taken as written, since authors who transform SVG content in CSS nearly always set the origin (`center`).
-  style::TransformOrigin origin = s.transformOrigin();
-  if (!css && origin == style::TransformOrigin()) origin = {style::Length::fixed(0), style::Length::fixed(0), 0};
+  // The UA sheet's `transform-origin: 0 0` (svg.css) makes the user-space origin the default; an author origin applies
+  // to the `transform` attribute too, which Blink maps to the transform property.
+  const style::TransformOrigin& origin = s.transformOrigin();
   const double zoom = zoomOf(s);
   gfx::AffineTransform m;
   if (css) {

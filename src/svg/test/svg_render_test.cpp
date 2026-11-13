@@ -9,6 +9,8 @@
 
 #include "canvas.h"
 #include "dom/document.h"
+#include "dom/geometry/dom_matrix.h"
+#include "dom/geometry/dom_rect.h"
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "framework/test.h"
@@ -189,19 +191,54 @@ TEST(SvgLayout, DomChangesReachTheObjects) {
   rect->setAttribute(AtomicString("height"), AtomicString("20"), es);
   rect->setAttribute(AtomicString("x"), AtomicString("5"), es);
   p.el("s").appendChild(rect, es);   // straight into the root, which the tree builder cannot reach
-  p.update();
-  EXPECT_TRUE(p.el("added").layoutObject() == nullptr);
-  RefPtr<gfx::Bitmap> first = p.paint();   // painted from the DOM at once; the paint asks for a layout
-  EXPECT_PIXEL(first, 20, 10, gfx::Color::black());
-  EXPECT_TRUE(p.el("s").layoutObject()->needsLayout());
+  EXPECT_TRUE(p.el("s").layoutObject()->needsLayout());   // the child list change invalidates the root
   p.update();   // the root's layout reconciles its objects
   ASSERT_TRUE(p.el("added").layoutObject() != nullptr);
+  RefPtr<gfx::Bitmap> first = p.paint();
+  EXPECT_PIXEL(first, 20, 10, gfx::Color::black());
   expectRect(p.box("added"), 5, 0, 30, 20);
   p.el("g").remove();
   p.update();
   EXPECT_TRUE(p.doc->getElementById(AtomicString("g")) == nullptr);
   RefPtr<gfx::Bitmap> px = p.paint();
   EXPECT_PIXEL(px, 20, 10, gfx::Color::black());
+}
+
+// Frameworks update SVG charts and icons through setAttribute on non-presentation attributes: each such change must
+// leave layout dirty (so the frame lays out and paints again), and the next paint must show it.
+TEST(SvgLayout, NonPresentationAttributeChangesInvalidate) {
+  Page p("<svg id=defs width=0 height=0 style='position:absolute'><linearGradient id=lg><stop id=st offset=1 stop-color='rgb(0,0,255)'/>"
+         "<stop offset=1 stop-color='rgb(255,0,0)'/></linearGradient></svg>"
+         "<svg id=s width=200 height=100 viewBox='0 0 200 100'><polygon id=pg points='0,0 10,0 10,10 0,10' fill='rgb(0,0,255)'/>"
+         "<path id=pa d='M20 0h10v10h-10z' fill='rgb(0,0,255)'/><line id=ln x1=40 y1=5 x2=45 y2=5 stroke='rgb(0,0,255)' stroke-width='10'/>"
+         "<rect x=60 width=40 height='10' fill='url(#lg)'/></svg>",
+         "", 200, 100);
+  RefPtr<gfx::Bitmap> before = p.paint();
+  EXPECT_PIXEL(before, 15, 5, kWhite);
+  EXPECT_PIXEL(before, 35, 5, kWhite);
+  EXPECT_PIXEL(before, 55, 5, kWhite);
+  EXPECT_PIXEL(before, 90, 5, kBlue);
+  EXPECT_PIXEL(before, 150, 80, kWhite);
+  IgnoredExceptionState es;
+  struct Change { const char* id; const char* name; const char* value; };
+  const Change changes[] = {{"pg", "points", "0,0 20,0 20,10 0,10"}, {"pa", "d", "M20 0h20v10h-20z"}, {"ln", "x2", "60"},
+                            {"st", "offset", "0"}, {"s", "viewBox", "0 0 100 50"}};
+  for (const Change& c : changes) {
+    EXPECT_FALSE(p.view->selfOrDescendantNeedsLayout()) << c.name;
+    p.el(c.id).setAttribute(AtomicString(c.name), AtomicString(c.value), es);
+    EXPECT_TRUE(p.view->selfOrDescendantNeedsLayout()) << c.name;   // the frame runs layout and paint again
+    p.update();
+  }
+  RefPtr<gfx::Bitmap> after = p.paint();   // viewBox 0 0 100 50: everything twice as large
+  EXPECT_PIXEL(after, 30, 10, kBlue);      // the wider polygon
+  EXPECT_PIXEL(after, 70, 10, kBlue);      // the wider path
+  EXPECT_PIXEL(after, 110, 10, kBlue);     // the longer line
+  EXPECT_GT(after->pixel(160, 10).r8(), 100);   // offset 0: blue to red across the bar, no longer all blue
+  EXPECT_LT(static_cast<int>(after->pixel(160, 10).b8()), 160);
+  // A stop added to a gradient (which has no layout object) also invalidates.
+  RefPtr<dom::Element> stop = p.doc->createElementNS(AtomicString("http://www.w3.org/2000/svg"), AtomicString("stop"), es);
+  p.el("lg").appendChild(stop, es);
+  EXPECT_TRUE(p.view->selfOrDescendantNeedsLayout());
 }
 
 // --- painting ----------------------------------------------------------------------------------------------------------
@@ -413,6 +450,52 @@ TEST(SvgGeometry, BBoxCTMAndBoundingClientRect) {
   EXPECT_FALSE(bridge->isPointInStroke(static_cast<SVGGeometryElement&>(r), {10, 15}).value_or(true));
 }
 
+// Chrome 157, tests/probes/svg-layout-paint/ctm.chrome.json: a nested svg's own viewport transform is part of its
+// getCTM and getScreenCTM; a use's x/y is in neither, and is in its getBBox.
+TEST(SvgGeometry, NestedSvgAndUseCTMs) {
+  Page p("<div style='padding:5px 0 0 3px'><svg width=200 height=100 viewBox='0 0 100 50'><defs><symbol id=s>"
+         "<rect width=20 height='20'/></symbol></defs><svg id=n x=60 y=25 width=30 height=20 viewBox='0 0 10 10' "
+         "preserveAspectRatio='xMaxYMin slice'><rect width=10 height='10'/></svg><use id=u href='#s' x=30 y='4'/></svg></div>");
+  auto& n = static_cast<SVGGraphicsElement&>(p.el("n"));
+  auto& u = static_cast<SVGGraphicsElement&>(p.el("u"));
+  const auto expectMatrix = [](RefPtr<dom::DOMMatrix> m, std::initializer_list<double> want) {
+    const double* w = want.begin();
+    EXPECT_NEAR(m->a(), w[0], 1e-6);
+    EXPECT_NEAR(m->b(), w[1], 1e-6);
+    EXPECT_NEAR(m->c(), w[2], 1e-6);
+    EXPECT_NEAR(m->d(), w[3], 1e-6);
+    EXPECT_NEAR(m->e(), w[4], 1e-6);
+    EXPECT_NEAR(m->f(), w[5], 1e-6);
+  };
+  expectMatrix(n.getCTM(), {6, 0, 0, 6, 120, 50});
+  expectMatrix(n.getScreenCTM(), {6, 0, 0, 6, 123, 55});
+  expectMatrix(u.getCTM(), {2, 0, 0, 2, 0, 0});
+  expectMatrix(u.getScreenCTM(), {2, 0, 0, 2, 3, 5});
+  RefPtr<dom::DOMRect> box = u.getBBox(SVGBoundingBoxOptions());
+  EXPECT_NEAR(box->x(), 30, 1e-6);
+  EXPECT_NEAR(box->y(), 4, 1e-6);
+  EXPECT_NEAR(box->width(), 20, 1e-6);
+  RefPtr<dom::DOMRect> nested = n.getBBox(SVGBoundingBoxOptions());
+  EXPECT_NEAR(nested->width(), 10, 1e-6);
+}
+
+// Blink's svg.css `*:not(svg), *:not(foreignObject) > svg { transform-origin: 0 0 }`
+// (tests/probes/svg-layout-paint/transform-origin.chrome.json): SVG content turns about the user-space origin, an
+// outermost svg and an svg in a foreignObject about their centre; HTML is untouched. A CSS rotate without an author
+// origin turns about (0, 0) as in Chrome.
+TEST(SvgGeometry, UaTransformOriginOfSvgElements) {
+  Page p("<div id=d></div><svg id=o width=100 height=100><g id=g><rect id=r width=10 height=10 fill='rgb(0,0,255)' "
+         "style='transform:rotate(90deg)'/></g><svg id=n></svg><foreignObject width=50 height=50><svg id=f "
+         "xmlns='http://www.w3.org/2000/svg'></svg></foreignObject></svg>");
+  const style::TransformOrigin zero{style::Length::fixed(0), style::Length::fixed(0), 0};
+  for (const char* id : {"g", "r", "n"}) EXPECT_TRUE(p.el(id).computedStyle()->transformOrigin() == zero) << id;
+  for (const char* id : {"d", "o", "f"}) EXPECT_TRUE(p.el(id).computedStyle()->transformOrigin() == style::TransformOrigin()) << id;
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 5, 5, kWhite);   // rotated about (0, 0): the square is now left of the svg
+  EXPECT_PIXEL(px, 15, 5, kWhite);
+  EXPECT_PIXEL(px, 95, 5, kWhite);   // where a rotation about the view box centre would put it
+}
+
 TEST(SvgGeometry, ShapeRulesOfSvg2) {
   Page p("<svg width=200 height=100><rect id=a width=40 height=20 rx='30'/><rect id=b width=0 height='20'/>"
          "<ellipse id=e cx=10 cy=10 rx='5'/><circle id=z r='-1'/><path id=n d='M 0 0'/><polyline id=pl points='0,0 10,10 20'/></svg>");
@@ -464,7 +547,9 @@ TEST(SvgImage, IntrinsicSizeAndRenderingAtDeviceScale) {
   ASSERT_TRUE(raster != nullptr);
   EXPECT_EQ(raster->width(), 80);
   EXPECT_EQ(used, 2.0);
-  // Without a viewBox the content is not scaled: laid out at the container size, drawn 1:1 (Blink's SVGImage).
+  // Without a viewBox, a root with a width and height gets a synthesized viewBox with preserveAspectRatio none (Blink's
+  // SVGSVGElement::CurrentViewBoxRect for SVGImage): the content scales to the container, non-uniformly when the
+  // ratio differs.
   RefPtr<SVGImage> fixed = SVGImage::create(asBytes(std::string("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>"
                                                                 "<rect width='10' height='10' fill='blue'/></svg>")),
                                             url::URL::parse(std::string_view("about:blank")));
@@ -472,7 +557,44 @@ TEST(SvgImage, IntrinsicSizeAndRenderingAtDeviceScale) {
   RefPtr<gfx::Bitmap> big = fixed->render({40, 40}, 1);
   ASSERT_TRUE(big != nullptr);
   EXPECT_PIXEL(big, 5, 5, kBlue);
-  EXPECT_EQ(big->pixel(20, 20).a8(), 0);
+  EXPECT_PIXEL(big, 35, 35, kBlue);
+}
+
+// Chrome 157 (tests/probes/svg-layout-paint/image-no-viewbox.html, DPR 1 and 2): a 40x20 image with no viewBox, left half
+// red, right half blue. <img width=80> and background-size:80px 40px draw it at 80x40; an 80x80 box (object-fit fill or
+// background-size 80px 80px) stretches it, red on the left half over the full height.
+TEST(SvgImage, NoViewBoxScalesToItsBox) {
+  registerSVGModule();
+  RefPtr<SVGImage> image = SVGImage::create(asBytes(std::string("<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>"
+                                                                "<rect width='20' height='20' fill='red'/>"
+                                                                "<rect x='20' width='20' height='20' fill='blue'/></svg>")),
+                                            url::URL::parse(std::string_view("about:blank")));
+  ASSERT_TRUE(image != nullptr);
+  EXPECT_NEAR(*image->intrinsicSize().aspectRatio, 2.f, 1e-6);
+  for (int dpr = 1; dpr <= 2; ++dpr) {
+    for (int boxHeight : {40, 80}) {
+      ::Canvas canvas(100 * dpr, 100 * dpr);
+      gfx::ExtCanvas ext(canvas);
+      ext.clear(gfx::Color::white());
+      ext.setTransform(gfx::AffineTransform::scaling(dpr, dpr));
+      image->draw(ext, gfx::Rect(0, 0, 80, static_cast<float>(boxHeight)), gfx::Rect(0, 0, 40, 20), true, 0);
+      RefPtr<gfx::Bitmap> px = ext.readPixels(gfx::IntRect(0, 0, 100 * dpr, 100 * dpr));
+      EXPECT_PIXEL(px, 38 * dpr, (boxHeight - 2) * dpr, kRed) << " dpr " << dpr << " box height " << boxHeight;
+      EXPECT_PIXEL(px, 42 * dpr, (boxHeight - 2) * dpr, kBlue) << " dpr " << dpr << " box height " << boxHeight;
+      EXPECT_PIXEL(px, 78 * dpr, 2 * dpr, kBlue) << " dpr " << dpr << " box height " << boxHeight;
+      EXPECT_PIXEL(px, 82 * dpr, 2 * dpr, kWhite) << " dpr " << dpr << " box height " << boxHeight;
+      EXPECT_PIXEL(px, 10 * dpr, (boxHeight + 2) * dpr, kWhite) << " dpr " << dpr << " box height " << boxHeight;
+    }
+  }
+  // A percentage height takes its share of the container: width 40, height 50% in a 80x40 container is a viewBox of
+  // 0 0 40 20 again.
+  RefPtr<SVGImage> half = SVGImage::create(asBytes(std::string("<svg xmlns='http://www.w3.org/2000/svg' width='40' height='50%'>"
+                                                               "<rect width='40' height='20' fill='blue'/></svg>")),
+                                           url::URL::parse(std::string_view("about:blank")));
+  ASSERT_TRUE(half != nullptr);
+  RefPtr<gfx::Bitmap> full = half->render({80, 40}, 1);
+  ASSERT_TRUE(full != nullptr);
+  EXPECT_PIXEL(full, 78, 38, kBlue);
 }
 
 TEST(SvgImage, HostileImagesStayBounded) {
@@ -607,6 +729,25 @@ TEST(SvgRobustness, NestedMasksPatternsAndMarkersStayBounded) {
   for (int y = 200; y < 300; ++y)
     for (int x = 0; x < 200; ++x) blue += near(px->pixel(x, y), kBlue, 40);
   EXPECT_GT(blue, 4);
+}
+
+// The verifier's slow case: masks fanning out 3 ways, nested 13 deep, each layer the size of the svg. Without an area
+// budget the 10000 mask recordings rasterize as 10000 full-size layers (150 s at DPR 2); the layer area is bounded.
+TEST(SvgRobustness, MaskFanOutRastersInBoundedTime) {
+  std::string masks = "<mask id=m0 maskUnits=userSpaceOnUse x=0 y=0 width=400 height=300><rect width=400 height=300 fill='white'/></mask>";
+  for (int k = 1; k <= 13; ++k) {
+    masks += "<mask id=m" + std::to_string(k) + " maskUnits=userSpaceOnUse x=0 y=0 width=400 height=300>";
+    for (int i = 0; i < 3; ++i) masks += "<rect width=400 height=300 fill='white' mask='url(#m" + std::to_string(k - 1) + ")'/>";
+    masks += "</mask>";
+  }
+  Page p("<svg id=a width=400 height=300><defs>" + masks + "</defs><rect width=400 height=300 fill=blue mask='url(#m13)'/></svg>", "",
+         400, 300);
+  const auto start = std::chrono::steady_clock::now();
+  RefPtr<gfx::Bitmap> px = p.paint(2);
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  std::cout << "3-way mask fan-out, 13 deep, DPR 2: " << ms << " ms\n";
+  ASSERT_TRUE(px != nullptr);
+  EXPECT_LT(ms, 15000);   // about 3 s in a Release build
 }
 
 TEST(SvgRobustness, PatternTilesAndMarkerRecordsAreShared) {

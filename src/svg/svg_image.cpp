@@ -32,6 +32,12 @@ struct SVGImage::Document {
   bool built = false;
   AtomicString authorStyle;   // the root's own style attribute, which the container size is appended to
   gfx::DoubleSize laidOutAt{-1, -1};
+  // Blink's SVGSVGElement::CurrentViewBoxRect/CurrentPreserveAspectRatio for an SVGImage root without a valid viewBox:
+  // a viewBox of the root's width and height (each an absolute length, or a fraction of the container) is synthesized,
+  // with preserveAspectRatio none, so the content scales to the container instead of being cut off.
+  bool synthesizeViewBox = false;
+  std::optional<double> fixedWidth, fixedHeight;
+  double widthFraction = 1, heightFraction = 1;
 
   ~Document() {
     view.reset();
@@ -50,6 +56,12 @@ struct SVGImage::Document {
     dom::Element* r = root();
     if (!r) return;
     char buffer[160];
+    const double vw = fixedWidth ? *fixedWidth : widthFraction * size.width, vh = fixedHeight ? *fixedHeight : heightFraction * size.height;
+    if (synthesizeViewBox && vw > 0 && vh > 0 && std::isfinite(vw) && std::isfinite(vh)) {
+      std::snprintf(buffer, sizeof(buffer), "0 0 %.6g %.6g", vw, vh);
+      r->setAttribute(dom::QualifiedName::attribute(AtomicString("viewBox")), AtomicString(buffer));
+      r->setAttribute(dom::QualifiedName::attribute(AtomicString("preserveAspectRatio")), AtomicString("none"));
+    }
     std::snprintf(buffer, sizeof(buffer), ";width:%.4fpx !important;height:%.4fpx !important;display:block !important", size.width, size.height);
     std::string style = authorStyle.isNull() ? std::string() : authorStyle.toUtf8();
     style += buffer;
@@ -92,18 +104,27 @@ RefPtr<SVGImage> SVGImage::create(ByteSpan data, const url::URL& url) {
   d->doc->setSelectorEngine(d->engine.get());
   d->view = std::make_unique<layout::LayoutView>(*d->doc, *d->engine);
   // Natural size (CSS Images 3 §4, Blink's SVGSVGElement::IntrinsicWidth/Height): absolute lengths only.
-  auto dimension = [&](const char* attribute) -> std::optional<float> {
+  auto dimension = [&](const char* attribute, double* fraction = nullptr) -> std::optional<float> {
     SVGLengthValue v;
-    if (!parseLength(root->getAttribute(AtomicString(attribute)).view(), v) || v.unit == SVGLengthType::Percentage || v.number < 0)
+    if (!parseLength(root->getAttribute(AtomicString(attribute)).view(), v) || v.number < 0) return std::nullopt;
+    if (v.unit == SVGLengthType::Percentage) {
+      if (fraction) *fraction = v.number / 100;
       return std::nullopt;
+    }
     double px = 0;
     if (!SVGLengthContext(static_cast<const SVGElement*>(root)).resolve(v, SVGLengthMode::Other, px) || !std::isfinite(px)) return std::nullopt;
     return static_cast<float>(px);
   };
-  image->intrinsic_.width = dimension("width");
-  image->intrinsic_.height = dimension("height");
-  if (std::optional<gfx::DoubleRect> box = viewBoxOf(*root); box && box->width > 0 && box->height > 0)
-    image->intrinsic_.aspectRatio = static_cast<float>(box->width / box->height);
+  image->intrinsic_.width = dimension("width", &d->widthFraction);
+  image->intrinsic_.height = dimension("height", &d->heightFraction);
+  const std::optional<gfx::DoubleRect> viewBox = viewBoxOf(*root);
+  if (!viewBox && (image->intrinsic_.width || image->intrinsic_.height || d->widthFraction != 1 || d->heightFraction != 1)) {
+    d->synthesizeViewBox = true;
+    d->fixedWidth = image->intrinsic_.width;
+    d->fixedHeight = image->intrinsic_.height;
+  }
+  if (viewBox && viewBox->width > 0 && viewBox->height > 0)
+    image->intrinsic_.aspectRatio = static_cast<float>(viewBox->width / viewBox->height);
   else if (image->intrinsic_.width && image->intrinsic_.height && *image->intrinsic_.height > 0)
     image->intrinsic_.aspectRatio = *image->intrinsic_.width / *image->intrinsic_.height;
   // Nothing at all to size by: Blink's SVGImage reports the 300x150 default object size (img.naturalWidth is 300).

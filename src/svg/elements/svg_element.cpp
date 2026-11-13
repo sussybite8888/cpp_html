@@ -159,6 +159,10 @@ void SVGElement::attributeChanged(const dom::AttributeModification& mod) {
   // the elements, resource references, viewBox, points, transform. The style engine does the same for presentation
   // attributes; the rest is picked up here so the next rendering update repaints the SVG.
   if (local != "id" && local != "class" && local != "style") setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+  // A style difference relays out; the rest (x1, points, viewBox, offset, href, id ...) may change the picture with
+  // none, so the layout bridge invalidates the outermost svg (or, for an unrendered resource, the page).
+  if (local != "class" && local != "style" && isConnected())
+    if (SVGLayoutBridge* bridge = svgLayoutBridge()) bridge->elementChanged(*this);
   if (!corresponding_ && isConnected()) SVGUseElement::targetChanged(document(), *this);
 }
 
@@ -174,6 +178,9 @@ void SVGElement::removedFrom(dom::ContainerNode& insertionPoint) {
 
 void SVGElement::childrenChanged(const ChildrenChange& change) {
   dom::Element::childrenChanged(change);
+  // A gradient's stops, a clipPath's or marker's content: resources have no layout objects for the tree builder to see.
+  if (isConnected())
+    if (SVGLayoutBridge* bridge = svgLayoutBridge()) bridge->elementChanged(*this);
   if (!corresponding_ && isConnected()) SVGUseElement::targetChanged(document(), *this);
 }
 
@@ -376,6 +383,7 @@ gfx::AffineTransform computeCTM(const SVGGraphicsElement& self, bool toScreen) {
   for (const dom::Element* e = &self; e && e->isSVGElement(); e = parentOrHost(*e)) {
     const auto& svgEl = static_cast<const SVGElement&>(*e);
     if (const auto* viewport = dynamic_cast<const SVGSVGElement*>(e)) ctm = viewport->viewportTransform() * ctm;
+    else if (const auto* use = dynamic_cast<const SVGUseElement*>(e)) ctm = use->SVGGraphicsElement::localTransform() * ctm;   // Blink: x/y stay out
     else ctm = svgEl.localTransform() * ctm;
     if (e == stop) break;
   }

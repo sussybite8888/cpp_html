@@ -71,6 +71,7 @@ struct SVGPaintShared {
   using Key = std::tuple<const void*, const void*, std::array<double, 10>>;
   size_t work = 0;
   size_t instances = 0;
+  double maskArea = 0;   // CSS px² of the mask layers recorded (each is rasterized as its own layer)
   std::map<Key, Record> records;
 };
 
@@ -105,6 +106,9 @@ class SVGPainter {
   static constexpr size_t kMaxElements = 1000000;
   // Mask, pattern-tile and marker-content recordings per outermost svg (hostile nesting multiplies them).
   static constexpr size_t kMaxResourceInstances = 10000;
+  // The area of mask layers per outermost svg (CSS px², each region clamped to the svg's size): the raster cost of a
+  // mask is its layer's area, so hostile fan-outs of large masks stop here (about 20 window-sized layers).
+  static constexpr double kMaxMaskArea = 2.5e7;
   size_t work() const { return shared_->work; }
   size_t resourceInstances() const { return shared_->instances; }
 

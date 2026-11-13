@@ -40,6 +40,7 @@ class SVGLayoutBridgeImpl final : public SVGLayoutBridge {
   std::optional<gfx::AffineTransform> screenCTM(const SVGGraphicsElement&) override;
   std::optional<gfx::DoubleSize> viewportSize(const SVGSVGElement&) override;
   std::optional<bool> isPointInStroke(const SVGGeometryElement&, gfx::DoublePoint) override;
+  void elementChanged(const SVGElement&) override;
 };
 
 }  // namespace web::svg

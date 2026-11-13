@@ -13,6 +13,7 @@
 
 namespace web::svg {
 
+class SVGElement;
 class SVGGraphicsElement;
 class SVGGeometryElement;
 class SVGSVGElement;
@@ -31,6 +32,9 @@ class SVGLayoutBridge {
   virtual std::optional<gfx::DoubleSize> viewportSize(const SVGSVGElement&) { return std::nullopt; }
   // SVG 2 §9.2 isPointInStroke(): the exact stroke geometry (computed stroke properties); nullopt: no stroke known.
   virtual std::optional<bool> isPointInStroke(const SVGGeometryElement&, gfx::DoublePoint) { return std::nullopt; }
+  // A connected element's non-presentation attribute (geometry, points, d, viewBox, href, resource attributes, id) or
+  // child list changed: what is drawn may differ although no computed style does, so layout and paint must run again.
+  virtual void elementChanged(const SVGElement&) {}
 };
 
 // SVG 2 §11.5 text content queries; every method returns nullopt when the text has no layout.

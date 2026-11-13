@@ -20,6 +20,7 @@
 #include "svg/dom_types/svg_length_context.h"
 #include "svg/elements/svg_elements.h"
 #include "svg/layout/layout_svg_foreign_object.h"
+#include "svg/layout/layout_svg_root.h"
 #include "svg/layout/svg_geometry.h"
 #include "svg/layout/svg_image_loader.h"
 #include "svg/layout/svg_text_hooks.h"
@@ -203,7 +204,7 @@ std::optional<paint::LayerParams> SVGPainter::effectLayer(const SVGElement& e, c
   // CSS Masking 1 §7: mask: url(#m) on an SVG element is a <mask> rendered over the element's group.
   if (const SVGElement* mask = maskElementOf(e, s)) {
     // Out of mask recordings (hostile nesting): the element is not painted rather than painted unmasked.
-    if (!takeInstance()) {
+    if (shared_->maskArea >= kMaxMaskArea || !takeInstance()) {
       paint::LayerParams hidden;
       hidden.opacity = 0;
       return hidden;
@@ -607,6 +608,12 @@ bool SVGPainter::recordMask(const SVGElement& mask, const gfx::DoubleRect& bbox,
     w *= bbox.width;
     h *= bbox.height;
   }
+  // The layer's raster cost: the region's area under the CTM, at most the outermost svg's (the layer is clipped to it).
+  double area = std::fabs(ctm.a * ctm.d - ctm.b * ctm.c) * std::max(0.0, w) * std::max(0.0, h);
+  if (const LayoutSVGRoot* root = rootLayoutOf(mask))
+    if (std::optional<gfx::DoubleSize> size = root->contentSize(); size && size->width * size->height > 0)
+      area = std::min(area, size->width * size->height);
+  shared_->maskArea += std::isfinite(area) ? std::max(area, 1.0) : kMaxMaskArea;
   SVGPainter content(SVGPaintTarget{&builder, target_.trees, target_.plane, target_.transformNode, target_.animationTime}, *this);
   if (w > 0 && h > 0 && !(contentBBox && (bbox.width <= 0 || bbox.height <= 0))) {
     SVGPaintState ms;

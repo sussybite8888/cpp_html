@@ -18,10 +18,13 @@ promise_test(function() {
   assert_equals(use.href.baseVal, '#r');
   assert_equals(use.shadowRoot, null, 'the instance root is closed');
   return settle().then(function() {
+    // Chrome keeps the use's x/y out of its CTM and inside its bounding box (tests/probes/svg-layout-paint/ctm.chrome.json).
     var m = use.getCTM();
-    assert_equals(m.e, 5, 'the use translates its instance by x/y');
-    assert_equals(m.f, 6);
+    assert_equals(m.e, 0, 'x/y are not part of the use element\'s CTM');
+    assert_equals(m.f, 0);
     var b = use.getBBox();
+    assert_equals(b.x, 5, 'the instance is translated by x/y in the use\'s user space');
+    assert_equals(b.y, 6);
     assert_equals(b.width, 10, 'the use boxes its instance');
     assert_equals(b.height, 10);
     d.remove();
@@ -58,7 +61,7 @@ promise_test(function() {
   var use = d.querySelector('#u');
   return settle().then(function() {
     var b = use.getBBox();
-    assert_equals(b.width, 10, 'the symbol becomes an svg element holding its children');
+    assert_equals(b.width, 50, 'the symbol becomes an svg element holding its children (tests/probes/svg-layout-paint/bbox.chrome.json)');
     d.remove();
   });
 }, 'use of a symbol');

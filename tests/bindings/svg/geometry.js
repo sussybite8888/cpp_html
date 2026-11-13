@@ -5,14 +5,22 @@ function el(name, attrs) {
   for (var k in attrs || {}) e.setAttribute(k, attrs[k]);
   return e;
 }
+// getBBox answers from layout: Blink gives an element outside the document the empty box
+// (tests/probes/svg-layout-paint/bbox.chrome.json "detached"), so the boxes are measured in a rendered svg.
+function attach(e) {
+  var host = document.createElementNS(NS, 'svg');
+  document.body.appendChild(host);
+  host.appendChild(e);
+  return e;
+}
 
 test(function() {
-  var r = el('rect', { x: '5', y: '6', width: '20', height: '10' });
+  var r = attach(el('rect', { x: '5', y: '6', width: '20', height: '10' }));
   var b = r.getBBox();
   assert_true(b instanceof DOMRect);
   assert_equals([b.x, b.y, b.width, b.height].join(), '5,6,20,10');
   assert_equals(r.getBBox({ stroke: true }).width, 20, 'no layout: the fill box');
-  var c = el('circle', { cx: '10', cy: '10', r: '5' });
+  var c = attach(el('circle', { cx: '10', cy: '10', r: '5' }));
   assert_approx_equals(c.getBBox().width, 10, 0.01);
   var line = el('line', { x1: '0', y1: '0', x2: '30', y2: '40' });
   assert_equals(line.getTotalLength(), 50);
@@ -25,7 +33,7 @@ test(function() {
 }, 'bounding boxes and path length of basic shapes');
 
 test(function() {
-  var path = el('path', { d: 'M0 0 L10 0 L10 10 Z' });
+  var path = attach(el('path', { d: 'M0 0 L10 0 L10 10 Z' }));
   assert_approx_equals(path.getTotalLength(), 10 + 10 + Math.SQRT2 * 10, 0.01);
   var b = path.getBBox();
   assert_equals(b.width, 10);
@@ -45,17 +53,18 @@ test(function() {
 }, 'path data, fill and stroke hit testing');
 
 test(function() {
-  var r = el('rect', { width: '10', height: '10', rx: '20' });
+  var r = attach(el('rect', { width: '10', height: '10', rx: '20' }));
   assert_equals(r.getBBox().width, 10, 'rx clamps to half the width');
-  var z = el('rect', { width: '0', height: '10' });
+  var z = attach(el('rect', { width: '0', height: '10' }));
   assert_equals(z.getBBox().width, 0);
-  var e = el('ellipse', { rx: '10' });
+  var e = attach(el('ellipse', { rx: '10' }));
   assert_equals(e.getBBox().height, 20, 'ry defaults to rx');
 }, 'rect and ellipse auto radii');
 
 test(function() {
   var d = document.createElement('div');
   d.innerHTML = '<svg width="200" height="100" viewBox="0 0 100 50"><g transform="translate(10 20) scale(2)"><rect id="r" width="5" height="5" transform="translate(1 1)"/></g></svg>';
+  document.body.appendChild(d);
   var rect = d.querySelector('#r');
   var ctm = rect.getCTM();
   assert_true(ctm instanceof DOMMatrix);

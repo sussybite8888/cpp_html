@@ -1,7 +1,7 @@
 /*
- * The default style sheet used to render SVG (Blink's core/css/svg.css as of Chrome 156, transcribed; the rules that
- * Blink hard-codes in C++ instead -- the 0 0 transform-origin of SVG elements, the non-rendering of resource
- * elements -- live in the style adjuster and the layout tree builder, which creates no box for them).
+ * The default style sheet used to render SVG (Blink's core/css/svg.css as of Chrome 156, transcribed; the rule that
+ * Blink hard-codes in C++ instead -- the non-rendering of resource elements -- lives in the layout tree builder,
+ * which creates no box for them).
  *
  * Copyright (C) 2005 Apple Computer, Inc.  All rights reserved.
  *
@@ -18,6 +18,13 @@
    scrolls only through its CSS box). */
 svg:not(:root), symbol, image, marker, pattern, foreignObject {
     overflow: hidden
+}
+
+/* CSS Transforms 1 §6.1 / SVG 2 §8.5: SVG elements transform about the user-space origin; an outermost svg (a CSS box)
+   and an svg directly in a foreignObject keep the CSS default of 50% 50%. */
+*:not(svg),
+*:not(foreignObject) > svg {
+    transform-origin: 0 0
 }
 
 /* A focused SVG element draws the focus ring (outline) like HTML does. */

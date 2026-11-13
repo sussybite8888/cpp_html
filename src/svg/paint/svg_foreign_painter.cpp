@@ -374,6 +374,13 @@ void updateLayout(const dom::Element& e) {
   dom::Document& doc = e.document();
   if (doc.renderingHost()) doc.updateStyleAndLayoutIfNeeded();
 }
+
+// translate(x y) of a <use>: Blink keeps it out of the element's CTM (LayoutSVGTransformableContainer's additional
+// translation) and so inside its bounding box; identity for other elements.
+gfx::AffineTransform useTranslation(const SVGGraphicsElement& e) {
+  if (!dynamic_cast<const SVGUseElement*>(&e)) return {};
+  return gfx::AffineTransform::translation(e.lengthValue("x", 0, SVGLengthMode::Width), e.lengthValue("y", 0, SVGLengthMode::Height));
+}
 }  // namespace
 
 std::optional<gfx::DoubleRect> SVGLayoutBridgeImpl::boundingBox(const SVGGraphicsElement& e, const SVGBoundingBoxOptions& options) {
@@ -390,7 +397,11 @@ std::optional<gfx::DoubleRect> SVGLayoutBridgeImpl::boundingBox(const SVGGraphic
   o.stroke = options.stroke;
   o.markers = options.markers;
   o.clipped = options.clipped;
-  return boundingBoxOf(e, o).value_or(gfx::DoubleRect());
+  gfx::DoubleRect box = boundingBoxOf(e, o).value_or(gfx::DoubleRect());
+  const gfx::AffineTransform shift = useTranslation(e);
+  box.x += shift.e;
+  box.y += shift.f;
+  return box;
 }
 
 std::optional<gfx::AffineTransform> SVGLayoutBridgeImpl::screenCTM(const SVGGraphicsElement& e) {
@@ -400,6 +411,10 @@ std::optional<gfx::AffineTransform> SVGLayoutBridgeImpl::screenCTM(const SVGGrap
   if (!root || !root->firstFragment()) return std::nullopt;
   std::optional<gfx::AffineTransform> m = userToBox(e, *root);
   if (!m) return std::nullopt;
+  // Blink's LocalCoordinateSpaceTransform of the element itself: a nested svg's viewport transform (x/y and the viewBox
+  // mapping) is part of it, a use's x/y is not (tests/probes/svg-layout-paint/ctm.chrome.json).
+  if (const auto* svg = dynamic_cast<const SVGSVGElement*>(&e); svg && !svg->isOutermost()) *m = *m * svg->viewportTransform();
+  if (const gfx::AffineTransform shift = useTranslation(e); !shift.isIdentity()) *m = *m * gfx::AffineTransform::translation(-shift.e, -shift.f);
   // The root box's local space -> the viewport, through every CSS transform and scroll offset above it: three mapped
   // points of a 1000 px square give the affine part.
   constexpr double kUnit = 1000;
@@ -435,6 +450,23 @@ std::optional<bool> SVGLayoutBridgeImpl::isPointInStroke(const SVGGeometryElemen
   if (!path) return false;
   gfx::StrokeStyle stroke = strokeStyleFor(e, *s, &*path);
   return stroke.width > 0 && path->containsStroke(gfx::Point(static_cast<float>(point.x), static_cast<float>(point.y)), stroke);
+}
+
+void SVGLayoutBridgeImpl::elementChanged(const SVGElement& e) {
+  dom::Document& doc = e.document();
+  if (!doc.renderingHost()) return;
+  // Geometry is computed from the DOM on demand, so a relayout of the outermost svg (and the repaint every layout is
+  // followed by) is all that is needed. An element outside any rendered svg (a gradient in a display: none sprite sheet,
+  // say) may still be painted by any svg: the page lays out again, which costs little with every box's cache intact.
+  if (LayoutSVGRoot* root = rootLayoutOf(e)) {
+    root->setNeedsLayout();
+  } else if (layout::LayoutObject* view = doc.layoutObject()) {
+    if (layout::LayoutObject* first = view->firstChild()) first->setChildNeedsLayout();
+    else view->setNeedsLayout();
+  } else {
+    return;   // never laid out: the first layout picks the change up
+  }
+  if (dom::DocumentHost* host = doc.host()) host->scheduleRenderingUpdate();
 }
 
 void registerSVGPaint() {
