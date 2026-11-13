@@ -5,6 +5,8 @@
 #include <cmath>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "dom/collections.h"
 #include "dom/document.h"
@@ -22,8 +24,8 @@ SVGLayoutBridge* gLayoutBridge = nullptr;
 SVGTextBridge* gTextBridge = nullptr;
 
 // SVG 2 §6.4 presentation attributes that are CSS properties on every element (Chrome's list, SVGElement.cpp).
-const std::set<std::string_view>& commonPresentationAttributes() {
-  static const std::set<std::string_view> names = {
+const std::unordered_set<AtomicString>& commonPresentationAttributes() {
+  static const auto* names = new std::unordered_set<AtomicString>{
       "alignment-baseline", "baseline-shift", "buffered-rendering", "clip-path", "clip-rule", "color",
       "color-interpolation", "color-interpolation-filters", "color-rendering", "cursor", "direction", "display",
       "dominant-baseline", "fill", "fill-opacity", "fill-rule", "filter", "flood-color", "flood-opacity",
@@ -33,7 +35,7 @@ const std::set<std::string_view>& commonPresentationAttributes() {
       "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin",
       "stroke-miterlimit", "stroke-opacity", "stroke-width", "text-anchor", "text-decoration", "text-rendering",
       "transform-origin", "unicode-bidi", "vector-effect", "visibility", "word-spacing", "writing-mode"};
-  return names;
+  return *names;
 }
 
 // SVG 2 §9 geometry properties and the attribute bit that enables each on an element class.
@@ -45,10 +47,14 @@ constexpr GeometryAttribute kGeometryAttributes[] = {
     {"x", kGeomX}, {"y", kGeomY}, {"width", kGeomWidth}, {"height", kGeomHeight}, {"cx", kGeomCX},
     {"cy", kGeomCY}, {"r", kGeomR}, {"rx", kGeomRX}, {"ry", kGeomRY}, {"d", kGeomD}};
 
-unsigned geometryBit(std::string_view local) {
-  for (const auto& g : kGeometryAttributes)
-    if (local == g.name) return g.bit;
-  return 0;
+unsigned geometryBit(const AtomicString& local) {
+  static const auto* bits = [] {
+    auto* m = new std::unordered_map<AtomicString, unsigned>();
+    for (const auto& g : kGeometryAttributes) (*m)[AtomicString(g.name)] = g.bit;
+    return m;
+  }();
+  auto it = bits->find(local);
+  return it == bits->end() ? 0 : it->second;
 }
 
 // Properties whose presentation attribute accepts a unitless number as a length (Blink parses SVG attributes in
@@ -119,7 +125,7 @@ SVGElement::~SVGElement() {
 
 bool SVGElement::isPresentationAttribute(const dom::QualifiedName& name) const {
   if (!name.namespaceURI().isNull() && !name.namespaceURI().isEmpty()) return false;
-  std::string local = name.localName().toUtf8();
+  const AtomicString& local = name.localName();
   if (commonPresentationAttributes().count(local)) return true;
   unsigned bit = geometryBit(local);
   return bit && (geometryAttributeMask() & bit);
