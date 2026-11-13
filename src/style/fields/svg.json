@@ -1,6 +1,397 @@
 {
-  "group": "svg",
-  "inherited": false,
-  "rare": true,
-  "fields": []
+ "groups": [
+  {
+   "group": "svgInherited",
+   "inherited": true,
+   "rare": true,
+   "includes": [
+    "style/types/svg.h"
+   ],
+   "enums": {
+    "EFillRule": [
+     "nonzero",
+     "evenodd"
+    ],
+    "ELineCap": [
+     "butt",
+     "round",
+     "square"
+    ],
+    "ELineJoin": [
+     "miter",
+     "round",
+     "bevel"
+    ],
+    "EColorInterpolation": [
+     "auto",
+     "srgb",
+     "linearrgb"
+    ],
+    "EShapeRendering": [
+     "auto",
+     "optimizespeed",
+     "crispedges",
+     "geometricprecision"
+    ],
+    "EColorRendering": [
+     "auto",
+     "optimizespeed",
+     "optimizequality"
+    ],
+    "ETextAnchor": [
+     "start",
+     "middle",
+     "end"
+    ]
+   },
+   "fields": [
+    {
+     "name": "fill",
+     "property": "fill",
+     "type": "SVGPaint",
+     "initial": "SVGPaint::black()",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "stroke",
+     "property": "stroke",
+     "type": "SVGPaint",
+     "initial": "SVGPaint::none()",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "fillOpacity",
+     "property": "fill-opacity",
+     "type": "float",
+     "initial": "1",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "strokeOpacity",
+     "property": "stroke-opacity",
+     "type": "float",
+     "initial": "1",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "fillRule",
+     "property": "fill-rule",
+     "type": "EFillRule",
+     "initial": "EFillRule::Nonzero",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "clipRule",
+     "property": "clip-rule",
+     "type": "EFillRule",
+     "initial": "EFillRule::Nonzero",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "strokeWidth",
+     "property": "stroke-width",
+     "type": "Length",
+     "initial": "Length::fixed(1)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "strokeDasharray",
+     "property": "stroke-dasharray",
+     "type": "StrokeDashArray",
+     "initial": "StrokeDashArray()",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "strokeDashoffset",
+     "property": "stroke-dashoffset",
+     "type": "Length",
+     "initial": "Length::fixed(0)",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "strokeLinecap",
+     "property": "stroke-linecap",
+     "type": "ELineCap",
+     "initial": "ELineCap::Butt",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "strokeLinejoin",
+     "property": "stroke-linejoin",
+     "type": "ELineJoin",
+     "initial": "ELineJoin::Miter",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "strokeMiterlimit",
+     "property": "stroke-miterlimit",
+     "type": "float",
+     "initial": "4",
+     "converter": "float",
+     "diff": "layout",
+     "range": [
+      0,
+      3.4e+38
+     ]
+    },
+    {
+     "name": "markerStart",
+     "property": "marker-start",
+     "type": "std::optional<String>",
+     "initial": "std::nullopt",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "markerMid",
+     "property": "marker-mid",
+     "type": "std::optional<String>",
+     "initial": "std::nullopt",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "markerEnd",
+     "property": "marker-end",
+     "type": "std::optional<String>",
+     "initial": "std::nullopt",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "paintOrder",
+     "property": "paint-order",
+     "type": "PaintOrder",
+     "initial": "PaintOrder()",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "colorInterpolation",
+     "property": "color-interpolation",
+     "type": "EColorInterpolation",
+     "initial": "EColorInterpolation::Srgb",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "colorInterpolationFilters",
+     "property": "color-interpolation-filters",
+     "type": "EColorInterpolation",
+     "initial": "EColorInterpolation::Linearrgb",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "shapeRendering",
+     "property": "shape-rendering",
+     "type": "EShapeRendering",
+     "initial": "EShapeRendering::Auto",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "colorRendering",
+     "property": "color-rendering",
+     "type": "EColorRendering",
+     "initial": "EColorRendering::Auto",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "textAnchor",
+     "property": "text-anchor",
+     "type": "ETextAnchor",
+     "initial": "ETextAnchor::Start",
+     "converter": "keyword",
+     "diff": "layout"
+    }
+   ]
+  },
+  {
+   "group": "svgReset",
+   "inherited": false,
+   "rare": true,
+   "includes": [
+    "style/types/svg.h"
+   ],
+   "enums": {
+    "EMaskType": [
+     "luminance",
+     "alpha"
+    ],
+    "EVectorEffect": [
+     "none",
+     "non-scaling-stroke"
+    ],
+    "EBufferedRendering": [
+     "auto",
+     "dynamic",
+     "static"
+    ]
+   },
+   "fields": [
+    {
+     "name": "stopColor",
+     "property": "stop-color",
+     "type": "StyleColor",
+     "initial": "StyleColor::absolute(gfx::Color::black())",
+     "converter": "color",
+     "diff": "paint"
+    },
+    {
+     "name": "floodColor",
+     "property": "flood-color",
+     "type": "StyleColor",
+     "initial": "StyleColor::absolute(gfx::Color::black())",
+     "converter": "color",
+     "diff": "paint"
+    },
+    {
+     "name": "lightingColor",
+     "property": "lighting-color",
+     "type": "StyleColor",
+     "initial": "StyleColor::absolute(gfx::Color::white())",
+     "converter": "color",
+     "diff": "paint"
+    },
+    {
+     "name": "stopOpacity",
+     "property": "stop-opacity",
+     "type": "float",
+     "initial": "1",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "floodOpacity",
+     "property": "flood-opacity",
+     "type": "float",
+     "initial": "1",
+     "converter": "custom",
+     "diff": "paint",
+     "computed": "custom"
+    },
+    {
+     "name": "maskType",
+     "property": "mask-type",
+     "type": "EMaskType",
+     "initial": "EMaskType::Luminance",
+     "converter": "keyword",
+     "diff": "paint"
+    },
+    {
+     "name": "vectorEffect",
+     "property": "vector-effect",
+     "type": "EVectorEffect",
+     "initial": "EVectorEffect::None",
+     "converter": "keyword",
+     "diff": "layout"
+    },
+    {
+     "name": "bufferedRendering",
+     "property": "buffered-rendering",
+     "type": "EBufferedRendering",
+     "initial": "EBufferedRendering::Auto",
+     "converter": "keyword",
+     "diff": "none"
+    },
+    {
+     "name": "cx",
+     "property": "cx",
+     "type": "Length",
+     "initial": "Length::fixed(0)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "cy",
+     "property": "cy",
+     "type": "Length",
+     "initial": "Length::fixed(0)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "r",
+     "property": "r",
+     "type": "Length",
+     "initial": "Length::fixed(0)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "rx",
+     "property": "rx",
+     "type": "Length",
+     "initial": "Length::autoLength()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "ry",
+     "property": "ry",
+     "type": "Length",
+     "initial": "Length::autoLength()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "x",
+     "property": "x",
+     "type": "Length",
+     "initial": "Length::fixed(0)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "y",
+     "property": "y",
+     "type": "Length",
+     "initial": "Length::fixed(0)",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    },
+    {
+     "name": "d",
+     "property": "d",
+     "type": "SVGPathData",
+     "initial": "SVGPathData()",
+     "converter": "custom",
+     "diff": "layout",
+     "computed": "custom"
+    }
+   ]
+  }
+ ]
 }
