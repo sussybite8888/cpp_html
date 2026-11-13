@@ -138,7 +138,11 @@ TEST(HttpUtil, RefererPolicy) {
 TEST(HttpUtil, DefaultsPerDestination) {
   EXPECT_TRUE(contains(defaultAccept(ResourceType::MainDocument), "text/html,application/xhtml+xml"));
   EXPECT_EQ(std::string(defaultAccept(ResourceType::Stylesheet)), std::string("text/css,*/*;q=0.1"));
-  EXPECT_TRUE(contains(defaultAccept(ResourceType::Image), "image/avif,image/webp"));
+  EXPECT_TRUE(contains(defaultAccept(ResourceType::Image), "image/webp,image/apng"));
+  // AVIF is not decodable, so it must not be advertised: a negotiating CDN would answer a .jpg URL with AVIF.
+  EXPECT_FALSE(contains(defaultAccept(ResourceType::Image), "image/avif"));
+  EXPECT_FALSE(contains(defaultAccept(ResourceType::Favicon), "image/avif"));
+  EXPECT_FALSE(contains(defaultAccept(ResourceType::MainDocument), "image/avif"));
   EXPECT_EQ(std::string(defaultAccept(ResourceType::Script)), std::string("*/*"));
   EXPECT_EQ(std::string(secFetchDest(ResourceType::Frame)), std::string("iframe"));
   EXPECT_EQ(std::string(secFetchDest(ResourceType::XHR)), std::string("empty"));
@@ -654,7 +658,8 @@ TEST(HttpNet, DefaultRequestHeaders) {
   Out o = run(s, r);
   ASSERT_TRUE(o.finished);
   EXPECT_TRUE(contains(echoHeader(o, "user-agent"), "Chrome/"));
-  EXPECT_TRUE(contains(echoHeader(o, "accept"), "image/avif,image/webp"));
+  EXPECT_TRUE(contains(echoHeader(o, "accept"), "image/webp,image/apng"));
+  EXPECT_FALSE(contains(echoHeader(o, "accept"), "image/avif"));  // not decodable, so not advertised (http_util.cpp)
   EXPECT_EQ(echoHeader(o, "accept-encoding"), std::string("gzip, deflate, br"));
   EXPECT_EQ(echoHeader(o, "accept-language"), std::string("en-US,en;q=0.9"));
   EXPECT_EQ(echoHeader(o, "referer"), std::string("http://page.test/"));  // cross-origin: origin only

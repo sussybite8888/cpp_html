@@ -126,15 +126,18 @@ CacheControl parseCacheControl(std::string_view value) {
 
 bool isRedirectStatus(int s) { return s == 301 || s == 302 || s == 303 || s == 307 || s == 308; }
 
-// Chrome's default Accept values (content/browser/loader / third_party/blink/renderer/platform/loader/fetch).
+// Chrome's default Accept values (content/browser/loader / third_party/blink/renderer/platform/loader/fetch), less
+// image/avif: AVIF cannot be decoded (codec scope), and image CDNs that negotiate the format from this header (Cloudinary
+// f_auto, imgix auto=format, Cloudflare Polish, ...) would otherwise send AVIF for a .jpg or .png URL, a broken image.
+// Add it back only together with an AVIF decoder.
 const char* defaultAccept(ResourceType t) {
   switch (t) {
     case ResourceType::MainDocument:
     case ResourceType::Frame:
-      return "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
+      return "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7";
     case ResourceType::Image:
     case ResourceType::Favicon:
-      return "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
+      return "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
     case ResourceType::Stylesheet: return "text/css,*/*;q=0.1";
     case ResourceType::Media:
     case ResourceType::Track: return "*/*";
