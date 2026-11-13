@@ -149,9 +149,11 @@ void applyFlags(ComputedStyleBuilder& b, const ElementStyleFlags& f) {
 
 namespace {
 StyleImageFactory gStyleImageFactory = nullptr;
+CorrespondingElementLookup gCorrespondingElement = nullptr;
 }
 
 void setStyleImageFactory(StyleImageFactory f) { gStyleImageFactory = f; }
+void setCorrespondingElementLookup(CorrespondingElementLookup f) { gCorrespondingElement = f; }
 
 // CSS Images 3 §2: images are created by the factory the image group installs (types/image.cpp); without one, no
 // StyleImage exists (the value still computes and serializes through the generic path).
@@ -736,6 +738,16 @@ void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& p
   if (const RuleSet* rules = engine_.authorRules(scope)) {
     author.collectMatchingRules(*rules, CascadeOrigin::Author, ownContext, &scope);
     if (!pseudo.isNone()) author.collectShadowPseudoRules(*rules, scope, ownContext, CascadeOrigin::Author);
+  }
+  if (gCorrespondingElement && scope.rootNode().isShadowRoot() && static_cast<dom::ShadowRoot&>(scope.rootNode()).isUserAgent()) {
+    // SVG use instances (see setCorrespondingElementLookup): the original's tree's author rules, on the instance.
+    if (const dom::Element* original = gCorrespondingElement(element)) {
+      dom::TreeScope& originalScope = original->treeScope();
+      if (const RuleSet* rules = engine_.authorRules(originalScope)) {
+        const uint16_t context = CascadePriority::treeContextOrderForDepth(StyleEngine::shadowDepth(originalScope));
+        author.collectMatchingRules(*rules, CascadeOrigin::Author, context, &originalScope);
+      }
+    }
   }
   {
     // CSS Scoping 1 section 3 / CSS Shadow Parts 1 section 4: UA shadow pseudo-elements (::placeholder, ::-webkit-*) are

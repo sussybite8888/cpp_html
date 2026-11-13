@@ -5,6 +5,7 @@
 
 #include "dom/document.h"
 #include "generated/dom/element_names.h"
+#include "style/style_resolver.h"
 #include "svg/elements/svg_element.h"
 #include "svg/elements/svg_elements.h"
 #include "svg/elements/svg_svg_element.h"
@@ -61,6 +62,10 @@ void registerSVGElements() {
   dom::registerElementFactory(ns_names::kSVG, [](dom::Document& document, const dom::QualifiedName& name, bool) -> RefPtr<dom::Element> {
     auto it = makers().find(name.localName());
     return it == makers().end() ? make<SVGElement>(document, name) : it->second(document, name);
+  });
+  // SVG 2 §5.6: use-instance elements take the author rules of their originals' tree (style_resolver.h).
+  style::setCorrespondingElementLookup([](const dom::Element& e) -> const dom::Element* {
+    return e.isSVGElement() ? static_cast<const SVGElement&>(e).correspondingElement() : nullptr;
   });
 }
 

@@ -72,6 +72,13 @@ struct MatchResult {
 using StyleImageFactory = RefPtr<StyleImage> (*)(dom::Document&, const css::CSSValue&, const ComputedStyle& forZoom);
 void setStyleImageFactory(StyleImageFactory);
 
+// SVG 2 §5.6 use instances: an element of a <use> instance tree (a clone in the use's user-agent shadow root) is
+// styled by the author rules of the tree its original lives in, matched against the instance element itself (Blink's
+// use-instance resolver scope; tests/probes/svg-layout-paint/use-styling.html). svg installs the lookup of the
+// original (SVGElement::correspondingElement); null answers "not an instance".
+using CorrespondingElementLookup = const dom::Element* (*)(const dom::Element&);
+void setCorrespondingElementLookup(CorrespondingElementLookup);
+
 // Creates StyleImages, fetching through the document's fetcher (CORS per spec). props-backgrounds-borders implements
 // fetched and generated images in types/image.h; until then no image is created.
 class StyleImageLoader {

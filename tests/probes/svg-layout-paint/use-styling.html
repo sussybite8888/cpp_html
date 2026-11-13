@@ -1,0 +1,45 @@
+<!doctype html>
+<html><meta charset="utf-8"><title>use instance styling</title>
+<style>
+body{margin:0}
+svg{display:block}
+.st0{fill:#0a0}
+#s2 rect{fill:#0a0}
+symbol > .c3{fill:#0a0}
+use rect.c4{fill:#0a0}
+#g5 > rect{fill:#0a0}
+rect.c6:first-child{fill:#0a0}
+svg rect.c7{fill:#0a0}
+defs rect.c8{fill:#0a0}
+use > rect.c9{fill:#0a0}
+#u10 rect{fill:#0a0}
+.c11{fill:#0a0 !important}
+</style>
+<body>
+<svg width="1100" height="100">
+<defs>
+<symbol id="s1"><rect class="st0" width="80" height="80" fill="#c00"/></symbol>
+<symbol id="s2"><rect width="80" height="80" fill="#c00"/></symbol>
+<symbol id="s3"><rect class="c3" width="80" height="80" fill="#c00"/></symbol>
+<symbol id="s4"><rect class="c4" width="80" height="80" fill="#c00"/></symbol>
+<g id="g5"><rect width="80" height="80" fill="#c00"/></g>
+<symbol id="s6"><rect class="c6" width="80" height="80" fill="#c00"/></symbol>
+<symbol id="s7"><rect class="c7" width="80" height="80" fill="#c00"/></symbol>
+<rect id="r8" class="c8" width="80" height="80" fill="#c00"/>
+<rect id="r9" class="c9" width="80" height="80" fill="#c00"/>
+<rect id="r10" width="80" height="80" fill="#c00"/>
+<rect id="r11" class="c11" width="80" height="80" style="fill:#c00"/>
+</defs>
+<use href="#s1" x="0"/>
+<use href="#s2" x="100"/>
+<use href="#s3" x="200"/>
+<use href="#s4" x="300"/>
+<use href="#g5" x="400"/>
+<use href="#s6" x="500"/>
+<use href="#s7" x="600"/>
+<use href="#r8" x="700"/>
+<use href="#r9" x="800"/>
+<use id="u10" href="#r10" x="900"/>
+<use href="#r11" x="1000"/>
+</svg>
+</body></html>

@@ -1,0 +1,521 @@
+// svg-layout-paint tests: LayoutSVGRoot sizing and the SVG layout objects, painting of shapes, strokes, paint servers,
+// clipping, masking, markers, opacity groups, nested viewports and use instances (pixels through the real raster),
+// hit testing, the geometry provider and the SVGLayoutBridge (getBBox, getScreenCTM), SVG as an image at device scale,
+// use-instance styling, and robustness against hostile documents (docs/design/svg.md §3, §4, §7).
+#include <cmath>
+#include <iostream>
+#include <string>
+
+#include "canvas.h"
+#include "dom/document.h"
+#include "dom/node_traversal.h"
+#include "dom/shadow_root.h"
+#include "framework/test.h"
+#include "gfx/canvas_ext.h"
+#include "html/elements/html_element.h"
+#include "html/parser/html_parser.h"
+#include "layout/cssom_view.h"
+#include "layout/geometry/geometry_mapper.h"
+#include "layout/layout_object.h"
+#include "layout/layout_tree_builder.h"
+#include "layout/layout_view.h"
+#include "paint/hit_test/hit_test.h"
+#include "paint/painter.h"
+#include "paint/raster.h"
+#include "style/computed_style.h"
+#include "style/style_engine.h"
+#include "style/types/svg.h"
+#include "svg/elements/svg_elements.h"
+#include "svg/elements/svg_svg_element.h"
+#include "svg/layout/layout_svg_root.h"
+#include "svg/layout/svg_geometry.h"
+#include "svg/paint/svg_paint_server.h"
+#include "svg/registration.h"
+#include "svg/svg_image.h"
+
+using namespace web;
+using namespace web::svg;
+
+namespace {
+
+const gfx::Color kRed = gfx::Color::fromRGBA8(255, 0, 0), kGreen = gfx::Color::fromRGBA8(0, 128, 0),
+                 kBlue = gfx::Color::fromRGBA8(0, 0, 255), kWhite = gfx::Color::white();
+
+bool near(gfx::Color a, gfx::Color b, int tolerance = 6) {
+  return std::abs(a.r8() - b.r8()) <= tolerance && std::abs(a.g8() - b.g8()) <= tolerance && std::abs(a.b8() - b.b8()) <= tolerance &&
+         std::abs(a.a8() - b.a8()) <= tolerance;
+}
+
+#define EXPECT_PIXEL(bitmap, x, y, ...)                                                                                   \
+  EXPECT_TRUE(near((bitmap)->pixel(x, y), __VA_ARGS__)) << "pixel (" << (x) << "," << (y) << ") = " << (bitmap)->pixel(x, y).serialize()
+
+// A document rendered through style, layout and paint like a frame does (no host: lifecycle driven here).
+struct Page {
+  RefPtr<dom::Document> doc;
+  std::unique_ptr<style::StyleEngine> engine;
+  std::unique_ptr<layout::LayoutView> view;
+  int width, height;
+  explicit Page(const std::string& body, const std::string& css = "", int w = 200, int h = 120) : width(w), height(h) {
+    html::registerHTMLElements();
+    registerSVGModule();
+    std::string markup = "<!doctype html><html><head><style>html,body{margin:0}svg{display:block}" + css + "</style></head><body>" + body +
+                         "</body></html>";
+    doc = html::parseHTMLString(String::fromUtf8(markup).view(), url::URL::parse(std::string_view("about:blank")));
+    engine = std::make_unique<style::StyleEngine>(*doc);
+    doc->setRenderingHost(engine.get());
+    doc->setSelectorEngine(engine.get());
+    instantiateUses();
+    engine->recalcStyle();
+    (void)engine->takeRecalcChanges();
+    view = std::make_unique<layout::LayoutView>(*doc, *engine);
+    view->setViewportSize({gfx::LayoutUnit(w), gfx::LayoutUnit(h)});
+    view->treeBuilder().rebuildAll(*doc);
+    view->layout();
+  }
+  ~Page() {
+    view.reset();
+    doc->setRenderingHost(nullptr);
+    doc->setSelectorEngine(nullptr);
+  }
+  void instantiateUses() {
+    for (dom::Element* e = dom::ElementTraversal::firstWithin(*doc); e; e = dom::ElementTraversal::next(*e))
+      if (auto* use = dynamic_cast<SVGUseElement*>(e)) use->updateInstanceTree();
+  }
+  void update() {
+    instantiateUses();
+    engine->recalcStyle();
+    std::vector<style::StyleRecalcChange> changes = engine->takeRecalcChanges();
+    view->treeBuilder().update(*doc, changes);
+    view->layout();
+  }
+  dom::Element& el(const char* id) { return *doc->getElementById(AtomicString(id)); }
+  SVGElement& svgEl(const char* id) { return static_cast<SVGElement&>(el(id)); }
+  RefPtr<gfx::Bitmap> paint(float dsf = 1) {
+    paint::PaintOptions options;
+    options.deviceScaleFactor = dsf;
+    RefPtr<const paint::DisplayList> list = paint::paintDocument(*view, options);
+    const int w = static_cast<int>(width * dsf), h = static_cast<int>(height * dsf);
+    ::Canvas canvas(w, h);
+    gfx::ExtCanvas ext(canvas);
+    paint::RasterOptions raster;
+    raster.deviceScaleFactor = dsf;
+    paint::rasterize(*list, ext, raster);
+    return ext.readPixels(gfx::IntRect(0, 0, w, h));
+  }
+  dom::Element* hit(double x, double y) {
+    paint::HitTestResult r;
+    paint::hitTest(*view, {gfx::LayoutUnit(x), gfx::LayoutUnit(y)}, paint::HitTestRequest{}, r);
+    return r.innerElement;
+  }
+  std::vector<dom::Element*> hitList(double x, double y) {
+    paint::HitTestResult r;
+    paint::hitTest(*view, {gfx::LayoutUnit(x), gfx::LayoutUnit(y)}, paint::HitTestRequest{paint::HitTestRequest::ListBased}, r);
+    return r.listBased;
+  }
+  // The element's quads mapped to the viewport, united (getBoundingClientRect without the lifecycle call).
+  gfx::DoubleRect box(const char* id) {
+    layout::LayoutObject* o = el(id).layoutObject();
+    if (!o) return {-1, -1, -1, -1};
+    std::vector<gfx::DoubleQuad> quads = layout::mapLocalQuadsToViewport(*o);
+    if (quads.empty()) return {-1, -1, -1, -1};
+    return quads[0].boundingBox();
+  }
+};
+
+void expectRect(const gfx::DoubleRect& r, double x, double y, double w, double h, double eps = 0.02) {
+  EXPECT_NEAR(r.x, x, eps);
+  EXPECT_NEAR(r.y, y, eps);
+  EXPECT_NEAR(r.width, w, eps);
+  EXPECT_NEAR(r.height, h, eps);
+}
+
+}  // namespace
+
+// --- layout ------------------------------------------------------------------------------------------------------------
+
+TEST(SvgLayout, RootSizingFromAttributesAndViewBox) {
+  Page p("<svg id=a width=100 height=50></svg><svg id=b viewBox='0 0 40 20'></svg><svg id=c></svg>"
+         "<svg id=d width=60 viewBox='0 0 30 10'></svg>", "", 200, 400);
+  // Absolute width/height: the natural size. viewBox only: no natural size, the ratio fills the containing block.
+  // Nothing: 300x150 (CSS 2.1 §10.3.2 default object size). One dimension and a viewBox: the ratio gives the other.
+  EXPECT_EQ(p.box("a").width, 100.0);
+  EXPECT_EQ(p.box("a").height, 50.0);
+  EXPECT_EQ(p.box("b").width, 200.0);
+  EXPECT_EQ(p.box("b").height, 100.0);
+  EXPECT_EQ(p.box("c").width, 300.0);
+  EXPECT_EQ(p.box("c").height, 150.0);
+  EXPECT_EQ(p.box("d").width, 60.0);
+  EXPECT_EQ(p.box("d").height, 20.0);
+  auto* root = dynamic_cast<LayoutSVGRoot*>(p.el("a").layoutObject());
+  ASSERT_TRUE(root != nullptr);
+  EXPECT_TRUE(root->intrinsicSize().width.has_value());
+  EXPECT_FALSE(dynamic_cast<LayoutSVGRoot*>(p.el("b").layoutObject())->intrinsicSize().width.has_value());
+  EXPECT_NEAR(*dynamic_cast<LayoutSVGRoot*>(p.el("b").layoutObject())->intrinsicSize().aspectRatio, 2.0, 1e-6);
+}
+
+TEST(SvgLayout, ObjectsForRenderedElementsOnly) {
+  Page p("<svg id=s width=100 height=100><defs id=d><rect id=inDefs width=5 height='5'/></defs>"
+         "<g id=g><rect id=r width=10 height='10'/><circle id=hidden r=4 style='display:none'/></g>"
+         "<linearGradient id=lg><stop id=st offset='0'/></linearGradient><switch id=sw><rect id=no systemLanguage='xx' width=1 height='1'/>"
+         "<rect id=yes width=1 height='1'/><rect id=later width=1 height='1'/></switch><text id=t>hi</text></svg>");
+  EXPECT_TRUE(p.el("g").layoutObject() != nullptr);
+  EXPECT_TRUE(p.el("r").layoutObject() != nullptr);
+  EXPECT_TRUE(p.el("r").layoutObject()->isForeign());
+  EXPECT_TRUE(p.el("r").layoutObject()->parent() == p.el("g").layoutObject());
+  EXPECT_TRUE(p.el("g").layoutObject()->parent() == p.el("s").layoutObject());
+  EXPECT_TRUE(p.el("d").layoutObject() == nullptr);
+  EXPECT_TRUE(p.el("inDefs").layoutObject() == nullptr);
+  EXPECT_TRUE(p.el("hidden").layoutObject() == nullptr);
+  EXPECT_TRUE(p.el("lg").layoutObject() == nullptr);
+  EXPECT_TRUE(p.el("st").layoutObject() == nullptr);
+  EXPECT_TRUE(p.el("no").layoutObject() == nullptr);
+  EXPECT_TRUE(p.el("yes").layoutObject() != nullptr);
+  EXPECT_TRUE(p.el("later").layoutObject() == nullptr);   // SVG 2 §5.8: only the first passing child
+  EXPECT_TRUE(p.el("t").layoutObject() != nullptr);
+  // getBoundingClientRect of internal elements: the object bounding box through the CTM.
+  expectRect(p.box("r"), 0, 0, 10, 10);
+  expectRect(p.box("g"), 0, 0, 10, 10);
+}
+
+TEST(SvgLayout, DomChangesReachTheObjects) {
+  Page p("<svg id=s width=100 height=100><g id=g></g></svg>");
+  IgnoredExceptionState es;
+  RefPtr<dom::Element> rect = p.doc->createElementNS(AtomicString("http://www.w3.org/2000/svg"), AtomicString("rect"), es);
+  rect->setAttribute(AtomicString("id"), AtomicString("added"), es);
+  rect->setAttribute(AtomicString("width"), AtomicString("30"), es);
+  rect->setAttribute(AtomicString("height"), AtomicString("20"), es);
+  rect->setAttribute(AtomicString("x"), AtomicString("5"), es);
+  p.el("s").appendChild(rect, es);   // straight into the root: the root's layout reconciles
+  static_cast<layout::LayoutObject*>(p.el("s").layoutObject())->setNeedsLayout();
+  p.update();
+  ASSERT_TRUE(p.el("added").layoutObject() != nullptr);
+  expectRect(p.box("added"), 5, 0, 30, 20);
+  p.el("g").remove();
+  p.update();
+  EXPECT_TRUE(p.doc->getElementById(AtomicString("g")) == nullptr);
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 20, 10, gfx::Color::black());
+}
+
+// --- painting ----------------------------------------------------------------------------------------------------------
+
+TEST(SvgPaint, ShapesFillsAndStrokes) {
+  Page p("<svg width=200 height=120>"
+         "<rect x=10 y=10 width=40 height=30 fill='rgb(255,0,0)'/>"
+         "<circle cx=100 cy=30 r=20 fill='blue'/>"
+         "<rect x=150 y=10 width=30 height=30 rx=0 fill='none' stroke='rgb(0,128,0)' stroke-width='6'/>"
+         "<path d='M10 60 H60 V100 H10 Z' fill='green' fill-opacity='0.5'/>"
+         "<polygon points='100,60 140,60 140,100' fill='blue'/>"
+         "<line x1=150 y1=80 x2=190 y2=80 stroke='red' stroke-width='4'/></svg>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 30, 25, kRed);
+  EXPECT_PIXEL(px, 5, 5, kWhite);
+  EXPECT_PIXEL(px, 100, 30, kBlue);
+  EXPECT_PIXEL(px, 100, 52, kWhite);   // outside the circle
+  EXPECT_PIXEL(px, 150, 25, kGreen);   // stroke straddles the edge
+  EXPECT_PIXEL(px, 165, 25, kWhite);   // fill none
+  EXPECT_PIXEL(px, 30, 80, gfx::Color::fromRGBA8(128, 191, 128));
+  EXPECT_PIXEL(px, 135, 90, kBlue);
+  EXPECT_PIXEL(px, 105, 90, kWhite);
+  EXPECT_PIXEL(px, 170, 80, kRed);
+  EXPECT_PIXEL(px, 170, 84, kWhite);
+}
+
+TEST(SvgPaint, ViewBoxPreserveAspectRatioAndNestedViewports) {
+  Page p("<svg width=200 height=100 viewBox='0 0 20 20'><rect width=20 height=20 fill='red'/></svg>"
+         "<svg width=200 height=100 viewBox='0 0 20 20' preserveAspectRatio='none'><rect width=20 height=20 fill='blue'/></svg>",
+         "", 200, 200);
+  RefPtr<gfx::Bitmap> px = p.paint();
+  // xMidYMid meet: a 100x100 square centred.
+  EXPECT_PIXEL(px, 100, 50, kRed);
+  EXPECT_PIXEL(px, 40, 50, kWhite);
+  EXPECT_PIXEL(px, 160, 50, kWhite);
+  // none: stretched over the viewport.
+  EXPECT_PIXEL(px, 5, 150, kBlue);
+  EXPECT_PIXEL(px, 195, 150, kBlue);
+  Page q("<svg width=200 height=100><svg x=50 y=10 width=40 height=40 viewBox='0 0 10 10'>"
+         "<rect x=-5 y=-5 width=100 height=100 fill='blue'/></svg></svg>");
+  px = q.paint();
+  EXPECT_PIXEL(px, 70, 30, kBlue);
+  EXPECT_PIXEL(px, 45, 30, kWhite);   // the nested viewport clips (overflow hidden)
+  EXPECT_PIXEL(px, 95, 30, kWhite);
+}
+
+TEST(SvgPaint, LinearAndRadialGradientsWithUnitsAndSpread) {
+  Page p("<svg width=200 height=120><defs>"
+         "<linearGradient id=lg><stop offset=0 stop-color='rgb(255,0,0)'/><stop offset=1 stop-color='rgb(0,0,255)'/></linearGradient>"
+         "<linearGradient id=user gradientUnits=userSpaceOnUse x1=0 x2=10 spreadMethod=repeat href='#lg'/>"
+         "<radialGradient id=rg><stop offset=0 stop-color='white'/><stop offset=1 stop-color='black'/></radialGradient>"
+         "<linearGradient id=one><stop offset=0.5 stop-color='green'/></linearGradient></defs>"
+         "<rect x=0 y=0 width=100 height=20 fill='url(#lg)'/>"
+         "<rect x=0 y=30 width=100 height=20 fill='url(#user)'/>"
+         "<rect x=110 y=0 width=80 height=80 fill='url(#rg)'/>"
+         "<rect x=0 y=60 width=40 height=20 fill='url(#one)'/>"
+         "<rect x=0 y=90 width=40 height=20 fill='url(#missing) rgb(0,0,255)'/>"
+         "<rect x=50 y=90 width=40 height=20 fill='url(#missing)'/></svg>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 1, 10, gfx::Color::fromRGBA8(253, 0, 2), 8);
+  EXPECT_PIXEL(px, 50, 10, gfx::Color::fromRGBA8(128, 0, 127), 8);
+  EXPECT_PIXEL(px, 98, 10, gfx::Color::fromRGBA8(3, 0, 252), 8);
+  // userSpaceOnUse, 10 px period through href inheritance of the stops: the centre of pixel 25 is at t = 0.55.
+  EXPECT_PIXEL(px, 25, 40, gfx::Color::fromRGBA8(115, 0, 140), 6);
+  EXPECT_PIXEL(px, 35, 40, gfx::Color::fromRGBA8(115, 0, 140), 6);
+  EXPECT_PIXEL(px, 150, 40, kWhite, 20);
+  EXPECT_TRUE(px->pixel(185, 40).r8() < 80);
+  EXPECT_PIXEL(px, 20, 70, kGreen);   // one stop: its color
+  EXPECT_PIXEL(px, 20, 100, kBlue);   // invalid reference: the fallback color
+  EXPECT_PIXEL(px, 70, 100, kWhite);  // invalid reference without fallback: none
+}
+
+TEST(SvgPaint, PatternsTileInUserSpace) {
+  Page p("<svg width=200 height=100><defs><pattern id=pt width=20 height=20 patternUnits=userSpaceOnUse>"
+         "<rect width=10 height=20 fill='red'/><rect x=10 width=10 height=20 fill='blue'/></pattern>"
+         "<pattern id=self width=10 height=10 patternUnits=userSpaceOnUse><rect width=10 height=10 fill='url(#self)'/></pattern></defs>"
+         "<rect width=100 height=50 fill='url(#pt)'/><rect x=110 width=50 height=50 fill='url(#self)'/></svg>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 5, 5, kRed);
+  EXPECT_PIXEL(px, 15, 5, kBlue);
+  EXPECT_PIXEL(px, 45, 25, kRed);
+  EXPECT_PIXEL(px, 55, 25, kBlue);
+  EXPECT_PIXEL(px, 120, 20, kWhite);   // a pattern that references itself paints nothing inside itself
+  // At device scale 2 the tile renders at 2x (crisp edge at x = 10 CSS px).
+  RefPtr<gfx::Bitmap> hi = p.paint(2);
+  EXPECT_PIXEL(hi, 19, 10, kRed);
+  EXPECT_PIXEL(hi, 20, 10, kBlue);
+}
+
+TEST(SvgPaint, ClipPathsMasksAndOpacity) {
+  Page p("<svg width=200 height=120><defs>"
+         "<clipPath id=c><circle cx=30 cy=30 r='20'/></clipPath>"
+         "<clipPath id=cb clipPathUnits=objectBoundingBox><rect width=0.5 height='1'/></clipPath>"
+         "<mask id=m><rect x=80 y=0 width=20 height=60 fill='white'/></mask>"
+         "<mask id=ma style='mask-type:alpha'><rect x=130 y=0 width=10 height=60 fill='black'/></mask></defs>"
+         "<rect width=60 height=60 fill='red' clip-path='url(#c)'/>"
+         "<rect y=70 width=60 height=40 fill='blue' clip-path='url(#cb)'/>"
+         "<rect x=70 width=40 height=60 fill='green' mask='url(#m)'/>"
+         "<rect x=120 width=40 height=60 fill='blue' mask='url(#ma)'/>"
+         "<g opacity='0.5'><rect x=170 y=0 width=20 height=40 fill='red'/><rect x=170 y=20 width=20 height=40 fill='red'/></g></svg>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 30, 30, kRed);
+  EXPECT_PIXEL(px, 3, 3, kWhite);
+  EXPECT_PIXEL(px, 10, 90, kBlue);
+  EXPECT_PIXEL(px, 50, 90, kWhite);
+  EXPECT_PIXEL(px, 90, 30, kGreen);
+  EXPECT_PIXEL(px, 75, 30, kWhite);
+  EXPECT_PIXEL(px, 135, 30, kBlue);
+  EXPECT_PIXEL(px, 125, 30, kWhite);
+  // Group opacity: the overlap is not darker than the rest.
+  EXPECT_PIXEL(px, 180, 10, gfx::Color::fromRGBA8(255, 128, 128));
+  EXPECT_PIXEL(px, 180, 30, gfx::Color::fromRGBA8(255, 128, 128));
+}
+
+TEST(SvgPaint, MarkersPaintOrderAndNonScalingStroke) {
+  Page p("<svg width=200 height=120><defs><marker id=m markerWidth=10 markerHeight=10 refX=5 refY=5 markerUnits=userSpaceOnUse>"
+         "<rect width=10 height=10 fill='blue'/></marker>"
+         "<marker id=arrow viewBox='0 0 10 10' refX=10 refY=5 markerWidth=4 markerHeight=4 orient=auto>"
+         "<path d='M0 0 L10 5 L0 10 z' fill='context-stroke'/></marker></defs>"
+         "<path d='M20 20 L80 20 L80 80' fill='none' stroke='black' marker-start='url(#m)' marker-mid='url(#m)' marker-end='url(#m)'/>"
+         "<line x1=100 y1=100 x2=150 y2=100 stroke='red' stroke-width=4 marker-end='url(#arrow)'/>"
+         "<rect x=110 y=10 width=40 height=40 fill='blue' stroke='red' stroke-width=20 paint-order='stroke'/>"
+         "<g transform='scale(4)'><line x1=40 y1=20 x2=48 y2=20 stroke='green' stroke-width=1 vector-effect='non-scaling-stroke'/></g></svg>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 18, 18, kBlue);   // start
+  EXPECT_PIXEL(px, 82, 18, kBlue);   // mid
+  EXPECT_PIXEL(px, 82, 82, kBlue);   // end
+  EXPECT_PIXEL(px, 145, 100, kRed);  // arrow tip painted with the context stroke, oriented along the line
+  EXPECT_PIXEL(px, 130, 30, kBlue);  // paint-order stroke: the fill covers the inner half of the stroke
+  EXPECT_PIXEL(px, 105, 30, kRed);
+  // Non-scaling stroke: 1 px wide although the user space is scaled by 4.
+  EXPECT_TRUE(px->pixel(176, 80).r8() < 200);
+  EXPECT_PIXEL(px, 176, 81, kWhite, 10);
+  EXPECT_PIXEL(px, 176, 78, kWhite, 10);
+}
+
+TEST(SvgPaint, UseInstancesAndUseStyling) {
+  Page p("<svg width=200 height=100><defs><symbol id=sym viewBox='0 0 10 10'><rect class=st0 width=10 height=10 fill='red'/></symbol>"
+         "<rect id=r class=c4 width=20 height='20'/></defs>"
+         "<use href='#sym' x=10 y=10 width=40 height='40'/><use id=u href='#r' x=100 y=10 fill='blue'/></svg>",
+         ".st0{fill:green} use rect.c4{fill:red}");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  // The class rule of the document reaches the instance (Chrome: tests/probes/svg-layout-paint/use-styling.html).
+  EXPECT_PIXEL(px, 30, 30, kGreen);
+  // `use rect` does not match an instance element: the use's fill is inherited instead.
+  EXPECT_PIXEL(px, 110, 20, kBlue);
+  EXPECT_PIXEL(px, 125, 20, kWhite);
+  // Hits inside an instance report the instance element; the list names the use (retargeted).
+  dom::Element* hit = p.hit(110, 20);
+  ASSERT_TRUE(hit != nullptr);
+  EXPECT_TRUE(hit->containingShadowRoot() != nullptr);
+  std::vector<dom::Element*> list = p.hitList(110, 20);
+  ASSERT_GE(list.size(), 2u);
+  EXPECT_TRUE(std::find(list.begin(), list.end(), &p.el("u")) != list.end());
+  expectRect(p.box("u"), 100, 10, 20, 20);
+}
+
+// --- hit testing and geometry --------------------------------------------------------------------------------------------
+
+TEST(SvgHitTest, PointerEventsFillStrokeAndClips) {
+  Page p("<svg id=s width=200 height=100><defs><clipPath id=c><rect width=20 height='100'/></clipPath></defs>"
+         "<rect id=a x=10 y=10 width=40 height=40 fill='red'/>"
+         "<rect id=b x=60 y=10 width=40 height=40 fill='none' stroke='blue' stroke-width='4'/>"
+         "<rect id=c2 x=110 y=10 width=40 height=40 fill='red' pointer-events='none'/>"
+         "<rect id=d x=0 y=60 width=60 height=30 fill='red' clip-path='url(#c)'/>"
+         "<rect id=e x=160 y=10 width=30 height=30 fill='none' pointer-events='all'/>"
+         "<rect id=f x=160 y=60 width=30 height=30 fill='red' visibility='hidden'/></svg>");
+  EXPECT_EQ(p.hit(20, 20), &p.el("a"));
+  EXPECT_EQ(p.hit(61, 30), &p.el("b"));   // on the stroke
+  EXPECT_EQ(p.hit(80, 30), &p.el("s"));   // fill none: the svg box answers
+  EXPECT_EQ(p.hit(120, 20), &p.el("s"));
+  EXPECT_EQ(p.hit(10, 70), &p.el("d"));
+  EXPECT_EQ(p.hit(40, 70), &p.el("s"));   // clipped away
+  EXPECT_EQ(p.hit(170, 20), &p.el("e"));
+  EXPECT_EQ(p.hit(170, 70), &p.el("s"));
+}
+
+TEST(SvgGeometry, BBoxCTMAndBoundingClientRect) {
+  Page p("<svg id=s width=200 height=100 viewBox='0 0 100 50' style='margin-left:10px'>"
+         "<g id=g transform='translate(10 5)'><rect id=r x=5 y=5 width=10 height=20 stroke='black' stroke-width='4'/>"
+         "<circle id=c cx=50 cy=20 r=10 transform='rotate(45 50 20)'/></g></svg>");
+  SVGGraphicsElement& r = static_cast<SVGGraphicsElement&>(p.el("r"));
+  std::optional<gfx::DoubleRect> fill = boundingBoxOf(r);
+  ASSERT_TRUE(fill.has_value());
+  expectRect(*fill, 5, 5, 10, 20);
+  expectRect(*boundingBoxOf(r, {true, true, false, false}), 3, 3, 14, 24);
+  // A container: its children's boxes mapped through their transforms (Blink maps the rect, so the circle rotated by
+  // 45 degrees counts as a 28.3 px square).
+  expectRect(*boundingBoxOf(static_cast<SVGElement&>(p.el("g"))), 5, 5, 59.142, 29.142, 0.01);
+  // The CTM to the content box: viewBox scale 2, then the group translation; the box adds the margin.
+  gfx::AffineTransform ctm = userToOutermostContent(r);
+  EXPECT_NEAR(ctm.a, 2, 1e-9);
+  EXPECT_NEAR(ctm.e, 20, 1e-9);
+  EXPECT_NEAR(ctm.f, 10, 1e-9);
+  expectRect(p.box("r"), 10 + 30, 20, 20, 40);
+  expectRect(p.box("s"), 10, 0, 200, 100);
+  SVGLayoutBridge* bridge = svgLayoutBridge();
+  ASSERT_TRUE(bridge != nullptr);
+  std::optional<gfx::DoubleSize> vp = bridge->viewportSize(static_cast<SVGSVGElement&>(p.el("s")));
+  ASSERT_TRUE(vp.has_value());
+  EXPECT_NEAR(vp->width, 200, 1e-9);
+  // The SVG DOM viewport of percentages is the viewBox.
+  EXPECT_NEAR(viewportSizeFor(r).width, 100, 1e-9);
+  std::optional<bool> inStroke = bridge->isPointInStroke(static_cast<SVGGeometryElement&>(r), {5, 15});
+  EXPECT_TRUE(inStroke.value_or(false));
+  EXPECT_FALSE(bridge->isPointInStroke(static_cast<SVGGeometryElement&>(r), {10, 15}).value_or(true));
+}
+
+TEST(SvgGeometry, ShapeRulesOfSvg2) {
+  Page p("<svg width=200 height=100><rect id=a width=40 height=20 rx='30'/><rect id=b width=0 height='20'/>"
+         "<ellipse id=e cx=10 cy=10 rx='5'/><circle id=z r='-1'/><path id=n d='M 0 0'/><polyline id=pl points='0,0 10,10 20'/></svg>");
+  std::optional<gfx::Path> a = shapePath(p.svgEl("a"), *p.el("a").computedStyle());
+  ASSERT_TRUE(a.has_value());
+  expectRect(gfx::DoubleRect(a->bounds().x, a->bounds().y, a->bounds().width, a->bounds().height), 0, 0, 40, 20);
+  EXPECT_FALSE(shapePath(p.svgEl("b"), *p.el("b").computedStyle()).has_value());   // zero width disables rendering
+  std::optional<gfx::Path> e = shapePath(p.svgEl("e"), *p.el("e").computedStyle());
+  ASSERT_TRUE(e.has_value());   // ry auto takes rx
+  EXPECT_NEAR(e->bounds().height, 10, 0.01);
+  EXPECT_FALSE(shapePath(p.svgEl("z"), *p.el("z").computedStyle()).has_value());
+  std::optional<gfx::Path> pl = shapePath(p.svgEl("pl"), *p.el("pl").computedStyle());
+  ASSERT_TRUE(pl.has_value());   // the odd trailing number is dropped
+  EXPECT_NEAR(pl->bounds().width, 10, 0.01);
+}
+
+// --- SVG as an image ---------------------------------------------------------------------------------------------------
+
+TEST(SvgImage, IntrinsicSizeAndRenderingAtDeviceScale) {
+  html::registerHTMLElements();
+  registerSVGModule();
+  std::string svg = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10' viewBox='0 0 2 1'>"
+                    "<rect width='1' height='1' fill='red'/><rect x='1' width='1' height='1' fill='blue'/></svg>";
+  RefPtr<SVGImage> image = SVGImage::create(asBytes(svg), url::URL::parse(std::string_view("about:blank")));
+  ASSERT_TRUE(image != nullptr);
+  EXPECT_EQ(*image->intrinsicSize().width, 20.f);
+  EXPECT_EQ(*image->intrinsicSize().height, 10.f);
+  EXPECT_NEAR(*image->intrinsicSize().aspectRatio, 2.f, 1e-6);
+  // viewBox only: a ratio, no natural size.
+  RefPtr<SVGImage> ratio = SVGImage::create(asBytes(std::string("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 1'/>")),
+                                            url::URL::parse(std::string_view("about:blank")));
+  ASSERT_TRUE(ratio != nullptr);
+  EXPECT_FALSE(ratio->intrinsicSize().width.has_value());
+  EXPECT_NEAR(*ratio->intrinsicSize().aspectRatio, 4.f, 1e-6);
+  EXPECT_TRUE(SVGImage::create(asBytes(std::string("<svg xmlns='http://www.w3.org/2000/svg'><rect></svg>")),
+                               url::URL::parse(std::string_view("about:blank"))) == nullptr);   // not well-formed
+  // Drawn at 40x20 CSS px on a 2x canvas: rendered at 80x40 device px, the colour edge exactly at the middle.
+  ::Canvas canvas(100, 50);
+  gfx::ExtCanvas ext(canvas);
+  ext.clear(gfx::Color::white());
+  ext.setTransform(gfx::AffineTransform::scaling(2, 2));
+  image->draw(ext, gfx::Rect(0, 0, 40, 20), gfx::Rect(0, 0, 20, 10), true, 0);
+  RefPtr<gfx::Bitmap> px = ext.readPixels(gfx::IntRect(0, 0, 100, 50));
+  EXPECT_PIXEL(px, 39, 20, kRed);
+  EXPECT_PIXEL(px, 40, 20, kBlue);
+  EXPECT_PIXEL(px, 81, 20, kWhite);
+  double used = 0;
+  RefPtr<gfx::Bitmap> raster = image->render({40, 20}, 2, &used);
+  ASSERT_TRUE(raster != nullptr);
+  EXPECT_EQ(raster->width(), 80);
+  EXPECT_EQ(used, 2.0);
+  // Without a viewBox the content is not scaled: laid out at the container size, drawn 1:1 (Blink's SVGImage).
+  RefPtr<SVGImage> fixed = SVGImage::create(asBytes(std::string("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'>"
+                                                                "<rect width='10' height='10' fill='blue'/></svg>")),
+                                            url::URL::parse(std::string_view("about:blank")));
+  ASSERT_TRUE(fixed != nullptr);
+  RefPtr<gfx::Bitmap> big = fixed->render({40, 40}, 1);
+  ASSERT_TRUE(big != nullptr);
+  EXPECT_PIXEL(big, 5, 5, kBlue);
+  EXPECT_EQ(big->pixel(20, 20).a8(), 0);
+}
+
+TEST(SvgImage, HostileImagesStayBounded) {
+  registerSVGModule();
+  RefPtr<SVGImage> image = SVGImage::create(asBytes(std::string("<svg xmlns='http://www.w3.org/2000/svg' width='1e30' height='5'/>")),
+                                            url::URL::parse(std::string_view("about:blank")));
+  ASSERT_TRUE(image != nullptr);
+  EXPECT_TRUE(image->render({1e9, 1e9}, 4) == nullptr);
+  RefPtr<gfx::Bitmap> capped = image->render({8000, 8000}, 2);   // scaled down to the raster budget
+  ASSERT_TRUE(capped != nullptr);
+  EXPECT_LE(static_cast<double>(capped->width()) * capped->height(), SVGImage::kMaxRasterPixels + 8192);
+}
+
+// --- robustness ----------------------------------------------------------------------------------------------------------
+
+TEST(SvgRobustness, HostileDocumentsPaintAndHitWithoutCrashing) {
+  std::string deep;
+  for (int i = 0; i < 400; ++i) deep += "<g transform='scale(1.01)'>";
+  deep += "<rect width=1 height='1'/>";
+  for (int i = 0; i < 400; ++i) deep += "</g>";
+  std::string dashes = "<line x2=100 stroke=black stroke-dasharray='";
+  for (int i = 0; i < 3000; ++i) dashes += "0.001 ";
+  dashes += "'/>";
+  Page p("<svg width=200 height=100><defs><mask id=m mask='url(#m)'><rect width=10 height=10 fill=white mask='url(#m)'/></mask>"
+         "<clipPath id=c clip-path='url(#c)'><rect width=5 height='5'/></clipPath>"
+         "<marker id=mk><path d='M0 0 L1 1' marker-start='url(#mk)'/></marker>"
+         "<linearGradient id=g1 href='#g2'/><linearGradient id=g2 href='#g1'/>"
+         "<pattern id=pp width=1e9 height=1e9 patternUnits=userSpaceOnUse><rect width=1 height='1'/></pattern></defs>" +
+         deep + dashes +
+         "<rect width=10 height=10 mask='url(#m)' clip-path='url(#c)' fill='url(#g1)'/>"
+         "<path d='M0 0 L1e30 1e30 L-1e30 5 Z' stroke=red marker-mid='url(#mk)'/>"
+         "<rect width=1e-30 height=1e30 transform='scale(0)'/><rect width=50 height=50 fill='url(#pp)'/>"
+         "<svg viewBox='0 0 0 10' width=10 height=10><rect width=10 height='10'/></svg>"
+         "<use href='#nothing'/><image href='data:image/png;base64,AAAA' width=10 height='10'/>"
+         "<rect width='NaN' height='Infinity'/><circle r='1e400'/></svg>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  ASSERT_TRUE(px != nullptr);
+  (void)p.hit(5, 5);
+  (void)p.hitList(50, 50);
+  for (dom::Element* e = dom::ElementTraversal::firstWithin(*p.doc); e; e = dom::ElementTraversal::next(*e)) {
+    if (!e->isSVGElement()) continue;
+    (void)boundingBoxOf(static_cast<SVGElement&>(*e), {true, true, true, true});
+    (void)userToOutermostContent(static_cast<SVGElement&>(*e));
+  }
+}
+
+TEST(SvgRobustness, PaintServerImageWithoutUsableTransform) {
+  SVGGradientServer g;
+  g.gradient.stops = {{0, kRed}, {1, kBlue}};
+  g.gradient.end = gfx::Point(10, 0);
+  gfx::Path path;
+  path.addRect(gfx::Rect(0, 0, 10, 10));
+  RefPtr<SVGPaintServerImage> image = SVGPaintServerImage::create(g, path, gfx::FillRule::NonZero, std::nullopt, gfx::AffineTransform());
+  EXPECT_FALSE(image->devicePaint(gfx::AffineTransform(0, 0, 0, 0, 0, 0)).has_value());
+  EXPECT_TRUE(image->devicePaint(gfx::AffineTransform()).has_value());
+}
