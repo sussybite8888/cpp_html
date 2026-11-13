@@ -6,6 +6,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 
 #include "gfx/geometry.h"
 #include "gfx/matrix.h"
@@ -100,6 +101,19 @@ gfx::DoubleRect foreignObjectViewport(const SVGElement&, const style::ComputedSt
 gfx::StrokeStyle strokeStyleFor(const SVGElement&, const style::ComputedStyle&, const gfx::Path* path);
 // Total length of a path's flattened outline (for pathLength and dash scaling).
 double pathTotalLength(const gfx::Path&);
+
+// --- markers (SVG 2 §11.6) --------------------------------------------------------------------------------------------
+
+// One marker instance on a shape: the marker element, its viewport (markerWidth x markerHeight after orient, markerUnits
+// and refX/refY) in the shape's user space, the content (viewBox) transform inside that viewport and the viewport clip.
+struct SVGMarkerPlacement {
+  const SVGElement* marker = nullptr;
+  gfx::AffineTransform viewportToUser;
+  gfx::AffineTransform contentTransform;
+  std::optional<gfx::Rect> clip;   // in viewport space; none when the marker's overflow is visible
+};
+// marker-start / marker-mid / marker-end at the path's vertices (§11.6.2), at most 100000 of them.
+std::vector<SVGMarkerPlacement> markerPlacements(const SVGElement& shape, const style::ComputedStyle&, const gfx::Path& path);
 
 // --- bounding boxes (SVG 2 §8.10) -----------------------------------------------------------------------------------
 

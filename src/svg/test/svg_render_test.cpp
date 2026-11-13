@@ -314,7 +314,7 @@ TEST(SvgPaint, MarkersPaintOrderAndNonScalingStroke) {
          "<rect width=10 height=10 fill='blue'/></marker>"
          "<marker id=arrow viewBox='0 0 10 10' refX=10 refY=5 markerWidth=4 markerHeight=4 orient=auto>"
          "<path d='M0 0 L10 5 L0 10 z' fill='context-stroke'/></marker></defs>"
-         "<path d='M20 20 L80 20 L80 80' fill='none' stroke='black' marker-start='url(#m)' marker-mid='url(#m)' marker-end='url(#m)'/>"
+         "<path id=mp d='M20 20 L80 20 L80 80' fill='none' stroke='black' marker-start='url(#m)' marker-mid='url(#m)' marker-end='url(#m)'/>"
          "<line x1=100 y1=100 x2=150 y2=100 stroke='red' stroke-width=4 marker-end='url(#arrow)'/>"
          "<rect x=110 y=10 width=40 height=40 fill='blue' stroke='red' stroke-width=20 paint-order='stroke'/>"
          "<g transform='scale(4)'><line x1=40 y1=20 x2=48 y2=20 stroke='green' stroke-width=1 vector-effect='non-scaling-stroke'/></g></svg>");
@@ -322,6 +322,9 @@ TEST(SvgPaint, MarkersPaintOrderAndNonScalingStroke) {
   EXPECT_PIXEL(px, 18, 18, kBlue);   // start
   EXPECT_PIXEL(px, 82, 18, kBlue);   // mid
   EXPECT_PIXEL(px, 82, 82, kBlue);   // end
+  // getBBox({markers: true}): the decorated bounding box takes the markers in.
+  expectRect(*boundingBoxOf(p.svgEl("mp"), {true, false, true, false}), 15, 15, 70, 70);
+  expectRect(*boundingBoxOf(p.svgEl("mp")), 20, 20, 60, 60);
   EXPECT_PIXEL(px, 145, 100, kRed);  // arrow tip painted with the context stroke, oriented along the line
   EXPECT_PIXEL(px, 130, 30, kBlue);  // paint-order stroke: the fill covers the inner half of the stroke
   EXPECT_PIXEL(px, 105, 30, kRed);

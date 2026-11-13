@@ -310,8 +310,13 @@ gfx::AffineTransform elementTransform(const SVGElement& e, const style::Computed
       if (css || !(s.transformOrigin() == style::TransformOrigin())) reference = boundingBoxOf(e, {true, true, false, false}).value_or(gfx::DoubleRect());
       break;
     case style::ETransformBox::ViewBox: {
-      const gfx::DoubleSize vp = viewportSizeFor(e);
-      reference = {0, 0, vp.width, vp.height};
+      // Only percentages need the size (an attribute transform about the initial origin needs nothing).
+      const bool percentages = s.transformOrigin().x.hasPercent() || s.transformOrigin().y.hasPercent() || s.transform().hasPercent() ||
+                               (s.translate() && s.translate()->hasPercent());
+      if ((css || !(s.transformOrigin() == style::TransformOrigin())) && percentages) {
+        const gfx::DoubleSize vp = viewportSizeFor(e);
+        reference = {0, 0, vp.width, vp.height};
+      }
       break;
     }
   }
@@ -456,8 +461,15 @@ gfx::StrokeStyle strokeStyleFor(const SVGElement& e, const style::ComputedStyle&
           offset *= scale;
         }
       }
-      stroke.dash = std::move(d);
-      stroke.dashOffset = static_cast<float>(offset);
+      // A dash pattern far finer than the path is drawn solid (Skia's dash path effect gives up beyond its maximum
+      // dash count the same way); this bounds the work on hostile dash arrays.
+      double period = 0;
+      for (float v : d) period += v;
+      const double segments = path && period > 0 ? pathTotalLength(*path) / period * static_cast<double>(d.size()) : 0;
+      if (period > 0 && segments < 100000) {
+        stroke.dash = std::move(d);
+        stroke.dashOffset = static_cast<float>(offset);
+      }
     }
   }
   return stroke;
@@ -468,6 +480,173 @@ gfx::StrokeStyle strokeStyleFor(const SVGElement& e, const style::ComputedStyle&
 gfx::FillRule toFillRule(style::EFillRule r) { return r == style::EFillRule::Evenodd ? gfx::FillRule::EvenOdd : gfx::FillRule::NonZero; }
 
 gfx::Color currentColorOf(const style::ComputedStyle& s) { return s.visitedDependentColor(css::PropertyId::Color); }
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+struct MarkerVertex {
+  gfx::DoublePoint point;
+  double in = 0, out = 0;   // directions (radians) of the segments arriving and leaving
+  bool hasIn = false, hasOut = false;
+};
+
+double directionOf(gfx::DoublePoint from, gfx::DoublePoint to) { return std::atan2(to.y - from.y, to.x - from.x); }
+
+gfx::DoublePoint dp(gfx::Point p) { return {p.x, p.y}; }
+
+// §11.6.2 "path vertices": every segment end is a vertex; a closepath adds the vertex back at the subpath start, and
+// the start of a closed subpath takes the closing segment as its incoming direction.
+std::vector<MarkerVertex> markerVertices(const gfx::Path& path) {
+  std::vector<MarkerVertex> v;
+  gfx::DoublePoint current, start;
+  size_t subpathStart = 0;
+  bool open = false;
+  auto segment = [&](gfx::DoublePoint startDir, gfx::DoublePoint endFrom, gfx::DoublePoint end) {
+    // Tangents at the ends (degenerate control points fall back to the next distinct point).
+    if (!v.empty()) {
+      v.back().out = directionOf(current, startDir);
+      v.back().hasOut = true;
+    }
+    MarkerVertex n;
+    n.point = end;
+    n.in = directionOf(endFrom, end);
+    n.hasIn = true;
+    v.push_back(n);
+    current = end;
+  };
+  auto pick = [](gfx::DoublePoint from, std::initializer_list<gfx::DoublePoint> candidates) {
+    for (gfx::DoublePoint c : candidates)
+      if (c.x != from.x || c.y != from.y) return c;
+    return *(candidates.end() - 1);
+  };
+  for (const gfx::Path::Element& el : path.elements()) {
+    switch (el.verb) {
+      case gfx::Path::Verb::Move: {
+        MarkerVertex n;
+        n.point = dp(el.points[0]);
+        if (!v.empty() && v.back().hasIn) {   // the direction into a moveto is the previous segment's
+          n.in = v.back().in;
+          n.hasIn = true;
+        }
+        v.push_back(n);
+        current = start = n.point;
+        subpathStart = v.size() - 1;
+        open = true;
+        break;
+      }
+      case gfx::Path::Verb::Line: {
+        gfx::DoublePoint e = dp(el.points[0]);
+        segment(e, current, e);
+        break;
+      }
+      case gfx::Path::Verb::Quad: {
+        gfx::DoublePoint c = dp(el.points[0]), e = dp(el.points[1]);
+        segment(pick(current, {c, e}), pick(e, {c, current}), e);
+        break;
+      }
+      case gfx::Path::Verb::Cubic: {
+        gfx::DoublePoint c1 = dp(el.points[0]), c2 = dp(el.points[1]), e = dp(el.points[2]);
+        segment(pick(current, {c1, c2, e}), pick(e, {c2, c1, current}), e);
+        break;
+      }
+      case gfx::Path::Verb::Close: {
+        if (!open) break;
+        segment(start, current, start);
+        // The closing vertex leaves along the subpath's first segment; the first vertex arrives along the closing one.
+        if (subpathStart + 1 < v.size()) {
+          MarkerVertex& first = v[subpathStart];
+          MarkerVertex& last = v.back();
+          if (first.hasOut) {
+            last.out = first.out;
+            last.hasOut = true;
+          }
+          first.in = last.in;
+          first.hasIn = true;
+        }
+        open = false;
+        break;
+      }
+    }
+  }
+  return v;
+}
+
+// §11.6.2 orient="auto": the bisector of the incoming and outgoing directions.
+double bisector(const MarkerVertex& v) {
+  if (v.hasIn && v.hasOut) {
+    double a = v.in, b = v.out;
+    double d = b - a;
+    while (d > kPi) d -= 2 * kPi;
+    while (d < -kPi) d += 2 * kPi;
+    return a + d / 2;
+  }
+  return v.hasIn ? v.in : v.out;
+}
+
+
+}  // namespace
+
+std::vector<SVGMarkerPlacement> markerPlacements(const SVGElement& e, const style::ComputedStyle& s, const gfx::Path& path) {
+  std::vector<SVGMarkerPlacement> out;
+  if (!takesMarkers(e)) return out;
+  auto markerFor = [&](const std::optional<String>& url) -> const SVGElement* {
+    if (!url) return nullptr;
+    dom::Element* m = resolveFragment(e, *url);
+    return m && isSVGElementNamed(*m, "marker") ? static_cast<const SVGElement*>(m) : nullptr;
+  };
+  const SVGElement* start = markerFor(s.markerStart());
+  const SVGElement* mid = markerFor(s.markerMid());
+  const SVGElement* end = markerFor(s.markerEnd());
+  if (!start && !mid && !end) return out;
+  std::vector<MarkerVertex> vertices = markerVertices(path);
+  const double strokeWidth = strokeStyleFor(e, s, nullptr).width;
+  const gfx::DoubleSize vp = viewportSizeFor(e);
+  for (size_t index = 0; index < 2 * vertices.size() && out.size() < 100000; ++index) {
+    // Every vertex takes one marker (start, mid or end); a lone vertex takes the start and the end one.
+    const size_t i = index / 2;
+    const bool first = i == 0, last = i + 1 == vertices.size();
+    const SVGElement* marker = nullptr;
+    if (index % 2 == 0) marker = first ? start : last ? end : mid;
+    else if (first && last) marker = end;
+    if (!marker) continue;
+    // §11.6.2 orient: auto follows the path, auto-start-reverse turns the start marker around, else an angle.
+    double angle = 0;
+    String orient = marker->getAttribute(AtomicString("orient")).string().stripWhitespace();
+    if (orient == "auto" || orient == "auto-start-reverse") {
+      angle = bisector(vertices[i]);
+      if (orient == "auto-start-reverse" && first && index % 2 == 0) angle += kPi;
+    } else if (!orient.isEmpty()) {
+      double number = 0;
+      SVGAngleType unit;
+      if (parseAngle(orient.view(), number, unit))
+        angle = unit == SVGAngleType::Rad ? number : unit == SVGAngleType::Grad ? number * kPi / 200 : number * kPi / 180;
+    }
+    // markerWidth/markerHeight (default 3), refX/refY in the content's (viewBox) coordinates, markerUnits.
+    const double mw = attributeLength(*marker, "markerWidth", SVGLengthMode::Width, 3, &vp);
+    const double mh = attributeLength(*marker, "markerHeight", SVGLengthMode::Height, 3, &vp);
+    if (!(mw > 0) || !(mh > 0)) continue;
+    SVGMarkerPlacement p;
+    p.marker = marker;
+    if (std::optional<gfx::DoubleRect> viewBox = viewBoxOf(*marker)) {
+      if (!(viewBox->width > 0) || !(viewBox->height > 0)) continue;
+      p.contentTransform = fitTransform(*viewBox, preserveAspectRatioOf(*marker), {0, 0, mw, mh});
+    }
+    const gfx::DoublePoint ref = p.contentTransform.map(gfx::DoublePoint{attributeLength(*marker, "refX", SVGLengthMode::Width, 0, &vp),
+                                                                         attributeLength(*marker, "refY", SVGLengthMode::Height, 0, &vp)});
+    const bool userSpace = marker->getAttribute(AtomicString("markerUnits")).string().stripWhitespace() == "userSpaceOnUse";
+    p.viewportToUser = gfx::AffineTransform::translation(vertices[i].point.x, vertices[i].point.y) * gfx::AffineTransform::rotation(angle);
+    if (!userSpace) p.viewportToUser = p.viewportToUser * gfx::AffineTransform::scaling(strokeWidth, strokeWidth);
+    p.viewportToUser = p.viewportToUser * gfx::AffineTransform::translation(-ref.x, -ref.y);
+    if (!finite(p.viewportToUser)) continue;
+    // The marker viewport clips its content (overflow hidden by the UA sheet).
+    const style::ComputedStyle* ms = marker->computedStyle().get();
+    if (!ms || ms->overflowX() != style::EOverflow::Visible || ms->overflowY() != style::EOverflow::Visible)
+      p.clip = gfx::Rect(0, 0, static_cast<float>(mw), static_cast<float>(mh));
+    out.push_back(p);
+  }
+  return out;
+}
 
 namespace {
 
@@ -511,8 +690,15 @@ std::optional<gfx::DoubleRect> boxOf(const SVGElement& e, const SVGBoxOptions& o
         gfx::StrokeStyle stroke = strokeStyleFor(e, *s, &*path);
         if (stroke.width > 0) box = unite(box, toDouble(path->strokeBounds(stroke)));
       }
-      if (!box) box = toDouble(path->bounds()).moved({0, 0});
-      if (!o.fill && !o.stroke) box = gfx::DoubleRect(box->x, box->y, 0, 0);
+      if (o.markers) {
+        // §8.10 "decorated bounding box": each marker's clipped content box through its placement.
+        for (const SVGMarkerPlacement& m : markerPlacements(e, *s, *path)) {
+          std::optional<gfx::DoubleRect> content = depth < kMaxDepth ? childrenBox(*m.marker, o, depth + 1, m.contentTransform) : std::nullopt;
+          if (content && m.clip) content = content->intersection(toDouble(*m.clip));
+          if (content) box = unite(box, mapRect(m.viewportToUser, *content));
+        }
+      }
+      if (!box) box = gfx::DoubleRect(path->bounds().x, path->bounds().y, 0, 0);
       break;
     }
     case SVGRenderKind::Image: {

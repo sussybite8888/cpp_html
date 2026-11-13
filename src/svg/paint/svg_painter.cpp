@@ -25,8 +25,6 @@
 namespace web::svg {
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
-
 gfx::Rect toRect(const gfx::DoubleRect& r) {
   return gfx::Rect(static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.width), static_cast<float>(r.height));
 }
@@ -80,107 +78,6 @@ const SVGElement* maskElementOf(const SVGElement& e, const style::ComputedStyle&
     if (m && isSVGElementNamed(*m, "mask")) return static_cast<const SVGElement*>(m);
   }
   return nullptr;
-}
-
-// --- markers (§11.6) -------------------------------------------------------------------------------------------------
-
-struct MarkerVertex {
-  gfx::DoublePoint point;
-  double in = 0, out = 0;   // directions (radians) of the segments arriving and leaving
-  bool hasIn = false, hasOut = false;
-};
-
-double directionOf(gfx::DoublePoint from, gfx::DoublePoint to) { return std::atan2(to.y - from.y, to.x - from.x); }
-
-gfx::DoublePoint dp(gfx::Point p) { return {p.x, p.y}; }
-
-// §11.6.2 "path vertices": every segment end is a vertex; a closepath adds the vertex back at the subpath start, and
-// the start of a closed subpath takes the closing segment as its incoming direction.
-std::vector<MarkerVertex> markerVertices(const gfx::Path& path) {
-  std::vector<MarkerVertex> v;
-  gfx::DoublePoint current, start;
-  size_t subpathStart = 0;
-  bool open = false;
-  auto segment = [&](gfx::DoublePoint startDir, gfx::DoublePoint endFrom, gfx::DoublePoint end) {
-    // Tangents at the ends (degenerate control points fall back to the next distinct point).
-    if (!v.empty()) {
-      v.back().out = directionOf(current, startDir);
-      v.back().hasOut = true;
-    }
-    MarkerVertex n;
-    n.point = end;
-    n.in = directionOf(endFrom, end);
-    n.hasIn = true;
-    v.push_back(n);
-    current = end;
-  };
-  auto pick = [](gfx::DoublePoint from, std::initializer_list<gfx::DoublePoint> candidates) {
-    for (gfx::DoublePoint c : candidates)
-      if (c.x != from.x || c.y != from.y) return c;
-    return *(candidates.end() - 1);
-  };
-  for (const gfx::Path::Element& el : path.elements()) {
-    switch (el.verb) {
-      case gfx::Path::Verb::Move: {
-        MarkerVertex n;
-        n.point = dp(el.points[0]);
-        if (!v.empty() && v.back().hasIn) {   // the direction into a moveto is the previous segment's
-          n.in = v.back().in;
-          n.hasIn = true;
-        }
-        v.push_back(n);
-        current = start = n.point;
-        subpathStart = v.size() - 1;
-        open = true;
-        break;
-      }
-      case gfx::Path::Verb::Line: {
-        gfx::DoublePoint e = dp(el.points[0]);
-        segment(e, current, e);
-        break;
-      }
-      case gfx::Path::Verb::Quad: {
-        gfx::DoublePoint c = dp(el.points[0]), e = dp(el.points[1]);
-        segment(pick(current, {c, e}), pick(e, {c, current}), e);
-        break;
-      }
-      case gfx::Path::Verb::Cubic: {
-        gfx::DoublePoint c1 = dp(el.points[0]), c2 = dp(el.points[1]), e = dp(el.points[2]);
-        segment(pick(current, {c1, c2, e}), pick(e, {c2, c1, current}), e);
-        break;
-      }
-      case gfx::Path::Verb::Close: {
-        if (!open) break;
-        segment(start, current, start);
-        // The closing vertex leaves along the subpath's first segment; the first vertex arrives along the closing one.
-        if (subpathStart + 1 < v.size()) {
-          MarkerVertex& first = v[subpathStart];
-          MarkerVertex& last = v.back();
-          if (first.hasOut) {
-            last.out = first.out;
-            last.hasOut = true;
-          }
-          first.in = last.in;
-          first.hasIn = true;
-        }
-        open = false;
-        break;
-      }
-    }
-  }
-  return v;
-}
-
-// §11.6.2 orient="auto": the bisector of the incoming and outgoing directions.
-double bisector(const MarkerVertex& v) {
-  if (v.hasIn && v.hasOut) {
-    double a = v.in, b = v.out;
-    double d = b - a;
-    while (d > kPi) d -= 2 * kPi;
-    while (d < -kPi) d += 2 * kPi;
-    return a + d / 2;
-  }
-  return v.hasIn ? v.in : v.out;
 }
 
 // The bridge svg-text paints through.
@@ -518,82 +415,18 @@ void SVGPainter::paintOutline(const SVGElement& e, const style::ComputedStyle& s
 
 void SVGPainter::paintMarkers(const SVGElement& e, const style::ComputedStyle& s, const gfx::Path& path, const gfx::DoubleRect&,
                               const SVGPaintState& state) {
-  auto markerFor = [&](const std::optional<String>& url) -> const SVGElement* {
-    if (!url) return nullptr;
-    dom::Element* m = resolveFragment(e, *url);
-    return m && isSVGElementNamed(*m, "marker") ? static_cast<const SVGElement*>(m) : nullptr;
-  };
-  const SVGElement* start = markerFor(s.markerStart());
-  const SVGElement* mid = markerFor(s.markerMid());
-  const SVGElement* end = markerFor(s.markerEnd());
-  if (!start && !mid && !end) return;
-  std::vector<MarkerVertex> vertices = markerVertices(path);
-  if (vertices.empty()) return;
-  const double strokeWidth = strokeStyleFor(e, s, nullptr).width;
-  for (size_t index = 0; index < 2 * vertices.size() && index < 200000; ++index) {
-    // Every vertex takes one marker (start, mid or end); a lone vertex takes the start and the end one.
-    const size_t i = index / 2;
-    const bool first = i == 0, last = i + 1 == vertices.size();
-    const SVGElement* marker = nullptr;
-    if (index % 2 == 0) marker = first ? start : last ? end : mid;
-    else if (first && last) marker = end;
-    if (!marker) continue;
-    const style::ComputedStyle* ms = marker->computedStyle().get();
-    if (!enterResource(*marker)) continue;
-    // §11.6.2 orient: auto follows the path, auto-start-reverse turns the start marker around, else an angle.
-    double angle = 0;
-    String orient = marker->getAttribute(AtomicString("orient")).string().stripWhitespace();
-    if (orient == "auto" || orient == "auto-start-reverse") {
-      angle = bisector(vertices[i]);
-      if (orient == "auto-start-reverse" && first) angle += kPi;
-    } else if (!orient.isEmpty()) {
-      double number = 0;
-      SVGAngleType unit;
-      if (parseAngle(orient.view(), number, unit)) {
-        switch (unit) {
-          case SVGAngleType::Rad: angle = number; break;
-          case SVGAngleType::Grad: angle = number * kPi / 200; break;
-          default: angle = number * kPi / 180; break;
-        }
-      }
+  for (const SVGMarkerPlacement& m : markerPlacements(e, s, path)) {
+    if (!enterResource(*m.marker)) continue;
+    const gfx::AffineTransform viewport = state.ctm * m.viewportToUser;
+    if (usable(viewport)) {
+      SVGPaintState ms = state;
+      ms.context = &e;   // §13.3: context-fill / context-stroke of the marked shape
+      ms.depth = state.depth + 1;
+      if (m.clip) addClipRect(ms, *m.clip, viewport);
+      ms.ctm = viewport * m.contentTransform;
+      paintChildren(*m.marker, ms);
     }
-    // §11.6.2 markerWidth/markerHeight (default 3), refX/refY in the content's (viewBox) coordinates, markerUnits.
-    const gfx::DoubleSize vp = viewportSizeFor(e);
-    const double mw = attributeLength(*marker, "markerWidth", SVGLengthMode::Width, 3, &vp);
-    const double mh = attributeLength(*marker, "markerHeight", SVGLengthMode::Height, 3, &vp);
-    if (!(mw > 0) || !(mh > 0)) {
-      leaveResource(*marker);
-      continue;
-    }
-    const bool userSpace = marker->getAttribute(AtomicString("markerUnits")).string().stripWhitespace() == "userSpaceOnUse";
-    gfx::AffineTransform content;
-    std::optional<gfx::DoubleRect> viewBox = viewBoxOf(*marker);
-    if (viewBox) {
-      if (!(viewBox->width > 0) || !(viewBox->height > 0)) {
-        leaveResource(*marker);
-        continue;
-      }
-      content = fitTransform(*viewBox, preserveAspectRatioOf(*marker), {0, 0, mw, mh});
-    }
-    const gfx::DoublePoint ref = content.map(gfx::DoublePoint{attributeLength(*marker, "refX", SVGLengthMode::Width, 0, &vp),
-                                                              attributeLength(*marker, "refY", SVGLengthMode::Height, 0, &vp)});
-    SVGPaintState ms2 = state;
-    ms2.context = &e;
-    ms2.depth = state.depth + 1;
-    gfx::AffineTransform m = state.ctm * gfx::AffineTransform::translation(vertices[i].point.x, vertices[i].point.y) *
-                             gfx::AffineTransform::rotation(angle);
-    if (!userSpace) m = m * gfx::AffineTransform::scaling(strokeWidth, strokeWidth);
-    m = m * gfx::AffineTransform::translation(-ref.x, -ref.y);
-    if (!usable(m)) {
-      leaveResource(*marker);
-      continue;
-    }
-    // The marker viewport clips its content (overflow hidden by the UA sheet).
-    if (!ms || ms->overflowX() != style::EOverflow::Visible || ms->overflowY() != style::EOverflow::Visible)
-      addClipRect(ms2, gfx::Rect(0, 0, static_cast<float>(mw), static_cast<float>(mh)), m);
-    ms2.ctm = m * content;
-    paintChildren(*marker, ms2);
-    leaveResource(*marker);
+    leaveResource(*m.marker);
   }
 }
 
