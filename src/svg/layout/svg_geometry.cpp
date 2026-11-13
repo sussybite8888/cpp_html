@@ -665,7 +665,7 @@ std::optional<gfx::DoubleRect> childrenBox(const dom::Element& container, const 
     if (!s) return;
     std::optional<gfx::DoubleRect> b = boxOf(child, o, depth + 1);
     if (!b) return;
-    out = unite(out, mapRect(toContainer * elementTransform(child, *s), *b));
+    out = unite(out, mapRect(toContainer * childrenTransform(child, *s), *b));
   };
   if (isSVGElementNamed(container, "switch")) {
     if (const SVGElement* selected = static_cast<const SVGSwitchElement&>(container).selectedChild()) add(*selected);
@@ -711,7 +711,9 @@ std::optional<gfx::DoubleRect> boxOf(const SVGElement& e, const SVGBoxOptions& o
     case SVGRenderKind::TextContent:
       if (SVGTextLayoutHooks* hooks = svgTextLayoutHooks()) box = hooks->boundingBox(e);
       break;
-    case SVGRenderKind::NestedSVG: box = childrenBox(e, o, depth, nestedViewportTransform(e, *s, nullptr)); break;
+    // A nested svg's own box is in its children's (viewBox) coordinates, as Blink's viewport container reports it
+    // (tests/probes/svg-layout-paint/bbox.js); its parent maps it through the viewport transform.
+    case SVGRenderKind::NestedSVG:
     case SVGRenderKind::OuterSVG:
     case SVGRenderKind::Group:
     case SVGRenderKind::Switch:

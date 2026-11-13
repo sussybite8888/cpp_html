@@ -63,6 +63,11 @@ class SVGPainter {
   // `mask` cannot be used (not a mask, a reference cycle).
   bool recordMask(const SVGElement& mask, const gfx::DoubleRect& bbox, const gfx::AffineTransform& ctm, paint::DisplayListBuilder& builder);
 
+  // Rendered elements of the main walk (not resource content) painted without a layout object: an element inserted
+  // where the tree builder cannot reach (straight into the outermost svg). The caller asks for a layout, which
+  // reconciles the objects (LayoutSVGRoot's algorithm), so CSSOM View finds them from the next frame on.
+  bool missingLayoutObjects() const { return missingObjects_ > 0; }
+
   static constexpr int kMaxDepth = 256;
   static constexpr size_t kMaxElements = 500000;   // painted per outermost svg; beyond it the rest is not painted
 
@@ -92,6 +97,7 @@ class SVGPainter {
   SVGPaintTarget target_;
   std::vector<const dom::Element*> resources_;   // patterns, masks and markers being recorded (cycle guard)
   size_t painted_ = 0;
+  size_t missingObjects_ = 0;
 };
 
 // Composes the clips of `outlines` (user space of `ctm`) onto a state.

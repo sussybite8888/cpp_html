@@ -212,6 +212,7 @@ void SVGPainter::paintElement(const SVGElement& e, const SVGPaintState& state) {
   const style::ComputedStyle* s = renderedStyle(e);
   if (!s) return;
   ++painted_;
+  if (resources_.empty() && !e.layoutObject() && painted_ < 200000) ++missingObjects_;
   SVGPaintState st = state;
   st.depth = state.depth + 1;
   st.ctm = state.ctm * elementTransform(e, *s);

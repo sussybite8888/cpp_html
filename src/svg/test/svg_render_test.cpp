@@ -185,9 +185,13 @@ TEST(SvgLayout, DomChangesReachTheObjects) {
   rect->setAttribute(AtomicString("width"), AtomicString("30"), es);
   rect->setAttribute(AtomicString("height"), AtomicString("20"), es);
   rect->setAttribute(AtomicString("x"), AtomicString("5"), es);
-  p.el("s").appendChild(rect, es);   // straight into the root: the root's layout reconciles
-  static_cast<layout::LayoutObject*>(p.el("s").layoutObject())->setNeedsLayout();
+  p.el("s").appendChild(rect, es);   // straight into the root, which the tree builder cannot reach
   p.update();
+  EXPECT_TRUE(p.el("added").layoutObject() == nullptr);
+  RefPtr<gfx::Bitmap> first = p.paint();   // painted from the DOM at once; the paint asks for a layout
+  EXPECT_PIXEL(first, 20, 10, gfx::Color::black());
+  EXPECT_TRUE(p.el("s").layoutObject()->needsLayout());
+  p.update();   // the root's layout reconciles its objects
   ASSERT_TRUE(p.el("added").layoutObject() != nullptr);
   expectRect(p.box("added"), 5, 0, 30, 20);
   p.el("g").remove();
@@ -521,4 +525,18 @@ TEST(SvgRobustness, PaintServerImageWithoutUsableTransform) {
   RefPtr<SVGPaintServerImage> image = SVGPaintServerImage::create(g, path, gfx::FillRule::NonZero, std::nullopt, gfx::AffineTransform());
   EXPECT_FALSE(image->devicePaint(gfx::AffineTransform(0, 0, 0, 0, 0, 0)).has_value());
   EXPECT_TRUE(image->devicePaint(gfx::AffineTransform()).has_value());
+}
+
+TEST(SvgPaint, CssBoxesUseSvgClipPathsAndMasks) {
+  // CSS Masking 1 §5.1 / §7: url(#id) from an HTML box; user space at the border box, objectBoundingBox on it.
+  Page p("<svg width='0' height='0' style='position:absolute'><clipPath id=c clipPathUnits='objectBoundingBox'>"
+         "<rect width='0.5' height='1'/></clipPath><mask id=m><rect x='10' y='0' width='20' height='40' fill='white'/></mask></svg>"
+         "<div style='width:80px;height:40px;background:rgb(0,0,255);clip-path:url(#c)'></div>"
+         "<div style='width:80px;height:40px;background:rgb(0,128,0);mask:url(#m)'></div>");
+  RefPtr<gfx::Bitmap> px = p.paint();
+  EXPECT_PIXEL(px, 20, 20, kBlue);
+  EXPECT_PIXEL(px, 60, 20, kWhite);
+  EXPECT_PIXEL(px, 20, 60, kGreen);
+  EXPECT_PIXEL(px, 5, 60, kWhite);
+  EXPECT_PIXEL(px, 50, 60, kWhite);
 }

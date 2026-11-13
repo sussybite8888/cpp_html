@@ -1,4 +1,5 @@
-layout_pages >= 0
-node_rate >= 0.66
+# svg-layout-paint floors (svg-text owns the text pages: clip-03, css-04, paint-05, text-*).
+layout_pages >= 0.82
+node_rate >= 0.97
 text_rate >= 0.82
-style_rate >= 0.96
+style_rate >= 0.99

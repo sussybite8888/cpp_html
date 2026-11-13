@@ -193,7 +193,10 @@ void SVGForeignPainter::paint(const layout::LayoutObject& object, layout::Physic
   if (s.overflowX() != style::EOverflow::Visible || s.overflowY() != style::EOverflow::Visible)
     addClipRect(state, gfx::Rect(0, 0, static_cast<float>(content->width), static_cast<float>(content->height)), box);
   SVGPaintTarget target{&ctx.builder(), &ctx.trees(), ctx.builder().plane(), ctx.state().transform, ctx.options().animationTime};
-  SVGPainter(target).paintChildren(svg, state);
+  SVGPainter painter(target);
+  painter.paintChildren(svg, state);
+  // Only dirty bits change here (no cached result is dropped), so the paint in progress is unaffected.
+  if (painter.missingLayoutObjects()) const_cast<LayoutSVGRoot*>(root)->setNeedsLayout();
 }
 
 bool SVGForeignPainter::hitTest(const layout::LayoutObject& object, gfx::LayoutPoint local, const paint::HitTestRequest& request,
@@ -289,6 +292,8 @@ std::vector<gfx::DoubleQuad> SVGGeometryProvider::absoluteQuads(const layout::La
   // Chrome's getBoundingClientRect of an SVG element: the stroke-free object bounding box through the CTM; an element
   // with nothing to bound reports the empty box at its user-space origin.
   const gfx::DoubleRect box = objectBoundingBoxOf(e).value_or(gfx::DoubleRect());
+  if (renderKindOf(e) == SVGRenderKind::NestedSVG)
+    if (const style::ComputedStyle* s = e.computedStyle().get()) m = *m * nestedViewportTransform(e, *s, nullptr);
   return {mapQuad(*m, box)};
 }
 
@@ -319,10 +324,12 @@ void updateLayout(const dom::Element& e) {
 }  // namespace
 
 std::optional<gfx::DoubleRect> SVGLayoutBridgeImpl::boundingBox(const SVGGraphicsElement& e, const SVGBoundingBoxOptions& options) {
-  if (!e.document().renderingHost()) return std::nullopt;
+  // A disconnected element keeps svg-dom's attribute answer (Blink answers the empty rect there; see the report).
+  if (!e.document().renderingHost() || !e.isConnected()) return std::nullopt;
   updateLayout(e);
-  // Blink: an element without a layout object (display: none, unrendered) answers the empty rect.
-  if (!e.computedStyle()) return gfx::DoubleRect();
+  // Blink: a rendered document's element without a layout object (display: none, failed conditional processing)
+  // answers the empty rect.
+  if (!renderedStyle(e)) return gfx::DoubleRect();
   SVGBoxOptions o;
   o.fill = options.fill;
   o.stroke = options.stroke;
@@ -365,7 +372,7 @@ std::optional<gfx::DoubleSize> SVGLayoutBridgeImpl::viewportSize(const SVGSVGEle
 }
 
 std::optional<bool> SVGLayoutBridgeImpl::isPointInStroke(const SVGGeometryElement& e, gfx::DoublePoint point) {
-  if (!e.document().renderingHost()) return std::nullopt;
+  if (!e.document().renderingHost() || !e.isConnected()) return std::nullopt;
   updateLayout(e);
   const style::ComputedStyle* s = e.computedStyle().get();
   if (!s) return false;

@@ -1,1 +1,2 @@
-image_pages >= 0.65
+# svg-layout-paint floor; filter-02 and filter-05 wait for svg-filters.
+image_pages >= 0.95
