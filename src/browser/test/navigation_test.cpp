@@ -336,7 +336,6 @@ TEST(ChromeProbes, AFileChildIsCrossOrigin) {
 //  browser-navigation: Blink's FrameLoader::StopAllLoaders ends a document's parser before its unload handlers run, here a commit does
 //    not, so a write into a document left open by script goes in (.openDuringUnload.leftOpen).
 //  The documented deviation: contentWindow changes when the child navigates.
-//  svg-dom (deferred): the root of an SVG document has no wrapper.
 TEST(ChromeProbes, NavigationBehaviour) {
   useBindings();
   std::optional<JsonValue> chrome = readChrome("navigation");
@@ -351,7 +350,7 @@ TEST(ChromeProbes, NavigationBehaviour) {
   std::optional<JsonValue> ours = r.runProbe(probeDir() + "navigation.js", &error);
   ASSERT_TRUE(ours) << error;
   expectSameAsChrome(*chrome, *ours,
-                     {".frames.openReadyClosed", ".frames.stop.log", ".removeOrder", ".responses.emptyerrorAfterLoad.sameWindow", ".responses.svg.html",
+                     {".frames.openReadyClosed", ".frames.stop.log", ".removeOrder", ".responses.emptyerrorAfterLoad.sameWindow",
                       ".documentOpen.closed.ready", ".documentOpen.closed.loads", ".documentOpen.again.ready", ".documentOpen.again.loads", ".documentOpen.onload",
                       ".documentOpen.afterClose.ready", ".documentOpen.afterClose.loads", ".documentOpen.order", ".documentOpen.withImage.ready",
                       ".documentOpen.httpClosed.ready", ".documentOpen.httpLater.closed.ready", ".documentOpen.httpLater.closed.loads",
