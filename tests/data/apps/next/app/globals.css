@@ -1,0 +1,5 @@
+:root { --bg:#f4f5f7; --fg:#1d2330; --accent:#3b6cf6; --card:#fff; --line:#d9dde5; }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.45 Helvetica, Arial, sans-serif; color:var(--fg); background:var(--bg); }
+button { font:inherit; padding:5px 12px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; cursor:pointer; }
+input[type=text] { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:6px; }

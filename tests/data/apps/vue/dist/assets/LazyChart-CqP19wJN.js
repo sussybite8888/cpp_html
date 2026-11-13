@@ -1,0 +1,1 @@
+import{n as e,r as t,t as n}from"./index-DlJcDubF.js";var r={},i={id:`lazy-content`};function a(n,r){return t(),e(`p`,i,`Lazy chunk loaded`)}var o=n(r,[[`render`,a]]);export{o as default};

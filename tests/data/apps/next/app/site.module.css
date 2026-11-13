@@ -1,0 +1,20 @@
+.site { display:flex; align-items:center; justify-content:space-between; padding:0 20px; height:56px; background:#1d2330; color:#fff; }
+.site h1 { font-size:18px; margin:0; }
+.site nav { display:flex; gap:16px; }
+.site nav a { color:#cdd5ea; text-decoration:none; padding:6px 10px; border-radius:6px; }
+.site nav a.active { background:var(--accent); color:#fff; }
+.page { display:grid; grid-template-columns:repeat(2, 1fr); gap:16px; padding:20px; max-width:960px; margin:0 auto; padding-bottom:120px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+.card h2 { margin:0 0 8px; font-size:16px; }
+.wide { grid-column:1 / -1; }
+.todos { list-style:none; margin:10px 0 0; padding:0; }
+.todos li { display:flex; gap:8px; align-items:center; padding:4px 0; border-bottom:1px solid var(--line); }
+.todos li :global(.t) { flex:1; }
+.strip { position:fixed; left:0; top:80px; width:360px; height:40px; display:flex; z-index:50; background:#fff8d6; border:0; }
+.strip button { width:120px; height:40px; border-radius:0; flex:none; }
+.strip input { width:240px; height:40px; flex:none; border-radius:0; }
+.measure { width:300px; height:60px; flex:none; background:#dbe5ff; border:2px solid var(--accent); }
+.robox { height:80px; background:#d5f2dd; border:2px solid #2d9d57; }
+.reveal { margin-top:1500px; height:120px; padding:20px; background:#ffe0d1; border:2px solid #e0652f; }
+.reveal[data-state=visible] { background:#d5f2dd; border-color:#2d9d57; }
+.portal { position:fixed; right:16px; top:70px; background:#222; color:#fff; padding:6px 10px; border-radius:6px; z-index:40; }

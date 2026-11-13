@@ -1,0 +1,1 @@
+import{t as e}from"./index-Cw3vfKjR.js";var t=e();function n(){return(0,t.jsx)(`p`,{id:`lazy-content`,children:`Lazy chunk loaded`})}export{n as default};
