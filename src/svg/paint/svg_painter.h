@@ -106,8 +106,9 @@ class SVGPainter {
   static constexpr size_t kMaxElements = 1000000;
   // Mask, pattern-tile and marker-content recordings per outermost svg (hostile nesting multiplies them).
   static constexpr size_t kMaxResourceInstances = 10000;
-  // The area of mask layers per outermost svg (CSS px², each region clamped to the svg's size): the raster cost of a
-  // mask is its layer's area, so hostile fan-outs of large masks stop here (about 20 window-sized layers).
+  // The area of the mask layers recorded inside other resources' content, per outermost svg (CSS px², each region
+  // clamped to the svg's size): the raster cost of a mask is its layer's area, so hostile fan-outs of large nested masks
+  // stop here (about 20 window-sized layers). Masks in the main walk are not charged: they do not fan out.
   static constexpr double kMaxMaskArea = 2.5e7;
   size_t work() const { return shared_->work; }
   size_t resourceInstances() const { return shared_->instances; }

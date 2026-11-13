@@ -203,8 +203,10 @@ std::optional<paint::LayerParams> SVGPainter::effectLayer(const SVGElement& e, c
   }
   // CSS Masking 1 §7: mask: url(#m) on an SVG element is a <mask> rendered over the element's group.
   if (const SVGElement* mask = maskElementOf(e, s)) {
-    // Out of mask recordings (hostile nesting): the element is not painted rather than painted unmasked.
-    if (shared_->maskArea >= kMaxMaskArea || !takeInstance()) {
+    // Out of mask recordings (hostile nesting): the element is not painted rather than painted unmasked. Only a mask
+    // applied inside another resource's content (a mask, pattern tile or marker) fans out, so only those are budgeted;
+    // masks in the main walk cost time linear in the document and are bounded by the element budget.
+    if (!resources_.empty() && (shared_->maskArea >= kMaxMaskArea || !takeInstance())) {
       paint::LayerParams hidden;
       hidden.opacity = 0;
       return hidden;
@@ -613,7 +615,7 @@ bool SVGPainter::recordMask(const SVGElement& mask, const gfx::DoubleRect& bbox,
   if (const LayoutSVGRoot* root = rootLayoutOf(mask))
     if (std::optional<gfx::DoubleSize> size = root->contentSize(); size && size->width * size->height > 0)
       area = std::min(area, size->width * size->height);
-  shared_->maskArea += std::isfinite(area) ? std::max(area, 1.0) : kMaxMaskArea;
+  if (!resources_.empty()) shared_->maskArea += std::isfinite(area) ? std::max(area, 1.0) : kMaxMaskArea;   // nested only
   SVGPainter content(SVGPaintTarget{&builder, target_.trees, target_.plane, target_.transformNode, target_.animationTime}, *this);
   if (w > 0 && h > 0 && !(contentBBox && (bbox.width <= 0 || bbox.height <= 0))) {
     SVGPaintState ms;

@@ -750,6 +750,25 @@ TEST(SvgRobustness, MaskFanOutRastersInBoundedTime) {
   EXPECT_LT(ms, 15000);   // about 3 s in a Release build
 }
 
+TEST(SvgRobustness, FlatMasksAreNotBudgeted) {
+  // 100 masked rects, each with its own svg-sized userSpaceOnUse mask (Figma exports, lottie track mattes): Chrome
+  // draws them all, and so must we, since flat masks do not fan out.
+  std::string defs, rects;
+  for (int i = 0; i < 100; ++i) {
+    const std::string n = std::to_string(i);
+    defs += "<mask id=m" + n + " maskUnits=userSpaceOnUse x=0 y=0 width=1200 height=800><rect width=1200 height=800 fill='white'/></mask>";
+    rects += "<rect x=" + std::to_string(i % 10 * 120) + " y=" + std::to_string(i / 10 * 80) +
+             " width=100 height=60 fill='rgb(0,0,255)' mask='url(#m" + n + ")'/>";
+  }
+  Page p("<svg width=1200 height=800><defs>" + defs + "</defs>" + rects + "</svg>", "", 1200, 800);
+  RefPtr<gfx::Bitmap> px = p.paint(2);
+  ASSERT_TRUE(px != nullptr);
+  for (int i = 0; i < 100; ++i) {
+    EXPECT_PIXEL(px, (i % 10 * 120 + 50) * 2, (i / 10 * 80 + 30) * 2, kBlue) << " rect " << i;
+    EXPECT_PIXEL(px, (i % 10 * 120 + 110) * 2, (i / 10 * 80 + 30) * 2, kWhite) << " rect " << i;
+  }
+}
+
 TEST(SvgRobustness, PatternTilesAndMarkerRecordsAreShared) {
   // One hatch pattern on many bars renders one tile; a marker on a long polyline is recorded once.
   std::string bars;
