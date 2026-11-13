@@ -1,0 +1,56 @@
+const out = {};
+const t = (f) => { try { const r = f(); return r === undefined ? 'undef' : r; } catch (e) { return e.name + ': ' + e.message; } };
+const cb = () => {};
+out.badMargin = t(() => new IntersectionObserver(cb, {rootMargin: 'bad'}));
+out.unitless = t(() => new IntersectionObserver(cb, {rootMargin: '10'}).rootMargin);
+out.zero = t(() => new IntersectionObserver(cb, {rootMargin: '0'}).rootMargin);
+out.five = t(() => new IntersectionObserver(cb, {rootMargin: '1px 2% 3px 4px 5px'}));
+out.three = t(() => new IntersectionObserver(cb, {rootMargin: '1px 2%  3px'}).rootMargin);
+out.default = t(() => new IntersectionObserver(cb).rootMargin);
+out.scrollMargin = t(() => new IntersectionObserver(cb, {scrollMargin: '5px'}).scrollMargin);
+out.badThreshold = t(() => new IntersectionObserver(cb, {threshold: 2}));
+out.negThreshold = t(() => new IntersectionObserver(cb, {threshold: [-1]}));
+out.nanThreshold = t(() => new IntersectionObserver(cb, {threshold: NaN}));
+out.sortedThr = t(() => JSON.stringify(new IntersectionObserver(cb, {threshold: [1, 0.5, 0]}).thresholds));
+out.defThr = t(() => JSON.stringify(new IntersectionObserver(cb).thresholds));
+out.frozen = t(() => Object.isFrozen(new IntersectionObserver(cb).thresholds));
+out.delay = t(() => new IntersectionObserver(cb, {trackVisibility: true}));
+out.delay2 = t(() => { const o = new IntersectionObserver(cb, {trackVisibility: true, delay: 100}); return [o.delay, o.trackVisibility]; });
+out.rootNotEl = t(() => new IntersectionObserver(cb, {root: {}}));
+out.rootDoc = t(() => new IntersectionObserver(cb, {root: document}).root === document);
+out.noCb = t(() => new IntersectionObserver());
+out.observeNonEl = t(() => new IntersectionObserver(cb).observe({}));
+out.proto = Object.getOwnPropertyNames(IntersectionObserver.prototype).join(',');
+out.entryProto = Object.getOwnPropertyNames(IntersectionObserverEntry.prototype).join(',');
+out.roProto = Object.getOwnPropertyNames(ResizeObserver.prototype).join(',');
+out.roEntryProto = Object.getOwnPropertyNames(ResizeObserverEntry.prototype).join(',');
+out.rosProto = Object.getOwnPropertyNames(ResizeObserverSize.prototype).join(',');
+out.roBadBox = t(() => new ResizeObserver(cb).observe(document.body, {box: 'x'}));
+out.roNonEl = t(() => new ResizeObserver(cb).observe({}));
+out.entryCtor = t(() => { const e = new IntersectionObserverEntry({time: 1, rootBounds: null, boundingClientRect: {}, intersectionRect: {}, isIntersecting: true, isVisible: false, intersectionRatio: 0.5, target: document.body}); return JSON.stringify([e.time, e.rootBounds, e.boundingClientRect, e.isIntersecting, e.intersectionRatio, e.target === document.body]); });
+out.entryJSON = t(() => JSON.stringify(new IntersectionObserverEntry({time: 1, rootBounds: null, boundingClientRect: {}, intersectionRect: {}, isIntersecting: true, isVisible: false, intersectionRatio: 0.5, target: document.body})));
+// ResizeObserver loop error
+const errs = [];
+window.addEventListener('error', (e) => errs.push([e.message, e.filename, e.lineno, e.colno, String(e.error)]));
+const d = document.createElement('div'); d.style.cssText = 'width:10px;height:10px'; document.body.append(d);
+let n = 0;
+await new Promise(r => {
+  const ro = new ResizeObserver(() => { n++; d.style.width = (10 + n * 3) + 'px'; document.body.style.paddingLeft = n + 'px'; });
+  ro.observe(d); ro.observe(document.body);
+  setTimeout(r, 300);
+});
+out.roLoop = [n, errs];
+// RO initial
+const log = [];
+const z = document.createElement('div'); z.style.cssText = 'width:0;height:0'; document.body.append(z);
+const dn = document.createElement('div'); dn.style.display = 'none'; document.body.append(dn);
+const inl = document.createElement('span'); inl.textContent = 'x'; document.body.append(inl);
+const box = document.createElement('div'); box.style.cssText = 'width:30px;height:20px;padding:4px 5px;border:1px solid;box-sizing:content-box;'; document.body.append(box);
+await new Promise(r => {
+  const ro = new ResizeObserver((es) => { for (const e of es) log.push([e.target === z ? 'z' : e.target === dn ? 'dn' : e.target === inl ? 'inl' : 'box', JSON.stringify(e.contentRect), JSON.stringify(e.borderBoxSize), JSON.stringify(e.contentBoxSize), JSON.stringify(e.devicePixelContentBoxSize)]); });
+  for (const x of [z, dn, inl, box]) ro.observe(x);
+  setTimeout(r, 100);
+});
+out.roLog = log;
+out.dpr = devicePixelRatio;
+return out;

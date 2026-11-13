@@ -370,10 +370,13 @@ TEST(ResourceTiming, FieldsAndTheCrossOriginRestriction) {
 TEST(ResourceTiming, WhichFetchesAreReported) {
   Env e;
   loader::ResourceFetcher fetcher(e.doc->eventLoop());
+  // Chrome reports http(s) fetches only (a refused connection too: the entry has no response).
   EXPECT_FALSE(reportsResourceTiming(*dataResource(fetcher, "data:text/plain,x", loader::ResourceType::Fetch)));
   EXPECT_FALSE(reportsResourceTiming(*dataResource(fetcher, "about:blank", loader::ResourceType::Frame)));
-  EXPECT_FALSE(reportsResourceTiming(*dataResource(fetcher, "file:///no/such/file", loader::ResourceType::MainDocument)));
-  EXPECT_TRUE(reportsResourceTiming(*dataResource(fetcher, "file:///no/such/file.png", loader::ResourceType::Image)));  // failed fetches are reported
+  EXPECT_FALSE(reportsResourceTiming(*dataResource(fetcher, "file:///no/such/file.png", loader::ResourceType::Image)));
+  EXPECT_FALSE(reportsResourceTiming(*dataResource(fetcher, "http://127.0.0.1:9/a.png", loader::ResourceType::MainDocument)));  // a navigation
+  RefPtr<loader::Resource> refused = dataResource(fetcher, "http://127.0.0.1:9/a.png", loader::ResourceType::Image);
+  EXPECT_TRUE(reportsResourceTiming(*refused));
 }
 
 TEST(ResourceTiming, TheFetcherCallsTheSinkOncePerFetch) {

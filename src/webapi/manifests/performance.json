@@ -1,151 +1,28 @@
 {
  "interfaces": {
-  "Performance": {
-   "idl": [
-    "hr-time.idl",
-    "performance-timeline.idl",
-    "user-timing.idl",
-    "resource-timing.idl",
-    "navigation-timing.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::Performance"
-  },
-  "PerformanceEntry": {
-   "idl": [
-    "performance-timeline.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceEntry",
-   "members": {
-    "id": {
-     "hidden": true
-    }
-   }
-  },
-  "PerformanceMark": {
-   "idl": [
-    "user-timing.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceMark"
-  },
-  "PerformanceMeasure": {
-   "idl": [
-    "user-timing.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceMeasure"
-  },
-  "PerformanceResourceTiming": {
-   "idl": [
-    "resource-timing.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceResourceTiming",
-   "members": {
-    "workerMatchedRouterSource": {
-     "hidden": true
-    },
-    "workerFinalRouterSource": {
-     "hidden": true
-    }
-   }
-  },
-  "PerformanceNavigationTiming": {
-   "idl": [
-    "navigation-timing.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceNavigationTiming",
-   "members": {
-    "notRestoredReasons": {
-     "hidden": true
-    },
-    "confidence": {
-     "hidden": true
-    }
-   }
-  },
-  "PerformanceTiming": {
-   "idl": [
-    "navigation-timing.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceTiming"
-  },
-  "PerformanceNavigation": {
-   "idl": [
-    "navigation-timing.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceNavigation"
-  },
-  "PerformancePaintTiming": {
-   "idl": [
-    "paint-timing.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformancePaintTiming"
-  },
-  "PerformanceObserver": {
-   "idl": [
-    "performance-timeline.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceObserver",
-   "active": true
-  },
-  "PerformanceObserverEntryList": {
-   "idl": [
-    "performance-timeline.idl"
-   ],
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceObserverEntryList"
-  }
+  "Performance": {"idl": ["hr-time.idl", "performance-timeline.idl", "user-timing.idl", "resource-timing.idl", "navigation-timing.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::Performance"},
+  "PerformanceEntry": {"idl": ["performance-timeline.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceEntry", "members": {"id": {"hidden": true}}},
+  "PerformanceMark": {"idl": ["user-timing.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceMark"},
+  "PerformanceMeasure": {"idl": ["user-timing.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceMeasure"},
+  "PerformanceResourceTiming": {"idl": ["resource-timing.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceResourceTiming", "members": {"workerMatchedRouterSource": {"hidden": true}, "workerFinalRouterSource": {"hidden": true}}},
+  "PerformanceNavigationTiming": {"idl": ["navigation-timing.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceNavigationTiming", "members": {"notRestoredReasons": {"hidden": true}, "confidence": {"hidden": true}}},
+  "PerformanceTiming": {"idl": ["navigation-timing.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceTiming"},
+  "PerformanceNavigation": {"idl": ["navigation-timing.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceNavigation"},
+  "PerformancePaintTiming": {"idl": ["paint-timing.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformancePaintTiming"},
+  "PerformanceObserver": {"idl": ["performance-timeline.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceObserver", "active": true},
+  "PerformanceObserverEntryList": {"idl": ["performance-timeline.idl"], "header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceObserverEntryList"}
  },
  "dictionaries": {
-  "PerformanceMarkOptions": {
-   "header": "webapi/performance/performance.h",
-   "struct": "web::webapi::PerformanceMarkOptions"
-  },
-  "PerformanceMeasureOptions": {
-   "header": "webapi/performance/performance.h",
-   "struct": "web::webapi::PerformanceMeasureOptions"
-  },
-  "PerformanceObserverInit": {
-   "header": "webapi/performance/performance.h",
-   "struct": "web::webapi::PerformanceObserverInit"
-  },
-  "PerformanceObserverCallbackOptions": {
-   "header": "webapi/performance/performance.h",
-   "struct": "web::webapi::PerformanceObserverCallbackOptions"
-  }
+  "PerformanceMarkOptions": {"header": "webapi/performance/performance.h", "struct": "web::webapi::PerformanceMarkOptions"},
+  "PerformanceMeasureOptions": {"header": "webapi/performance/performance.h", "struct": "web::webapi::PerformanceMeasureOptions"},
+  "PerformanceObserverInit": {"header": "webapi/performance/performance.h", "struct": "web::webapi::PerformanceObserverInit"},
+  "PerformanceObserverCallbackOptions": {"header": "webapi/performance/performance.h", "struct": "web::webapi::PerformanceObserverCallbackOptions"}
  },
  "enums": {
-  "RenderBlockingStatusType": {
-   "header": "webapi/performance/performance.h",
-   "enum": "web::webapi::RenderBlockingStatusType",
-   "values": {
-    "blocking": "Blocking",
-    "non-blocking": "NonBlocking"
-   }
-  },
-  "NavigationTimingType": {
-   "header": "webapi/performance/performance.h",
-   "enum": "web::webapi::NavigationTimingType",
-   "values": {
-    "navigate": "Navigate",
-    "reload": "Reload",
-    "back_forward": "BackForward"
-   }
-  }
+  "RenderBlockingStatusType": {"header": "webapi/performance/performance.h", "enum": "web::webapi::RenderBlockingStatusType", "values": {"blocking": "Blocking", "non-blocking": "NonBlocking"}},
+  "NavigationTimingType": {"header": "webapi/performance/performance.h", "enum": "web::webapi::NavigationTimingType", "values": {"navigate": "Navigate", "reload": "Reload", "back_forward": "BackForward"}}
  },
  "callbacks": {
-  "PerformanceObserverCallback": {
-   "header": "webapi/performance/performance.h",
-   "class": "web::webapi::PerformanceObserverCallback",
-   "method": "call"
-  }
+  "PerformanceObserverCallback": {"header": "webapi/performance/performance.h", "class": "web::webapi::PerformanceObserverCallback", "method": "call"}
  }
 }

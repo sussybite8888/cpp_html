@@ -8,8 +8,8 @@
 
 namespace web::webapi {
 
-// Whether a fetch gets a PerformanceResourceTiming entry at all: not a navigation (those are the navigation entry), not
-// data:, blob:, about: or javascript: URLs, not a cancelled or blocked load.
+// Whether a fetch gets a PerformanceResourceTiming entry at all, as in Chrome: only http: and https: fetches, not
+// navigations (those are the navigation entry), not cancelled or blocked loads.
 bool reportsResourceTiming(const loader::Resource& resource);
 
 // Resource Timing 2 §4.1 "mark resource timing": the entry of a finished fetch. `documentOrigin` decides the

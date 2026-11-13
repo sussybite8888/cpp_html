@@ -64,10 +64,8 @@ uint64_t headerBytes(const loader::Resource& resource) {
 bool reportsResourceTiming(const loader::Resource& resource) {
   const loader::ResourceRequest& request = resource.request();
   if (request.type == loader::ResourceType::MainDocument || request.type == loader::ResourceType::Favicon) return false;
-  const url::URL& url = request.url;
-  if (!url.isValid() || url.isDataURL() || url.isBlobURL()) return false;
-  const std::string& scheme = url.scheme();
-  if (scheme == "about" || scheme == "javascript") return false;
+  // Chrome reports http(s) fetches only: file:, data:, blob:, about: and javascript: loads have no entry.
+  if (!request.url.isValid() || !request.url.isHttpFamily()) return false;
   const loader::LoadError error = resource.error();
   return error != loader::LoadError::Cancelled && error != loader::LoadError::Blocked && error != loader::LoadError::InvalidURL;
 }

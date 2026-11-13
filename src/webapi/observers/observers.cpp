@@ -245,6 +245,8 @@ void IntersectionObserver::observe(dom::Element& target) {
     if (o.target.get() == &target) return;
   observations_.push_back({&target, -1, false});
   IntersectionObserverController::of(target.document()).addObserver(*this);
+  // The first entry comes with the next rendering update, which a page that is otherwise idle would not run.
+  if (dom::DocumentHost* host = target.document().host()) host->scheduleRenderingUpdate();
 }
 
 // §3.2.4 unobserve().
@@ -495,6 +497,7 @@ void ResizeObserver::observe(dom::Element& target, const ResizeObserverOptions& 
   observation.box = options.box;
   observations_.push_back(std::move(observation));
   ResizeObserverController::of(target.document()).addObserver(*this);
+  if (dom::DocumentHost* host = target.document().host()) host->scheduleRenderingUpdate();
 }
 
 void ResizeObserver::unobserve(dom::Element& target) {
