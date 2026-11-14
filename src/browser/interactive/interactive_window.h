@@ -69,6 +69,10 @@ class InteractiveWindow final : public PageClient {
   // Paints the last display list from scratch and counts the pixels where that differs from what the incremental updates left on
   // the surface (always 0 unless the damage tracking misses something); `where` receives their bounds (device px).
   uint64_t fullRepaintDifference(gfx::IntRect* where = nullptr);
+  // Paints the page once more without the viewport cull rect and counts the pixels where its raster differs from that of a
+  // culled paint made just before (always 0 unless culling drops something that reaches the viewport, such as a filter's
+  // output). Leaves the culled list painted; `where` as above.
+  uint64_t cullDifference(gfx::IntRect* where = nullptr);
   AddressStrip& strip() { return strip_; }
   Presenter* presenter() { return presenter_.get(); }
   float deviceScaleFactor() const { return dsf_; }
@@ -79,6 +83,7 @@ class InteractiveWindow final : public PageClient {
   struct Stats {
     int64_t lastDamageArea = 0;
     uint64_t frames = 0, partialRasters = 0, fullRasters = 0, scrollBlits = 0, rasterPixels = 0, uploadedPixels = 0, presents = 0;
+    uint64_t failurePages = 0;  // error pages shown for navigations that failed
   };
   const Stats& stats() const { return stats_; }
   // Wall time (ms) of one rendered frame and of the work that led to it since the previous one, for html_view --bench.
@@ -109,6 +114,9 @@ class InteractiveWindow final : public PageClient {
  private:
   // surfaces
   void buildSurface();
+  gfx::Rect viewportCullRect() const;
+  uint64_t rasterDifference(const paint::DisplayList& list, const RefPtr<gfx::Bitmap>& against, gfx::IntRect* where);
+  RefPtr<gfx::Bitmap> rasterWhole(const paint::DisplayList& list);
   void relayout();
   void paintPage(RefPtr<const paint::DisplayList>);
   void paintStrip();

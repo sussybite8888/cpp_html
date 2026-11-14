@@ -17,6 +17,8 @@
 #include "browser/page.h"
 #include "dom/document.h"
 #include "framework/test.h"
+#include "layout/layout_view.h"
+#include "layout/scroll/scrollable_area.h"
 #include "paint/display_list.h"
 
 using namespace web;
@@ -727,6 +729,34 @@ TEST(InteractiveWindow, IncrementalPaintingEqualsAFullRepaint) {
   w.window.renderNow();
   EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
   EXPECT_TRUE(w.window.stats().frames > 3);
+}
+
+// html_view paints with the viewport as cull rect: a filter whose output reaches into the viewport from content outside it
+// must still be painted (a drop shadow offset into view; scrolled so that the source lies above the viewport).
+namespace {
+void expectGreenShadowInView(const std::string& source) {
+  Win w;
+  w.load("<body style='margin:0;height:6000px'>" + source);
+  Frame& frame = w.window.page().mainFrame();
+  frame.layoutView().viewportScroller().setScrollOffset(gfx::Point(0, 1500), layout::ScrollType::Programmatic);
+  frame.invalidatePaint();
+  w.window.renderNow();
+  EXPECT_EQ(w.window.cullDifference(), 0u);
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+  gfx::Color shadow = w.window.composite()->pixel(40, (1670 - 1500 + 40) * 2);  // document y 1670, below the strip
+  EXPECT_TRUE(shadow.g > 0.4f && shadow.r < 0.1f);
+}
+}  // namespace
+
+TEST(InteractiveWindow, ViewportCullingKeepsAnHTMLFilterReachingIn) {
+  expectGreenShadowInView("<div style='position:absolute;top:1250px;width:40px;height:40px;background:red;filter:drop-shadow(0 400px 0 green)'></div>");
+}
+
+TEST(InteractiveWindow, ViewportCullingKeepsAnSVGFilterReachingIn) {
+  // svg_painter.cpp begins an element's filter group without LayerPlacement::noCull (view-perf contract change request).
+  TEST_SKIP_UNTIL("svg (view-perf CCR: noCull for SVG filter groups)");
+  expectGreenShadowInView("<svg style='position:absolute;top:1300px' width=300 height=900 overflow=visible>"
+                          "<rect x=0 y=-50 width=40 height=40 fill=red style='filter:drop-shadow(0 400px 0 green)'/></svg>");
 }
 
 TEST(InteractiveWindow, NewWindowRequestsAreRecordedNotLostInSmokeMode) {

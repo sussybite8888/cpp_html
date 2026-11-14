@@ -105,9 +105,23 @@ struct Scenario {
   std::vector<FrameTimes> frames;
   double wallMs = 0, cpuMs = 0;
   double firstFrameMs = -1, loadMs = -1;  // load only
-  uint64_t repaintDifference = 0;
+  uint64_t repaintDifference = 0, cullDifference = 0;
   bool repaintChecked = false;
   int steps = 0;
+};
+
+// Whole-frame percentiles and per-frame sums of one scenario.
+struct Summary {
+  double p50 = 0, p95 = 0, max = 0, items = 0, raster = 0, upload = 0;
+  explicit Summary(const Scenario& s) {
+    std::vector<double> totals;
+    for (const FrameTimes& t : s.frames) {
+      totals.push_back(t.total());
+      items += static_cast<double>(t.items), raster += static_cast<double>(t.rasterPixels), upload += static_cast<double>(t.uploadedPixels);
+    }
+    p50 = percentile(totals, 50), p95 = percentile(totals, 95);
+    max = totals.empty() ? 0.0 : *std::max_element(totals.begin(), totals.end());
+  }
 };
 
 struct Runner {
@@ -144,6 +158,14 @@ struct Runner {
       failed = true;
       std::fprintf(stderr, "bench: FAIL: the surface differs from a full repaint in %llu pixels after %s (device px %d,%d %dx%d, scrollY %d)\n",
                    static_cast<unsigned long long>(diff), after, where.x, where.y, where.width, where.height, scrollY());
+    }
+    // The repaint above rasterizes the same viewport-culled list; this one compares it with a paint of the whole page.
+    const uint64_t cull = w.cullDifference(&where);
+    s.cullDifference += cull;
+    if (cull) {
+      failed = true;
+      std::fprintf(stderr, "bench: FAIL: the viewport-culled paint differs from an unculled one in %llu pixels after %s (device px %d,%d %dx%d, scrollY %d)\n",
+                   static_cast<unsigned long long>(cull), after, where.x, where.y, where.width, where.height, scrollY());
     }
   }
 
@@ -211,12 +233,16 @@ struct Runner {
   bool load(const std::string& target) {
     Scenario s{"load"};
     const double opened = monotonicNow();
+    const uint64_t failuresBefore = w.stats().failurePages;
+    bool rendered = false;
     begin(s);
     std::string error;
     w.setFrameObserver([&](const FrameTimes& t) {
       if (current) current->frames.push_back(t);
       if (options.verbose) report(t);
-      if (s.firstFrameMs < 0 && t.items > 2 && doc() && doc()->url().serialize() != "about:blank") s.firstFrameMs = (monotonicNow() - opened) * 1000.0;
+      const bool pageFrame = t.items > 0 && doc() && doc()->url().serialize() != "about:blank";
+      rendered = rendered || pageFrame;
+      if (s.firstFrameMs < 0 && pageFrame && t.items > 2) s.firstFrameMs = (monotonicNow() - opened) * 1000.0;
     });
     if (!w.open(target, &error)) {
       std::fprintf(stderr, "bench: cannot open %s: %s\n", target.c_str(), error.c_str());
@@ -231,8 +257,9 @@ struct Runner {
       if (options.verbose) report(t);
     });
     done.push_back(std::move(s));
-    if (!loaded || page().loadFailed()) {
-      std::fprintf(stderr, "bench: %s did not load\n", target.c_str());
+    // A failed navigation shows html_view's error page, which loads fine: count it as the failure it is.
+    if (!loaded || page().loadFailed() || w.stats().failurePages > failuresBefore || !rendered) {
+      std::fprintf(stderr, "bench: %s did not load%s\n", target.c_str(), loaded && !rendered ? " (no frame rendered)" : "");
       return false;
     }
     // What the page does a moment after its load (late images, fonts, timers) is not idle time yet.
@@ -354,27 +381,24 @@ struct Runner {
     for (const Phase& p : kPhases) std::printf(" %8s", p.name);
     std::printf(" | %7s %9s %9s\n", "items", "raster px", "upload px");
     for (const Scenario& s : done) {
-      std::vector<double> totals;
-      for (const FrameTimes& t : s.frames) totals.push_back(t.total());
-      std::printf("%-8s %6zu %8.0f %8.0f %7.2f %7.2f %7.2f |", s.name.c_str(), s.frames.size(), s.wallMs, s.cpuMs, percentile(totals, 50),
-                  percentile(totals, 95), totals.empty() ? 0.0 : *std::max_element(totals.begin(), totals.end()));
+      const Summary m(s);
+      std::printf("%-8s %6zu %8.0f %8.0f %7.2f %7.2f %7.2f |", s.name.c_str(), s.frames.size(), s.wallMs, s.cpuMs, m.p50, m.p95, m.max);
       for (const Phase& p : kPhases) {
         double sum = 0;
         for (const FrameTimes& t : s.frames) sum += p.get(t);
         std::printf(" %8.2f", s.frames.empty() ? 0.0 : sum / static_cast<double>(s.frames.size()));
       }
-      double items = 0, raster = 0, upload = 0;
-      for (const FrameTimes& t : s.frames) items += static_cast<double>(t.items), raster += static_cast<double>(t.rasterPixels), upload += static_cast<double>(t.uploadedPixels);
       const double n = std::max<double>(1, static_cast<double>(s.frames.size()));
-      std::printf(" | %7.0f %9.0f %9.0f", items / n, raster / n, upload / n);
+      std::printf(" | %7.0f %9.0f %9.0f", m.items / n, m.raster / n, m.upload / n);
       if (s.name == "load") std::printf("  first frame %.0f ms, load event %.0f ms", s.firstFrameMs, s.loadMs);
-      if (s.repaintChecked) std::printf("  repaint diff %llu", static_cast<unsigned long long>(s.repaintDifference));
+      if (s.repaintChecked)
+        std::printf("  repaint diff %llu cull diff %llu", static_cast<unsigned long long>(s.repaintDifference), static_cast<unsigned long long>(s.cullDifference));
       std::printf("\n");
     }
     std::printf("(phase columns: mean ms per frame; p50/p95/max: whole frame = input + tasks + rendering update + raster + upload + present)\n");
   }
 
-  void writeJson(const std::string& path, const std::string& url) {
+  bool writeJson(const std::string& path, const std::string& url) {
     std::string j = "{\"url\":\"";
     for (char c : url) j += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
     char buf[256];
@@ -383,18 +407,17 @@ struct Runner {
     j += buf;
     for (size_t i = 0; i < done.size(); ++i) {
       const Scenario& s = done[i];
-      std::vector<double> totals;
-      for (const FrameTimes& t : s.frames) totals.push_back(t.total());
+      const Summary m(s);
       std::snprintf(buf, sizeof buf, "%s{\"name\":\"%s\",\"frames\":%zu,\"steps\":%d,\"wall_ms\":%.3f,\"cpu_ms\":%.3f,\"p50\":%.3f,\"p95\":%.3f,\"max\":%.3f",
-                    i ? "," : "", s.name.c_str(), s.frames.size(), s.steps, s.wallMs, s.cpuMs, percentile(totals, 50), percentile(totals, 95),
-                    totals.empty() ? 0.0 : *std::max_element(totals.begin(), totals.end()));
+                    i ? "," : "", s.name.c_str(), s.frames.size(), s.steps, s.wallMs, s.cpuMs, m.p50, m.p95, m.max);
       j += buf;
       if (s.name == "load") {
         std::snprintf(buf, sizeof buf, ",\"first_frame_ms\":%.3f,\"load_event_ms\":%.3f", s.firstFrameMs, s.loadMs);
         j += buf;
       }
       if (s.repaintChecked) {
-        std::snprintf(buf, sizeof buf, ",\"repaint_difference\":%llu", static_cast<unsigned long long>(s.repaintDifference));
+        std::snprintf(buf, sizeof buf, ",\"repaint_difference\":%llu,\"cull_difference\":%llu", static_cast<unsigned long long>(s.repaintDifference),
+                      static_cast<unsigned long long>(s.cullDifference));
         j += buf;
       }
       j += ",\"phases\":{";
@@ -408,13 +431,13 @@ struct Runner {
         j += buf;
         first = false;
       }
-      double items = 0, raster = 0, upload = 0;
-      for (const FrameTimes& t : s.frames) items += static_cast<double>(t.items), raster += static_cast<double>(t.rasterPixels), upload += static_cast<double>(t.uploadedPixels);
-      std::snprintf(buf, sizeof buf, "},\"items_sum\":%.0f,\"raster_px\":%.0f,\"upload_px\":%.0f}", items, raster, upload);
+      std::snprintf(buf, sizeof buf, "},\"items_sum\":%.0f,\"raster_px\":%.0f,\"upload_px\":%.0f}", m.items, m.raster, m.upload);
       j += buf;
     }
     j += "]}\n";
-    if (!writeTextFile(path, j)) std::fprintf(stderr, "bench: cannot write %s\n", path.c_str());
+    if (writeTextFile(path, j)) return true;
+    std::fprintf(stderr, "bench: cannot write %s\n", path.c_str());
+    return false;
   }
 };
 
@@ -460,12 +483,12 @@ int runBench(InteractiveWindow& window, const BenchOptions& options) {
   }
   window.setFrameObserver(nullptr);
   r.print(options.url);
-  if (!options.jsonPath.empty()) r.writeJson(options.jsonPath, options.url);
+  const bool written = options.jsonPath.empty() || r.writeJson(options.jsonPath, options.url);
   if (!generatedDir.empty()) {
     unlink(target.c_str());
     rmdir(generatedDir.c_str());
   }
-  int status = ok && !r.failed ? 0 : 1;
+  int status = ok && !r.failed && written ? 0 : 1;
   if (ok && options.expectIdle) {
     for (const Scenario& s : r.done)
       if (s.name == "idle" && !s.frames.empty()) {

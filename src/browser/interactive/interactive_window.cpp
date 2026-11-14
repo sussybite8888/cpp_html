@@ -149,7 +149,7 @@ void InteractiveWindow::buildSurface() {
   pageExt_->clear(gfx::Color::white());
   // Paint only what the viewport shows (Frame::setCaptureRect: the paint cull rect, viewport space): a long page's display
   // list, its diff and its raster then cost what one screen holds. A scroll paints again anyway.
-  page_->mainFrame().setCaptureRect(gfx::Rect(0, 0, static_cast<float>(viewport_.width), static_cast<float>(viewport_.height)));
+  page_->mainFrame().setCaptureRect(viewportCullRect());
   presenter_->resizeSurface(gfx::IntSize(std::max(output.width, pagePixels_.width), std::max(output.height, pagePixels_.height + stripPixels_)));
   damage_.reset();
   strip_.setWidth(static_cast<float>(window_.width));
@@ -286,20 +286,26 @@ RefPtr<gfx::Bitmap> InteractiveWindow::composite() {
   return out;
 }
 
-uint64_t InteractiveWindow::fullRepaintDifference(gfx::IntRect* where) {
-  if (where) *where = gfx::IntRect();
-  if (!lastList_ || !pageExt_) return 0;
+gfx::Rect InteractiveWindow::viewportCullRect() const {
+  return gfx::Rect(0, 0, static_cast<float>(viewport_.width), static_cast<float>(viewport_.height));
+}
+
+RefPtr<gfx::Bitmap> InteractiveWindow::rasterWhole(const paint::DisplayList& list) {
   ::Canvas scratch = ::Canvas::createVirtual(pagePixels_.width, pagePixels_.height);
   gfx::ExtCanvas ext(scratch);
   paint::RasterOptions raster;
   raster.deviceScaleFactor = dsf_;
-  paint::rasterize(*lastList_, ext, raster);
-  RefPtr<gfx::Bitmap> fresh = ext.readPixels(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height));
-  RefPtr<gfx::Bitmap> shown = pageExt_->readPixels(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height));
-  if (!fresh || !shown) return 0;
+  paint::rasterize(list, ext, raster);
+  return ext.readPixels(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height));
+}
+
+// The pixels where a fresh raster of `list` differs from `against` (page surface size), and their bounds (device px).
+uint64_t InteractiveWindow::rasterDifference(const paint::DisplayList& list, const RefPtr<gfx::Bitmap>& against, gfx::IntRect* where) {
+  RefPtr<gfx::Bitmap> fresh = rasterWhole(list);
+  if (!fresh || !against || fresh->bytes().size() != against->bytes().size()) return 0;
   uint64_t different = 0;
   for (size_t i = 0; i + 3 < fresh->bytes().size(); i += 4)
-    if (std::memcmp(fresh->bytes().data() + i, shown->bytes().data() + i, 4) != 0) {
+    if (std::memcmp(fresh->bytes().data() + i, against->bytes().data() + i, 4) != 0) {
       ++different;
       if (where) {
         const gfx::IntRect px(static_cast<int>(i / 4 % static_cast<size_t>(pagePixels_.width)), static_cast<int>(i / 4 / static_cast<size_t>(pagePixels_.width)), 1, 1);
@@ -307,6 +313,29 @@ uint64_t InteractiveWindow::fullRepaintDifference(gfx::IntRect* where) {
       }
     }
   return different;
+}
+
+uint64_t InteractiveWindow::fullRepaintDifference(gfx::IntRect* where) {
+  if (where) *where = gfx::IntRect();
+  if (!lastList_ || !pageExt_) return 0;
+  return rasterDifference(*lastList_, pageExt_->readPixels(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height)), where);
+}
+
+uint64_t InteractiveWindow::cullDifference(gfx::IntRect* where) {
+  if (where) *where = gfx::IntRect();
+  if (!pageExt_ || !page_ || page_->isTornDown() || !page_->mainFrame().hasLayoutView()) return 0;
+  Frame& frame = page_->mainFrame();
+  auto paintWith = [&](const gfx::Rect& cull) {
+    frame.setCaptureRect(cull);
+    frame.invalidatePaint();
+    frame.updateLifecycle(LifecycleTarget::Paint);
+    return frame.displayList();
+  };
+  RefPtr<const paint::DisplayList> culled = paintWith(viewportCullRect());
+  RefPtr<const paint::DisplayList> whole = paintWith(gfx::Rect());
+  paintWith(viewportCullRect());
+  if (!culled || !whole) return 0;
+  return rasterDifference(*whole, rasterWhole(*culled), where);
 }
 
 // --- the loop --------------------------------------------------------------------------------------------------------------
@@ -472,6 +501,7 @@ void InteractiveWindow::refreshChrome() {
 
 // A navigation that failed leaves the old page showing; like Chrome, show an error page for the address instead.
 void InteractiveWindow::showFailure() {
+  ++stats_.failurePages;
   const std::string message = page_->mainFrame().loader().lastError();
   std::string html =
       "<!doctype html><meta charset=utf-8><title>This page can\xE2\x80\x99t be reached</title>"
