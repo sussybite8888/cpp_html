@@ -524,8 +524,7 @@ bool setDigitOptions(JSContext* ctx, JSValueConst options, int mnfdDefault, int 
   return true;
 }
 
-void appendDigitOptions(JSContext* ctx, const DigitOptions& d, std::vector<std::pair<const char*, JSValue>>& props,
-                        bool withIncrement) {
+void appendDigitOptions(JSContext* ctx, const DigitOptions& d, std::vector<std::pair<const char*, JSValue>>& props) {
   props.push_back({"minimumIntegerDigits", JS_NewInt32(ctx, d.minimumIntegerDigits)});
   if (d.roundingType != RoundingType::SignificantDigits) {
     props.push_back({"minimumFractionDigits", JS_NewInt32(ctx, d.minimumFractionDigits)});
@@ -535,7 +534,6 @@ void appendDigitOptions(JSContext* ctx, const DigitOptions& d, std::vector<std::
     props.push_back({"minimumSignificantDigits", JS_NewInt32(ctx, d.minimumSignificantDigits)});
     props.push_back({"maximumSignificantDigits", JS_NewInt32(ctx, d.maximumSignificantDigits)});
   }
-  (void)withIncrement;
 }
 
 // --- patterns (§15.5.4, CLDR en number and unit patterns) ---------------------------------
@@ -939,7 +937,7 @@ JSValue numberFormatResolvedOptions(JSContext* ctx, JSValueConst thisVal, int, J
     props.push_back({"unit", JS_NewString(ctx, c.unit.c_str())});
     props.push_back({"unitDisplay", JS_NewString(ctx, c.unitDisplay.c_str())});
   }
-  appendDigitOptions(ctx, c.digits, props, true);
+  appendDigitOptions(ctx, c.digits, props);
   props.push_back({"useGrouping", c.useGrouping == "false" ? JS_FALSE : JS_NewString(ctx, c.useGrouping.c_str())});
   props.push_back({"notation", JS_NewString(ctx, c.notation.c_str())});
   if (c.notation == "compact") props.push_back({"compactDisplay", JS_NewString(ctx, c.compactDisplay.c_str())});

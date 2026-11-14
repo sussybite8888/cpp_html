@@ -149,7 +149,6 @@ struct Builder {
       return c;
     };
     while (i < s.size()) {
-      size_t start = i;
       uint32_t cp = next(i);
       int digit = digitValue(cp);
       if (digit >= 0) {
@@ -211,7 +210,6 @@ struct Builder {
       // completely ignorable (UTS #10 §3.6); unassigned code points last.
       if (unicode::isControl(cp) || unicode::isFormat(cp) || unicode::isDefaultIgnorable(cp)) continue;
       add(kOtherGroup + cp, kCommonSecondary, 0, false);
-      (void)start;
     }
   }
 };

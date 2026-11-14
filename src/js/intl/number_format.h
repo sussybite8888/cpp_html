@@ -66,8 +66,7 @@ bool setDigitOptions(JSContext* ctx, JSValueConst options, int mnfdDefault, int 
                      DigitOptions& out);
 const char* roundingModeName(RoundingMode mode);
 // Adds minimumIntegerDigits ... trailingZeroDisplay to a resolvedOptions list.
-void appendDigitOptions(JSContext* ctx, const DigitOptions& d, std::vector<std::pair<const char*, JSValue>>& props,
-                        bool withIncrement);
+void appendDigitOptions(JSContext* ctx, const DigitOptions& d, std::vector<std::pair<const char*, JSValue>>& props);
 
 // FormatNumericToString (§15.5.3): the rounded value and its digits.
 struct RawNumber {

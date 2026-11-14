@@ -86,7 +86,7 @@ JSValue pluralRulesResolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JS
   props.push_back({"locale", JS_NewString(ctx, pr->locale.c_str())});
   props.push_back({"type", JS_NewString(ctx, pr->ordinal ? "ordinal" : "cardinal")});
   props.push_back({"notation", JS_NewString(ctx, pr->notation.c_str())});
-  appendDigitOptions(ctx, pr->digits, props, false);
+  appendDigitOptions(ctx, pr->digits, props);
   JSValue categories = JS_NewArray(ctx);
   std::vector<const char*> names = pr->ordinal ? std::vector<const char*>{"one", "two", "few", "other"}
                                                : std::vector<const char*>{"one", "other"};
