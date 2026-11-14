@@ -2,7 +2,7 @@
 const o = {};
 for (const el of document.querySelectorAll('[data-t]')) {
   const r = el.getBoundingClientRect();
-  o[el.dataset.t] = [Math.round(r.left * 100) / 100, Math.round(r.top * 100) / 100, Math.round(r.width * 100) / 100,
-    Math.round(r.height * 100) / 100, el.tagName === 'IMG' ? `natural ${el.naturalWidth}x${el.naturalHeight}` : el.style.transform];
+  o[el.dataset.t] = [r.left, r.top, r.width, r.height].map((x) => Math.round(x * 100) / 100).join(' ') + ' | ' +
+    (el.tagName === 'IMG' ? `natural ${el.naturalWidth}x${el.naturalHeight}` : el.style.transform);
 }
 return o;

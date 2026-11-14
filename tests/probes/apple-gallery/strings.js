@@ -18,9 +18,10 @@ const cases = ['', ' ', 'none', 'NONE', ' none ', 'matrix(1, 0, 0, 1, 0, 0)', 'm
   'translate( 1px , 2px )', 'translate(var(--x))', 'translate(1px) /* c */', 'TRANSLATE(1PX)',
   'translate(10px, 20px) !important', 'translate(1px);', 'translate(1e10px)', 'translate(calc(infinity * 1px))',
   'scale(1e40)'];
+// One line per case: "2d" or "3d" then m11..m44 rounded to 9 decimals, or "throws <name>".
 const values = (m) => [m.m11, m.m12, m.m13, m.m14, m.m21, m.m22, m.m23, m.m24, m.m31, m.m32, m.m33, m.m34,
-  m.m41, m.m42, m.m43, m.m44];
-const run = (f) => { try { const m = f(); return { is2D: m.is2D, v: values(m) }; } catch (e) { return { err: e.name }; } };
+  m.m41, m.m42, m.m43, m.m44].map((x) => String(+x.toFixed(9))).join(' ');
+const run = (f) => { try { const m = f(); return (m.is2D ? '2d ' : '3d ') + values(m); } catch (e) { return 'throws ' + e.name; } };
 const out = {};
 for (const c of cases) out[c] = run(() => new DOMMatrix(c));
 out['DOMMatrixReadOnly translate(1px, 2px)'] = run(() => new DOMMatrixReadOnly('translate(1px, 2px)'));

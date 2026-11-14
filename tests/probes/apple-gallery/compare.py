@@ -4,7 +4,7 @@
   python3 tests/probes/apple-gallery/compare.py <build dir>
 
 strings.js (on strings.html): DOMMatrix(string) cases; a case matches when both engines throw the same exception, or
-both give the same is2D and every m11..m44 within 1e-6 (relative for large values).
+both give the same is2D and every m11..m44 (rounded to 9 decimals) within 1e-6, relative for large values.
 gallery.js (on gallery.html, 800x600): the reduced apple.com gallery; every item box within 1 CSS px and the same
 inline transform.
 Chrome's answers are strings.chrome.json and gallery.chrome.json (tools/chrome/chrome_ref.mjs --probe <name>.js --out
@@ -42,13 +42,17 @@ def close(a, b):
 
 
 def matrix_matches(ours, chrome):
-    if "err" in chrome or "err" in ours:
-        return ours.get("err") == chrome.get("err")
-    return ours["is2D"] == chrome["is2D"] and all(close(a, b) for a, b in zip(ours["v"], chrome["v"]))
+    """'throws <name>', or '2d'/'3d' then m11..m44."""
+    a, b = ours.split(), chrome.split()
+    if a[0] == "throws" or b[0] == "throws" or len(a) != len(b):
+        return a == b
+    return a[0] == b[0] and all(close(float(x), float(y)) for x, y in zip(a[1:], b[1:]))
 
 
 def box_matches(ours, chrome):
-    return all(abs(a - b) <= 1 for a, b in zip(ours[:4], chrome[:4])) and ours[4] == chrome[4]
+    """'left top width height | transform-or-natural-size'."""
+    (a, ta), (b, tb) = ours.split(" | "), chrome.split(" | ")
+    return ta == tb and all(abs(float(x) - float(y)) <= 1 for x, y in zip(a.split(), b.split()))
 
 
 def main():
