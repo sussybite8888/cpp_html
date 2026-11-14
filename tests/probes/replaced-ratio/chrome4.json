@@ -1,0 +1,46 @@
+{
+  "iframe-ar-inline": [
+    400,
+    200
+  ],
+  "iframe-ar-block": [
+    400,
+    200
+  ],
+  "iframe-ar-ib": [
+    0,
+    0
+  ],
+  "iframe-ar-flex": [
+    400,
+    200
+  ],
+  "svg-ar-override": [
+    400,
+    400
+  ],
+  "svg-ar-override-ib": [
+    0,
+    0
+  ],
+  "svg-noratio-ar": [
+    400,
+    200
+  ],
+  "svg-max-content": [
+    400,
+    200
+  ],
+  "svg-fit-content": [
+    400,
+    200
+  ],
+  "svg-pct-height": [
+    400,
+    200
+  ],
+  "img-in-pct-float": [
+    120,
+    60
+  ]
+}

@@ -287,9 +287,15 @@ LayoutUnit computeBlockSizeForFragment(const ConstraintSpace& space, const Block
   return gfx::layoutMax(gfx::layoutMax(limits.minSize, gfx::layoutMin(extent, limits.maxSize)), bp.blockSum());
 }
 
+bool isRatioOnlyReplaced(const BlockNode& node) {
+  if (!node.box() || !node.box()->isReplaced()) return false;
+  const gfx::IntrinsicSize natural = static_cast<const LayoutReplaced*>(node.box())->intrinsicSize();
+  return !natural.width && !natural.height && natural.aspectRatio && *natural.aspectRatio > 0;
+}
+
 // CSS 2.1 §10.3.2, §10.4 and §10.6.2 with the natural size and ratio (CSS Images 3 §5.2 default sizing, CSS Sizing 4
 // §4.1): 300x150 as the default object size. Sizes are computed as content boxes and returned as border boxes.
-LogicalSize computeReplacedSize(const BlockNode& node, const ConstraintSpace& space, const BoxStrut& bp) {
+LogicalSize computeReplacedSize(const BlockNode& node, const ConstraintSpace& space, const BoxStrut& bp, ReplacedSizeMode mode) {
   const style::ComputedStyle& s = node.style();
   gfx::IntrinsicSize natural;
   if (node.box() && node.box()->isReplaced()) natural = static_cast<const LayoutReplaced*>(node.box())->intrinsicSize();
@@ -352,10 +358,19 @@ LogicalSize computeReplacedSize(const BlockNode& node, const ConstraintSpace& sp
       tentativeBlock = LayoutUnit(*naturalBlock);
       tentativeInline = ratio ? ratioSide(tentativeBlock, *ratio) : LayoutUnit(horizontal ? 300 : 150);
     } else if (ratio) {
+      // CSS 2.1 §10.3.2 leaves this case open and suggests the constraint equation of a block in normal flow. Blink
+      // (ComputeReplacedSize's stretch-fit) takes the available inline size less margins, borders and padding in every
+      // context, as measured in Chrome 157 (tests/probes/replaced-ratio): also a float, an inline-block, an abspos box, an
+      // atomic inline in a line and a grid item aligned to `start`. Its min-content and max-content sizes are 0, so a
+      // shrink-to-fit container around it collapses it. A percentage width that behaves as auto (CSS Sizing 3 §5.2.1)
+      // still contributes the 300px default object size there, as does any box without a definite available size.
       const LayoutUnit available = space.availableSize().inlineSize;
-      tentativeInline = available != kIndefiniteSize && space.inlineAutoBehavior() != AutoSizeBehavior::FitContent
-                            ? (available - selfMargins(space, s).inlineSum() - bpInline).clampNegativeToZero()
-                            : LayoutUnit(horizontal ? 300 : 150);
+      if (mode == ReplacedSizeMode::Intrinsic && isAutoLike(logicalWidthLength(s, LengthKind::Main)))
+        tentativeInline = LayoutUnit();
+      else if (mode == ReplacedSizeMode::Layout && available != kIndefiniteSize)
+        tentativeInline = (available - selfMargins(space, s).inlineSum() - bpInline).clampNegativeToZero();
+      else
+        tentativeInline = LayoutUnit(horizontal ? 300 : 150);
       tentativeBlock = ratioSide(tentativeInline, 1 / *ratio);
     } else {
       tentativeInline = LayoutUnit(horizontal ? 300 : 150);

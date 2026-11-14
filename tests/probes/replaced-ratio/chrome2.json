@@ -1,0 +1,146 @@
+{
+  "self-float:svg": [
+    400,
+    200
+  ],
+  "self-float:img": [
+    400,
+    200
+  ],
+  "self-abspos:svg": [
+    400,
+    200
+  ],
+  "self-abspos:img": [
+    400,
+    200
+  ],
+  "self-abspos-lr:svg": [
+    380,
+    190
+  ],
+  "self-abspos-lr:img": [
+    380,
+    190
+  ],
+  "self-inline-block:svg": [
+    400,
+    200
+  ],
+  "self-inline-block:img": [
+    400,
+    200
+  ],
+  "self-block:svg": [
+    400,
+    200
+  ],
+  "self-block:img": [
+    400,
+    200
+  ],
+  "self-block-margin:svg": [
+    300,
+    150
+  ],
+  "self-block-margin:img": [
+    300,
+    150
+  ],
+  "flex-none:svg": [
+    400,
+    200
+  ],
+  "flex-none:img": [
+    400,
+    200
+  ],
+  "flex-two:svg": [
+    386.64,
+    193.31
+  ],
+  "flex-two:img": [
+    400,
+    200
+  ],
+  "flex-row-center:svg": [
+    400,
+    200
+  ],
+  "flex-row-center:img": [
+    400,
+    200
+  ],
+  "flex-row-height-auto-w:svg": [
+    48,
+    24
+  ],
+  "flex-row-height-auto-w:img": [
+    48,
+    24
+  ],
+  "grid-start:svg": [
+    400,
+    200
+  ],
+  "grid-start:img": [
+    400,
+    200
+  ],
+  "inline-text:svg": [
+    400,
+    200
+  ],
+  "inline-text:img": [
+    400,
+    200
+  ],
+  "li-icon:svg": [
+    300,
+    150
+  ],
+  "li-icon:img": [
+    300,
+    150
+  ],
+  "fit-content-div:svg": [
+    0,
+    0
+  ],
+  "fit-content-div:img": [
+    0,
+    0
+  ],
+  "min-content-div:svg": [
+    0,
+    0
+  ],
+  "min-content-div:img": [
+    0,
+    0
+  ],
+  "padding-box:svg": [
+    400,
+    212
+  ],
+  "padding-box:img": [
+    400,
+    212
+  ],
+  "vertical-wm:svg": [
+    600,
+    300
+  ],
+  "vertical-wm:img": [
+    600,
+    300
+  ],
+  "svg-in-svg-ctx-span:svg": [
+    200,
+    100
+  ],
+  "svg-in-svg-ctx-span:img": [
+    200,
+    100
+  ]
+}

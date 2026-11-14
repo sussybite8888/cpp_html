@@ -851,6 +851,12 @@ void FlexLayoutAlgorithm::computeFlexBaseAndLimits(Item& item) {
                                   !blockLengthUnresolvable(basis, logicalHeightLength(s, LengthKind::Main));
         contentSuggestion = intrinsic().sizes.minSize;
         if (ratioDecides) contentSuggestion = gfx::layoutMax(contentSuggestion, contentSizesIgnoringRatio(node, basis).minSize);
+        // A replaced box with a ratio and no natural size contributes 0 to its container's intrinsic sizes, but here Chrome
+        // 157 takes its stretch-fit size, the size of its flex basis (Blink's ReplacedLayoutAlgorithm::ComputeMinMaxSizes
+        // in the item's space; tests/probes/replaced-ratio flex-two, flex-fixed-sib, a-inline-flex). An inline <svg> still
+        // shrinks: the UA sheet's overflow:hidden leaves it no automatic minimum (overflowsVisibly).
+        if (isRatioOnlyReplaced(node))
+          contentSuggestion = gfx::layoutMax(contentSuggestion, computeReplacedSize(node, basis, bp).inlineSize);
         if (stretchedForRatio) contentSuggestion = gfx::layoutMax(contentSuggestion, mainFromCross(item, ratio, stretchedCross()));
         contentSuggestion = transferLimits(contentSuggestion);
       } else if (stretchedForRatio) {

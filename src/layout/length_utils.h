@@ -41,7 +41,15 @@ LayoutUnit computeInlineSizeForFragment(const ConstraintSpace&, const BlockNode&
 // content, kIndefiniteSize before layout: the result is then kIndefiniteSize unless the size does not depend on content.
 LayoutUnit computeBlockSizeForFragment(const ConstraintSpace&, const BlockNode&, const BoxStrut& borderPadding,
                                        LayoutUnit intrinsicBlockSize, std::optional<LayoutUnit> inlineSize);
-LogicalSize computeReplacedSize(const BlockNode&, const ConstraintSpace&, const BoxStrut& borderPadding);
+// Layout sizes the box; Intrinsic answers for its min-content and max-content sizes (computeMinMaxSizesReplaced). They differ
+// only for a box with a ratio but no natural width or height whose width and height behave as auto: it fills the available
+// inline size, and contributes 0 (300px for a percentage width).
+enum class ReplacedSizeMode : uint8_t { Layout, Intrinsic };
+LogicalSize computeReplacedSize(const BlockNode&, const ConstraintSpace&, const BoxStrut& borderPadding,
+                                ReplacedSizeMode = ReplacedSizeMode::Layout);
+// CSS Images 3 §4: a replaced box with a natural aspect ratio and neither a natural width nor a natural height (an <svg>
+// with a viewBox and no width or height, an <img> of one).
+bool isRatioOnlyReplaced(const BlockNode&);
 // The used min-inline-size and max-inline-size of the box (max is never below min).
 MinMaxSizes computeMinMaxInlineSizes(const ConstraintSpace&, const BlockNode&, const BoxStrut&);
 MinMaxSizes computeMinMaxBlockSizes(const ConstraintSpace&, const BlockNode&, const BoxStrut&, LayoutUnit intrinsicBlockSize);

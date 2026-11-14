@@ -1,0 +1,194 @@
+{
+  "flex-fixed-sib:svg": [
+    300,
+    150
+  ],
+  "flex-fixed-sib:img": [
+    400,
+    200
+  ],
+  "flex-minw0:svg": [
+    386.64,
+    193.31
+  ],
+  "flex-minw0:img": [
+    386.64,
+    193.31
+  ],
+  "flex-maxw100p:svg": [
+    386.64,
+    193.31
+  ],
+  "flex-maxw100p:img": [
+    400,
+    200
+  ],
+  "flex-col-start:svg": [
+    400,
+    200
+  ],
+  "flex-col-start:img": [
+    400,
+    200
+  ],
+  "flex-wrap:svg": [
+    400,
+    200
+  ],
+  "flex-wrap:img": [
+    400,
+    200
+  ],
+  "ib-padding:svg": [
+    24,
+    24
+  ],
+  "ib-padding:img": [
+    24,
+    24
+  ],
+  "ib-minw:svg": [
+    50,
+    25
+  ],
+  "ib-minw:img": [
+    50,
+    25
+  ],
+  "ib-text:svg": [
+    39.38,
+    19.69
+  ],
+  "ib-text:img": [
+    39.38,
+    19.69
+  ],
+  "grid-center:svg": [
+    400,
+    200
+  ],
+  "grid-center:img": [
+    400,
+    200
+  ],
+  "abspos-left:svg": [
+    350,
+    175
+  ],
+  "abspos-left:img": [
+    350,
+    175
+  ],
+  "float-margin:svg": [
+    380,
+    190
+  ],
+  "float-margin:img": [
+    380,
+    190
+  ],
+  "auto-table:svg": [
+    0,
+    0
+  ],
+  "auto-table:img": [
+    0,
+    0
+  ],
+  "ib-block-child:svg": [
+    120,
+    60
+  ],
+  "ib-block-child:img": [
+    120,
+    60
+  ],
+  "inline-two:svg": [
+    400,
+    200
+  ],
+  "inline-two:svg2": [
+    400,
+    200
+  ],
+  "inline-two:img": [
+    400,
+    200
+  ],
+  "inline-two:img2": [
+    400,
+    200
+  ],
+  "flex-auto-margin:svg": [
+    400,
+    200
+  ],
+  "flex-auto-margin:img": [
+    400,
+    200
+  ],
+  "flex-col-stretch-pad:svg": [
+    400,
+    205
+  ],
+  "flex-col-stretch-pad:img": [
+    400,
+    205
+  ],
+  "grid-auto-fit:svg": [
+    196.66,
+    98.33
+  ],
+  "grid-auto-fit:img": [
+    196.66,
+    98.33
+  ],
+  "inline-flex-alone:svg": [
+    0,
+    0
+  ],
+  "inline-flex-alone:img": [
+    0,
+    0
+  ],
+  "flex-row-ib:svg": [
+    0,
+    0
+  ],
+  "flex-row-ib:img": [
+    0,
+    0
+  ],
+  "abspos-rb:svg": [
+    370,
+    185
+  ],
+  "abspos-rb:img": [
+    370,
+    185
+  ],
+  "flex-two-ovisible:svg": [
+    400,
+    200
+  ],
+  "flex-two-ovisible:img": [
+    400,
+    200
+  ],
+  "flex-two-ohidden:svg": [
+    386.64,
+    193.31
+  ],
+  "flex-two-ohidden:img": [
+    386.64,
+    193.31
+  ],
+  "flex-two-oclip:svg": [
+    400,
+    200
+  ],
+  "flex-two-oclip:img": [
+    400,
+    200
+  ]
+}

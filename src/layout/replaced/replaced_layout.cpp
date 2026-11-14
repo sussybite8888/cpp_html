@@ -160,7 +160,9 @@ MinMaxSizesResult computeMinMaxSizesReplaced(const BlockNode& node, const Constr
   }
   if (replaced)
     if (const std::optional<LayoutUnit> side = markerImageDefaultSize(*replaced)) return {{*side + bp.inlineSum(), *side + bp.inlineSum()}, false};
-  const LayoutUnit inlineSize = computeReplacedSize(node, space, bp).inlineSize;
+  // A box with a ratio and no natural size answers 0 here (its stretch-fit size is for layout only), whatever the available
+  // size of the space that asks, so the cached contents stay right for every caller.
+  const LayoutUnit inlineSize = computeReplacedSize(node, space, bp, ReplacedSizeMode::Intrinsic).inlineSize;
   return {{inlineSize, inlineSize}, false};
 }
 

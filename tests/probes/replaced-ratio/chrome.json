@@ -1,0 +1,322 @@
+{
+  "block:svg": [
+    500,
+    250
+  ],
+  "block:img": [
+    500,
+    250
+  ],
+  "block:svg0": [
+    300,
+    150
+  ],
+  "block:svg100": [
+    500,
+    250
+  ],
+  "sized-div:svg": [
+    68,
+    34
+  ],
+  "sized-div:img": [
+    68,
+    34
+  ],
+  "sized-div:svg0": [
+    300,
+    150
+  ],
+  "sized-div:svg100": [
+    68,
+    34
+  ],
+  "span-in-block:svg": [
+    400,
+    200
+  ],
+  "span-in-block:img": [
+    400,
+    200
+  ],
+  "span-in-block:svg0": [
+    300,
+    150
+  ],
+  "span-in-block:svg100": [
+    400,
+    200
+  ],
+  "inline-block:svg": [
+    0,
+    0
+  ],
+  "inline-block:img": [
+    0,
+    0
+  ],
+  "inline-block:svg0": [
+    300,
+    150
+  ],
+  "inline-block:svg100": [
+    300,
+    150
+  ],
+  "float:svg": [
+    0,
+    0
+  ],
+  "float:img": [
+    0,
+    0
+  ],
+  "float:svg0": [
+    300,
+    150
+  ],
+  "float:svg100": [
+    300,
+    150
+  ],
+  "abspos:svg": [
+    0,
+    0
+  ],
+  "abspos:img": [
+    0,
+    0
+  ],
+  "abspos:svg0": [
+    300,
+    150
+  ],
+  "abspos:svg100": [
+    300,
+    150
+  ],
+  "flex-row:svg": [
+    400,
+    200
+  ],
+  "flex-row:img": [
+    400,
+    200
+  ],
+  "flex-row:svg0": [
+    300,
+    150
+  ],
+  "flex-row:svg100": [
+    400,
+    200
+  ],
+  "flex-row-wrapped:svg": [
+    0,
+    0
+  ],
+  "flex-row-wrapped:img": [
+    0,
+    0
+  ],
+  "flex-row-wrapped:svg0": [
+    300,
+    150
+  ],
+  "flex-row-wrapped:svg100": [
+    300,
+    150
+  ],
+  "flex-col:svg": [
+    400,
+    200
+  ],
+  "flex-col:img": [
+    400,
+    200
+  ],
+  "flex-col:svg0": [
+    400,
+    150
+  ],
+  "flex-col:svg100": [
+    400,
+    200
+  ],
+  "flex-col-center:svg": [
+    400,
+    200
+  ],
+  "flex-col-center:img": [
+    400,
+    200
+  ],
+  "flex-col-center:svg0": [
+    300,
+    150
+  ],
+  "flex-col-center:svg100": [
+    400,
+    200
+  ],
+  "flex-row-height:svg": [
+    48,
+    24
+  ],
+  "flex-row-height:img": [
+    48,
+    24
+  ],
+  "flex-row-height:svg0": [
+    300,
+    24
+  ],
+  "flex-row-height:svg100": [
+    400,
+    24
+  ],
+  "grid:svg": [
+    400,
+    200
+  ],
+  "grid:img": [
+    400,
+    200
+  ],
+  "grid:svg0": [
+    300,
+    150
+  ],
+  "grid:svg100": [
+    400,
+    200
+  ],
+  "grid-auto-col:svg": [
+    0,
+    0
+  ],
+  "grid-auto-col:img": [
+    0,
+    0
+  ],
+  "grid-auto-col:svg0": [
+    300,
+    150
+  ],
+  "grid-auto-col:svg100": [
+    300,
+    150
+  ],
+  "table-cell:svg": [
+    76.78,
+    38.39
+  ],
+  "table-cell:img": [
+    76.78,
+    38.39
+  ],
+  "table-cell:svg0": [
+    300,
+    150
+  ],
+  "table-cell:svg100": [
+    381.83,
+    190.91
+  ],
+  "button:svg": [
+    0,
+    0
+  ],
+  "button:img": [
+    0,
+    0
+  ],
+  "button:svg0": [
+    300,
+    150
+  ],
+  "button:svg100": [
+    300,
+    150
+  ],
+  "a-inline-flex:svg": [
+    0,
+    0
+  ],
+  "a-inline-flex:img": [
+    19.34,
+    9.67
+  ],
+  "a-inline-flex:svg0": [
+    300,
+    150
+  ],
+  "a-inline-flex:svg100": [
+    300,
+    150
+  ],
+  "css-height:svg": [
+    28,
+    14
+  ],
+  "css-height:img": [
+    28,
+    14
+  ],
+  "css-height:svg0": [
+    300,
+    14
+  ],
+  "css-height:svg100": [
+    400,
+    14
+  ],
+  "css-width:svg": [
+    24,
+    12
+  ],
+  "css-width:img": [
+    24,
+    12
+  ],
+  "css-width:svg0": [
+    24,
+    150
+  ],
+  "css-width:svg100": [
+    24,
+    12
+  ],
+  "max-width:svg": [
+    100,
+    50
+  ],
+  "max-width:img": [
+    100,
+    50
+  ],
+  "max-width:svg0": [
+    100,
+    150
+  ],
+  "max-width:svg100": [
+    100,
+    50
+  ],
+  "h-auto-w-auto-css:svg": [
+    68,
+    34
+  ],
+  "h-auto-w-auto-css:img": [
+    68,
+    34
+  ],
+  "h-auto-w-auto-css:svg0": [
+    300,
+    150
+  ],
+  "h-auto-w-auto-css:svg100": [
+    68,
+    34
+  ]
+}
