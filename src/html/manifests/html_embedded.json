@@ -19,7 +19,7 @@
     "VideoTrackList": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::VideoTrackList"},
     "TextTrackList": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::TextTrackList"},
     "TextTrack": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::TextTrack"},
-    "HTMLCanvasElement": {"idl": ["html.idl"], "header": "html/canvas/html_canvas_element.h", "class": "web::html::HTMLCanvasElement", "members": {"getContext": {"unimplemented": true}, "transferControlToOffscreen": {"unimplemented": true}, "toBlob": {"unimplemented": true}}},
+    "HTMLCanvasElement": {"idl": ["html.idl"], "header": "html/canvas/html_canvas_element.h", "class": "web::html::HTMLCanvasElement", "members": {"getContext": {"custom": true}, "transferControlToOffscreen": {"unimplemented": true}, "toBlob": {"unimplemented": true}}},
     "HTMLMapElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_map_area.h", "class": "web::html::HTMLMapElement"},
     "HTMLAreaElement": {"idl": ["html.idl"], "header": "html/elements/embedded/html_map_area.h", "class": "web::html::HTMLAreaElement"},
     "TextTrackCue": {"idl": ["html.idl"], "header": "html/elements/embedded/media_tracks.h", "class": "web::html::TextTrackCue"},

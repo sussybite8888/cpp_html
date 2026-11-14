@@ -1,0 +1,50 @@
+<!doctype html><meta charset=utf-8><title>github hero repro</title>
+<style>body { margin: 0; font: 40px/1.2 sans-serif } #hero { padding: 40px; text-align: center } .marquee span { font: 16px monospace }</style>
+<div id=hero style="opacity:0"><h1>Software still starts with you</h1><img id=logo alt="" width=40 height=40></div>
+<div class=marquee><span id=stat>150,000,000+</span></div>
+<script>
+// Reduced from https://github.com/ (logged out, 2026-11). The landing page is React 19; its ErrorBoundary's
+// getDerivedStateFromError returns {hasError: false} for unexpected errors, so an error thrown by a callback ref or a
+// passive effect makes React remount the subtree and run them again, in the same task, until its nested-update limit (50).
+// The hero is revealed by an effect that runs only once a commit completes. Three of those callbacks call APIs:
+//   webgl:   a passive effect's feature test, `c.getContext("webgl") || c.getContext("experimental-webgl")`
+//   intl:    the stat counter's callback ref, `new Intl.NumberFormat(locale).formatToParts(12345.6)`
+//   animate: an image's callback ref, `img.complete ? undefined : el.animate([{opacity: 0}, {opacity: 1}], ...)`
+// Each callback below is the page's code with the React plumbing removed.
+const callbacks = {
+  webgl() {
+    const e = document.createElement('canvas');
+    const t = e.getContext('webgl') || e.getContext('experimental-webgl');
+    return !!(t && t instanceof WebGLRenderingContext);
+  },
+  intl() {
+    const parts = new Intl.NumberFormat('en-US').formatToParts(12345.6);
+    const group = parts.find(p => p.type === 'group')?.value, decimal = parts.find(p => p.type === 'decimal')?.value;
+    const n = new Intl.NumberFormat('en-US', {useGrouping: true, minimumFractionDigits: 0, maximumFractionDigits: 0});
+    document.getElementById('stat').textContent = n.format(150000000) + '+';
+    return group + decimal;
+  },
+  animate() {
+    const img = document.getElementById('logo');
+    img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
+    const a = img.complete ? undefined : img.animate([{opacity: 0}, {opacity: 1}], {duration: 200, easing: 'ease-out', fill: 'backwards'});
+    a?.pause();
+    return typeof a;
+  },
+};
+window.reproResult = {remounts: 0, results: {}, errors: {}};
+for (;;) {
+  let threw = false;
+  for (const [name, fn] of Object.entries(callbacks)) {
+    try {
+      reproResult.results[name] = fn();
+    } catch (e) {
+      threw = true;
+      reproResult.errors[name] = e.name + ': ' + e.message;
+    }
+  }
+  if (!threw) break;
+  if (++reproResult.remounts >= 50) break;  // React throws "Maximum update depth exceeded" (error #185) here
+}
+if (reproResult.remounts < 50) document.getElementById('hero').style.removeProperty('opacity');
+</script>
