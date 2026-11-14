@@ -426,3 +426,48 @@ PngSuite and macOS-profile fixtures), then svg-layout-paint and svg-text.
 - Real-page findings filed, not started: GitHub's web fonts never load (descriptors.cpp fontFaceSrc rejects the whole src list
   on one unknown format() string); GitHub's hero stays at opacity 0 (GSAP intro interrupted, "InternalError: interrupted");
   Wikipedia footer <picture><source width/height> ignored.
+
+## cpp_canvas as a submodule (2026-11-14)
+
+The user published a new cpp_canvas (142b8aa: draw calls recorded and culled before execution, a banded rasterizer on a
+worker pool, device-pixel presenter paths Canvas::blitDevice and pixelData) and asked that cpp_html always track it.
+7b92a7f makes it the git submodule third_party/cpp_canvas (github.com/sussybite8888/cpp_canvas, branch main); CMake
+initialises the submodule when it is missing, and -DCPP_CANVAS_DIR still overrides it. The engine compiled unchanged:
+ctest 54/54 and run_pages identical on all 688 pages (merged by the orchestrator, no independent review).
+- Only the orchestrator moves the pointer, with python3 tools/update_canvas.py --check --commit: it pulls upstream, builds,
+  runs the full ctest and run_pages, and commits the new pointer only when everything passes. Agents never edit the submodule.
+- The user warned that the next cpp_canvas will differ more from Skia. Triage when it lands: unit tests that pin cpp_canvas's
+  own anti-aliasing exactly may move to tolerances; any drop against Chrome (html_compare: channel tolerance 24, 2% of pixels)
+  goes to the user with the pages and diffs, who chooses between a cpp_canvas change, an engine-side compensation and new
+  floors. Floors are never lowered without the user's OK.
+
+## Part img2 (2026-11-14): five real-page fixes
+
+The user asked to fix the five findings above. The orchestrator wrote three briefs (_tools/briefs/small-fixes.md,
+github-hero.md, apple-gallery.md), had each implemented by a plain background agent in its own worktree, and verified and
+merged them with part img2 (wf_8c13a24c-16f, verifyOnly, 0.37M tokens). All three passed their verifiers on the first try.
+- github-hero merged at 493a29b. Diagnosis: React commit-phase callbacks threw on missing Intl.NumberFormat/Segmenter and
+  Element.animate, and on canvas.getContext('webgl') throwing NotSupportedError; the error boundary remounted until the
+  10 s script interrupt. In scope: getContext returns null for WebGL, WebGPU and unknown ids (HTML canvas getContext).
+  The hero itself needs js-intl and style-animations, which the user then started as part intl-anim.
+- small-fixes merged at e8b9e60, 0f525c9, aa43070 and 184ba1f: an @font-face src list drops a bad component and keeps the
+  rest (CSS Fonts 4 4.3.1; GitHub's Mona Sans faces now load), SVG text inside clipPath clips by its glyph outlines
+  (clip-03 3773 -> 512 differing pixels; svg floors raised), and the selected <picture> <source> supplies the img's
+  width/height hints (Wikipedia footer badges 84x29 and 88x31, as in Chrome).
+- apple-gallery merged at 508a1d8 and 26dea85: apple.com's gallery script builds DOMMatrix from computed transform strings,
+  and DOMMatrix(string) always threw because its parser was never installed; style::parseTransformListToMatrix (Geometry
+  Interfaces) is now installed at engine start. A GIF frame without a colour table now decodes as in Chrome. Both apple.com
+  galleries show 9/9 items as in Chrome. Change requests: dom_matrix.h names the wrong installer in a comment;
+  DOMException.prototype should inherit from Error.prototype.
+- Whole-tree check at 26dea85: JS on 54/54; JS off misses only the known positioned floors (9 positioned pages need
+  script; no svg page uses script, so the raised svg floors are not involved). css_parsing 99.80% (all 17 misses in
+  css-color_functions_5). tools/loc.py: 413,432 engine + 98,024 vendored = 511,456 counted lines (--projection double counts).
+
+## In flight (2026-11-14)
+
+- Part intl-anim (wf_adf77d1b-b22): the full WORKPLAN packages js-intl and style-animations, for GitHub's hero.
+- view-perf: the user reported html_view is slow. Orchestrator-defined brief _tools/briefs/view-perf.md, implemented by a
+  plain opus agent (report _tools/briefs/view-perf-report.md): html_view --bench, cached path bounds, counters only on box
+  tree changes, damage tracking for real pages, viewport-only paint, direct upload and blit scrolling. Scroll p95 528 -> 31 ms
+  on a long text page, 429 -> 81 on Wikipedia, 326 -> 149 on github.com. Part perf1 (wf_1367f7c8-183) verifies and merges it.
+  Its change requests: frame.cpp should keep the paint trees when only paint is stale and provide a HitTestTreeSource.
