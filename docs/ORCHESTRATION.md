@@ -388,7 +388,7 @@ complex shaping, IntersectionObserver/ResizeObserver (Wikipedia stays client-noj
 - Orchestrator commit 2571bcc, made directly with no independent review: the loader no longer advertises image/avif in Accept.
   Image CDNs that negotiate the format from that header sent AVIF, which cannot be decoded, for .jpg and .png URLs.
 
-### Part img1 (2026-11-12), img1b running
+### Part img1 (2026-11-12 to 11-13): SVG and image color, complete
 
 The user asked for SVG and PNG to work on real pages. Part img1 ran svg-dom, props-svg and an orchestrator-defined package,
 image-color (brief _tools/briefs/image-color.md: ICC/gAMA/cHRM color management for PNG, JPEG and WebP, checked against Chrome on
@@ -397,8 +397,32 @@ PngSuite and macOS-profile fixtures), then svg-layout-paint and svg-text.
 - svg-dom passed its verifier, but the gate rejected it three times: it makes SVG documents match Chrome, and browser_unit's
   NavigationBehaviour test still listed that as a known difference. The fix is outside svg-dom's paths, so neither the gate
   fixer nor the merger could make it, and svg-layout-paint and svg-text never started. The orchestrator stopped the run at its
-  final check and committed the one-line test edit on pkg/svg-dom (67b408e, no independent review beyond the gate), and approved
+  final check and committed the one-line test edit on pkg/svg-dom (1d568b9 after rebase, no independent review beyond the gate), and approved
   svg-dom's additive LegacyWindowAlias table in tools/gen/webidl/model.py.
 - Part img1b merges svg-dom (preVerified), then runs svg-layout-paint (also given src/style/style_resolver.{h,cpp} for author-rule
   matching of <use> instance elements only) and svg-text. Change requests: _tools/img1_ccrs.json, routed to
   notes/svg-layout-paint.txt and notes/svg-text.txt.
+- img1b (1.26M tokens): svg-dom merged at 1d568b9; the Vue test app now passes 13/13. svg-layout-paint's verifier failed it
+  (memory blowup on nested resources, foreignObject unrendered); the fix round solved both, and the re-review found SVG images
+  with width/height but no viewBox unscaled.
+- img1c (0.50M): the fix-first round fixed that plus setAttribute invalidation, nested svg/use CTMs and the UA transform-origin
+  rule. Review then found a mask-budget regression (fixed) and a new major: resources inside display:none subtrees resolved as
+  valid references (Chrome: invalid).
+- img1d: orchestrator decision, reported to the user: merge svg-layout-paint via preVerified on a green gate (aa0197c) rather
+  than run a fifth review cycle, and move the display:none finding to an orchestrator-defined package, svg-hidden-resources
+  (brief _tools/briefs/svg-hidden-resources.md). Both of the run's agents then died at once on an API 403, before any work.
+- img1e (1.10M): svg-hidden-resources merged at fcd45a1 after one fix round (Blink's narrower rule: a display:none <g> is
+  transparent; display:none on svg/defs/switch or the resource itself invalidates). svg-text passed its opus verifier on the
+  first try and merged at 5a9e2c2; svg area layout_pages 0.83 -> 0.96. Its change requests (text in clipPath via clipOutline,
+  per-fragment SVG text in layout_json, Range rects for SVG text, xml:space UA rule) are in notes/proto3-followups.txt.
+- The user then reported SVGs that are far too large on some sites. The orchestrator traced it (apple.com logos 300x62 vs
+  Chrome 68x14) to replaced sizing: a box with a ratio but no natural size (an <svg viewBox> without width/height, or an <img>
+  of one) got 300x150 where Chrome fills the available inline size and contributes 0 to min/max-content. Orchestrator-defined
+  package replaced-ratio (brief _tools/briefs/replaced-ratio.md) was implemented by a plain opus agent outside the workflow
+  (0.30M) so it could run beside img1e, then verified and merged by part img1f (0.18M, verifyOnly) at a6911c0: 175/175 probe
+  cases and 58 extra verifier-captured cases match Chrome; engine change +37/-6 lines.
+- Whole-tree check at a6911c0: JS on 54/54; JS off only the known positioned floors. tools/loc.py: 412,239 engine + 98,024
+  vendored = 510,263 counted lines (the --projection figure double counts; see the obs1 note).
+- Real-page findings filed, not started: GitHub's web fonts never load (descriptors.cpp fontFaceSrc rejects the whole src list
+  on one unknown format() string); GitHub's hero stays at opacity 0 (GSAP intro interrupted, "InternalError: interrupted");
+  Wikipedia footer <picture><source width/height> ignored.
