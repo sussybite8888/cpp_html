@@ -1,13 +1,23 @@
-<!doctype html><html><head><!-- Chrome reference for TEST(SvgPaint, HiddenResourcesAreInvalidReferences): node tools/chrome/chrome_ref.mjs <this> --width 200 --height 200 --dpr 1|2. Cells are 100x40 at (0|100, 0|40|80|120|160). -->
+<!doctype html><html><head><!-- Chrome reference for TEST(SvgPaint, HiddenResourcesAreInvalidReferences): node tools/chrome/chrome_ref.mjs <this> --width 200 --height 320 --dpr 1|2. Cells are 100x40 at (0|100, 0|40|80|120|160|200|240|280). -->
 <style>html,body{margin:0;background:white}.c{position:absolute;width:80px;height:40px}svg.c{display:block}</style></head><body>
 <svg style="display:none" width="0" height="0">
   <clipPath id="cp" clipPathUnits="objectBoundingBox"><rect width="0.5" height="1"/></clipPath>
   <mask id="mk"><rect x="10" width="20" height="40" fill="white"/></mask>
   <linearGradient id="g"><stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/></linearGradient>
   <symbol id="plain" viewBox="0 0 80 40"><rect width="80" height="40" fill="url(#g)"/></symbol>
+  <marker id="mh" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="20" refX="10" refY="10"><rect width="20" height="20" fill="rgb(0,128,0)"/></marker>
   <symbol id="own" viewBox="0 0 80 40"><clipPath id="owncp"><rect width="40" height="40"/></clipPath><rect width="80" height="40" fill="rgb(0,128,0)" clip-path="url(#owncp)"/></symbol>
 </svg>
 <svg width="0" height="0" style="position:absolute"><symbol id="own2" viewBox="0 0 80 40"><clipPath id="owncp2"><rect width="40" height="40"/></clipPath><rect width="80" height="40" fill="rgb(0,128,0)" clip-path="url(#owncp2)"/></symbol></svg>
+<!-- Blink's rule is narrower than "any display:none ancestor": a display:none <g> is transparent, so a resource inside one is a
+     valid reference, and so is a marker with display:none of its own; display:none on defs or on the gradient itself is invalid. -->
+<svg width="0" height="0" style="position:absolute">
+  <g display="none"><linearGradient id="gA"><stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/></linearGradient></g>
+  <g style="display:none"><g><clipPath id="cpg"><rect width="40" height="40"/></clipPath></g></g>
+  <marker id="mdn" style="display:none" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="20" refX="10" refY="10"><rect width="20" height="20" fill="rgb(0,128,0)"/></marker>
+  <defs style="display:none"><linearGradient id="gd"><stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/></linearGradient></defs>
+  <linearGradient id="gn" style="display:none"><stop offset="0" stop-color="rgb(255,0,0)"/><stop offset="1" stop-color="rgb(0,0,255)"/></linearGradient>
+</svg>
 <!-- a: an HTML box clipped by a clipPath in a hidden svg draws unclipped -->
 <div class="c" style="left:0;top:0;background:rgb(0,0,255);clip-path:url(#cp)"></div>
 <!-- b: SVG rects with a clip-path / mask in a hidden svg draw unclipped -->
@@ -23,4 +33,13 @@
 <!-- f: a clipPath inside a symbol of a hidden sprite is as hidden as the sprite (Chrome draws it unclipped); in a visible sprite it clips (cell g) -->
 <svg class="c" style="left:100px;top:120px"><use href="#own"/></svg>
 <svg class="c" style="left:0;top:160px"><use href="#own2"/></svg>
+<!-- h: a gradient in a display:none g draws; a clipPath in one clips -->
+<svg class="c" style="left:0;top:200px"><rect width="80" height="40" fill="url(#gA) rgb(255,165,0)"/></svg>
+<svg class="c" style="left:100px;top:200px"><rect width="80" height="40" fill="rgb(0,128,0)" clip-path="url(#cpg)"/></svg>
+<!-- i: a marker with display:none of its own still draws; one inside a display:none svg does not -->
+<svg class="c" style="left:0;top:240px"><polyline points="10,20 70,20" fill="none" marker-end="url(#mdn)"/></svg>
+<svg class="c" style="left:100px;top:240px"><polyline points="10,20 70,20" fill="none" marker-end="url(#mh)"/></svg>
+<!-- j: a gradient in a display:none defs, or display:none itself, is invalid: the fallback colour -->
+<svg class="c" style="left:0;top:280px"><rect width="80" height="40" fill="url(#gd) rgb(255,165,0)"/></svg>
+<svg class="c" style="left:100px;top:280px"><rect width="80" height="40" fill="url(#gn) rgb(255,165,0)"/></svg>
 </body></html>

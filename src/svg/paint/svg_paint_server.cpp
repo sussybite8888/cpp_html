@@ -30,6 +30,7 @@ std::vector<const SVGElement*> hrefChain(const SVGElement& start, bool gradients
     const bool ok = gradients ? (isSVGElementNamed(*cur, "linearGradient") || isSVGElementNamed(*cur, "radialGradient"))
                               : isSVGElementNamed(*cur, "pattern");
     if (!ok) break;
+    ensureResourceStyles(*const_cast<dom::Element*>(cur));
     chain.push_back(static_cast<const SVGElement*>(cur));
   }
   return chain;

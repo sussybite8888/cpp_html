@@ -694,7 +694,16 @@ TEST(SvgPaint, HiddenResourcesAreInvalidReferences) {
       "<linearGradient id=g><stop offset='0' stop-color='rgb(255,0,0)'/><stop offset='1' stop-color='rgb(0,0,255)'/></linearGradient>"
       "<symbol id=plain viewBox='0 0 80 40'><rect width='80' height='40' fill='url(#g)'/></symbol>"
       "<symbol id=own viewBox='0 0 80 40'><clipPath id=owncp><rect width='40' height='40'/></clipPath>"
-      "<rect width='80' height='40' fill='rgb(0,128,0)' clip-path='url(#owncp)'/></symbol></svg>"
+      "<rect width='80' height='40' fill='rgb(0,128,0)' clip-path='url(#owncp)'/></symbol>"
+      "<marker id=mh markerUnits=userSpaceOnUse markerWidth=20 markerHeight=20 refX=10 refY=10><rect width=20 height=20 fill='rgb(0,128,0)'/></marker></svg>"
+      // Blink's rule is narrower than any display:none ancestor: a display:none g is transparent, a marker with display:none of
+      // its own stays valid, display:none on defs or on the gradient itself is invalid.
+      "<svg width='0' height='0' style='position:absolute'>"
+      "<g display=none><linearGradient id=gA><stop offset='0' stop-color='rgb(255,0,0)'/><stop offset='1' stop-color='rgb(0,0,255)'/></linearGradient></g>"
+      "<g style='display:none'><g><clipPath id=cpg><rect width='40' height='40'/></clipPath></g></g>"
+      "<marker id=mdn style='display:none' markerUnits=userSpaceOnUse markerWidth=20 markerHeight=20 refX=10 refY=10><rect width=20 height=20 fill='rgb(0,128,0)'/></marker>"
+      "<defs style='display:none'><linearGradient id=gd><stop offset='0' stop-color='rgb(255,0,0)'/><stop offset='1' stop-color='rgb(0,0,255)'/></linearGradient></defs>"
+      "<linearGradient id=gn style='display:none'><stop offset='0' stop-color='rgb(255,0,0)'/><stop offset='1' stop-color='rgb(0,0,255)'/></linearGradient></svg>"
       "<svg width='0' height='0' style='position:absolute'><symbol id=own2 viewBox='0 0 80 40'><clipPath id=owncp2><rect width='40' height='40'/></clipPath>"
       "<rect width='80' height='40' fill='rgb(0,128,0)' clip-path='url(#owncp2)'/></symbol></svg>"
       "<div class=c style='left:0;top:0;background:rgb(0,0,255);clip-path:url(#cp)'></div>"
@@ -705,8 +714,14 @@ TEST(SvgPaint, HiddenResourcesAreInvalidReferences) {
       "<svg class=c style='left:100px;top:80px'><use id=u1 href='#plain'/></svg>"
       "<div class=c style='left:0;top:120px;background:rgb(0,128,0);mask:url(#mk)'></div>"
       "<svg class=c style='left:100px;top:120px'><use href='#own'/></svg>"
-      "<svg class=c style='left:0;top:160px'><use href='#own2'/></svg>";
-  Page p(body, ".c{position:absolute;width:80px;height:40px}svg.c{display:block}", 200, 200);
+      "<svg class=c style='left:0;top:160px'><use href='#own2'/></svg>"
+      "<svg class=c style='left:0;top:200px'><rect width='80' height='40' fill='url(#gA) rgb(255,165,0)'/></svg>"
+      "<svg class=c style='left:100px;top:200px'><rect width='80' height='40' fill='rgb(0,128,0)' clip-path='url(#cpg)'/></svg>"
+      "<svg class=c style='left:0;top:240px'><polyline points='10,20 70,20' fill=none marker-end='url(#mdn)'/></svg>"
+      "<svg class=c style='left:100px;top:240px'><polyline points='10,20 70,20' fill=none marker-end='url(#mh)'/></svg>"
+      "<svg class=c style='left:0;top:280px'><rect width='80' height='40' fill='url(#gd) rgb(255,165,0)'/></svg>"
+      "<svg class=c style='left:100px;top:280px'><rect width='80' height='40' fill='url(#gn) rgb(255,165,0)'/></svg>";
+  Page p(body, ".c{position:absolute;width:80px;height:40px}svg.c{display:block}", 200, 320);
   const gfx::Color orange = gfx::Color::fromRGBA8(255, 165, 0);
   for (int dpr = 1; dpr <= 2; ++dpr) {
     RefPtr<gfx::Bitmap> px = p.paint(static_cast<float>(dpr));
@@ -720,6 +735,17 @@ TEST(SvgPaint, HiddenResourcesAreInvalidReferences) {
       EXPECT_PIXEL(px, 100 * dpr + x, 100 * dpr, kWhite) << "(d) hidden sprite gradient paints nothing, dpr " << dpr;
       EXPECT_PIXEL(px, x, 140 * dpr, kWhite) << "a CSS mask into a hidden svg hides the box, dpr " << dpr;
       EXPECT_PIXEL(px, 100 * dpr + x, 140 * dpr, kGreen) << "a clipPath of a hidden symbol is hidden too, dpr " << dpr;
+    }
+    // Blink's narrower rule (Chrome 157 probe): a display:none g is transparent.
+    EXPECT_PIXEL(px, 2 * dpr, 220 * dpr, kRed, 20) << "gradient in a display:none g is valid, dpr " << dpr;
+    EXPECT_PIXEL(px, 78 * dpr, 220 * dpr, kBlue, 20) << "gradient in a display:none g is valid, dpr " << dpr;
+    EXPECT_PIXEL(px, 120 * dpr, 220 * dpr, kGreen) << "clipPath in a display:none g clips, dpr " << dpr;
+    EXPECT_PIXEL(px, 160 * dpr, 220 * dpr, kWhite) << "clipPath in a display:none g clips, dpr " << dpr;
+    EXPECT_PIXEL(px, 170 * dpr, 260 * dpr, kWhite) << "marker inside a display:none svg draws nothing, dpr " << dpr;
+    EXPECT_PIXEL(px, 70 * dpr, 260 * dpr, kGreen) << "marker with its own display:none draws, dpr " << dpr;
+    for (int dx : {5, 75}) {
+      EXPECT_PIXEL(px, dx * dpr, 300 * dpr, orange) << "gradient in a display:none defs is invalid, dpr " << dpr;
+      EXPECT_PIXEL(px, (100 + dx) * dpr, 300 * dpr, orange) << "gradient with its own display:none is invalid, dpr " << dpr;
     }
     // A clipPath inside a symbol of a visible sprite still clips through use.
     EXPECT_PIXEL(px, 20 * dpr, 180 * dpr, kGreen);

@@ -9,6 +9,7 @@
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "generated/dom/element_names.h"
+#include "style/style_engine.h"
 #include "style/types/shapes.h"
 #include "style/types/svg.h"
 #include "style/types/transforms.h"
@@ -907,17 +908,40 @@ dom::Element* lookupFragmentId(const dom::Element& referencing, const AtomicStri
 
 }  // namespace
 
+void ensureResourceStyles(dom::Element& root) {
+  // The style engine does not style the descendants of a display:none element, and Blink styles a resource there on
+  // demand. A valid reference into such a subtree (a gradient in a display:none g, the children of a marker with
+  // display:none of its own) needs its stops, shapes and viewport styled, so the missing styles are computed top-down.
+  const style::ComputedStyle* own = root.computedStyle().get();
+  if (own && !own->isDisplayNone()) return;
+  if (own) {
+    dom::Element* first = dom::ElementTraversal::firstChild(root);
+    if (!first || first->computedStyle()) return;
+  }
+  dom::Document& doc = root.document();
+  if (!doc.renderingHost()) return;
+  style::StyleEngine& engine = style::StyleEngine::from(doc);
+  int budget = 100000;
+  for (dom::Element* e = &root; e && budget-- > 0; e = dom::ElementTraversal::next(*e, &root))
+    if (!e->computedStyle()) e->setComputedStyle(engine.ensureComputedStyle(*e));
+}
+
 bool isRenderedResource(const dom::Element& e) {
-  // Blink's SVGResource only accepts a target that has a layout object. The resource elements themselves never get one
-  // (clipPath, mask, gradients, pattern, marker and symbol are not rendered directly), so what decides is whether the
-  // element sits inside a display:none subtree (or has no style at all, which is the same thing for a subtree the style
-  // engine skipped). An ancestor with a layout object proves the rest of the chain is rendered, which ends the walk at
-  // the outermost svg (or a visible group) after a few steps.
+  // Blink's SVGResource only accepts a target whose ancestor chain is not display:none, with two exceptions measured in
+  // Chrome: a display:none <g> is transparent (a gradient or clipPath inside one is still a valid reference, and so is a
+  // marker with display:none of its own), while display:none on the svg, defs, switch or an HTML ancestor, or on a
+  // gradient, clipPath, mask, pattern or symbol itself, invalidates the target. The style engine skips the descendants of
+  // a display:none element, so a null style only says "inside a hidden subtree": the hidden root above decides. An
+  // ancestor with a layout object proves the rest of the chain is rendered, which ends the walk after a few steps.
   int guard = 0;
   for (const dom::Element* cur = &e; cur; cur = svgParentElement(*cur)) {
     const style::ComputedStyle* s = cur->computedStyle().get();
-    if (!s || s->isDisplayNone()) return false;
-    if (cur != &e && cur->layoutObject()) return true;
+    if (s && s->isDisplayNone()) {
+      const bool self = cur == &e;
+      if (self ? !isSVGElementNamed(*cur, "marker") : !isSVGElementNamed(*cur, "g")) return false;
+    } else if (s && cur != &e && cur->layoutObject()) {
+      return true;
+    }
     if (++guard > 4 * kMaxDepth) return false;
   }
   return true;
@@ -926,6 +950,7 @@ bool isRenderedResource(const dom::Element& e) {
 dom::Element* resolveFragmentId(const dom::Element& referencing, const AtomicString& id) {
   dom::Element* e = lookupFragmentId(referencing, id);
   if (!e || !isRenderedResource(*e)) return nullptr;
+  ensureResourceStyles(*e);
   // Blink resolves a reference made inside a use instance to the document's element, so a resource in a hidden sprite
   // stays invalid for the clone of its symbol too (Chrome draws the instance unclipped).
   if (dom::Element* original = referencing.document().getElementById(id); original && original != e && !isRenderedResource(*original))
