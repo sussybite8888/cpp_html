@@ -418,6 +418,72 @@ TEST(EmbeddedPicture, SelectsSourceByMediaTypeAndSrcset) {
   EXPECT_EQ(img->naturalWidth(), 3u);
 }
 
+// HTML §4.8.4.3 "dimension attribute source" / §15.4.3: the selected <source>'s width and height are the img's hints.
+TEST(EmbeddedPicture, SelectedSourceSuppliesDimensionHints) {
+  struct Collector : dom::PresentationalHintCollector {
+    void add(const char* property, const String& value) override { declarations[property] = value.toUtf8(); }
+    std::map<std::string, std::string> declarations;
+  };
+  Fixture f;
+  std::string red = pngDataURL(3, 3);
+  f.body->setTextContent("", f.es);
+  auto picture = f.make<HTMLPictureElement>("picture");
+  auto source = f.make<HTMLSourceElement>("source");
+  source->setAttribute(qn("srcset"), attr(red));
+  source->setAttribute(qn("width"), attr("84"));
+  source->setAttribute(qn("height"), attr("29"));
+  auto img = f.make<HTMLImageElement>("img");
+  img->setAttribute(qn("src"), attr(red));
+  img->setAttribute(qn("width"), attr("25"));
+  img->setAttribute(qn("height"), attr("25"));
+  picture->appendChild(source, f.es);
+  picture->appendChild(img, f.es);
+  f.body->appendChild(picture, f.es);
+  f.host.runAll();
+  auto hints = [&] {
+    Collector c;
+    img->collectPresentationalHints(c);
+    return c.declarations;
+  };
+  auto h = hints();
+  EXPECT_EQ(h["width"], "84px");
+  EXPECT_EQ(h["height"], "29px");
+  EXPECT_EQ(h["aspect-ratio"], "auto 84 / 29");
+  // Only one dimension on the source: the img's own attributes are ignored altogether (Chrome: 84 x auto).
+  source->removeAttribute(qn("height"));
+  h = hints();
+  EXPECT_EQ(h["width"], "84px");
+  EXPECT_EQ(h.count("height"), 0u);
+  EXPECT_EQ(h.count("aspect-ratio"), 0u);
+  source->removeAttribute(qn("width"));
+  source->setAttribute(qn("height"), attr("30"));
+  h = hints();
+  EXPECT_EQ(h.count("width"), 0u);
+  EXPECT_EQ(h["height"], "30px");
+  // Neither: the img's attributes.
+  source->removeAttribute(qn("height"));
+  h = hints();
+  EXPECT_EQ(h["width"], "25px");
+  EXPECT_EQ(h["aspect-ratio"], "auto 25 / 25");
+  // Attribute change on a source that matches.
+  source->setAttribute(qn("width"), attr("60"));
+  source->setAttribute(qn("height"), attr("20"));
+  EXPECT_EQ(hints()["width"], "60px");
+  // A source that does not match (media) or is not selectable (no srcset) does not supply dimensions.
+  source->setAttribute(qn("media"), attr("(min-width: 50000px)"));
+  EXPECT_EQ(hints()["width"], "25px");
+  source->removeAttribute(qn("media"));
+  EXPECT_EQ(hints()["width"], "60px");
+  source->removeAttribute(qn("srcset"));
+  EXPECT_EQ(hints()["width"], "25px");
+  // A source after the img is ignored.
+  source->setAttribute(qn("srcset"), attr(red));
+  source->remove();
+  EXPECT_EQ(hints()["width"], "25px");
+  picture->appendChild(source, f.es);
+  EXPECT_EQ(hints()["width"], "25px");
+}
+
 TEST(EmbeddedImage, ParserCreatedImagesLoadOnInsertion) {
   Fixture f;
   std::string url = pngDataURL(6, 5);

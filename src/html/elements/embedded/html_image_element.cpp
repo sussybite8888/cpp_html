@@ -249,8 +249,24 @@ bool HTMLImageElement::isPresentationAttribute(const QualifiedName& name) const 
 
 void HTMLImageElement::collectPresentationalHints(dom::PresentationalHintCollector& out) const {
   HTMLElement::collectPresentationalHints(out);
-  const AtomicString& width = getAttribute(widthAttr());
-  const AtomicString& height = getAttribute(heightAttr());
+  const AtomicString none;
+  const AtomicString* widthSource = &getAttribute(widthAttr());
+  const AtomicString* heightSource = &getAttribute(heightAttr());
+  // HTML §4.8.4.3 "dimension attribute source" and §15.4.3: when the selected image source comes from a <source> that
+  // has a width or height attribute, that element supplies both dimensions (the img's own attributes are ignored);
+  // a source value that is not a valid dimension falls back to the img's, as in Chrome.
+  if (usesSrcsetOrPicture() && inPictureParent()) {
+    if (const dom::Element* source = matchingPictureSource(mediaEnvironmentFor(document()), nullptr)) {
+      const AtomicString& sw = source->getAttribute(widthAttr());
+      const AtomicString& sh = source->getAttribute(heightAttr());
+      if (!sw.isNull() || !sh.isNull()) {
+        widthSource = !sw.isNull() && parseHTMLDimension(sw.view()) ? &sw : (sw.isNull() ? &none : widthSource);
+        heightSource = !sh.isNull() && parseHTMLDimension(sh.view()) ? &sh : (sh.isNull() ? &none : heightSource);
+      }
+    }
+  }
+  const AtomicString& width = *widthSource;
+  const AtomicString& height = *heightSource;
   if (!width.isNull()) out.addDimension("width", width);
   if (!height.isNull()) out.addDimension("height", height);
   // Chrome (HTMLImageElement::ApplyAspectRatioToStyle): both dimensions valid integers (non-percentage) map the
@@ -375,9 +391,43 @@ void HTMLImageElement::didMoveToNewDocument(dom::Document& oldDocument) {
   }
 }
 
-void HTMLImageElement::sourceSetChanged() { updateTheImageData(); }
+void HTMLImageElement::sourceSetChanged() {
+  updateTheImageData();
+  sourceDimensionsChanged();
+}
+
+// The selected <source> (or its width/height) may have changed: the presentational hints depend on it.
+void HTMLImageElement::sourceDimensionsChanged() {
+  if (isConnected()) setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+}
 
 // --- source selection (HTML "update the source set" + "select an image source") ------------------------------------
+
+// "Update the source set" steps 1-4: the first source child of the picture parent, before this element, that has a
+// srcset, a supported type, a matching media and at least one candidate.
+const dom::Element* HTMLImageElement::matchingPictureSource(const css::MediaEnvironment& env, std::vector<ImageCandidate>* candidatesOut) const {
+  dom::Element* parent = parentElement();
+  if (!parent || !isHTMLTag(*parent, "picture")) return nullptr;
+  for (dom::Node* child = parent->firstChild(); child && child != this; child = child->nextSibling()) {
+    if (!child->isElementNode()) continue;
+    auto* source = static_cast<dom::Element*>(child);
+    if (!isHTMLTag(*source, "source")) continue;
+    const AtomicString& srcset = source->getAttribute(srcsetAttr());
+    if (srcset.isNull()) continue;
+    const AtomicString& type = source->getAttribute(typeAttr());
+    if (!type.isEmpty() && !supportedImageType(type.string())) continue;
+    const AtomicString& media = source->getAttribute(mediaAttr());
+    if (!media.isEmpty()) {
+      RefPtr<const css::MediaQuerySet> query = css::MediaQuerySet::parse(media.view());
+      if (!query || !query->evaluate(env)) continue;
+    }
+    std::vector<ImageCandidate> candidates = parseSrcsetAttribute(srcset.view());
+    if (candidates.empty()) continue;
+    if (candidatesOut) *candidatesOut = std::move(candidates);
+    return source;
+  }
+  return nullptr;
+}
 
 std::optional<SelectedImageSource> HTMLImageElement::selectSource(String* sizesValueUsed) const {
   css::MediaEnvironment env = mediaEnvironmentFor(document());
@@ -387,27 +437,11 @@ std::optional<SelectedImageSource> HTMLImageElement::selectSource(String* sizesV
     if (src.isNull() || src.isEmpty()) return std::nullopt;
     return SelectedImageSource{src.string(), 1.0};
   }
-  // "Update the source set" step 1-4: the picture's source children before this element, in tree order.
-  if (dom::Element* parent = parentElement(); parent && isHTMLTag(*parent, "picture")) {
-    for (dom::Node* child = parent->firstChild(); child && child != this; child = child->nextSibling()) {
-      if (!child->isElementNode()) continue;
-      auto* source = static_cast<dom::Element*>(child);
-      if (!isHTMLTag(*source, "source")) continue;
-      const AtomicString& srcset = source->getAttribute(srcsetAttr());
-      if (srcset.isNull()) continue;
-      const AtomicString& type = source->getAttribute(typeAttr());
-      if (!type.isEmpty() && !supportedImageType(type.string())) continue;
-      const AtomicString& media = source->getAttribute(mediaAttr());
-      if (!media.isEmpty()) {
-        RefPtr<const css::MediaQuerySet> query = css::MediaQuerySet::parse(media.view());
-        if (!query || !query->evaluate(env)) continue;
-      }
-      std::vector<ImageCandidate> candidates = parseSrcsetAttribute(srcset.view());
-      if (candidates.empty()) continue;
-      double sourceSize = parseSizesAttribute(source->getAttribute(sizesAttr()).view(), env);
-      if (sizesValueUsed) *sizesValueUsed = source->getAttribute(sizesAttr()).string();
-      return selectImageSource(std::move(candidates), String(), sourceSize, dpr);
-    }
+  std::vector<ImageCandidate> sourceCandidates;
+  if (const dom::Element* source = matchingPictureSource(env, &sourceCandidates)) {
+    double sourceSize = parseSizesAttribute(source->getAttribute(sizesAttr()).view(), env);
+    if (sizesValueUsed) *sizesValueUsed = source->getAttribute(sizesAttr()).string();
+    return selectImageSource(std::move(sourceCandidates), String(), sourceSize, dpr);
   }
   std::vector<ImageCandidate> candidates = parseSrcsetAttribute(getAttribute(srcsetAttr()).view());
   const AtomicString& src = getAttribute(srcAttr());

@@ -89,6 +89,8 @@ class HTMLImageElement final : public HTMLElement, private loader::ImageResource
 
   // <picture>/<source> mutations that can change the selected source ("relevant mutations", HTML §4.8.4.3).
   void sourceSetChanged();
+  // A sibling <source>'s width or height attribute changed (HTML §15.4.3): restyle without reselecting.
+  void sourceDimensionsChanged();
   // Lazy loading: starts the deferred fetch (called when the window `load` event has fired).
   void resumeLazyLoad();
 
@@ -116,6 +118,8 @@ class HTMLImageElement final : public HTMLElement, private loader::ImageResource
   void startFetch(uint64_t instance, const url::URL& url, const String& urlString, double density);
   void beginFetchNow(Request& request);
   std::optional<SelectedImageSource> selectSource(String* sizesValueUsed) const;
+  // The picture <source> that supplies the selected image source (nullptr: the img's own src/srcset does).
+  const dom::Element* matchingPictureSource(const css::MediaEnvironment& env, std::vector<ImageCandidate>* candidatesOut) const;
   void abortRequest(Request& request);
   void markBroken(Request& request, const String& currentURL, bool fireError);
   void useAvailableImage(const RefPtr<loader::ImageResource>& image, const String& urlString, const url::URL& url, double density);

@@ -42,6 +42,10 @@ void HTMLSourceElement::attributeChanged(const dom::AttributeModification& mod) 
   // Picture parent: srcset, sizes, media and type are relevant mutations for the img siblings.
   if (isTag(parent, "picture") && (n == "srcset" || n == "sizes" || n == "media" || n == "type"))
     static_cast<HTMLPictureElement*>(parent)->notifyImagesOfSourceChange();
+  // HTML §15.4.3: the selected source's width and height are the img's presentational hints.
+  else if (isTag(parent, "picture") && (n == "width" || n == "height"))
+    for (dom::Node* c = parent->firstChild(); c; c = c->nextSibling())
+      if (isTag(c, "img")) static_cast<HTMLImageElement*>(c)->sourceDimensionsChanged();
 }
 
 void HTMLSourceElement::insertedInto(dom::ContainerNode& insertionPoint) {
