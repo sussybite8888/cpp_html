@@ -89,12 +89,10 @@ class TextHooks final : public SVGTextLayoutHooks {
   }
 };
 
-// The layout and element index behind an SVGTextContentElement query; `layout` is null for an element that does
-// not render (Chrome then answers 0 characters, zero lengths and -1).
+// The layout and element index behind an SVGTextContentElement query.
 struct Query {
   std::shared_ptr<const SVGTextLayout> layout;
   uint32_t index = kNoIndex;
-  bool valid() const { return layout && index != kNoIndex; }
 };
 
 class TextBridge final : public SVGTextBridge {
@@ -102,14 +100,13 @@ class TextBridge final : public SVGTextBridge {
   std::optional<int> numberOfChars(const SVGTextContentElement& e) override {
     std::optional<Query> q = query(e);
     if (!q) return std::nullopt;
-    return q->valid() ? static_cast<int>(q->layout->unitCount(q->index)) : 0;
+    return static_cast<int>(q->layout->unitCount(q->index));
   }
 
   // SVG 2 §11.5: the sum of the advances (after textLength's spacingAndGlyphs stretch, before its spacing).
   std::optional<double> computedTextLength(const SVGTextContentElement& e) override {
     std::optional<Query> q = query(e);
     if (!q) return std::nullopt;
-    if (!q->valid()) return 0.0;
     const SVGTextElementInfo& info = q->layout->elements[q->index];
     return q->layout->rangeLength(info.first, info.end);
   }
@@ -117,7 +114,6 @@ class TextBridge final : public SVGTextBridge {
   std::optional<double> subStringLength(const SVGTextContentElement& e, unsigned charnum, unsigned nchars) override {
     std::optional<Query> q = query(e);
     if (!q) return std::nullopt;
-    if (!q->valid()) return 0.0;
     const uint32_t first = q->layout->charAtUnit(q->index, charnum);
     if (first == kNoIndex) return 0.0;
     const uint64_t endUnit = static_cast<uint64_t>(charnum) + nchars;
@@ -137,7 +133,7 @@ class TextBridge final : public SVGTextBridge {
   std::optional<gfx::DoubleRect> extentOfChar(const SVGTextContentElement& e, unsigned charnum) override {
     std::optional<Query> q = query(e);
     if (!q) return std::nullopt;
-    const uint32_t c = q->valid() ? q->layout->charAtUnit(q->index, charnum) : kNoIndex;
+    const uint32_t c = q->layout->charAtUnit(q->index, charnum);
     if (c == kNoIndex || q->layout->chars[c].hidden) return gfx::DoubleRect();
     return q->layout->cell(c).boundingBox();
   }
@@ -146,7 +142,7 @@ class TextBridge final : public SVGTextBridge {
   std::optional<double> rotationOfChar(const SVGTextContentElement& e, unsigned charnum) override {
     std::optional<Query> q = query(e);
     if (!q) return std::nullopt;
-    const uint32_t c = q->valid() ? q->layout->charAtUnit(q->index, charnum) : kNoIndex;
+    const uint32_t c = q->layout->charAtUnit(q->index, charnum);
     if (c == kNoIndex || q->layout->chars[c].hidden) return 0.0;
     double angle = q->layout->chars[c].angle + (q->layout->sideways(c) ? 90 : 0);
     angle = std::fmod(angle, 360);
@@ -156,7 +152,6 @@ class TextBridge final : public SVGTextBridge {
   std::optional<int> charNumAtPosition(const SVGTextContentElement& e, gfx::DoublePoint point) override {
     std::optional<Query> q = query(e);
     if (!q) return std::nullopt;
-    if (!q->valid()) return -1;
     const SVGTextLayout& L = *q->layout;
     const SVGTextElementInfo& info = L.elements[q->index];
     for (uint32_t i = info.end; i-- > info.first;) {
@@ -171,22 +166,24 @@ class TextBridge final : public SVGTextBridge {
   }
 
  private:
-  // nullopt: no rendering at all (the DOM's fallback answers); otherwise the layout after a style and layout update.
+  // The layout after a style and layout update; nullopt when the element has none (no rendering, disconnected,
+  // display: none, outside a rendered <text>): the bridge contract then lets the DOM's attribute-based answers stand.
+  // Recorded deviation: Chrome answers 0 characters (and IndexSizeError) for such elements.
   static std::optional<Query> query(const SVGTextContentElement& e) {
     dom::Document& doc = e.document();
-    if (!doc.renderingHost()) return std::nullopt;
-    Query q;
-    if (!e.isConnected()) return q;
+    if (!doc.renderingHost() || !e.isConnected()) return std::nullopt;
     doc.updateStyleAndLayoutIfNeeded();
+    Query q;
     q.layout = layoutOf(e);
     if (q.layout) q.index = q.layout->indexOf(e);
+    if (!q.layout || q.index == kNoIndex) return std::nullopt;
     return q;
   }
 
   static std::optional<gfx::DoublePoint> pointOf(const SVGTextContentElement& e, unsigned charnum, bool start) {
     std::optional<Query> q = query(e);
     if (!q) return std::nullopt;
-    const uint32_t c = q->valid() ? q->layout->charAtUnit(q->index, charnum) : kNoIndex;
+    const uint32_t c = q->layout->charAtUnit(q->index, charnum);
     if (c == kNoIndex || q->layout->chars[c].hidden) return gfx::DoublePoint();
     return start ? q->layout->startPoint(c) : q->layout->endPoint(c);
   }

@@ -565,7 +565,9 @@ TEST(SvgText, LayoutFollowsChanges) {
   EXPECT_NEAR(bbox(p.text("t")).height, 2 * 23, 1.01);
   p.el("t").setAttribute(AtomicString("style"), AtomicString("display: none"), es);
   p.update();
-  EXPECT_EQ(p.text("t").getNumberOfChars(), 0);   // Chrome: no layout object, no characters
+  // Without a layout the SVG DOM's own answers stand (svg_bridges.h; Chrome would answer 0 characters).
+  EXPECT_EQ(p.text("t").getNumberOfChars(), 6);
+  EXPECT_EQ(p.text("t").getComputedTextLength(), 0.0);
   EXPECT_LE(svgTextLayoutCacheSize(), 256u);
 }
 
