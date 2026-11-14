@@ -897,10 +897,40 @@ std::optional<gfx::DoubleRect> clipPathBounds(const SVGElement& e, const style::
 
 // --- references -----------------------------------------------------------------------------------------------------
 
-dom::Element* resolveFragmentId(const dom::Element& referencing, const AtomicString& id) {
+namespace {
+
+dom::Element* lookupFragmentId(const dom::Element& referencing, const AtomicString& id) {
   if (id.isEmpty()) return nullptr;
   if (dom::Element* e = referencing.treeScope().getElementById(id)) return e;
   return referencing.document().getElementById(id);
+}
+
+}  // namespace
+
+bool isRenderedResource(const dom::Element& e) {
+  // Blink's SVGResource only accepts a target that has a layout object. The resource elements themselves never get one
+  // (clipPath, mask, gradients, pattern, marker and symbol are not rendered directly), so what decides is whether the
+  // element sits inside a display:none subtree (or has no style at all, which is the same thing for a subtree the style
+  // engine skipped). An ancestor with a layout object proves the rest of the chain is rendered, which ends the walk at
+  // the outermost svg (or a visible group) after a few steps.
+  int guard = 0;
+  for (const dom::Element* cur = &e; cur; cur = svgParentElement(*cur)) {
+    const style::ComputedStyle* s = cur->computedStyle().get();
+    if (!s || s->isDisplayNone()) return false;
+    if (cur != &e && cur->layoutObject()) return true;
+    if (++guard > 4 * kMaxDepth) return false;
+  }
+  return true;
+}
+
+dom::Element* resolveFragmentId(const dom::Element& referencing, const AtomicString& id) {
+  dom::Element* e = lookupFragmentId(referencing, id);
+  if (!e || !isRenderedResource(*e)) return nullptr;
+  // Blink resolves a reference made inside a use instance to the document's element, so a resource in a hidden sprite
+  // stays invalid for the clone of its symbol too (Chrome draws the instance unclipped).
+  if (dom::Element* original = referencing.document().getElementById(id); original && original != e && !isRenderedResource(*original))
+    return nullptr;
+  return e;
 }
 
 dom::Element* resolveFragment(const dom::Element& referencing, const String& url) {
@@ -923,7 +953,7 @@ dom::Element* hrefTarget(const dom::Element& e) {
   if (href->isNull()) return nullptr;
   String s = href->string().stripWhitespace();
   if (s.isEmpty() || s.view()[0] != u'#') return nullptr;
-  return resolveFragmentId(e, AtomicString(s.substring(1)));
+  return lookupFragmentId(e, AtomicString(s.substring(1)));   // a use may name an element of a hidden sprite
 }
 
 }  // namespace web::svg

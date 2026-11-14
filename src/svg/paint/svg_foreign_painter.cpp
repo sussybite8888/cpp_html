@@ -326,7 +326,13 @@ bool SVGForeignPainter::paintMaskFor(const layout::LayoutObject& referencing, co
   const dom::Element* from = node && node->isElementNode() ? static_cast<const dom::Element*>(node) : referencing.view().document().documentElement();
   if (!from) return false;
   dom::Element* target = resolveFragmentId(*from, fragment);
-  if (!target || !isSVGElementNamed(*target, "mask")) return false;
+  if (!target) {
+    // A <mask> without a layout object (inside display:none) is an invalid reference; Chrome hides a CSS box that
+    // names one, so the layer is painted, empty: it masks everything out.
+    dom::Element* hidden = from->treeScope().getElementById(fragment);
+    return hidden && isSVGElementNamed(*hidden, "mask");
+  }
+  if (!isSVGElementNamed(*target, "mask")) return false;
   SVGPainter painter(SVGPaintTarget{&builder, nullptr, 0, 0, 0});
   return painter.recordMask(static_cast<const SVGElement&>(*target), {0, 0, referenceBox.width, referenceBox.height},
                             gfx::AffineTransform::translation(referenceBox.x, referenceBox.y), builder);

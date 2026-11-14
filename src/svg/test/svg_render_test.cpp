@@ -595,6 +595,24 @@ TEST(SvgImage, NoViewBoxScalesToItsBox) {
   RefPtr<gfx::Bitmap> full = half->render({80, 40}, 1);
   ASSERT_TRUE(full != nullptr);
   EXPECT_PIXEL(full, 78, 38, kBlue);
+  // Chrome sizes <svg width='2em' height='1em' style='font-size:20px'> (no viewBox) 40x20: the lengths resolve against the
+  // root's computed font-size, and the synthesized viewBox follows (the content scales with the container).
+  RefPtr<SVGImage> em = SVGImage::create(asBytes(std::string("<svg xmlns='http://www.w3.org/2000/svg' width='2em' height='1em' style='font-size:20px'>"
+                                                                "<rect width='20' height='20' fill='red'/><rect x='20' width='20' height='20' fill='blue'/></svg>")),
+                                            url::URL::parse(std::string_view("about:blank")));
+  ASSERT_TRUE(em != nullptr);
+  ASSERT_TRUE(em->intrinsicSize().width && em->intrinsicSize().height);
+  EXPECT_NEAR(*em->intrinsicSize().width, 40.f, 1e-3);
+  EXPECT_NEAR(*em->intrinsicSize().height, 20.f, 1e-3);
+  EXPECT_NEAR(*em->intrinsicSize().aspectRatio, 2.f, 1e-6);
+  ::Canvas emCanvas(100, 50);
+  gfx::ExtCanvas emExt(emCanvas);
+  emExt.clear(gfx::Color::white());
+  em->draw(emExt, gfx::Rect(0, 0, 80, 40), gfx::Rect(0, 0, 40, 20), true, 0);
+  RefPtr<gfx::Bitmap> emPx = emExt.readPixels(gfx::IntRect(0, 0, 100, 50));
+  EXPECT_PIXEL(emPx, 38, 38, kRed);
+  EXPECT_PIXEL(emPx, 42, 38, kBlue);
+  EXPECT_PIXEL(emPx, 78, 2, kBlue);
 }
 
 TEST(SvgImage, HostileImagesStayBounded) {
@@ -664,6 +682,53 @@ TEST(SvgPaint, CssBoxesUseSvgClipPathsAndMasks) {
   EXPECT_PIXEL(px, 20, 60, kGreen);
   EXPECT_PIXEL(px, 5, 60, kWhite);
   EXPECT_PIXEL(px, 50, 60, kWhite);
+}
+
+TEST(SvgPaint, HiddenResourcesAreInvalidReferences) {
+  // Blink treats a resource without a layout object (inside display:none) as an invalid reference. The same markup is
+  // tests/probes/svg-layout-paint/hidden-resources.html; the expectations are Chrome 157's pixels at DPR 1 and 2.
+  const std::string body =
+      "<svg style='display:none' width='0' height='0'>"
+      "<clipPath id=cp clipPathUnits=objectBoundingBox><rect width='0.5' height='1'/></clipPath>"
+      "<mask id=mk><rect x='10' width='20' height='40' fill='white'/></mask>"
+      "<linearGradient id=g><stop offset='0' stop-color='rgb(255,0,0)'/><stop offset='1' stop-color='rgb(0,0,255)'/></linearGradient>"
+      "<symbol id=plain viewBox='0 0 80 40'><rect width='80' height='40' fill='url(#g)'/></symbol>"
+      "<symbol id=own viewBox='0 0 80 40'><clipPath id=owncp><rect width='40' height='40'/></clipPath>"
+      "<rect width='80' height='40' fill='rgb(0,128,0)' clip-path='url(#owncp)'/></symbol></svg>"
+      "<svg width='0' height='0' style='position:absolute'><symbol id=own2 viewBox='0 0 80 40'><clipPath id=owncp2><rect width='40' height='40'/></clipPath>"
+      "<rect width='80' height='40' fill='rgb(0,128,0)' clip-path='url(#owncp2)'/></symbol></svg>"
+      "<div class=c style='left:0;top:0;background:rgb(0,0,255);clip-path:url(#cp)'></div>"
+      "<svg class=c style='left:100px;top:0'><rect width='80' height='40' fill='rgb(0,128,0)' clip-path='url(#cp)'/></svg>"
+      "<svg class=c style='left:0;top:40px'><rect width='80' height='40' fill='rgb(0,128,0)' mask='url(#mk)'/></svg>"
+      "<svg class=c style='left:100px;top:40px'><rect width='80' height='40' fill='url(#g) rgb(255,165,0)'/></svg>"
+      "<svg class=c style='left:0;top:80px'><rect width='80' height='40' fill='url(#g)'/></svg>"
+      "<svg class=c style='left:100px;top:80px'><use id=u1 href='#plain'/></svg>"
+      "<div class=c style='left:0;top:120px;background:rgb(0,128,0);mask:url(#mk)'></div>"
+      "<svg class=c style='left:100px;top:120px'><use href='#own'/></svg>"
+      "<svg class=c style='left:0;top:160px'><use href='#own2'/></svg>";
+  Page p(body, ".c{position:absolute;width:80px;height:40px}svg.c{display:block}", 200, 200);
+  const gfx::Color orange = gfx::Color::fromRGBA8(255, 165, 0);
+  for (int dpr = 1; dpr <= 2; ++dpr) {
+    RefPtr<gfx::Bitmap> px = p.paint(static_cast<float>(dpr));
+    for (int dx : {5, 20, 60, 75}) {
+      const int x = dx * dpr;
+      EXPECT_PIXEL(px, x, 20 * dpr, kBlue) << "(a) div clipped by a hidden clipPath is unclipped, dpr " << dpr;
+      EXPECT_PIXEL(px, 100 * dpr + x, 20 * dpr, kGreen) << "(b) rect with a hidden clipPath is unclipped, dpr " << dpr;
+      EXPECT_PIXEL(px, x, 60 * dpr, kGreen) << "(b) rect with a hidden mask is unmasked, dpr " << dpr;
+      EXPECT_PIXEL(px, 100 * dpr + x, 60 * dpr, orange) << "(c) fill falls back to the colour, dpr " << dpr;
+      EXPECT_PIXEL(px, x, 100 * dpr, kWhite) << "(c) fill without a fallback paints nothing, dpr " << dpr;
+      EXPECT_PIXEL(px, 100 * dpr + x, 100 * dpr, kWhite) << "(d) hidden sprite gradient paints nothing, dpr " << dpr;
+      EXPECT_PIXEL(px, x, 140 * dpr, kWhite) << "a CSS mask into a hidden svg hides the box, dpr " << dpr;
+      EXPECT_PIXEL(px, 100 * dpr + x, 140 * dpr, kGreen) << "a clipPath of a hidden symbol is hidden too, dpr " << dpr;
+    }
+    // A clipPath inside a symbol of a visible sprite still clips through use.
+    EXPECT_PIXEL(px, 20 * dpr, 180 * dpr, kGreen);
+    EXPECT_PIXEL(px, 60 * dpr, 180 * dpr, kWhite);
+  }
+  // The cheap rendered-resource check: hidden targets are invalid, visible ones valid, the use href is not restricted.
+  EXPECT_TRUE(!isRenderedResource(p.el("cp")));
+  EXPECT_TRUE(isRenderedResource(p.el("owncp2")));
+  EXPECT_TRUE(hrefTarget(p.el("u1")) != nullptr);
 }
 
 // --- nested resources stay linear (Blink caches each resource's content record) ------------------------------------------

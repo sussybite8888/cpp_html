@@ -159,6 +159,11 @@ std::optional<gfx::DoubleRect> clipPathBounds(const SVGElement&, const style::Co
 // to the document's elements).
 dom::Element* resolveFragment(const dom::Element& referencing, const String& url);
 dom::Element* resolveFragmentId(const dom::Element& referencing, const AtomicString& id);
+// Whether a resource element (clipPath, mask, gradient, pattern, marker) can be referenced: Blink requires a layout
+// object for it, which a display:none element or a descendant of one lacks. resolveFragment(Id) return null for
+// such a target (an invalid reference: fallback paint, no clip, no marker); hrefTarget does not apply the check
+// (a use or a gradient href chain may name an element of a hidden sprite).
+bool isRenderedResource(const dom::Element&);
 dom::Element* hrefTarget(const dom::Element& e);   // href, else xlink:href
 
 // gfx conversions of style values.

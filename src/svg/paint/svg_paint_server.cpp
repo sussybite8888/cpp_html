@@ -100,11 +100,11 @@ std::vector<gfx::ColorStop> collectStops(const std::vector<const SVGElement*>& c
       if (!parseNumberOrPercentage(c->getAttribute(AtomicString("offset")).view(), offset) || !std::isfinite(offset)) offset = 0;
       offset = std::clamp(offset, 0.0, 1.0);
       if (!stops.empty()) offset = std::max<double>(offset, stops.back().offset);
-      gfx::Color color = gfx::Color::black();
-      if (const style::ComputedStyle* s = c->computedStyle().get()) {
-        color = s->stopColor().resolve(currentColorOf(*s));
-        color = color.multipliedAlpha(std::clamp(s->stopOpacity(), 0.0f, 1.0f));
-      }
+      // A stop without a computed style (its gradient was never styled) contributes nothing; black is never invented.
+      const style::ComputedStyle* s = c->computedStyle().get();
+      if (!s) continue;
+      gfx::Color color = s->stopColor().resolve(currentColorOf(*s));
+      color = color.multipliedAlpha(std::clamp(s->stopOpacity(), 0.0f, 1.0f));
       stops.push_back({static_cast<float>(offset), color});
       if (stops.size() >= gfx::GradientShader::kMaxStops) break;
     }

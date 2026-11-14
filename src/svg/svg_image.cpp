@@ -103,7 +103,10 @@ RefPtr<SVGImage> SVGImage::create(ByteSpan data, const url::URL& url) {
   d->doc->setRenderingHost(d->engine.get());
   d->doc->setSelectorEngine(d->engine.get());
   d->view = std::make_unique<layout::LayoutView>(*d->doc, *d->engine);
-  // Natural size (CSS Images 3 §4, Blink's SVGSVGElement::IntrinsicWidth/Height): absolute lengths only.
+  // Natural size (CSS Images 3 §4, Blink's SVGSVGElement::IntrinsicWidth/Height): absolute lengths only. Font-relative
+  // lengths (em, ex) resolve against the root's computed font-size, so the document's style is computed first; the
+  // synthesized viewBox below follows from the same resolved lengths.
+  d->engine->recalcStyle();
   auto dimension = [&](const char* attribute, double* fraction = nullptr) -> std::optional<float> {
     SVGLengthValue v;
     if (!parseLength(root->getAttribute(AtomicString(attribute)).view(), v) || v.number < 0) return std::nullopt;
