@@ -57,3 +57,18 @@ promise_test(async (t) => {
   assert_true(v instanceof ScrollTimeline);
   assert_throws_js(TypeError, () => new ViewTimeline({}));
 }, 'animation-timeline with a named scroll timeline; ViewTimeline');
+
+promise_test(async (t) => {
+  // view-timeline-inset auto (Scroll-driven Animations 1 §3.3): the scroller's scroll-padding in the axis.
+  const s = document.createElement('div');
+  s.style.cssText = 'width: 100px; height: 100px; overflow-y: scroll; overflow-x: hidden; scroll-padding-top: 20px';
+  s.innerHTML = '<div style="height: 300px"></div><div class=sub style="height: 20px"></div><div style="height: 180px"></div>';
+  document.body.appendChild(s);
+  t.add_cleanup(() => s.remove());
+  const v = new ViewTimeline({subject: s.querySelector('.sub')});
+  // cover range: from 300 - 100 = 200 (subject start at the bottom edge) to 320 - 20 = 300 (subject end at the padded
+  // top edge); without the padding it would end at 320.
+  s.scrollTop = 250;
+  await frames(3);
+  assert_approx_equals(Number(v.currentTime), 50, 0.5);
+}, 'ViewTimeline auto insets follow scroll-padding');

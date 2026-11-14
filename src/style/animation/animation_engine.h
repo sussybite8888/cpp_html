@@ -58,22 +58,28 @@ class AnimationEngine {
   // A rendering update is wanted (frames are produced only while something animates).
   void scheduleFrame();
   uint64_t nextSequence() { return ++sequence_; }
-  // Restyles `element` at the next opportunity: inside the frame (step 11) or at the next one (step 7). Clears the
-  // matched-properties cache, whose hits bypass the Animation and Transition origins (contract change request).
+  // Restyles `element` (and its pseudo-elements) at the next opportunity: inside the frame (step 11) or at the next
+  // one (step 7). Clears a non-empty matched-properties cache, whose hits bypass the Animation and Transition
+  // origins (contract change request).
   void requestRestyle(dom::Element&);
   // Composite order (Web Animations 1 §5.4.1, CSS Animations 2 §4.1, CSS Transitions 2 §3.1).
   static bool compositeOrderLess(const Animation&, const Animation&);
-  // The current value of a property for `element` from its CSS animations and script animations (the Animation
-  // origin): the effect stack sampled now. Used by transitions (before-change values) and commitStyles.
+  // The current value of a property for `element` (or its pseudo-element: state.pseudoId()) from its CSS animations
+  // and script animations (the Animation origin): the effect stack sampled now. Used by transitions (before-change values) and commitStyles.
   RefPtr<const css::CSSValue> sampleStack(ElementAnimations&, const PropertyKey&, StyleResolverState&, bool transitions,
                                           const Animation* upTo = nullptr);
-  // The style of `element` without the Animation and Transition origins (CSS Transitions 1 §3 "after-change
-  // style"), with or without @starting-style rules.
+  // The style of `element` (or of its `pseudo`-element) without the Animation and Transition origins (CSS
+  // Transitions 1 §3 "after-change style"), with or without @starting-style rules. For a pseudo-element `parent` is
+  // the originating element's style.
   std::shared_ptr<const ComputedStyle> baseStyle(dom::Element&, const ComputedStyle* parent,
-                                                 const ComputedStyle* layoutParent, bool startingStyle);
+                                                 const ComputedStyle* layoutParent, bool startingStyle,
+                                                 dom::PseudoId pseudo = dom::PseudoId::None);
   std::optional<double> timelineTime() const;
   uint64_t transitionGeneration() { return ++transitionGeneration_; }
   void releaseElementData(dom::Element&);
+  // Recalc hook (contract change request for StyleEngine::updatePseudoStyles): `element`'s `pseudo`-element stopped
+  // generating a box, which cancels the CSS animations and transitions it owns (CSS Animations 1 §3).
+  void pseudoElementRemoved(dom::Element&, dom::PseudoId);
   // Marks the elements whose CSS animations or transitions started inside a recalc (they could not be restyled from
   // the recalc hook); true when there were any. Runs at step 11 and from getAnimations(); a forced style update after
   // it applies them.

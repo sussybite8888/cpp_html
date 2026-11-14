@@ -534,6 +534,56 @@ Value combineIndividual(const PropertyKey& p, const CSSValue& a, const CSSValue&
   return listOf(std::move(out), Sep::Space);
 }
 
+// CSS Shapes 1 §? interpolation of basic shapes: the optional parts are filled in first, so that inset() with and
+// without `round` (and circle()/ellipse() with and without `at`) pair up. inset(): four edges, then `round` with four
+// horizontal / four vertical radii (zero when absent); circle()/ellipse(): `at 50% 50%` when no center is given.
+std::vector<Value> expand4(std::vector<Value> v) {
+  switch (v.size()) {
+    case 1: return {v[0], v[0], v[0], v[0]};
+    case 2: return {v[0], v[1], v[0], v[1]};
+    case 3: return {v[0], v[1], v[2], v[1]};
+    case 4: return v;
+    default: return {};
+  }
+}
+
+Value expandedShape(const css::CSSFunctionValue& f) {
+  const css::CSSValueVector& items = f.items();
+  for (const auto& i : items)
+    if (!i) return nullptr;
+  if (f.name() == FN::Circle || f.name() == FN::Ellipse) {
+    for (const auto& i : items)
+      if (isKeyword(*i, Keyword::At)) return Value(&f);
+    css::CSSValueVector out = items;
+    out.push_back(css::CSSKeywordValue::get(Keyword::At));
+    out.push_back(num(50, Unit::Percentage));
+    out.push_back(num(50, Unit::Percentage));
+    return css::CSSFunctionValue::create(f.name(), std::move(out), f.separator());
+  }
+  if (f.name() != FN::Inset) return Value(&f);
+  std::vector<Value> edges, h, v;
+  size_t i = 0;
+  for (; i < items.size() && !isKeyword(*items[i], Keyword::Round); ++i) edges.push_back(items[i]);
+  if (i + 1 < items.size()) {
+    const CSSValue& r = *items[i + 1];
+    if (r.is<css::CSSValueList>() && r.to<css::CSSValueList>().separator() == Sep::Slash) {
+      const auto& parts = r.to<css::CSSValueList>().items();
+      if (parts.size() != 2 || !parts[0] || !parts[1]) return nullptr;
+      h = itemsOf(*parts[0], Sep::Space), v = itemsOf(*parts[1], Sep::Space);
+    } else {
+      h = v = itemsOf(r, Sep::Space);
+    }
+  }
+  if (h.empty()) h = v = {num(0, Unit::Px)};
+  edges = expand4(std::move(edges)), h = expand4(std::move(h)), v = expand4(std::move(v));
+  if (edges.empty() || h.empty() || v.empty()) return nullptr;
+  css::CSSValueVector out(edges.begin(), edges.end());
+  out.push_back(css::CSSKeywordValue::get(Keyword::Round));
+  out.push_back(css::CSSValueList::create(Sep::Slash, {css::CSSValueList::create(Sep::Space, std::move(h)),
+                                                      css::CSSValueList::create(Sep::Space, std::move(v))}));
+  return css::CSSFunctionValue::create(FN::Inset, std::move(out), f.separator());
+}
+
 bool isRepeatableList(const PropertyKey& p) {
   return p.id != PropertyId::Variable && p.id != PropertyId::Invalid &&
          css::propertyMeta(p.id).animation == css::AnimationType::Repeatable;
@@ -596,8 +646,17 @@ Value combineGeneric(const PropertyKey& p, const CSSValue& a, const CSSValue& b,
       return css::CSSValueList::create(x.separator(), std::move(items));
     }
     case CSSValue::Kind::Function: {
-      const auto& x = a.to<css::CSSFunctionValue>();
-      const auto& y = b.to<css::CSSFunctionValue>();
+      const auto* xp = &a.to<css::CSSFunctionValue>();
+      const auto* yp = &b.to<css::CSSFunctionValue>();
+      Value ex, ey;
+      if (xp->name() == yp->name() &&
+          (xp->name() == FN::Inset || ((xp->name() == FN::Circle || xp->name() == FN::Ellipse) && xp->items().size() != yp->items().size()))) {
+        ex = expandedShape(*xp), ey = expandedShape(*yp);
+        if (!ex || !ey) return nullptr;
+        xp = &ex->to<css::CSSFunctionValue>(), yp = &ey->to<css::CSSFunctionValue>();
+      }
+      const auto& x = *xp;
+      const auto& y = *yp;
       if (x.name() != y.name() || x.customName() != y.customName() || x.items().size() != y.items().size()) return nullptr;
       css::CSSValueVector items;
       for (size_t i = 0; i < x.items().size(); ++i) {

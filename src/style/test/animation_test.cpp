@@ -275,6 +275,19 @@ TEST(AnimationInterpolation, ListsShadowsFiltersTransforms) {
   EXPECT_EQ(lerp(P::Translate, "0px", "40px 20px", 0.5), "20px 10px");
 }
 
+TEST(AnimationInterpolation, BasicShapesWithOptionalParts) {
+  using P = css::PropertyId;
+  // The engine re-parses interpolated structured values (AnimationEngine::sampleStack); so does this helper.
+  auto shape = [](const char* a, const char* b, double t) {
+    std::string r = lerp(P::ClipPath, a, b, t);
+    RefPtr<const css::CSSValue> v = parse(P::ClipPath, r.c_str());
+    return v ? v->cssText().toUtf8() : r;
+  };
+  EXPECT_EQ(shape("inset(0px)", "inset(20px round 10px)", 0.5), "inset(10px round 5px)");
+  EXPECT_EQ(shape("inset(0px 10px round 4px)", "inset(20px)", 0.5), "inset(10px 15px round 2px)");
+  EXPECT_EQ(shape("inset(0px round 4px / 8px)", "inset(0px round 8px)", 0.5), "inset(0px round 6px / 8px)");
+}
+
 TEST(AnimationInterpolation, CompositeAddAndAccumulate) {
   using P = css::PropertyId;
   auto comp = [](P id, const char* u, const char* v, CompositeOperation op) {

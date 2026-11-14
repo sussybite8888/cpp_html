@@ -405,6 +405,7 @@ class CSSAnimation final : public Animation {
       : Animation(std::move(e), std::move(t)), animationName(name), owningElement(&owner), ownerKeep_(&owner) {}
   AtomicString animationName;
   dom::Element* owningElement;
+  dom::PseudoId owningPseudo = dom::PseudoId::None;   // the owning pseudo-element (none: the element itself)
 
   Kind kind() const override { return Kind::CSSAnimation; }
   String animationNameForBindings() const { return animationName.string(); }
@@ -443,6 +444,7 @@ class CSSTransition final : public Animation {
       : Animation(std::move(e), std::move(t)), transitionProperty(p), owningElement(&owner), ownerKeep_(&owner) {}
   css::PropertyId transitionProperty;
   dom::Element* owningElement;
+  dom::PseudoId owningPseudo = dom::PseudoId::None;
 
   Kind kind() const override { return Kind::CSSTransition; }
   String transitionPropertyName() const;

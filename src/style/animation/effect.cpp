@@ -48,14 +48,28 @@ void ElementAnimations::removeAnimation(Animation& a) {
   animations.erase(std::remove(animations.begin(), animations.end(), &a), animations.end());
 }
 
-CSSTransition* ElementAnimations::transitionFor(const PropertyKey& p) const {
+AnimationSlot* ElementAnimations::slot(dom::PseudoId pseudo) {
+  if (pseudo == dom::PseudoId::None) return this;
+  for (const auto& s : pseudoSlots)
+    if (s->pseudo == pseudo) return s.get();
+  return nullptr;
+}
+
+AnimationSlot& ElementAnimations::ensureSlot(dom::PseudoId pseudo) {
+  if (AnimationSlot* s = slot(pseudo)) return *s;
+  pseudoSlots.push_back(std::make_unique<AnimationSlot>());
+  pseudoSlots.back()->pseudo = pseudo;
+  return *pseudoSlots.back();
+}
+
+CSSTransition* AnimationSlot::transitionFor(const PropertyKey& p) const {
   for (const auto& t : transitions) {
     if (t->transitionProperty == p.id && (p.id != css::PropertyId::Variable || t->customProperty == p.custom)) return t.get();
   }
   return nullptr;
 }
 
-void ElementAnimations::removeTransition(const CSSTransition& t) {
+void AnimationSlot::removeTransition(const CSSTransition& t) {
   transitions.erase(std::remove_if(transitions.begin(), transitions.end(), [&](const RefPtr<CSSTransition>& x) { return x.get() == &t; }),
                     transitions.end());
 }

@@ -44,6 +44,17 @@ const ComputedStyle* parentStyleOf(dom::Element& e) {
 
 double seconds(double ms) { return ms / 1000; }
 
+// AnimationEvent / TransitionEvent pseudoElement: "::before" etc., or the empty string for the element itself.
+String pseudoElementName(dom::PseudoId p) {
+  switch (p) {
+    case dom::PseudoId::Before: return String("::before");
+    case dom::PseudoId::After: return String("::after");
+    case dom::PseudoId::Marker: return String("::marker");
+    case dom::PseudoId::Backdrop: return String("::backdrop");
+    default: return String::emptyString();
+  }
+}
+
 void track(AnimationEngine& engine, ElementAnimations& d, std::vector<dom::Element*>& list, dom::Element& e) {
   if (d.engine == &engine) return;
   d.engine = &engine;
@@ -97,6 +108,7 @@ void CSSAnimation::dispatchEventsForPhase() {
     dom::AnimationEvent::Init init;
     init.bubbles = true;
     init.animationName = animationName.string();
+    init.pseudoElement = pseudoElementName(owningPseudo);
     init.elapsedTime = seconds(elapsedMs) + 0.0;
     init.animation = WrappableRef::of(this);
     RefPtr<dom::AnimationEvent> e = makeRef<dom::AnimationEvent>(AtomicString(type), init);
@@ -176,6 +188,7 @@ void CSSTransition::dispatchEventsForPhase() {
     dom::TransitionEvent::Init init;
     init.bubbles = true;
     init.propertyName = transitionPropertyName();
+    init.pseudoElement = pseudoElementName(owningPseudo);
     init.elapsedTime = seconds(elapsedMs) + 0.0;
     init.animation = WrappableRef::of(this);
     RefPtr<dom::TransitionEvent> e = makeRef<dom::TransitionEvent>(AtomicString(type), init);
@@ -464,10 +477,14 @@ bool timingEqual(const EffectTiming& a, const EffectTiming& b) {
 
 void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::PseudoId pseudo, const ComputedStyle* oldStyle,
                                           const ComputedStyle& newStyle) {
-  // Contract limitation: pseudo-element styles do not reach this hook (StyleEngine::updatePseudoStyles), nor does the
-  // cascade sample them; see the report.
-  if (pseudo != dom::PseudoId::None) return;
+  // Pseudo-elements (::before, ::after, ::marker, ::backdrop) own their CSS animations and transitions in a slot of
+  // the originating element's data; their styles inherit from the element's (already set when they are resolved).
+  if (pseudo != dom::PseudoId::None && pseudo != dom::PseudoId::Before && pseudo != dom::PseudoId::After &&
+      pseudo != dom::PseudoId::Marker && pseudo != dom::PseudoId::Backdrop)
+    return;
+  const bool isPseudo = pseudo != dom::PseudoId::None;
   ElementAnimations* d = ElementAnimations::get(element);
+  AnimationSlot* existing = d ? d->slot(pseudo) : nullptr;
   const AnimationList list = AnimationList::of(newStyle);
   bool hasNames = false;
   for (const auto& n : list.names) hasNames |= !n.none;
@@ -477,22 +494,25 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
     if (transitions.properties[i].kind == TransitionProperty::Kind::None) continue;
     hasTransitions |= std::max(0.0, transitions.duration(i)) + transitions.delay(i) > 0;
   }
-  if (!d && !hasNames && !hasTransitions) return;
+  if (!existing && !hasNames && !hasTransitions) return;
   struct HookScope {
     bool& flag;
     bool saved;
     explicit HookScope(bool& f) : flag(f), saved(f) { flag = true; }
     ~HookScope() { flag = saved; }
   } hookScope(inRecalcHook_);
-  ElementAnimations& data = d ? *d : ElementAnimations::ensure(element);
+  ElementAnimations& elementData = d ? *d : ElementAnimations::ensure(element);
+  AnimationSlot& data = elementData.ensureSlot(pseudo);
   const bool sampled = data.sampledThisPass;
   data.sampledThisPass = false;
-  // A matched-properties-cache hit bypassed the Animation/Transition origins: restyle once more.
+  // A matched-properties-cache hit bypassed the Animation/Transition origins: restyle once more (pseudo-element
+  // styles are never cached).
   bool hasEffects = false;
-  for (Animation* a : data.animations) {
-    if (a->keyframeEffect() && a->keyframeEffect()->isInEffect()) hasEffects = true;
+  for (Animation* a : elementData.animations) {
+    KeyframeEffect* k = a->keyframeEffect();
+    if (k && k->pseudo() == pseudo && k->isInEffect()) hasEffects = true;
   }
-  if (hasEffects && !sampled) {
+  if (hasEffects && !sampled && !isPseudo) {
     engine_.resolver().cache().clear();
     deferredRestyles_.push_back(RefPtr<dom::Element>(&element));
   }
@@ -501,17 +521,19 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
     data.passBase.reset();
     return;
   }
-  // The after-change style: this resolution without the Animation and Transition origins.
-  const ComputedStyle* parent = parentStyleOf(element);
+  // The after-change style: this resolution without the Animation and Transition origins. A pseudo-element's parent
+  // is its originating element (whose new style is set before its pseudo-elements are resolved).
+  const ComputedStyle* parent = isPseudo ? element.computedStyle().get() : parentStyleOf(element);
+  if (isPseudo && !parent) return;
   std::shared_ptr<const ComputedStyle> after;
-  if (sampled) after = data.passBase ? data.passBase : baseStyle(element, parent, parent, false);
+  if (sampled) after = data.passBase ? data.passBase : baseStyle(element, parent, parent, false, pseudo);
   else after = std::make_shared<const ComputedStyle>(newStyle);
   data.passBase.reset();
 
   // ---- CSS Animations 2 §3 -------------------------------------------------------------------------------------
   bool created = false;
   if (hasNames || !data.cssAnimations.empty()) {
-    track(*this, data, elementsWithData_, element);
+    track(*this, elementData, elementsWithData_, element);
     std::vector<RefPtr<CSSAnimation>> previous = data.cssAnimations;
     std::vector<RefPtr<CSSAnimation>> next;
     const bool rendered = !after->isDisplayNone();
@@ -551,10 +573,11 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
           anim->setTimeline(timelineForRef(*this, element, timelineRef).get());
         }
       } else {
-        auto effect = makeRef<KeyframeEffect>(&element, dom::PseudoId::None, keyframesFromRule(*rule, easing), timing);
+        auto effect = makeRef<KeyframeEffect>(&element, pseudo, keyframesFromRule(*rule, easing), timing);
         effect->setComposite(composite);
         RefPtr<AnimationTimeline> timeline = timelineForRef(*this, element, timelineRef);
         anim = makeRef<CSSAnimation>(effect, timeline, name.name, element);
+        anim->owningPseudo = pseudo;
         anim->timelineRef = timelineRef;
         if (!anim->sequence()) anim->setSequence(nextSequence());
         anim->keyframesVersion = version;
@@ -586,8 +609,8 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
 
   // ---- CSS Transitions 1 §3 / 2 §3 ---------------------------------------------------------------------------------
   if (hasTransitions || !data.transitions.empty()) {
-    track(*this, data, elementsWithData_, element);
-    StyleResolverState state(engine_, element, dom::PseudoKey(), parent, parent);
+    track(*this, elementData, elementsWithData_, element);
+    StyleResolverState state(engine_, element, isPseudo ? dom::PseudoKey(pseudo) : dom::PseudoKey(), parent, parent);
     if (after->isDisplayNone()) {
       // A box that stops being rendered cancels its transitions (display itself may transition with allow-discrete).
       bool displayTransition = false;
@@ -607,7 +630,7 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
     // below), or @starting-style when the element had none (CSS Transitions 2 §3.1).
     std::shared_ptr<const ComputedStyle> before = data.lastAfterChange;
     if (!before && oldStyle && !oldStyle->isDisplayNone()) before = std::make_shared<const ComputedStyle>(*oldStyle);
-    if (!before && hasTransitions && !after->isDisplayNone()) before = baseStyle(element, parent, parent, true);
+    if (!before && hasTransitions && !after->isDisplayNone()) before = baseStyle(element, parent, parent, true, pseudo);
     // Which transition-property item applies to each property (the last match wins).
     std::vector<std::pair<PropertyKey, size_t>> matched;
     auto addMatch = [&](const PropertyKey& p, size_t i) {
@@ -663,9 +686,9 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
       for (const auto& [p, i] : matched) {
         // Properties a CSS or script animation drives do not transition (Blink parity).
         bool animated = false;
-        for (Animation* a : data.animations) {
-          if (a->kind() != Animation::Kind::CSSTransition && a->keyframeEffect() && a->keyframeEffect()->affects(p) &&
-              a->keyframeEffect()->isInEffect())
+        for (Animation* a : elementData.animations) {
+          KeyframeEffect* k = a->keyframeEffect();
+          if (a->kind() != Animation::Kind::CSSTransition && k && k->pseudo() == pseudo && k->affects(p) && k->isInEffect())
             animated = true;
         }
         if (animated) continue;
@@ -732,8 +755,9 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
         frames[0].composite = frames[1].composite = CompositeOperation::Replace;
         frames[0].properties.push_back({p.id, p.custom, startValue});
         frames[1].properties.push_back({p.id, p.custom, endValue});
-        auto effect = makeRef<KeyframeEffect>(&element, dom::PseudoId::None, std::move(frames), timing);
+        auto effect = makeRef<KeyframeEffect>(&element, pseudo, std::move(frames), timing);
         auto t = makeRef<CSSTransition>(effect, RefPtr<AnimationTimeline>(&documentTimeline()), p.id, element);
+        t->owningPseudo = pseudo;
         t->customProperty = p.custom;
         t->startValue = startValue;
         t->endValue = endValue;
@@ -755,12 +779,23 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
   if (created) deferredRestyles_.push_back(RefPtr<dom::Element>(&element));
 }
 
+void AnimationEngine::pseudoElementRemoved(dom::Element& element, dom::PseudoId pseudo) {
+  ElementAnimations* d = pseudo == dom::PseudoId::None ? nullptr : ElementAnimations::get(element);
+  AnimationSlot* slot = d ? d->slot(pseudo) : nullptr;
+  if (!slot) return;
+  const bool saved = inRecalcHook_;
+  inRecalcHook_ = true;   // the restyles the cancellations ask for run after the recalc walk
+  for (const auto& a : std::vector<RefPtr<CSSAnimation>>(slot->cssAnimations)) a->cancel();
+  for (const auto& t : std::vector<RefPtr<CSSTransition>>(slot->transitions)) t->cancel();
+  inRecalcHook_ = saved;
+  slot->clearState();
+}
+
 void AnimationEngine::updateCSSTransitions(dom::Element& element, dom::Element::PseudoId pseudo, const ComputedStyle& beforeChange,
                                            const ComputedStyle& afterChange) {
   // The recalc hook (updateCSSAnimations) runs transitions with the stored before-change style; an explicit call
   // replaces that style first.
-  if (pseudo != dom::PseudoId::None) return;
-  ElementAnimations& d = ElementAnimations::ensure(element);
+  AnimationSlot& d = ElementAnimations::ensure(element).ensureSlot(pseudo);
   d.lastAfterChange = std::make_shared<const ComputedStyle>(beforeChange);
   updateCSSAnimations(element, pseudo, &beforeChange, afterChange);
 }

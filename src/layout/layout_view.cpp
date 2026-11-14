@@ -64,7 +64,14 @@ class LayoutScrollTimelineSource final : public style::ScrollTimelineSource {
     d.subjectEnd = d.subjectStart + length;
     d.viewportStart = scroll;
     d.viewportEnd = scroll + size;
-    d.startInset = d.endInset = 0;   // auto insets: the scroll-padding (0 unless set; not read here)
+    // Auto insets (Scroll-driven Animations 1 §3.3 view-timeline-inset: auto) are the scroller's scroll-padding in
+    // the axis (the root element's for the viewport; auto padding is 0), start at the top / left edge.
+    const dom::Element* padding = viewport ? se.document().documentElement() : &se;
+    if (const auto& ps = padding ? padding->computedStyle() : nullptr) {
+      auto resolve = [&](const style::Length& l) { return l.isSpecified() ? static_cast<double>(l.resolveFloat(static_cast<float>(size))) : 0.0; };
+      d.startInset = resolve(horizontal ? ps->scrollPaddingLeft() : ps->scrollPaddingTop());
+      d.endInset = resolve(horizontal ? ps->scrollPaddingRight() : ps->scrollPaddingBottom());
+    }
     d.isActive = true;
     return d;
   }

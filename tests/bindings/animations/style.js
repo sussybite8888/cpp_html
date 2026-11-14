@@ -36,6 +36,21 @@ test((t) => {
 }, 'lengths, colors and transforms interpolate');
 
 test((t) => {
+  const el = stage(t, 'width: 100px; height: 100px');
+  const check = (from, to, expected) => {
+    const a = el.animate({clipPath: [from, to]}, 1000);
+    a.pause();
+    a.currentTime = 500;
+    assert_equals(cs(el, 'clip-path'), expected, from + ' -> ' + to);
+    a.cancel();
+  };
+  // Optional parts are filled in before pairing (implicit `round 0`, a 50% 50% center), as Chrome does.
+  check('inset(0px)', 'inset(20px round 10px)', 'inset(10px round 5px)');
+  check('inset(0px 10px round 4px)', 'inset(20px)', 'inset(10px 15px round 2px)');
+  check('circle(10px)', 'circle(20px at 0% 0%)', 'circle(15px at 25% 25%)');
+}, 'basic shapes with and without optional parts interpolate');
+
+test((t) => {
   const el = stage(t, 'margin-left: 10px');
   const a = el.animate({marginLeft: '110px'}, 1000);
   a.pause();

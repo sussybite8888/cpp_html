@@ -43,10 +43,8 @@ AnimationEngine::~AnimationEngine() {
   for (dom::Element* e : elements) {
     if (ElementAnimations* d = ElementAnimations::get(*e)) {
       d->engine = nullptr;
-      d->cssAnimations.clear();
-      d->transitions.clear();
-      d->lastAfterChange.reset();
-      d->passBase.reset();
+      d->clearState();
+      for (const auto& slot : d->pseudoSlots) slot->clearState();
       d->namedTimelines.clear();
     }
   }
@@ -158,8 +156,11 @@ void AnimationEngine::scheduleFrame() {
 
 void AnimationEngine::requestRestyle(dom::Element& e) {
   // Matched-properties-cache hits skip the Animation and Transition origins (StyleResolver::cascadeAndBuild looks
-  // them up only on a miss): an animated element must miss. Contract change request: consult interpolations first.
-  engine_.resolver().cache().clear();
+  // them up only on a miss): an animated element must miss (contract change request: consult interpolations first).
+  // Resolutions with interpolations are never cached, so an empty cache cannot hit: a page whose only restyles are
+  // its animated elements (a spinner) clears it once, not every frame.
+  MatchedPropertiesCache& cache = engine_.resolver().cache();
+  if (cache.size()) cache.clear();
   if (&e.document() != &document() || !e.isConnected()) return;
   // Inside the recalc hook a dirty bit would be cleared by the walk (and leave stale child bits on the ancestors it
   // already visited): defer to the end of the frame.
@@ -279,6 +280,21 @@ void AnimationEngine::pruneServiced() {
                     animations_.end());
 }
 
+namespace {
+
+AnimationSlot* slotOf(dom::Element& owner, dom::PseudoId pseudo) {
+  ElementAnimations* d = ElementAnimations::get(owner);
+  return d ? d->slot(pseudo) : nullptr;
+}
+
+// CSS animations and transitions live while their owner (element or pseudo-element) has a box.
+bool ownerRendered(dom::Element& owner, dom::PseudoId pseudo) {
+  if (!owner.isConnected() || !owner.computedStyle()) return false;
+  return pseudo == dom::PseudoId::None || owner.pseudoElementStyle(dom::PseudoKey(pseudo));
+}
+
+}  // namespace
+
 // HTML §8.1.7.3 step 7 / Web Animations 1 §4.3.? "update animations and send events".
 void AnimationEngine::updateAnimations(double timeMs) {
   if (inUpdate_) return;
@@ -295,20 +311,20 @@ void AnimationEngine::updateAnimations(double timeMs) {
     // CSS animations and transitions die with their owner's box (CSS Animations 1 §3, Transitions 1 §3).
     if (a->kind() == Animation::Kind::CSSAnimation) {
       auto& c = static_cast<CSSAnimation&>(*a);
-      if (c.owningElement && (!c.owningElement->isConnected() || !c.owningElement->computedStyle())) {
+      if (c.owningElement && !ownerRendered(*c.owningElement, c.owningPseudo)) {
         dom::Element* owner = c.owningElement;
         c.cancel();
-        if (ElementAnimations* d = ElementAnimations::get(*owner)) {
+        if (AnimationSlot* d = slotOf(*owner, c.owningPseudo)) {
           d->cssAnimations.erase(std::remove(d->cssAnimations.begin(), d->cssAnimations.end(), &c), d->cssAnimations.end());
         }
         continue;
       }
     } else if (a->kind() == Animation::Kind::CSSTransition) {
       auto& t = static_cast<CSSTransition&>(*a);
-      if (t.owningElement && (!t.owningElement->isConnected() || !t.owningElement->computedStyle())) {
+      if (t.owningElement && !ownerRendered(*t.owningElement, t.owningPseudo)) {
         dom::Element* owner = t.owningElement;
         t.cancel();
-        if (ElementAnimations* d = ElementAnimations::get(*owner)) d->removeTransition(t);
+        if (AnimationSlot* d = slotOf(*owner, t.owningPseudo)) d->removeTransition(t);
         continue;
       }
     }
@@ -323,7 +339,7 @@ void AnimationEngine::updateAnimations(double timeMs) {
     if (a->kind() != Animation::Kind::CSSTransition) continue;
     auto& t = static_cast<CSSTransition&>(*a);
     if (t.playState() == Animation::PlayState::Finished && t.owningElement) {
-      if (ElementAnimations* d = ElementAnimations::get(*t.owningElement)) {
+      if (AnimationSlot* d = slotOf(*t.owningElement, t.owningPseudo)) {
         if (d->transitionFor({t.transitionProperty, t.customProperty}) == &t) {
           d->removeTransition(t);
           requestRestyle(*t.owningElement);
@@ -398,6 +414,17 @@ bool treeOrderLess(const dom::Element* a, const dom::Element* b) {
   return (a->compareDocumentPosition(*b) & 0x04) != 0;   // DOCUMENT_POSITION_FOLLOWING: b follows a
 }
 
+// CSS Animations 2 §4.1 / Transitions 2 §3.1: an element, then its ::marker, ::before, other pseudos, ::after.
+int pseudoOrder(dom::PseudoId p) {
+  switch (p) {
+    case dom::PseudoId::None: return 0;
+    case dom::PseudoId::Marker: return 1;
+    case dom::PseudoId::Before: return 2;
+    case dom::PseudoId::After: return 4;
+    default: return 3;
+  }
+}
+
 }  // namespace
 
 // Web Animations 1 §5.4.1 composite order with the animation classes of CSS Transitions 2 §3.1 (transitions first, by
@@ -410,6 +437,7 @@ bool AnimationEngine::compositeOrderLess(const Animation& a, const Animation& b)
     const auto& x = static_cast<const CSSTransition&>(a);
     const auto& y = static_cast<const CSSTransition&>(b);
     if (x.owningElement != y.owningElement) return treeOrderLess(x.owningElement, y.owningElement);
+    if (x.owningPseudo != y.owningPseudo) return pseudoOrder(x.owningPseudo) < pseudoOrder(y.owningPseudo);
     if (x.generation != y.generation) return x.generation < y.generation;
     return x.transitionPropertyName().toUtf8() < y.transitionPropertyName().toUtf8();
   }
@@ -417,6 +445,7 @@ bool AnimationEngine::compositeOrderLess(const Animation& a, const Animation& b)
     const auto& x = static_cast<const CSSAnimation&>(a);
     const auto& y = static_cast<const CSSAnimation&>(b);
     if (x.owningElement != y.owningElement) return treeOrderLess(x.owningElement, y.owningElement);
+    if (x.owningPseudo != y.owningPseudo) return pseudoOrder(x.owningPseudo) < pseudoOrder(y.owningPseudo);
     return x.nameIndex < y.nameIndex;
   }
   return a.sequence() < b.sequence();
@@ -448,7 +477,10 @@ std::vector<RefPtr<Animation>> AnimationEngine::getAnimations(dom::Element& elem
   return relevantAnimations([&](const Animation& a) {
     dom::Element* t = a.effectTarget();
     if (!t) return false;
-    if (t == &element) return true;
+    // The effect target of a pseudo-element animation is the pseudo-element, a descendant (Web Animations 1 §6.?
+    // getAnimations(): only with subtree).
+    const bool pseudo = a.keyframeEffect() && a.keyframeEffect()->pseudo() != dom::PseudoId::None;
+    if (t == &element) return !pseudo || subtree;
     if (!subtree) return false;
     for (dom::Node* n = t->parentNode() ? static_cast<dom::Node*>(t->parentNode()) : nullptr; n;
          n = n->parentNode() ? static_cast<dom::Node*>(n->parentNode()) : static_cast<dom::Node*>(n->shadowHost())) {
@@ -461,11 +493,13 @@ std::vector<RefPtr<Animation>> AnimationEngine::getAnimations(dom::Element& elem
 // --- the effect stack for the cascade -----------------------------------------------------------------------------
 
 std::shared_ptr<const ComputedStyle> AnimationEngine::baseStyle(dom::Element& element, const ComputedStyle* parent,
-                                                                const ComputedStyle* layoutParent, bool startingStyle) {
-  StyleResolverState state(engine_, element, dom::PseudoKey(), parent, layoutParent);
+                                                                const ComputedStyle* layoutParent, bool startingStyle,
+                                                                dom::PseudoId pseudo) {
+  const dom::PseudoKey key = pseudo == dom::PseudoId::None ? dom::PseudoKey() : dom::PseudoKey(pseudo);
+  StyleResolverState state(engine_, element, key, parent, layoutParent);
   MatchResult result;
   bool any = false;
-  engine_.resolver().matchAllRules(element, dom::PseudoKey(), result, any, nullptr, startingStyle);
+  engine_.resolver().matchAllRules(element, key, result, any, nullptr, startingStyle);
   StyleCascade cascade(state);
   cascade.addMatchResult(result);
   cascade.apply();
@@ -476,14 +510,15 @@ std::shared_ptr<const ComputedStyle> AnimationEngine::baseStyle(dom::Element& el
 
 namespace {
 
-std::vector<Animation*> stackFor(ElementAnimations& d, const PropertyKey& p, bool transitions, const Animation* upTo) {
+std::vector<Animation*> stackFor(ElementAnimations& d, dom::PseudoId pseudo, const PropertyKey& p, bool transitions,
+                                 const Animation* upTo) {
   std::vector<Animation*> stack;
   for (Animation* a : d.animations) {
     const bool isTransition = a->kind() == Animation::Kind::CSSTransition;
     if (isTransition != transitions) continue;
     if (a->replaceState() == Animation::ReplaceState::Removed) continue;
     KeyframeEffect* k = a->keyframeEffect();
-    if (!k || k->pseudo() != dom::PseudoId::None || !k->affects(p)) continue;
+    if (!k || k->pseudo() != pseudo || !k->affects(p)) continue;
     stack.push_back(a);
   }
   std::stable_sort(stack.begin(), stack.end(), [](Animation* x, Animation* y) { return AnimationEngine::compositeOrderLess(*x, *y); });
@@ -500,26 +535,28 @@ std::vector<Animation*> stackFor(ElementAnimations& d, const PropertyKey& p, boo
 // onto the result of those below it; the bottom's underlying value is the base computed value.
 RefPtr<const css::CSSValue> AnimationEngine::sampleStack(ElementAnimations& d, const PropertyKey& p,
                                                          StyleResolverState& state, bool transitions, const Animation* upTo) {
-  std::vector<Animation*> stack = stackFor(d, p, transitions, upTo);
+  const dom::PseudoId pseudo = state.pseudoId();
+  std::vector<Animation*> stack = stackFor(d, pseudo, p, transitions, upTo);
   if (stack.empty()) return nullptr;
   dom::Element& element = state.element();
+  AnimationSlot& slot = d.ensureSlot(pseudo);
   auto baseValue = [&]() -> RefPtr<const css::CSSValue> {
-    if (!d.passBase) d.passBase = baseStyle(element, state.parentStyle(), state.layoutParentStyle(), false);
+    if (!slot.passBase) slot.passBase = baseStyle(element, state.parentStyle(), state.layoutParentStyle(), false, pseudo);
     if (p.id == css::PropertyId::Variable) {
-      const css::CSSValue* v = d.passBase->customProperty(p.custom);
+      const css::CSSValue* v = slot.passBase->customProperty(p.custom);
       return v ? RefPtr<const css::CSSValue>(v) : nullptr;
     }
     ComputedValueContext ctx;
     ctx.element = &element;
-    ctx.zoom = d.passBase->effectiveZoom();
-    return computedValueForProperty(p.id, *d.passBase, ctx);
+    ctx.zoom = slot.passBase->effectiveZoom();
+    return computedValueForProperty(p.id, *slot.passBase, ctx);
   };
   // Font-relative keyframe values resolve against this frame's animated font-size (Chrome samples font-size first).
   RefPtr<const css::CSSValue> fontSize;
   if (p.id != css::PropertyId::FontSize && p.id != css::PropertyId::Variable) {
     const PropertyKey fs{css::PropertyId::FontSize, AtomicString()};
-    if (!stackFor(d, fs, false, nullptr).empty()) fontSize = sampleStack(d, fs, state, false);
-    if (!fontSize && !stackFor(d, fs, true, nullptr).empty()) fontSize = sampleStack(d, fs, state, true);
+    if (!stackFor(d, pseudo, fs, false, nullptr).empty()) fontSize = sampleStack(d, fs, state, false);
+    if (!fontSize && !stackFor(d, pseudo, fs, true, nullptr).empty()) fontSize = sampleStack(d, fs, state, true);
   }
   RefPtr<const css::CSSValue> result;
   bool haveResult = false;
@@ -550,26 +587,24 @@ RefPtr<const css::CSSValue> AnimationEngine::sampleStack(ElementAnimations& d, c
 
 const ActiveInterpolations* AnimationEngine::interpolationsFor(dom::Element& element, dom::Element::PseudoId pseudo,
                                                                CascadeOrigin origin) const {
-  if (pseudo != dom::PseudoId::None) return nullptr;
   ElementAnimations* d = ElementAnimations::get(element);
   if (!d || (d->animations.empty())) return nullptr;
   const bool transitions = origin == CascadeOrigin::Transition;
-  if (!transitions) {   // the Animation origin is asked first: a new resolution starts
-    d->passBase.reset();
-  }
-  ActiveInterpolations& list = transitions ? d->transitionInterpolations : d->animationInterpolations;
-  list.clear();
   std::vector<PropertyKey> props;
   for (Animation* a : d->animations) {
     if ((a->kind() == Animation::Kind::CSSTransition) != transitions) continue;
     if (a->replaceState() == Animation::ReplaceState::Removed) continue;
     KeyframeEffect* k = a->keyframeEffect();
-    if (!k || k->pseudo() != dom::PseudoId::None || !k->isInEffect()) continue;
+    if (!k || k->pseudo() != pseudo || !k->isInEffect()) continue;
     for (const PropertyKey& p : k->properties())
       if (std::find(props.begin(), props.end(), p) == props.end()) props.push_back(p);
   }
+  AnimationSlot* slot = props.empty() ? d->slot(pseudo) : &d->ensureSlot(pseudo);
+  if (slot && !transitions) slot->passBase.reset();   // the Animation origin is asked first: a new resolution starts
   if (props.empty()) return nullptr;
-  d->sampledThisPass = true;
+  ActiveInterpolations& list = transitions ? slot->transitionInterpolations : slot->animationInterpolations;
+  list.clear();
+  slot->sampledThisPass = true;
   auto* self = const_cast<AnimationEngine*>(this);
   for (const PropertyKey& p : props) {
     ActiveInterpolation ai;
