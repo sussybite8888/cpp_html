@@ -13,6 +13,7 @@
 #include <cmath>
 #include <unordered_map>
 
+#include "css/parser/parser_context.h"
 #include "dom/document.h"
 #include "dom/events/ui_events.h"
 #include "dom/node_traversal.h"
@@ -247,6 +248,12 @@ void AnimationEngine::commitPendingTasks() {
   for (const auto& a : list) {
     if (a->pending()) a->commitPendingTask();
   }
+}
+
+bool AnimationEngine::applyDeferredRestyles() {
+  const bool any = !deferredRestyles_.empty();
+  processDeferredRestyles();
+  return any;
 }
 
 void AnimationEngine::processDeferredRestyles() {
@@ -507,6 +514,13 @@ RefPtr<const css::CSSValue> AnimationEngine::sampleStack(ElementAnimations& d, c
     ctx.zoom = d.passBase->effectiveZoom();
     return computedValueForProperty(p.id, *d.passBase, ctx);
   };
+  // Font-relative keyframe values resolve against this frame's animated font-size (Chrome samples font-size first).
+  RefPtr<const css::CSSValue> fontSize;
+  if (p.id != css::PropertyId::FontSize && p.id != css::PropertyId::Variable) {
+    const PropertyKey fs{css::PropertyId::FontSize, AtomicString()};
+    if (!stackFor(d, fs, false, nullptr).empty()) fontSize = sampleStack(d, fs, state, false);
+    if (!fontSize && !stackFor(d, fs, true, nullptr).empty()) fontSize = sampleStack(d, fs, state, true);
+  }
   RefPtr<const css::CSSValue> result;
   bool haveResult = false;
   for (Animation* a : stack) {
@@ -514,13 +528,24 @@ RefPtr<const css::CSSValue> AnimationEngine::sampleStack(ElementAnimations& d, c
     const bool belowKnown = haveResult;
     RefPtr<const css::CSSValue> v = a->keyframeEffect()->sample(p, state, [&]() -> RefPtr<const css::CSSValue> {
       return belowKnown ? below : baseValue();
-    });
+    }, fontSize.get());
     if (v) {
       result = std::move(v);
       haveResult = true;
     }
   }
-  return haveResult ? result : nullptr;
+  if (!haveResult || !result) return nullptr;
+  // Computed-value forms of structured values (basic shapes, transform and filter lists, shadows) go back through the
+  // property's parser, so the style builder receives the specified-value shape it converts.
+  if (p.id != css::PropertyId::Variable &&
+      (result->is<css::CSSFunctionValue>() || result->is<css::CSSValueList>() || result->is<css::CSSPairValue>())) {
+    css::ParserContext ctx;
+    RefPtr<css::CSSPropertyValueSet> set = css::CSSPropertyValueSet::create(css::ParserMode::Standards);
+    if (set->setFromString(p.id, AtomicString(), result->cssText().view(), false, ctx)) {
+      if (const css::CSSPropertyValue* v = set->find(p.id); v && v->value) return v->value;
+    }
+  }
+  return result;
 }
 
 const ActiveInterpolations* AnimationEngine::interpolationsFor(dom::Element& element, dom::Element::PseudoId pseudo,

@@ -8,6 +8,7 @@
 
 #include "css/om/css_rule.h"
 #include "css/properties/property_registry.h"
+#include "css/values/color_value.h"
 #include "dom/document.h"
 #include "dom/events/ui_events.h"
 #include "dom/node_traversal.h"
@@ -671,6 +672,14 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
         RefPtr<const css::CSSValue> endValue = computedOf(p, *after, element);
         CSSTransition* running = data.transitionFor(p);
         RefPtr<const css::CSSValue> beforeValue = computedOf(p, *before, element);
+        // A color that is currentcolor on both sides follows `color` and has nothing of its own to transition (its
+        // computed value is currentcolor, CSS Color 4 §4.4); the resolved values compared here would differ.
+        if (!running && beforeValue && endValue && p.id != css::PropertyId::Color && p.id != css::PropertyId::Variable &&
+            beforeValue->is<css::CSSColorValue>()) {
+          RefPtr<const css::CSSValue> bc = computedOf({css::PropertyId::Color, AtomicString()}, *before, element);
+          RefPtr<const css::CSSValue> ac = computedOf({css::PropertyId::Color, AtomicString()}, *after, element);
+          if (bc && ac && bc->equals(*beforeValue) && ac->equals(*endValue)) continue;
+        }
         if (!endValue) continue;
         if (!running && (!beforeValue || beforeValue->equals(*endValue))) continue;
         if (running && running->endValue && running->endValue->equals(*endValue)) continue;

@@ -220,8 +220,11 @@ class KeyframeEffect final : public AnimationEffect {
   bool affects(const PropertyKey& p) const;
   // §5.4 the effect value of `property`: null when the effect has no value for it now. `underlying` is called at
   // most once, for neutral keyframes and additive composition.
+  // `fontSize`: the animated font-size of the target this frame (font-relative keyframe values resolve against it,
+  // as in Chrome), null when font-size is not animated.
   RefPtr<const css::CSSValue> sample(const PropertyKey& property, class StyleResolverState& state,
-                                     const std::function<RefPtr<const css::CSSValue>()>& underlying);
+                                     const std::function<RefPtr<const css::CSSValue>()>& underlying,
+                                     const css::CSSValue* fontSize = nullptr);
   // Bumped by every keyframe or target change (CSS animations compare it to decide whether script changed them).
   uint64_t version() const { return version_; }
   // The keyframes computed for the element (cleared on keyframe changes).
@@ -235,7 +238,8 @@ class KeyframeEffect final : public AnimationEffect {
   };
   void rebuildProperties();
   void targetWillChange();
-  RefPtr<const css::CSSValue> keyframeValue(size_t index, const PropertyKey&, StyleResolverState&, CacheEntry&);
+  RefPtr<const css::CSSValue> keyframeValue(size_t index, const PropertyKey&, StyleResolverState&, CacheEntry&,
+                                            const css::CSSValue* fontSize);
 
   RefPtr<dom::Element> target_;
   dom::Element::PseudoId pseudo_;

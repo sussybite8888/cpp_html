@@ -134,7 +134,8 @@ gfx::SpaceColor spaceColor(const css::CSSColor& c) {
   gfx::SpaceColor s;
   s.space = c.space;
   s.c = {c.components[0], c.components[1], c.components[2]};
-  s.alpha = c.alpha;
+  // Legacy colors are 8-bit RGBA in Chrome before they interpolate (rgba(0, 0, 255, 0.5) has alpha 128/255).
+  s.alpha = c.legacySyntax && c.space == gfx::CssColorSpace::Srgb ? std::round(c.alpha * 255) / 255 : c.alpha;
   s.noneMask = c.noneMask;
   return s;
 }
@@ -153,7 +154,12 @@ Value combineColors(const css::CSSColor& a, const css::CSSColor& b, double wa, d
     out.components = {m.c[0], m.c[1], m.c[2]};
     out.alpha = std::clamp(m.alpha, 0.0, 1.0);
     out.noneMask = 0;
-    if (legacy) for (double& c : out.components) c = std::clamp(c, 0.0, 1.0);
+    if (legacy) {
+      // Chrome's legacy colors stay 8-bit: channels and alpha round half up to the nearest 1/255.
+      auto q = [](double v) { return std::floor(std::clamp(v, 0.0, 1.0) * 255 + 0.5 + 1e-7) / 255; };
+      for (double& c : out.components) c = q(c);
+      out.alpha = q(out.alpha);
+    }
     return css::CSSColorValue::create(std::move(out));
   }
   gfx::SpaceColor sa = gfx::convertSpace(spaceColor(a), gfx::CssColorSpace::Srgb);
@@ -299,9 +305,12 @@ std::optional<Primitive> primitiveOf(const Value& fnValue) {
       if (a.empty()) return std::nullopt;
       p.type = T::Translate;
       p.x = a[0];
-      p.y = a.size() > 1 ? a[1] : num(0, Unit::Px);
+      p.y = a.size() > 1 && a[1] ? a[1] : num(0, Unit::Px);
       p.v[0] = n(2, 0);
       return p;
+    case FN::TranslateX: p.type = T::Translate, p.x = a.empty() ? num(0, Unit::Px) : a[0], p.y = num(0, Unit::Px); return p;
+    case FN::TranslateY: p.type = T::Translate, p.x = num(0, Unit::Px), p.y = a.empty() ? num(0, Unit::Px) : a[0]; return p;
+    case FN::TranslateZ: p.type = T::Translate, p.x = num(0, Unit::Px), p.y = num(0, Unit::Px), p.v[0] = n(0, 0); return p;
     case FN::Scale:
     case FN::Scale3d:
       p.type = T::Scale;
@@ -309,15 +318,23 @@ std::optional<Primitive> primitiveOf(const Value& fnValue) {
       p.v[1] = n(1, p.v[0]);
       p.v[2] = n(2, 1);
       return p;
-    case FN::Rotate: p.type = T::Rotate, p.v[2] = 1, p.v[3] = n(0, 0); return p;
+    case FN::ScaleX: p.type = T::Scale, p.v[0] = n(0, 1), p.v[1] = 1, p.v[2] = 1; return p;
+    case FN::ScaleY: p.type = T::Scale, p.v[0] = 1, p.v[1] = n(0, 1), p.v[2] = 1; return p;
+    case FN::ScaleZ: p.type = T::Scale, p.v[0] = 1, p.v[1] = 1, p.v[2] = n(0, 1); return p;
+    case FN::Rotate:
+    case FN::RotateZ: p.type = T::Rotate, p.v[2] = 1, p.v[3] = n(0, 0); return p;
+    case FN::RotateX: p.type = T::Rotate, p.v[0] = 1, p.v[3] = n(0, 0); return p;
+    case FN::RotateY: p.type = T::Rotate, p.v[1] = 1, p.v[3] = n(0, 0); return p;
     case FN::Rotate3d: {
       p.type = T::Rotate;
       double x = n(0, 0), y = n(1, 0), z = n(2, 1), len = std::sqrt(x * x + y * y + z * z);
-      if (len == 0) return std::nullopt;
+      if (len == 0 || !std::isfinite(len)) return std::nullopt;
       p.v[0] = x / len, p.v[1] = y / len, p.v[2] = z / len, p.v[3] = n(3, 0);
       return p;
     }
     case FN::Skew: p.type = T::Skew, p.v[0] = n(0, 0), p.v[1] = n(1, 0); return p;
+    case FN::SkewX: p.type = T::Skew, p.v[0] = n(0, 0), p.v[1] = 0; return p;
+    case FN::SkewY: p.type = T::Skew, p.v[0] = 0, p.v[1] = n(0, 0); return p;
     case FN::Perspective:
       p.type = T::Perspective;
       p.v[0] = a.empty() || isKeyword(*a[0], Keyword::None) ? 0 : n(0, 0);
@@ -408,7 +425,7 @@ std::optional<Primitive> combinePrimitive(const PropertyKey& key, const Primitiv
 
 std::optional<gfx::Transform> matrixOf(const std::vector<Value>& fns) {
   if (fns.empty()) return gfx::Transform();
-  bool ok = false;
+  bool ok = true;
   TransformOperations ops = TransformOperations::fromComputedValue(*css::CSSValueList::create(Sep::Space, fns), ok);
   if (!ok || ops.hasPercent()) return std::nullopt;   // percentages need the reference box
   return ops.toMatrix(0, 0);
@@ -431,6 +448,21 @@ Value combineTransforms(const PropertyKey& key, const CSSValue& a, const CSSValu
       if (!p) return nullptr;
       pb.push_back(identityLike(*p));
       lb.push_back(primitiveValue(*pb.back()));
+    }
+  }
+  // Transforms 2 §? "interpolation of transform lists": a shorter list is padded with the identity functions of the
+  // longer one's remaining primitives.
+  if (pa.size() != pb.size()) {
+    auto& shorter = pa.size() < pb.size() ? pa : pb;
+    auto& shorterValues = pa.size() < pb.size() ? la : lb;
+    const auto& longer = pa.size() < pb.size() ? pb : pa;
+    bool paddable = true;
+    for (size_t j = shorter.size(); j < longer.size(); ++j) paddable &= longer[j].has_value();
+    if (paddable) {
+      for (size_t j = shorter.size(); j < longer.size(); ++j) {
+        shorter.push_back(identityLike(*longer[j]));
+        shorterValues.push_back(primitiveValue(*shorter.back()));
+      }
     }
   }
   std::vector<Value> out;
@@ -508,6 +540,14 @@ bool isRepeatableList(const PropertyKey& p) {
 }
 
 Value combineGeneric(const PropertyKey& p, const CSSValue& a, const CSSValue& b, double wa, double wb) {
+  // A single value against a comma list (a one-item computed list may come unwrapped).
+  if (a.is<css::CSSValueList>() != b.is<css::CSSValueList>()) {
+    const CSSValue& list = a.is<css::CSSValueList>() ? a : b;
+    if (list.to<css::CSSValueList>().separator() == Sep::Comma) {
+      Value wrapped = css::CSSValueList::create(Sep::Comma, {Value(a.is<css::CSSValueList>() ? &b : &a)});
+      return a.is<css::CSSValueList>() ? combineGeneric(p, a, *wrapped, wa, wb) : combineGeneric(p, *wrapped, b, wa, wb);
+    }
+  }
   if (a.kind() == CSSValue::Kind::Other || b.kind() == CSSValue::Kind::Other) {
     // Full-precision integers (z-index, reading-order: style::CSSIntegerValue) round like <integer> (CSS Values 4 §3).
     std::optional<int64_t> x = integerValueOf(a), y = integerValueOf(b);
@@ -651,7 +691,16 @@ Value clampFor(const PropertyKey& p, Value v) {
 bool isShadowProperty(PropertyId id) { return id == PropertyId::BoxShadow || id == PropertyId::TextShadow; }
 bool isFilterProperty(PropertyId id) { return id == PropertyId::Filter || id == PropertyId::BackdropFilter; }
 
-Value combineFor(const PropertyKey& p, const CSSValue& a, const CSSValue& b, double wa, double wb, bool accumulate) {
+// letter-spacing / word-spacing: `normal` computes to (and interpolates as) zero (CSS Text 3 §8.1-§8.2, Chrome).
+Value spacingZero(const PropertyKey& p, const CSSValue& v) {
+  if ((p.id == PropertyId::LetterSpacing || p.id == PropertyId::WordSpacing) && isKeyword(v, Keyword::Normal)) return num(0, Unit::Px);
+  return Value(&v);
+}
+
+Value combineFor(const PropertyKey& p, const CSSValue& a0, const CSSValue& b0, double wa, double wb, bool accumulate) {
+  Value av = spacingZero(p, a0), bv = spacingZero(p, b0);
+  const CSSValue& a = *av;
+  const CSSValue& b = *bv;
   if (isShadowProperty(p.id)) return combineShadows(p, a, b, wa, wb);
   if (isFilterProperty(p.id)) return combineFilters(p, a, b, wa, wb);
   if (p.id == PropertyId::Transform) return combineTransforms(p, a, b, wa, wb, accumulate);

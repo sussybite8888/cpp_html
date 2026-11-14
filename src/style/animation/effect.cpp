@@ -275,9 +275,9 @@ bool dependsOnCustomProperties(const css::CSSValue& v) { return v.is<css::CSSUnp
 // Web Animations 1 §5.3.? "computed keyframes": each keyframe's specified values computed for the target element (in
 // the target's context: em, currentcolor, var(), inherit).
 RefPtr<const css::CSSValue> KeyframeEffect::keyframeValue(size_t index, const PropertyKey& p, StyleResolverState& state,
-                                                         CacheEntry& entry) {
+                                                         CacheEntry& entry, const css::CSSValue* fontSize) {
   if (index >= keyframes_.size()) return nullptr;
-  if (entry.values.size() == keyframes_.size() && entry.values[index]) return entry.values[index];
+  if (!fontSize && entry.values.size() == keyframes_.size() && entry.values[index]) return entry.values[index];
   if (entry.values.size() != keyframes_.size()) entry.values.assign(keyframes_.size(), nullptr);
   const Keyframe& k = keyframes_[index];
   const css::CSSPropertyValue* spec = nullptr;
@@ -298,7 +298,15 @@ RefPtr<const css::CSSValue> KeyframeEffect::keyframeValue(size_t index, const Pr
   StyleEngine& se = state.engine();
   std::shared_ptr<const ComputedStyle> base = element.computedStyle();
   if (!base) base = std::make_shared<const ComputedStyle>(state.parentStyle() ? *state.parentStyle() : se.initialStyle());
-  std::shared_ptr<const ComputedStyle> style = se.resolver().styleForKeyframe(element, *base, *sets_[index]);
+  RefPtr<const css::CSSPropertyValueSet> set = sets_[index];
+  if (fontSize && p.id != css::PropertyId::FontSize) {
+    RefPtr<css::CSSPropertyValueSet> withFont = css::CSSPropertyValueSet::create(css::ParserMode::Standards);
+    for (size_t i = 0; i < set->size(); ++i) withFont->setValue(set->at(i));
+    // The animated font-size wins over the keyframe's own (Chrome resolves em against the current font-size).
+    withFont->setValue({css::PropertyId::FontSize, AtomicString(), RefPtr<const css::CSSValue>(fontSize)});
+    set = withFont;
+  }
+  std::shared_ptr<const ComputedStyle> style = se.resolver().styleForKeyframe(element, *base, *set);
   RefPtr<const css::CSSValue> value;
   if (p.id == css::PropertyId::Variable) {
     if (const css::CSSValue* c = style->customProperty(p.custom)) value = RefPtr<const css::CSSValue>(c);
@@ -308,13 +316,14 @@ RefPtr<const css::CSSValue> KeyframeEffect::keyframeValue(size_t index, const Pr
     ctx.zoom = style->effectiveZoom();
     value = computedValueForProperty(p.id, *style, ctx);
   }
-  if (!dependsOnCustomProperties(*spec->value)) entry.values[index] = value;
+  if (!fontSize && !dependsOnCustomProperties(*spec->value)) entry.values[index] = value;
   return value;
 }
 
 // Web Animations 1 §5.4.? "the effect value of a keyframe effect" for one target property.
 RefPtr<const css::CSSValue> KeyframeEffect::sample(const PropertyKey& p, StyleResolverState& state,
-                                                   const std::function<RefPtr<const css::CSSValue>()>& underlyingFn) {
+                                                   const std::function<RefPtr<const css::CSSValue>()>& underlyingFn,
+                                                   const css::CSSValue* fontSize) {
   ComputedTiming ct = computedTiming();
   if (!ct.progress || !affects(p)) return nullptr;
   const double progress = *ct.progress;
@@ -363,7 +372,7 @@ RefPtr<const css::CSSValue> KeyframeEffect::sample(const PropertyKey& p, StyleRe
   };
   auto rawValue = [&](const PK& k) -> RefPtr<const css::CSSValue> {
     if (k.index < 0) return getUnderlying();
-    return keyframeValue(static_cast<size_t>(k.index), p, state, entry);
+    return keyframeValue(static_cast<size_t>(k.index), p, state, entry, fontSize);
   };
   // §5.4.? interval endpoints.
   std::vector<size_t> endpoints;

@@ -74,6 +74,10 @@ class AnimationEngine {
   std::optional<double> timelineTime() const;
   uint64_t transitionGeneration() { return ++transitionGeneration_; }
   void releaseElementData(dom::Element&);
+  // Marks the elements whose CSS animations or transitions started inside a recalc (they could not be restyled from
+  // the recalc hook); true when there were any. Runs at step 11 and from getAnimations(); a forced style update after
+  // it applies them.
+  bool applyDeferredRestyles();
 
  private:
   struct PendingEvent {

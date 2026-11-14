@@ -194,7 +194,10 @@ ComputedTiming calculateTiming(const EffectTiming& t, std::optional<double> loca
   // §4.10.1 transformed progress, with the before flag.
   const bool beforeFlag = (r.phase == ComputedTiming::Phase::Before && forwards) ||
                           (r.phase == ComputedTiming::Phase::After && !forwards);
-  r.progress = t.easing ? t.easing->evaluate(directed, beforeFlag) : directed;
+  double progress = t.easing ? t.easing->evaluate(directed, beforeFlag) : directed;
+  // Hostile easing parameters can overflow (a 1e308 control point far outside [0, 1]): keep the progress finite.
+  if (std::isnan(progress)) progress = directed;
+  r.progress = std::clamp(progress, -1e9, 1e9);
   return r;
 }
 
