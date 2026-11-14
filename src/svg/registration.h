@@ -15,6 +15,9 @@ void registerSVGLayout();
 void registerSVGPaint();
 // loader::setSVGImageFactory(...) producing SVGImage objects (svg_image.cpp). Idempotent.
 void registerSVGImages();
+// Text: installs svg-text's SVGTextLayoutHooks (layout/svg_text_hooks.h) and SVGTextBridge (elements/svg_bridges.h)
+// (layout/text/svg_text_hooks_impl.cpp). Idempotent.
+void registerSVGText();
 // Everything above, in that order.
 void registerSVGModule();
 

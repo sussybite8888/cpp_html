@@ -56,6 +56,12 @@ class SVGTextLayoutHooks {
     (void)owner; (void)node; (void)start; (void)end;
     return {};
   }
+  // CSS Masking 1 §5.1: the clipping outline a <text> child of a <clipPath> contributes (the union of its visible glyph
+  // outlines in the text element's user space, before its own transform); nullopt when it contributes nothing.
+  virtual std::optional<gfx::Path> clipOutline(const SVGElement& text) {
+    (void)text;
+    return std::nullopt;
+  }
   // The <text> element whose user space the quads of `textContent` are in (itself for a text element).
   static const SVGElement* textElementOf(const SVGElement& textContent);
 };

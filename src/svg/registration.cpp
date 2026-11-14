@@ -74,6 +74,7 @@ void registerSVGModule() {
   registerSVGLayout();
   registerSVGPaint();
   registerSVGImages();
+  registerSVGText();
 }
 
 }  // namespace web::svg
