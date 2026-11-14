@@ -59,6 +59,8 @@ class OffscreenPresenter : public Presenter {
   virtual const std::vector<uint8_t>& pixels() const = 0;  // the surface, RGBA
   virtual gfx::IntRect lastUpload() const = 0;
   virtual int uploadCount() const = 0;
+  // Queues an event for waitEvent, which otherwise sleeps out its timeout as SDL_WaitEventTimeout does (html_view --bench).
+  virtual void pushEvent(const SDL_Event&) = 0;
 };
 
 }  // namespace web::browser

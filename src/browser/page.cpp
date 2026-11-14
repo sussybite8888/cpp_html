@@ -32,6 +32,7 @@
 #include "style/animation/animation_engine.h"
 #include "style/style_engine.h"
 #include "base/log.h"
+#include "base/time.h"
 #include "layout/layout_object.h"
 #include "webapi/console/console.h"
 #include "webapi/crypto/crypto.h"
@@ -307,6 +308,14 @@ bool Page::isNetworkIdle() const { return fetcher_->inFlightCount() == 0 && pend
 // visit re-checks that the frame still exists and still shows the same document.
 void Page::updateRendering(double frameTimeMs) {
   if (tornDown_) return;
+  RenderingTimes& times = renderingTimes_;
+  times = RenderingTimes();
+  double mark = monotonicNow();
+  auto lap = [&mark](double& bucket) {
+    const double now = monotonicNow();
+    bucket += (now - mark) * 1000.0;
+    mark = now;
+  };
   struct Entry {
     Frame* frame;
     RefPtr<dom::Document> document;
@@ -356,8 +365,14 @@ void Page::updateRendering(double frameTimeMs) {
   // 8. Fullscreen steps: nothing can enter fullscreen (webapi-device-stubs rejects requests).
   // 9. Animation frame callbacks.
   forEach([](Frame& frame, dom::Document&, double docTime) { frame.window().runAnimationFrameCallbacks(docTime); });
-  // 10. Style and layout.
-  forEach([](Frame& frame, dom::Document&, double) { frame.updateStyleAndLayout(); });
+  // 10. Style and layout (style first on its own: the stages are incremental, so the split is only for the timing).
+  lap(times.script);
+  forEach([&](Frame& frame, dom::Document&, double) {
+    frame.updateLifecycle(LifecycleTarget::Style);
+    lap(times.style);
+    frame.updateStyleAndLayout();
+    lap(times.layout);
+  });
   // 11. Scroll-timeline snapshot; re-run animations and layout once when it changed.
   forEach([](Frame& frame, dom::Document&, double docTime) {
     if (frame.styleEngine().animations().snapshotScrollTimelines()) {
@@ -404,18 +419,24 @@ void Page::updateRendering(double frameTimeMs) {
     if (vt.captureState) vt.captureState(doc);
     frame.didRunAnimationFrame();
   });
+  lap(times.script);
   if (tornDown_) return;
   // 17. Pre-paint and paint: headless rasterizes on demand (HeadlessRenderer::renderBitmap), so frames stop at
   // pre-paint; interactive mode paints (child frames first inside updateLifecycle) and hands the list to the client.
   if (settings_.headless) {
     mainFrame_->updateLifecycle(LifecycleTarget::PrePaint);
+    lap(times.prePaint);
     return;
   }
   // A frame only runs when something changed, and not every change passes through Frame::scheduleRenderingUpdate (a
   // layout box's scroll offset, a decoded image): an interactive frame always repaints; the client diffs for damage.
   mainFrame_->invalidatePaint();
+  mainFrame_->updateLifecycle(LifecycleTarget::PrePaint);
+  lap(times.prePaint);
   mainFrame_->updateLifecycle(LifecycleTarget::Paint);
+  lap(times.paint);
   if (client_) client_->didRenderFrame(mainFrame_->displayList().get());
+  lap(times.client);
 }
 
 }  // namespace web::browser

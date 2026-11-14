@@ -1,0 +1,479 @@
+// html_view --bench (see bench.h).
+#include "browser/interactive/bench.h"
+
+#include <sys/resource.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "base/file.h"
+#include "base/time.h"
+#include "browser/frame.h"
+#include "browser/interactive/interactive_window.h"
+#include "dom/document.h"
+#include "dom/element.h"
+#include "dom/geometry/dom_rect.h"
+#include "dom/node_traversal.h"
+#include "layout/cssom_view.h"
+#include "layout/layout_view.h"
+#include "layout/scroll/scrollable_area.h"
+
+namespace web::browser {
+
+namespace {
+
+using FrameTimes = InteractiveWindow::FrameTimes;
+
+double cpuSeconds() {
+  rusage usage{};
+  getrusage(RUSAGE_SELF, &usage);
+  return static_cast<double>(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6;
+}
+
+// A long article: headings, paragraphs with links (a:hover changes the underline), a list and a table every few sections.
+std::string generatedLongPage() {
+  static const char* kWords[] = {"lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", "elit", "sed", "do",
+                                 "eiusmod", "tempor", "incididunt", "ut", "labore", "et", "dolore", "magna", "aliqua", "enim",
+                                 "ad", "minim", "veniam", "quis", "nostrud", "exercitation", "ullamco", "laboris", "nisi", "aliquip"};
+  std::string html =
+      "<!doctype html><meta charset=utf-8><title>Long text</title><style>"
+      "body{font:16px/1.5 Georgia,serif;margin:0;color:#202122}"
+      "main{max-width:820px;margin:0 auto;padding:24px}"
+      "a{color:#0645ad;text-decoration:none}a:hover{text-decoration:underline;color:#0b0080}"
+      "h2{border-bottom:1px solid #a2a9b1;font-weight:normal}"
+      "table{border-collapse:collapse}td,th{border:1px solid #c8ccd1;padding:4px 8px}"
+      "</style><main><h1>A long article</h1>";
+  unsigned seed = 1;
+  auto next = [&seed] { return seed = seed * 1103515245u + 12345u, (seed >> 16) & 0x7fff; };
+  for (int section = 0; section < 40; ++section) {
+    html += "<h2 id=s" + std::to_string(section) + ">Section " + std::to_string(section + 1) + "</h2>";
+    for (int p = 0; p < 8; ++p) {
+      html += "<p>";
+      for (int w = 0; w < 90; ++w) {
+        const char* word = kWords[next() % 30];
+        if (next() % 23 == 0) html += std::string("<a href=\"#s") + std::to_string(next() % 40) + "\">" + word + "</a> ";
+        else html += std::string(word) + " ";
+      }
+      html += "</p>";
+    }
+    if (section % 5 == 2) {
+      html += "<ul>";
+      for (int i = 0; i < 6; ++i) html += "<li><a href=\"#s" + std::to_string(i) + "\">Item " + std::to_string(i + 1) + "</a> of the list</li>";
+      html += "</ul><table><tr><th>Name</th><th>Value</th><th>Notes</th></tr>";
+      for (int i = 0; i < 5; ++i) html += "<tr><td>Row " + std::to_string(i) + "</td><td>" + std::to_string(next() % 1000) + "</td><td>tempor incididunt</td></tr>";
+      html += "</table>";
+    }
+  }
+  html += "</main>";
+  return html;
+}
+
+double percentile(std::vector<double> v, double p) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  const double rank = p / 100.0 * static_cast<double>(v.size() - 1);
+  const size_t lo = static_cast<size_t>(std::floor(rank)), hi = static_cast<size_t>(std::ceil(rank));
+  return v[lo] + (v[hi] - v[lo]) * (rank - static_cast<double>(lo));
+}
+
+struct Phase {
+  const char* name;
+  double (*get)(const FrameTimes&);
+};
+const Phase kPhases[] = {
+    {"input", [](const FrameTimes& t) { return t.input; }},
+    {"tasks", [](const FrameTimes& t) { return t.tasks; }},
+    {"script", [](const FrameTimes& t) { return t.page.script; }},
+    {"style", [](const FrameTimes& t) { return t.page.style; }},
+    {"layout", [](const FrameTimes& t) { return t.page.layout; }},
+    {"prepaint", [](const FrameTimes& t) { return t.page.prePaint; }},
+    {"paint", [](const FrameTimes& t) { return t.page.paint; }},
+    {"damage", [](const FrameTimes& t) { return t.damage; }},
+    {"raster", [](const FrameTimes& t) { return t.raster; }},
+    {"upload", [](const FrameTimes& t) { return t.upload; }},
+    {"present", [](const FrameTimes& t) { return t.present + t.strip; }},
+};
+
+struct Scenario {
+  std::string name;
+  std::vector<FrameTimes> frames;
+  double wallMs = 0, cpuMs = 0;
+  double firstFrameMs = -1, loadMs = -1;  // load only
+  uint64_t repaintDifference = 0;
+  bool repaintChecked = false;
+  int steps = 0;
+};
+
+struct Runner {
+  InteractiveWindow& w;
+  OffscreenPresenter& off;
+  const BenchOptions& options;
+  std::vector<Scenario> done;
+  Scenario* current = nullptr;
+  double wallStart = 0, cpuStart = 0;
+  bool failed = false;
+  gfx::IntSize window = off.windowSize();  // points, before the resize scenario
+
+  Page& page() { return w.page(); }
+  dom::Document* doc() { return page().mainFrame().document(); }
+
+  void begin(Scenario& s) {
+    current = &s;
+    wallStart = monotonicNow();
+    cpuStart = cpuSeconds();
+  }
+  void pause() {
+    if (!current) return;
+    current->wallMs += (monotonicNow() - wallStart) * 1000.0;
+    current->cpuMs += (cpuSeconds() - cpuStart) * 1000.0;
+    current = nullptr;
+  }
+  void check(Scenario& s, const char* after) {
+    w.renderNow();
+    gfx::IntRect where;
+    const uint64_t diff = w.fullRepaintDifference(&where);
+    s.repaintChecked = true;
+    s.repaintDifference += diff;
+    if (diff) {
+      failed = true;
+      std::fprintf(stderr, "bench: FAIL: the surface differs from a full repaint in %llu pixels after %s (device px %d,%d %dx%d, scrollY %d)\n",
+                   static_cast<unsigned long long>(diff), after, where.x, where.y, where.width, where.height, scrollY());
+    }
+  }
+
+  // --- events, queued for run()'s loop ------------------------------------------------------------------------------------
+  void push(const SDL_Event& e) { off.pushEvent(e); }
+  void wheel(float dy, int x, int y) {
+    SDL_Event e{};
+    e.type = SDL_MOUSEWHEEL;
+    e.wheel.preciseY = dy;
+    e.wheel.y = static_cast<int>(dy);
+    e.wheel.mouseX = x;
+    e.wheel.mouseY = y;
+    push(e);
+  }
+  void motion(int x, int y) {
+    SDL_Event e{};
+    e.type = SDL_MOUSEMOTION;
+    e.motion.x = x;
+    e.motion.y = y;
+    push(e);
+  }
+  void key(SDL_Scancode sc, SDL_Keycode sym) {
+    SDL_Event e{};
+    e.type = SDL_KEYDOWN;
+    e.key.keysym.scancode = sc;
+    e.key.keysym.sym = sym;
+    push(e);
+    e.type = SDL_KEYUP;
+    push(e);
+  }
+
+  // Runs the loop until the queued input has been handled, at least one frame rendered and no other frame is pending (an
+  // animated scroll or a transition runs to its end); a page that keeps animating stops after half a second.
+  void settle() {
+    const uint64_t before = w.stats().frames;
+    const double start = monotonicNow();
+    w.runLoop([&] {
+      const bool rendered = w.stats().frames > before;
+      return rendered && (!w.frameRequested() || monotonicNow() - start > 0.5);
+    }, 3.0);
+  }
+  // Until the page is quiet: loaded, nothing in flight, no frame pending.
+  bool quiesce(double seconds) {
+    return w.runLoop([&] { return page().isLoadComplete() && page().isNetworkIdle() && !w.frameRequested() && !page().eventLoop().hasReadyTasks(); },
+                     seconds);
+  }
+  int scrollY() {
+    Frame& f = page().mainFrame();
+    return f.hasLayoutView() ? static_cast<int>(f.layoutView().viewportScroller().scrollOffset().y) : 0;
+  }
+
+  bool wants(const char* name) const {
+    const std::string& list = options.scenarios;
+    size_t start = 0;
+    while (start <= list.size()) {
+      size_t end = list.find(',', start);
+      if (end == std::string::npos) end = list.size();
+      if (list.compare(start, end - start, name) == 0) return true;
+      start = end + 1;
+    }
+    return false;
+  }
+
+  // --- scenarios ----------------------------------------------------------------------------------------------------------
+  bool load(const std::string& target) {
+    Scenario s{"load"};
+    const double opened = monotonicNow();
+    begin(s);
+    std::string error;
+    w.setFrameObserver([&](const FrameTimes& t) {
+      if (current) current->frames.push_back(t);
+      if (options.verbose) report(t);
+      if (s.firstFrameMs < 0 && t.items > 2 && doc() && doc()->url().serialize() != "about:blank") s.firstFrameMs = (monotonicNow() - opened) * 1000.0;
+    });
+    if (!w.open(target, &error)) {
+      std::fprintf(stderr, "bench: cannot open %s: %s\n", target.c_str(), error.c_str());
+      return false;
+    }
+    const bool loaded = w.runLoop([&] { return page().isLoadComplete(); }, 60);
+    s.loadMs = (monotonicNow() - opened) * 1000.0;
+    quiesce(15);
+    pause();
+    w.setFrameObserver([this](const FrameTimes& t) {
+      if (current) current->frames.push_back(t);
+      if (options.verbose) report(t);
+    });
+    done.push_back(std::move(s));
+    if (!loaded || page().loadFailed()) {
+      std::fprintf(stderr, "bench: %s did not load\n", target.c_str());
+      return false;
+    }
+    // What the page does a moment after its load (late images, fonts, timers) is not idle time yet.
+    w.runLoop(nullptr, 1.0);
+    quiesce(5);
+    return true;
+  }
+
+  void idle() {
+    Scenario s{"idle"};
+    begin(s);
+    w.runLoop(nullptr, 2.0);
+    pause();
+    done.push_back(std::move(s));
+  }
+
+  // The centres of the links in the viewport (window points), at most `count`, spread over the ones there are.
+  std::vector<std::pair<int, int>> linkPoints(size_t count) {
+    std::vector<std::pair<int, int>> all;
+    const gfx::IntSize viewport = w.viewportSize();
+    for (dom::Node* n = doc(); n; n = dom::NodeTraversal::next(*n)) {
+      if (!n->isElementNode()) continue;
+      auto& e = static_cast<dom::Element&>(*n);
+      if (e.localName() != "a" || !e.hasAttribute(dom::QualifiedName::attribute(AtomicString("href")))) continue;
+      RefPtr<dom::DOMRect> r = layout::getBoundingClientRect(e);
+      if (!r || r->width() < 4 || r->height() < 4) continue;
+      const double x = r->x() + r->width() / 2, y = r->y() + r->height() / 2;
+      if (x < 1 || y < 1 || x >= viewport.width - 1 || y >= viewport.height - 1) continue;
+      all.emplace_back(static_cast<int>(x), static_cast<int>(y + AddressStrip::kHeight));
+    }
+    std::vector<std::pair<int, int>> out;
+    if (all.empty()) {  // no links in view: a diagonal across the page
+      for (size_t i = 0; i < count; ++i)
+        out.emplace_back(static_cast<int>(40 + (viewport.width - 80) * i / count), static_cast<int>(AddressStrip::kHeight + 40 + (viewport.height - 80) * i / count));
+      return out;
+    }
+    for (size_t i = 0; i < count; ++i) out.push_back(all[(i * all.size() / count + i / all.size()) % all.size()]);
+    return out;
+  }
+
+  void hover(Scenario& s) {
+    std::vector<std::pair<int, int>> points = linkPoints(20);
+    begin(s);
+    for (const auto& [x, y] : points) {
+      motion(x, y);
+      settle();
+      ++s.steps;
+    }
+    pause();
+    check(s, "hovering");
+  }
+
+  void scroll(Scenario& s) {
+    const gfx::IntSize viewport = w.viewportSize();
+    const int x = viewport.width / 2, y = static_cast<int>(AddressStrip::kHeight) + viewport.height / 2;
+    motion(x, y);
+    settle();
+    begin(s);
+    // 100 CSS px a step as two trackpad deltas (fractional SDL values are pixels at 10 px a unit, applied at once).
+    for (int i = 0; i < 40; ++i) {
+      wheel(-9.5f, x, y);
+      wheel(-0.5f, x, y);
+      settle();
+      ++s.steps;
+    }
+    pause();
+    check(s, "scrolling down");
+    begin(s);
+    for (int i = 0; i < 40; ++i) {
+      wheel(9.5f, x, y);
+      wheel(0.5f, x, y);
+      settle();
+      ++s.steps;
+    }
+    pause();
+    check(s, "scrolling up");
+  }
+
+  void jump(Scenario& s) {
+    begin(s);
+    key(SDL_SCANCODE_END, SDLK_END);
+    settle();
+    ++s.steps;
+    pause();
+    check(s, "the End key");
+    // Back to the top for whatever runs next (not measured).
+    key(SDL_SCANCODE_HOME, SDLK_HOME);
+    settle();
+  }
+
+  void resize() {
+    Scenario s{"resize"};
+    const gfx::IntSize was = off.windowSize();
+    begin(s);
+    off.resizeWindow(gfx::IntSize(std::max(320, was.width - 180), std::max(240, was.height - 100)));
+    SDL_Event e{};
+    e.type = SDL_WINDOWEVENT;
+    e.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+    push(e);
+    settle();
+    ++s.steps;
+    pause();
+    check(s, "resizing");
+    done.push_back(std::move(s));
+  }
+
+  // --- output -------------------------------------------------------------------------------------------------------------
+  void report(const FrameTimes& t) {
+    std::fprintf(stderr, "frame %7.2f ms:", t.total());
+    for (const Phase& p : kPhases) std::fprintf(stderr, " %s %.2f", p.name, p.get(t));
+    std::fprintf(stderr, " | items %zu raster %llu px upload %llu px%s%s\n", t.items, static_cast<unsigned long long>(t.rasterPixels),
+                 static_cast<unsigned long long>(t.uploadedPixels), t.scrollBlit ? " blit" : "", t.fullRaster ? " full" : "");
+  }
+
+  void print(const std::string& url) {
+    std::printf("html_view --bench %s (%dx%d points, dsf %.0f)\n", url.c_str(), window.width, window.height,
+                static_cast<double>(w.deviceScaleFactor()));
+    std::printf("%-7s %6s %8s %8s %7s %7s %7s |", "scenario", "frames", "wall ms", "cpu ms", "p50", "p95", "max");
+    for (const Phase& p : kPhases) std::printf(" %8s", p.name);
+    std::printf(" | %7s %9s %9s\n", "items", "raster px", "upload px");
+    for (const Scenario& s : done) {
+      std::vector<double> totals;
+      for (const FrameTimes& t : s.frames) totals.push_back(t.total());
+      std::printf("%-8s %6zu %8.0f %8.0f %7.2f %7.2f %7.2f |", s.name.c_str(), s.frames.size(), s.wallMs, s.cpuMs, percentile(totals, 50),
+                  percentile(totals, 95), totals.empty() ? 0.0 : *std::max_element(totals.begin(), totals.end()));
+      for (const Phase& p : kPhases) {
+        double sum = 0;
+        for (const FrameTimes& t : s.frames) sum += p.get(t);
+        std::printf(" %8.2f", s.frames.empty() ? 0.0 : sum / static_cast<double>(s.frames.size()));
+      }
+      double items = 0, raster = 0, upload = 0;
+      for (const FrameTimes& t : s.frames) items += static_cast<double>(t.items), raster += static_cast<double>(t.rasterPixels), upload += static_cast<double>(t.uploadedPixels);
+      const double n = std::max<double>(1, static_cast<double>(s.frames.size()));
+      std::printf(" | %7.0f %9.0f %9.0f", items / n, raster / n, upload / n);
+      if (s.name == "load") std::printf("  first frame %.0f ms, load event %.0f ms", s.firstFrameMs, s.loadMs);
+      if (s.repaintChecked) std::printf("  repaint diff %llu", static_cast<unsigned long long>(s.repaintDifference));
+      std::printf("\n");
+    }
+    std::printf("(phase columns: mean ms per frame; p50/p95/max: whole frame = input + tasks + rendering update + raster + upload + present)\n");
+  }
+
+  void writeJson(const std::string& path, const std::string& url) {
+    std::string j = "{\"url\":\"";
+    for (char c : url) j += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "\",\"width\":%d,\"height\":%d,\"dsf\":%.2f,\"scenarios\":[", window.width, window.height,
+                  static_cast<double>(w.deviceScaleFactor()));
+    j += buf;
+    for (size_t i = 0; i < done.size(); ++i) {
+      const Scenario& s = done[i];
+      std::vector<double> totals;
+      for (const FrameTimes& t : s.frames) totals.push_back(t.total());
+      std::snprintf(buf, sizeof buf, "%s{\"name\":\"%s\",\"frames\":%zu,\"steps\":%d,\"wall_ms\":%.3f,\"cpu_ms\":%.3f,\"p50\":%.3f,\"p95\":%.3f,\"max\":%.3f",
+                    i ? "," : "", s.name.c_str(), s.frames.size(), s.steps, s.wallMs, s.cpuMs, percentile(totals, 50), percentile(totals, 95),
+                    totals.empty() ? 0.0 : *std::max_element(totals.begin(), totals.end()));
+      j += buf;
+      if (s.name == "load") {
+        std::snprintf(buf, sizeof buf, ",\"first_frame_ms\":%.3f,\"load_event_ms\":%.3f", s.firstFrameMs, s.loadMs);
+        j += buf;
+      }
+      if (s.repaintChecked) {
+        std::snprintf(buf, sizeof buf, ",\"repaint_difference\":%llu", static_cast<unsigned long long>(s.repaintDifference));
+        j += buf;
+      }
+      j += ",\"phases\":{";
+      bool first = true;
+      for (const Phase& p : kPhases) {
+        std::vector<double> v;
+        double sum = 0;
+        for (const FrameTimes& t : s.frames) v.push_back(p.get(t)), sum += p.get(t);
+        std::snprintf(buf, sizeof buf, "%s\"%s\":{\"sum\":%.3f,\"p50\":%.3f,\"p95\":%.3f,\"max\":%.3f}", first ? "" : ",", p.name, sum,
+                      percentile(v, 50), percentile(v, 95), v.empty() ? 0.0 : *std::max_element(v.begin(), v.end()));
+        j += buf;
+        first = false;
+      }
+      double items = 0, raster = 0, upload = 0;
+      for (const FrameTimes& t : s.frames) items += static_cast<double>(t.items), raster += static_cast<double>(t.rasterPixels), upload += static_cast<double>(t.uploadedPixels);
+      std::snprintf(buf, sizeof buf, "},\"items_sum\":%.0f,\"raster_px\":%.0f,\"upload_px\":%.0f}", items, raster, upload);
+      j += buf;
+    }
+    j += "]}\n";
+    if (!writeTextFile(path, j)) std::fprintf(stderr, "bench: cannot write %s\n", path.c_str());
+  }
+};
+
+}  // namespace
+
+int runBench(InteractiveWindow& window, const BenchOptions& options) {
+  auto* off = dynamic_cast<OffscreenPresenter*>(window.presenter());
+  if (!off) {
+    std::fprintf(stderr, "bench: needs the offscreen presenter\n");
+    return 1;
+  }
+  std::string target = options.url, generatedDir;
+  if (target == "generated:long") {
+    const char* tmp = std::getenv("TMPDIR");
+    std::string pattern = std::string(tmp && *tmp ? tmp : "/tmp") + "/html_view_bench_XXXXXX";
+    std::vector<char> buf(pattern.begin(), pattern.end());
+    buf.push_back(0);
+    if (!mkdtemp(buf.data())) {
+      std::fprintf(stderr, "bench: cannot create a temporary directory\n");
+      return 1;
+    }
+    generatedDir = buf.data();
+    target = generatedDir + "/long.html";
+    if (!writeTextFile(target, generatedLongPage())) {
+      std::fprintf(stderr, "bench: cannot write %s\n", target.c_str());
+      return 1;
+    }
+  }
+  Runner r{window, *off, options};
+  bool ok = r.load(target);
+  if (ok) {
+    if (r.wants("idle")) r.idle();
+    Scenario hover{"hover"}, scroll{"scroll"}, jump{"jump"};
+    for (int i = 0; i < std::max(1, options.repeat); ++i) {
+      if (r.wants("hover")) r.hover(hover);
+      if (r.wants("scroll")) r.scroll(scroll);
+      if (r.wants("jump")) r.jump(jump);
+    }
+    if (r.wants("hover")) r.done.push_back(std::move(hover));
+    if (r.wants("scroll")) r.done.push_back(std::move(scroll));
+    if (r.wants("jump")) r.done.push_back(std::move(jump));
+    if (r.wants("resize")) r.resize();
+  }
+  window.setFrameObserver(nullptr);
+  r.print(options.url);
+  if (!options.jsonPath.empty()) r.writeJson(options.jsonPath, options.url);
+  if (!generatedDir.empty()) {
+    unlink(target.c_str());
+    rmdir(generatedDir.c_str());
+  }
+  int status = ok && !r.failed ? 0 : 1;
+  if (ok && options.expectIdle) {
+    for (const Scenario& s : r.done)
+      if (s.name == "idle" && !s.frames.empty()) {
+        std::fprintf(stderr, "bench: FAIL: the idle page rendered %zu frames\n", s.frames.size());
+        status = 1;
+      }
+  }
+  return status;
+}
+
+}  // namespace web::browser

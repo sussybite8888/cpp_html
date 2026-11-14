@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 #include "base/event_loop.h"
 #include "base/time.h"
@@ -62,6 +63,18 @@ std::string htmlEscape(const std::string& s) {
   }
   return out;
 }
+
+// Items of a display list with those of the child frame lists it draws (FrameTimes::items).
+size_t countItems(const paint::DisplayList& list, int depth = 0) {
+  size_t n = list.items().size();
+  if (depth < 32)
+    for (const paint::DisplayItem& item : list.items())
+      if (const auto* child = std::get_if<paint::DrawChildFrameItem>(&item))
+        if (child->list) n += countItems(*child->list, depth + 1);
+  return n;
+}
+
+double millisSince(double start) { return (monotonicNow() - start) * 1000.0; }
 
 std::string expandHome(const std::string& input) {
   if (input.rfind("~/", 0) != 0) return input;
@@ -176,8 +189,13 @@ void InteractiveWindow::uploadAll() {
 
 // Re-rasterizes what changed since the previous list (damage.h) and hands exactly that to the presenter.
 void InteractiveWindow::paintPage(RefPtr<const paint::DisplayList> list) {
+  double mark = monotonicNow();
+  frameTimes_.items = countItems(*list);
   DamageResult damage = damage_.update(list, viewport_, dsf_);
+  frameTimes_.damage += millisSince(mark);
   if (damage.kind == DamageResult::Kind::None) return;
+  mark = monotonicNow();
+  const uint64_t rasterBefore = stats_.rasterPixels, uploadBefore = stats_.uploadedPixels;
   if (damage.blit) {
     // Scrolling: the pixels already on the surface move; the exposed strip and whatever else changed are painted below.
     const ScrollBlit& b = *damage.blit;
@@ -194,10 +212,18 @@ void InteractiveWindow::paintPage(RefPtr<const paint::DisplayList> list) {
   }
   (damage.kind == DamageResult::Kind::Full ? stats_.fullRasters : stats_.partialRasters)++;
   stats_.lastDamageArea = damage.area();
+  frameTimes_.raster += millisSince(mark);
+  mark = monotonicNow();
   for (const gfx::IntRect& r : damage.uploads()) uploadPage(r);
+  frameTimes_.upload += millisSince(mark);
+  frameTimes_.rasterPixels += stats_.rasterPixels - rasterBefore;
+  frameTimes_.uploadedPixels += stats_.uploadedPixels - uploadBefore;
+  frameTimes_.scrollBlit = frameTimes_.scrollBlit || damage.blit.has_value();
+  frameTimes_.fullRaster = frameTimes_.fullRaster || damage.kind == DamageResult::Kind::Full;
 }
 
 void InteractiveWindow::paintStrip() {
+  const double mark = monotonicNow();
   stripDirty_ = false;
   strip_.setTime(nowSeconds());
   stripState_.dark = darkStrip_;
@@ -207,6 +233,7 @@ void InteractiveWindow::paintStrip() {
   raster.deviceScaleFactor = dsf_;
   paint::rasterize(*list, *stripExt_, raster);
   uploadStrip();
+  frameTimes_.strip += millisSince(mark);
 }
 
 void InteractiveWindow::didRenderFrame(const paint::DisplayList* list) {
@@ -225,7 +252,8 @@ RefPtr<gfx::Bitmap> InteractiveWindow::composite() {
   return out;
 }
 
-uint64_t InteractiveWindow::fullRepaintDifference() {
+uint64_t InteractiveWindow::fullRepaintDifference(gfx::IntRect* where) {
+  if (where) *where = gfx::IntRect();
   if (!lastList_ || !pageExt_) return 0;
   ::Canvas scratch = ::Canvas::createVirtual(pagePixels_.width, pagePixels_.height);
   gfx::ExtCanvas ext(scratch);
@@ -237,7 +265,13 @@ uint64_t InteractiveWindow::fullRepaintDifference() {
   if (!fresh || !shown) return 0;
   uint64_t different = 0;
   for (size_t i = 0; i + 3 < fresh->bytes().size(); i += 4)
-    if (std::memcmp(fresh->bytes().data() + i, shown->bytes().data() + i, 4) != 0) ++different;
+    if (std::memcmp(fresh->bytes().data() + i, shown->bytes().data() + i, 4) != 0) {
+      ++different;
+      if (where) {
+        const gfx::IntRect px(static_cast<int>(i / 4 % static_cast<size_t>(pagePixels_.width)), static_cast<int>(i / 4 / static_cast<size_t>(pagePixels_.width)), 1, 1);
+        *where = where->isEmpty() ? px : where->unionRect(px);
+      }
+    }
   return different;
 }
 
@@ -250,18 +284,25 @@ void InteractiveWindow::requestFrame() {
 void InteractiveWindow::renderNow() {
   if (!page_ || page_->isTornDown() || !presenter_) return;
   if (relayoutNeeded_) return relayout();
+  const double start = nowSeconds();
   frameRequested_ = false;
-  nextFrameTime_ = nowSeconds() + kFrameInterval;
+  nextFrameTime_ = start + kFrameInterval;
   page_->renderingScheduler().runFrame();
   ++stats_.frames;
+  frameTimes_.page = page_->lastRenderingTimes();
   refreshChrome();
   if (stripDirty_) paintStrip();
   syncClipboardToSystem();
   if (presentNeeded_) {
+    const double mark = monotonicNow();
     presenter_->present();
     presentNeeded_ = false;
     ++stats_.presents;
+    frameTimes_.present += millisSince(mark);
   }
+  frameTimes_.render = millisSince(start);
+  if (frameObserver_) frameObserver_(frameTimes_);
+  frameTimes_ = FrameTimes();
 }
 
 // One turn of the loop without waiting: engine tasks (bounded), a rendering update when one is due, the strip, present.
@@ -275,7 +316,9 @@ void InteractiveWindow::step() {
   const bool networkBefore = !page_->isNetworkIdle();
   size_t ran = 0;
   const double until = now + kTaskBudget;
+  const double tasksStart = monotonicNow();
   while (monotonicNow() < until && loop.runOneTask()) ++ran;
+  if (ran) frameTimes_.tasks += millisSince(tasksStart);
   // A decoded image, a finished fetch: not everything that changes what is painted asks for a rendering update itself.
   if (ran && (networkBefore || !page_->isNetworkIdle())) requestFrame();
   if (frameRequested_ && now >= nextFrameTime_) {
@@ -310,11 +353,20 @@ int InteractiveWindow::run() {
     std::fprintf(stderr, "html_view: %s\n", error.c_str());
     return 1;
   }
+  runLoop(nullptr, std::numeric_limits<double>::infinity());
+  return 0;
+}
+
+bool InteractiveWindow::runLoop(const std::function<bool()>& done, double seconds) {
+  if (!presenter_ || !page_) return false;
+  const double deadline = nowSeconds() + seconds;
   auto dispatch = [this](SDL_Event& ev) {
     handleEvent(ev);
     if (ev.type == SDL_DROPFILE || ev.type == SDL_DROPTEXT) SDL_free(ev.drop.file);
   };
   while (!quit_ && !page_->isTornDown()) {
+    if (done && done()) return true;
+    if (nowSeconds() >= deadline) return false;
     // How long the loop may sleep: until the next frame or timer, a few ms while a fetch is in flight (its completion posts
     // a task from another thread and cannot wake SDL), a quarter second when there is nothing to do.
     double timeout = 0.25;
@@ -326,6 +378,7 @@ int InteractiveWindow::run() {
       if (!page_->isNetworkIdle()) timeout = std::min(timeout, 0.004);
       if (strip_.animates(stripState_)) timeout = std::min(timeout, 0.033);
     }
+    timeout = std::min(timeout, std::max(0.0, deadline - nowSeconds()));
     SDL_Event ev;
     if (presenter_->waitEvent(&ev, timeout)) {
       dispatch(ev);
@@ -334,7 +387,7 @@ int InteractiveWindow::run() {
     mods_ = presenter_->modifierState();
     step();
   }
-  return 0;
+  return false;
 }
 
 // --- chrome: title, address, buttons, errors ---------------------------------------------------------------------------
@@ -547,6 +600,12 @@ void InteractiveWindow::syncClipboardToSystem() {
 
 void InteractiveWindow::handleEvent(const SDL_Event& e) {
   if (!page_ || page_->isTornDown() || !presenter_) return;
+  const double mark = monotonicNow();
+  dispatchEvent(e);
+  frameTimes_.input += millisSince(mark);
+}
+
+void InteractiveWindow::dispatchEvent(const SDL_Event& e) {
   switch (e.type) {
     case SDL_QUIT: quit_ = true; break;
     case SDL_WINDOWEVENT: handleWindow(e.window); break;

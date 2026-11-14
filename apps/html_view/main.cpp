@@ -2,16 +2,20 @@
 //
 //   html_view [url|path] [--width N] [--height N] [--no-js] [--color-scheme light|dark|system] [--user-agent UA]
 //             [--log-level error|warn|info] [--smoke [url|path] [--smoke-png out.png] [--verbose]]
+//             [--bench url|path|generated:long [--bench-json out.json] [--bench-scenarios list] [--bench-repeat N]
+//              [--bench-expect-idle] [--verbose]]
 //
 // Without an argument it opens about:blank with the address field focused. Keys: Cmd+L focus the address field (Enter
 // loads it, a bare host gets https://, Esc cancels), Cmd+[ / Cmd+] or Alt+Left / Alt+Right back and forward, Cmd+R reload,
 // Cmd+Q quit; Cmd+C / X / V / A / Z edit. The window follows the system appearance (prefers-color-scheme). `--smoke` runs
 // the scripted check on an offscreen surface (no display): with a URL it renders that page for one frame and checks it is
 // not blank, without one it loads, clicks, types, scrolls and navigates through built-in pages. Exit codes: 0 ok, 1 a
-// failure, 2 usage.
+// failure, 2 usage. `--bench` measures frame times on the same offscreen surface (browser/interactive/bench.h): load, idle,
+// hover, scroll, jump and resize, at --width x --height points (1280x800 by default) and a device scale factor of 2.
 #include <pthread.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +23,7 @@
 
 #include "base/log.h"
 #include "browser/engine.h"
+#include "browser/interactive/bench.h"
 #include "browser/interactive/interactive_window.h"
 #include "browser/interactive/smoke.h"
 
@@ -39,10 +44,15 @@ namespace {
 const char kUsage[] =
     "usage: html_view [url|path] [--width N] [--height N] [--no-js] [--color-scheme light|dark|system]\n"
     "                 [--user-agent UA] [--log-level error|warn|info]\n"
-    "                 [--smoke [url|path] [--smoke-png out.png] [--verbose]]\n";
+    "                 [--smoke [url|path] [--smoke-png out.png] [--verbose]]\n"
+    "                 [--bench url|path|generated:long [--bench-json out.json] [--bench-scenarios load,idle,hover,scroll,jump,resize]\n"
+    "                  [--bench-repeat N] [--bench-expect-idle] [--verbose]]\n";
 
 struct Options {
   std::string url, userAgent, smokePng;
+  bool bench = false, benchExpectIdle = false;
+  std::string benchJson, benchScenarios;
+  int benchRepeat = 1;
   int width = 1280, height = 800;
   bool noJs = false, smoke = false, verbose = false, dummyDriver = false;
   int exitAfterFrames = 0;
@@ -83,6 +93,13 @@ Options parseArgs(int argc, char** argv) {
       else throw UsageError{"--log-level is error, warn or info"};
     } else if (a == "--smoke") o.smoke = true;
     else if (a == "--smoke-png") o.smokePng = need(i, "--smoke-png");
+    else if (a == "--bench") {
+      o.bench = true;
+      o.url = need(i, "--bench");
+    } else if (a == "--bench-json") o.benchJson = need(i, "--bench-json");
+    else if (a == "--bench-scenarios") o.benchScenarios = need(i, "--bench-scenarios");
+    else if (a == "--bench-repeat") o.benchRepeat = std::max(1, std::atoi(need(i, "--bench-repeat")));
+    else if (a == "--bench-expect-idle") o.benchExpectIdle = true;
     else if (a == "--verbose") o.verbose = true;
     else if (a == "--sdl-dummy") o.dummyDriver = true;  // the real SDL path on SDL's dummy video driver (tests, no display)
     else if (a == "--exit-after-frames") o.exitAfterFrames = std::atoi(need(i, "--exit-after-frames"));
@@ -91,7 +108,10 @@ Options parseArgs(int argc, char** argv) {
     else if (!o.url.empty()) throw UsageError{"unexpected extra argument " + a};
     else o.url = a;
   }
-  if (!o.smoke && (!o.smokePng.empty() || o.verbose)) throw UsageError{"--smoke-png and --verbose belong to --smoke"};
+  if (!o.smoke && !o.smokePng.empty()) throw UsageError{"--smoke-png belongs to --smoke"};
+  if (!o.smoke && !o.bench && o.verbose) throw UsageError{"--verbose belongs to --smoke or --bench"};
+  if (o.smoke && o.bench) throw UsageError{"--smoke and --bench are separate runs"};
+  if (!o.bench && (!o.benchJson.empty() || !o.benchScenarios.empty() || o.benchExpectIdle)) throw UsageError{"the --bench-* options belong to --bench"};
   return o;
 }
 
@@ -164,14 +184,26 @@ int run(int argc, char** argv) {
   options.scriptingEnabled = !o.noJs;
   options.userAgent = o.userAgent;
   options.logLevel = o.logLevel;
-  options.smoke = o.smoke;
+  options.smoke = o.smoke || o.bench;
   options.dummyVideoDriver = o.dummyDriver;
-  options.executablePath = o.smoke ? std::string() : executablePath(argv[0]);
-  const bool dark = o.scheme == "dark" || (o.scheme == "system" && !o.smoke && systemPrefersDark());
+  options.executablePath = options.smoke ? std::string() : executablePath(argv[0]);
+  const bool dark = o.scheme == "dark" || (o.scheme == "system" && !options.smoke && systemPrefersDark());
   options.colorScheme = dark ? web::css::MediaEnvironment::ColorScheme::Dark : web::css::MediaEnvironment::ColorScheme::Light;
 
-  if (o.scheme == "system" && !o.smoke) options.appearanceProbe = systemPrefersDark;
+  if (o.scheme == "system" && !options.smoke) options.appearanceProbe = systemPrefersDark;
   web::browser::InteractiveWindow window(options);
+  if (o.bench) {
+    // The interactive window on an in-memory surface at 2x (a Retina display), driven through its own event loop.
+    window.attachPresenter(web::browser::createOffscreenPresenter(web::gfx::IntSize(o.width, o.height), 2.0f));
+    web::browser::BenchOptions bench;
+    bench.url = o.url;
+    bench.jsonPath = o.benchJson;
+    if (!o.benchScenarios.empty()) bench.scenarios = o.benchScenarios;
+    bench.repeat = o.benchRepeat;
+    bench.expectIdle = o.benchExpectIdle;
+    bench.verbose = o.verbose;
+    return web::browser::runBench(window, bench);
+  }
   if (o.smoke) {
     // The scripted check runs on an in-memory surface at 2x, as a Retina display: no window, no display needed.
     window.attachPresenter(web::browser::createOffscreenPresenter(web::gfx::IntSize(o.width > 1280 ? 1280 : o.width, o.height > 800 ? 800 : o.height), 2.0f));

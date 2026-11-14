@@ -80,6 +80,14 @@ class PageClient {
 
 enum class LifecycleTarget : uint8_t { Style, LayoutTree, Layout, PrePaint, Paint };
 
+// Wall time (ms) of the parts of the last updateRendering, for html_view --bench.
+struct RenderingTimes {
+  double script = 0;               // steps 2-9 and 11-16: events, animations, rAF callbacks, observers
+  double style = 0, layout = 0;    // step 10
+  double prePaint = 0, paint = 0;  // step 17 (interactive): property trees, then the display list
+  double client = 0;               // PageClient::didRenderFrame
+};
+
 class Page {
  public:
   Page(const PageSettings&, PageClient* client);
@@ -107,6 +115,7 @@ class Page {
   // ARCHITECTURE.md §8.4 "update the rendering" for every fully active document, at `frameTimeMs` (loop time).
   void updateRendering(double frameTimeMs);
   bool isRenderingNeeded() const;
+  const RenderingTimes& lastRenderingTimes() const { return renderingTimes_; }
   bool isLoadComplete() const;  // top document load event fired (or the load failed)
   bool loadFailed() const;
   bool isNetworkIdle() const;
@@ -150,6 +159,7 @@ class Page {
   TaskGroup tasks_;  // page-level tasks (retired frame destruction)
   IdlePeriod idlePeriod_;
   bool tornDown_ = false;
+  RenderingTimes renderingTimes_;
 };
 
 }  // namespace web::browser

@@ -21,4 +21,8 @@ if(CPP_HTML_BUILD_TESTS)
   add_test(NAME html_view_smoke COMMAND html_view --smoke)
   add_test(NAME html_view_sdl_dummy COMMAND html_view --sdl-dummy --exit-after-frames 3 "${_hello}")
   set_tests_properties(html_view_smoke_hello html_view_smoke html_view_sdl_dummy PROPERTIES LABELS "smoke" TIMEOUT 120)
+  # The frame benchmark on a generated long page: the damage-tracked surface must equal a full repaint after the hovers,
+  # scrolls, jump and resize, and the idle page must render no frame (no timing assertions).
+  add_test(NAME html_view_bench COMMAND html_view --bench generated:long --bench-expect-idle)
+  set_tests_properties(html_view_bench PROPERTIES LABELS "smoke" TIMEOUT 180)
 endif()

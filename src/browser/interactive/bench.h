@@ -1,0 +1,32 @@
+// html_view --bench: frame timings of the interactive window on an offscreen surface (no display). It drives the window
+// through run()'s own loop (InteractiveWindow::runLoop) with SDL events queued on the OffscreenPresenter, and reports per
+// scenario the frames, their wall time (p50 / p95 / max) split by phase, and the process CPU time (all threads):
+//   load    open the page, until the load event, an idle network and no pending frame (time to the first frame too)
+//   idle    2 s with nothing happening: an idle page renders no frame and uses next to no CPU
+//   hover   20 mouse moves over the links in the viewport
+//   scroll  40 wheel steps of 100 CSS px down, then 40 up (trackpad pixel deltas, applied at once)
+//   jump    the End key: an animated scroll to the bottom of the page
+//   resize  the window shrinks once
+// After the scrolls, the jump, the hovers and the resize it checks that the damage-tracked surface equals a full repaint
+// (InteractiveWindow::fullRepaintDifference). See docs/design/browser.md §8.
+#pragma once
+
+#include <string>
+
+namespace web::browser {
+
+class InteractiveWindow;
+
+struct BenchOptions {
+  std::string url;         // a URL or path; "generated:long" writes a long text page with links and loads that
+  std::string jsonPath;    // also write the results as JSON here
+  std::string scenarios = "load,idle,hover,scroll,jump,resize";  // a comma-separated subset (load always runs)
+  int repeat = 1;          // run the hover, scroll and jump scenarios this many times (profiling)
+  bool expectIdle = false; // fail when the idle scenario renders a frame
+  bool verbose = false;    // print every frame
+};
+
+// Returns the process exit code: 0 when the page loaded and every repaint check passed, 1 otherwise.
+int runBench(InteractiveWindow& window, const BenchOptions& options);
+
+}  // namespace web::browser

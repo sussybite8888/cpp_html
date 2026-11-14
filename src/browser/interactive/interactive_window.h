@@ -50,6 +50,9 @@ class InteractiveWindow final : public PageClient {
   // the address field focused. Does not wait for the load.
   bool open(const std::string& urlOrPath, std::string* error);
   int run();  // the event loop; returns the process exit code
+  // run()'s loop until `done` returns true (checked every turn) or `seconds` pass; false on a timeout, quit or teardown.
+  // html_view --bench drives the offscreen window through it, with events queued on the OffscreenPresenter.
+  bool runLoop(const std::function<bool()>& done, double seconds);
   Page& page() { return *page_; }
 
   // --- driving the window without the OS loop (smoke test, unit tests) --------------------------------------------------
@@ -63,8 +66,8 @@ class InteractiveWindow final : public PageClient {
 
   // --- inspection -------------------------------------------------------------------------------------------------------
   // Paints the last display list from scratch and counts the pixels where that differs from what the incremental updates left on
-  // the surface (always 0 unless the damage tracking misses something).
-  uint64_t fullRepaintDifference();
+  // the surface (always 0 unless the damage tracking misses something); `where` receives their bounds (device px).
+  uint64_t fullRepaintDifference(gfx::IntRect* where = nullptr);
   AddressStrip& strip() { return strip_; }
   Presenter* presenter() { return presenter_.get(); }
   float deviceScaleFactor() const { return dsf_; }
@@ -77,6 +80,21 @@ class InteractiveWindow final : public PageClient {
     uint64_t frames = 0, partialRasters = 0, fullRasters = 0, scrollBlits = 0, rasterPixels = 0, uploadedPixels = 0, presents = 0;
   };
   const Stats& stats() const { return stats_; }
+  // Wall time (ms) of one rendered frame and of the work that led to it since the previous one, for html_view --bench.
+  struct FrameTimes {
+    double input = 0;      // SDL event handling (hit tests, DOM events, scroll offsets)
+    double tasks = 0;      // engine tasks: scripts, timers, parsing, network and image completions
+    RenderingTimes page;   // the rendering update; page.client is damage + raster + upload below
+    double damage = 0, raster = 0, upload = 0;
+    double strip = 0, present = 0;
+    double render = 0;     // renderNow from start to end
+    double total() const { return input + tasks + render; }
+    uint64_t rasterPixels = 0, uploadedPixels = 0;
+    size_t items = 0;      // items of the display list (child frame lists included)
+    bool scrollBlit = false, fullRaster = false;
+  };
+  void setFrameObserver(std::function<void(const FrameTimes&)> observer) { frameObserver_ = std::move(observer); }
+  bool frameRequested() const { return frameRequested_; }
   const std::string& cursorKeyword() const { return cursorKeyword_; }
 
   // PageClient
@@ -97,6 +115,7 @@ class InteractiveWindow final : public PageClient {
   void uploadStrip();
   void uploadAll();
   // events
+  void dispatchEvent(const SDL_Event&);
   void handleMouseMotion(const SDL_MouseMotionEvent&);
   void handleMouseButton(const SDL_MouseButtonEvent&);
   void handleWheel(const SDL_MouseWheelEvent&);
@@ -177,6 +196,8 @@ class InteractiveWindow final : public PageClient {
   std::vector<std::string> newWindows_;
   Stats stats_;
   std::string pendingURL_;
+  FrameTimes frameTimes_;  // the frame being prepared
+  std::function<void(const FrameTimes&)> frameObserver_;
 };
 
 }  // namespace web::browser

@@ -2,9 +2,12 @@
 // presenter.h. docs/design/browser.md §8: SDL_WINDOW_ALLOW_HIGHDPI, partial texture uploads, SDL_CreateSystemCursor, the
 // SDL clipboard, text input rectangle for the IME.
 #include <algorithm>
+#include <chrono>
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <thread>
 
 #include "browser/interactive/presenter.h"
 
@@ -156,7 +159,14 @@ class Offscreen final : public OffscreenPresenter {
   void setTextInputRect(const gfx::IntRect&) override {}
   void captureMouse(bool) override {}
   uint16_t modifierState() override { return mods_; }
-  bool waitEvent(SDL_Event*, double) override { return false; }
+  bool waitEvent(SDL_Event* out, double timeoutSeconds) override {
+    if (events_.empty() && timeoutSeconds > 0) std::this_thread::sleep_for(std::chrono::duration<double>(std::min(timeoutSeconds, 1.0)));
+    if (events_.empty()) return false;
+    *out = events_.front();
+    events_.pop_front();
+    return true;
+  }
+  void pushEvent(const SDL_Event& e) override { events_.push_back(e); }
   const std::string& title() const override { return title_; }
   const sdlinput::CursorChoice& cursor() const override { return cursor_; }
   int presentCount() const override { return presents_; }
@@ -175,6 +185,7 @@ class Offscreen final : public OffscreenPresenter {
   gfx::IntRect last_;
   int presents_ = 0, uploads_ = 0;
   uint16_t mods_ = 0;
+  std::deque<SDL_Event> events_;
 };
 
 }  // namespace
