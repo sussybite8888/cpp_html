@@ -252,10 +252,11 @@ RefPtr<gfx::BitmapImage> decodeGif(ByteSpan data) {
   size_t totalBytes = 0;
   std::vector<uint8_t> indices;
   for (const FrameInfo& f : s.frames) {
-    // Palette: local table, else global.
+    // Palette: local table, else global. Both are optional (GIF89a §18, §20); with neither, every index is out of range
+    // and paints opaque black while the transparent index stays transparent, as Chrome 157 decodes it (apple.com's
+    // 1x1 lazy-load placeholder R0lGODlhAQABAHAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw== is such a file).
     size_t tableOff = f.localTableOffset ? f.localTableOffset : s.globalTableOffset;
-    int entries = f.localTableOffset ? f.localTableEntries : s.globalTableEntries;
-    if (!tableOff) continue;  // no color table: Chrome treats the frame as undecodable
+    int entries = !tableOff ? 0 : f.localTableOffset ? f.localTableEntries : s.globalTableEntries;
     totalBytes += static_cast<size_t>(cw) * ch * 4;
     if (totalBytes > kMaxTotalFrameBytes) break;
 

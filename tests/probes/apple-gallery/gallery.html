@@ -1,0 +1,38 @@
+<!doctype html>
+<title>apple-gallery repro</title>
+<!-- Reduced from https://www.apple.com/ (endless-entertainment-gallery.built.js, 2026-11): the gallery's animation
+     system reads each element's computed transform through new DOMMatrix(getComputedStyle(el).transform), which is
+     the string 'none' for an untransformed element; the slider then puts item i at clientWidth * i. When DOMMatrix
+     threw on 'none', the gallery constructor stopped and every item stayed stacked on the first. -->
+<style>
+  body { margin: 0; overflow-x: hidden; }
+  .gallery { position: relative; display: flex; justify-content: center; margin-top: 20px; }
+  .container { position: relative; width: 300px; height: 100px; margin: 0; }
+  .item { position: absolute; width: 300px; height: 100%; display: flex; justify-content: center; }
+  .tile { width: 290px; height: 100%; }
+</style>
+<div class="gallery">
+  <ul class="container">
+    <li class="item" data-t="i1"><div class="tile" style="background: #c00"></div></li>
+    <li class="item" data-t="i2"><div class="tile" style="background: #0a0"></div></li>
+    <li class="item" data-t="i3"><div class="tile" style="background: #00c"></div></li>
+    <li class="item" data-t="i4"><div class="tile" style="background: #aa0"></div></li>
+    <li class="item" data-t="i5"><div class="tile" style="background: #0aa"></div></li>
+  </ul>
+</div>
+<!-- The gallery's lazy-load placeholder: a 1x1 GIF with no color table at all (Chrome decodes it; the engine used to
+     reject it as broken, so the tile backgrounds lost their 1:1 ratio and their height). -->
+<picture><source srcset="data:image/gif;base64,R0lGODlhAQABAHAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" media="(min-width:0px)">
+  <img data-t="placeholder" src="missing.jpg" alt="" style="display: block; width: 50px"></picture>
+<script>
+  const container = document.querySelector('.container');
+  const items = [...container.children];
+  // The animation system's cached values (KeyframeController.updateCachedValuesFromElement).
+  const cached = items.map((el) => new DOMMatrix(getComputedStyle(el).getPropertyValue('transform')));
+  // The slider (mountUpdate / wrapSlideItems): the last item wraps to the left of the first.
+  items.forEach((el, i) => {
+    const index = i === items.length - 1 ? -1 : i;
+    el.style.transform = `translate(${el.clientWidth * index + cached[i].m41}px, 0px)`;
+  });
+  container.style.transform = 'translate3d(0px, 0px, 0px)';
+</script>

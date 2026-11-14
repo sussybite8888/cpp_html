@@ -5,6 +5,11 @@
 #include <algorithm>
 #include <cmath>
 
+#include "css/parser/tokenizer.h"
+#include "css/properties/property_parser.h"
+#include "css/values/calc.h"
+#include "dom/geometry/dom_matrix.h"
+
 namespace web::style {
 
 namespace {
@@ -316,5 +321,89 @@ RefPtr<const css::CSSValue> TransformOperations::toCSSValue(const ComputedValueC
   for (const auto& op : operations()) items.push_back(op.toCSSValue(ctx));
   return css::CSSValueList::create(css::CSSValueList::Separator::Space, std::move(items));
 }
+
+// ---- DOMMatrix(string): Geometry Interfaces 1 "parse a string into an abstract matrix" ---------------------------
+
+namespace {
+
+using FN = css::FunctionName;
+
+// Step 4's "three-dimensional transform functions" (Transforms 2 §13.2), decided by name, not by value (Chrome:
+// translate3d(1px, 2px, 0) and scaleZ(1) give is2D false). Chrome counts rotateZ() as 2D (a 2D RotateTransformOperation).
+bool is3DFunction(FN n) {
+  return n == FN::Matrix3d || n == FN::Translate3d || n == FN::TranslateZ || n == FN::Scale3d || n == FN::ScaleZ ||
+         n == FN::Rotate3d || n == FN::RotateX || n == FN::RotateY || n == FN::Perspective;
+}
+
+// One argument as a context-free computed value, or null when it needs context. Step 2 fails a <length> without an
+// absolute unit; Blink (TransformBuilder::HasRelativeLengths) also fails translate percentages, which need a box,
+// while scale() percentages are numbers. Math functions are evaluated without context (relative units, percentages
+// and sibling functions fail, as in Chrome: translate(calc(10px + 1em)) and translate(calc(10px * sibling-index())) throw).
+RefPtr<const css::CSSValue> contextFreeArgument(const css::CSSValue& v, FN fn) {
+  bool isScale = fn == FN::Scale || fn == FN::ScaleX || fn == FN::ScaleY || fn == FN::ScaleZ || fn == FN::Scale3d;
+  double value = 0;
+  css::Unit unit = css::Unit::Number;
+  if (v.is<css::CSSNumericValue>()) {
+    const auto& n = v.to<css::CSSNumericValue>();
+    if (n.unit() == css::Unit::Percentage) return isScale ? RefPtr<const css::CSSValue>(&v) : nullptr;
+    if (css::categoryOf(n.unit()) != css::UnitCategory::Number && !css::isAbsolute(n.unit())) return nullptr;
+    value = css::toCanonical(n.value(), n.unit());
+    unit = css::categoryOf(n.unit()) == css::UnitCategory::Length ? css::Unit::Px
+           : css::categoryOf(n.unit()) == css::UnitCategory::Angle ? css::Unit::Deg : n.unit();
+  } else if (v.is<css::CSSCalcValue>()) {
+    const css::CalcType type = v.to<css::CSSCalcValue>().type();
+    std::optional<double> d = css::evaluateContextFree(v.to<css::CSSCalcValue>().root());
+    if (!d) return nullptr;
+    value = *d;
+    if (type.matches(css::UnitCategory::Length, false)) unit = css::Unit::Px;
+    else if (type.matches(css::UnitCategory::Angle, false)) unit = css::Unit::Deg;
+    else if (!type.isNumber()) return nullptr;
+  } else {
+    return RefPtr<const css::CSSValue>(&v);   // perspective(none)
+  }
+  // Transforms 2 §13.1 perspective(): a depth under 1px is treated as 1px (Chrome: perspective(0) gives m34 = -1).
+  if (fn == FN::Perspective && unit == css::Unit::Px) value = std::max(1.0, value);
+  return css::CSSNumericValue::create(value, unit);
+}
+
+}  // namespace
+
+bool parseTransformListToMatrix(const String& transformList, dom::MatrixData& out) {
+  out = dom::MatrixData{};
+  // Step 1: the empty string is matrix(1, 0, 0, 1, 0, 0), the identity.
+  if (transformList.isEmpty()) return true;
+  // Step 2: the grammar of the transform property. A CSS-wide keyword or var() is not a <transform-list> or none.
+  RefPtr<const css::TokenizedText> text = css::TokenizedText::tokenize(transformList.view());
+  RefPtr<const css::CSSValue> parsed = css::parseLonghandValue(css::PropertyId::Transform, text->range(), css::ParserContext{});
+  if (!parsed) return false;
+  if (parsed->isKeyword(css::Keyword::None)) return true;   // step 3: none is the identity
+  css::CSSValueVector items = parsed->is<css::CSSValueList>() ? parsed->to<css::CSSValueList>().items()
+                                                              : css::CSSValueVector{parsed};
+  css::CSSValueVector resolved;
+  bool is2D = true;
+  for (const auto& item : items) {
+    if (!item || !item->is<css::CSSFunctionValue>()) return false;
+    const auto& f = item->to<css::CSSFunctionValue>();
+    css::CSSValueVector args;
+    for (const auto& a : f.items()) {
+      RefPtr<const css::CSSValue> r = a ? contextFreeArgument(*a, f.name()) : nullptr;
+      if (!r) return false;
+      args.push_back(std::move(r));
+    }
+    is2D = is2D && !is3DFunction(f.name());
+    resolved.push_back(css::CSSFunctionValue::create(f.name(), std::move(args)));
+  }
+  bool ok = true;
+  TransformOperations ops = TransformOperations::fromComputedValue(
+      *css::CSSValueList::create(css::CSSValueList::Separator::Space, std::move(resolved)), ok);
+  if (!ok) return false;
+  // Steps 5-6: post-multiply the matrices of the functions from left to right (column-major is DOMMatrix's m11..m44).
+  const gfx::Transform matrix = ops.toMatrix(0, 0);
+  std::copy(matrix.columnMajor().begin(), matrix.columnMajor().end(), out.m);
+  out.is2D = is2D;   // step 4
+  return true;
+}
+
+void installTransformListParser() { dom::setTransformListParser(&parseTransformListToMatrix); }
 
 }  // namespace web::style

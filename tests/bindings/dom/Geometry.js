@@ -84,8 +84,8 @@ test(function() {
   assert_equals(ro.e, 3);
 }, 'DOMMatrix construction and attributes');
 
-// DOMMatrix(string) parses a CSS <transform-list> through the hook the css module installs.
-test_skip_until('props-effects-animation', function() {
+// DOMMatrix(string) parses a CSS <transform-list> through the hook style installs at engine initialisation.
+test(function() {
   assert_equals(new DOMMatrix('translate(10px, 20px)').e, 10);
   assert_throws_dom('SyntaxError', function() { new DOMMatrix('bogus(1)'); });
 }, 'DOMMatrix from a CSS transform string');

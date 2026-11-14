@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "css/properties/property_parser.h"
 #include "css/properties/property_registry.h"
 #include "dom/document.h"
+#include "dom/geometry/dom_matrix.h"
 #include "dom/element.h"
 #include "framework/test.h"
 #include "html/elements/html_element.h"
@@ -186,6 +188,50 @@ TEST(EffectsTypes, TransformFunctionsAreCanonicalPrimitives) {
   EXPECT_TRUE(pageWith("transform: none")->style("p").transform().empty());
   // The resolved value without a layout object is `none`; the matrix comes from layout.
   EXPECT_EQ(page->computed("p", "transform"), "none");
+}
+
+// Geometry Interfaces 1 "parse a string into an abstract matrix" (DOMMatrix(string)); expected values from Chrome 157
+// (tests/probes/apple-gallery/strings.chrome.json).
+TEST(EffectsTypes, DOMMatrixTransformListParser) {
+  auto parse = [](const char* s) {
+    dom::MatrixData m;
+    m.m[0] = 42;   // overwritten on success
+    return parseTransformListToMatrix(String(s), m) ? std::optional<dom::MatrixData>(m) : std::nullopt;
+  };
+  auto affine = [](const std::optional<dom::MatrixData>& m, double a, double b, double c, double d, double e, double f) {
+    ASSERT_TRUE(m.has_value());
+    EXPECT_TRUE(m->is2D);
+    EXPECT_NEAR(m->m[0], a, 1e-12);
+    EXPECT_NEAR(m->m[1], b, 1e-12);
+    EXPECT_NEAR(m->m[4], c, 1e-12);
+    EXPECT_NEAR(m->m[5], d, 1e-12);
+    EXPECT_NEAR(m->m[12], e, 1e-12);
+    EXPECT_NEAR(m->m[13], f, 1e-12);
+  };
+  for (const char* identity : {"", "none", " NONE ", "matrix(1, 0, 0, 1, 0, 0)", "translate(0)"}) affine(parse(identity), 1, 0, 0, 1, 0, 0);
+  affine(parse("translate(10px, 20px)"), 1, 0, 0, 1, 10, 20);
+  affine(parse("translateX(1in) translateY(2cm)"), 1, 0, 0, 1, 96, 75.5905532836914);   // lengths are floats, as in Chrome
+  affine(parse("translate(calc(1in + 2px))"), 1, 0, 0, 1, 98, 0);
+  affine(parse("scale(50%)"), 0.5, 0, 0, 0.5, 0, 0);
+  affine(parse("scale(2) translate(10px)"), 2, 0, 0, 2, 20, 0);   // post-multiplied left to right
+  affine(parse("rotate(calc(1turn / 8))"), 0.7071067811865476, 0.7071067811865476, -0.7071067811865476, 0.7071067811865476, 0, 0);
+  affine(parse("skew(10deg, 20deg)"), 1, 0.36397023426620234, 0.17632698070846498, 1, 0, 0);
+  affine(parse("rotateZ(1rad)"), 0.5403023058681397, 0.8414709848078965, -0.8414709848078965, 0.5403023058681397, 0, 0);
+  // Step 4: a 3D function makes the matrix 3D whatever its values.
+  for (const char* s : {"translate3d(1px, 2px, 0)", "scaleZ(1)", "rotateX(0)", "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)"}) {
+    auto m = parse(s);
+    ASSERT_TRUE(m.has_value());
+    EXPECT_FALSE(m->is2D);
+  }
+  EXPECT_EQ(parse("translateZ(5px)")->m[14], 5.0);
+  EXPECT_EQ(parse("perspective(100px)")->m[11], -0.01);
+  EXPECT_EQ(parse("perspective(0)")->m[11], -1.0);   // a depth under 1px is 1px
+  // Step 2: not a <transform-list> or none, a keyword other than none, or a length that needs context.
+  for (const char* bad : {" ", "inherit", "initial", "none none", "translate(10px) none", "bogus(1)", "translate(",
+                          "translate(5)", "translate(10px, 20px) !important", "translate(1px);", "translate(var(--x))",
+                          "translate(10%)", "translate(1em)", "translate(1rem)", "translate(1vw)", "translate(1cqw)",
+                          "translate(calc(10px + 1em))", "translate(calc(10% + 5px))", "translate(calc(10px * sibling-index()))"})
+    EXPECT_FALSE(parse(bad).has_value()) << bad;
 }
 
 TEST(EffectsTypes, OpacityIsClampedAndComposite) {

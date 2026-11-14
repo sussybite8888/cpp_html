@@ -87,3 +87,18 @@ gfx::Transform computeTransform(const TransformOperations& transform, const std:
 RefPtr<const css::CSSValue> matrixCSSValue(const gfx::Transform&);
 
 }  // namespace web::style
+
+namespace web::dom {
+struct MatrixData;
+}
+
+namespace web::style {
+
+// Geometry Interfaces 1 "parse a string into an abstract matrix" (§6, DOMMatrix), the parser behind DOMMatrix(string),
+// WebKitCSSMatrix(string) and setMatrixValue(): false (the caller throws SyntaxError) on a value that is not a
+// <transform-list> or `none`, or that has a length needing context (relative units, translate percentages).
+bool parseTransformListToMatrix(const String& transformList, dom::MatrixData& out);
+// Installs it into dom (dom::setTransformListParser); called by browser::initializeEngine().
+void installTransformListParser();
+
+}  // namespace web::style

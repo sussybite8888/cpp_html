@@ -9,6 +9,7 @@
 #include "html/elements/interactive/close_watcher.h"
 #include "html/elements/scripting/document_apis.h"
 #include "html/mathml/mathml_element.h"
+#include "style/types/transforms.h"
 #include "svg/registration.h"
 #include "unicode/properties.h"
 
@@ -48,6 +49,7 @@ void initializeEngine() {
   html::registerMathMLElements();
   svg::registerSVGModule();
   canvas2d::registerCanvasContexts();
+  style::installTransformListParser();   // DOMMatrix(string) (dom cannot depend on css or style)
   registerViewTransitions();
   html::setWindowOpenHook(&openFromDocument);
   html::setHistoryActionActivationQuery(&hasHistoryActionActivation);

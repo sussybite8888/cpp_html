@@ -289,6 +289,25 @@ TEST(Gif, LocalColorTableAndHeaderAnimated) {
   EXPECT_EQ(px(img->firstFrame(), 0, 0) >> 24, 0x12u);
 }
 
+// GIF89a §18, §20: both color tables are optional. Chrome 157 decodes a frame with neither (apple.com's 1x1 lazy-load
+// placeholder): naturalWidth 1, the transparent index transparent, any other index opaque black.
+TEST(Gif, NoColorTable) {
+  Bytes gif = {0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x70, 0x00, 0x00,   // header, no global table
+               0x21, 0xF9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00,                                  // GCE: transparent index 0
+               0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,                      // 1x1 frame, no local table
+               0x02, 0x02, 0x44, 0x01, 0x00, 0x3B};                                             // index 0
+  auto h = readGifHeader(gif);
+  ASSERT_OR_RETURN(h);
+  EXPECT_EQ(h->width, 1);
+  auto img = decodeGif(gif);
+  ASSERT_OR_RETURN(img);
+  EXPECT_EQ(px(img->firstFrame(), 0, 0), 0u);
+  gif[16] = 0x00;   // no transparency: index 0 is out of range, opaque black
+  img = decodeGif(gif);
+  ASSERT_OR_RETURN(img);
+  EXPECT_EQ(px(img->firstFrame(), 0, 0), rgba(0, 0, 0));
+}
+
 TEST(Gif, TruncatedAndCorruptNeverCrash) {
   GifBuilder g(8, 8, kPal, 0);
   for (int f = 0; f < 3; ++f) {
