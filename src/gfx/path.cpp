@@ -1094,7 +1094,25 @@ CoverageMask rasterizeCoverage(const std::vector<std::vector<Point>>& polygons, 
 
 CoverageMask rasterizePath(const Path& path, const AffineTransform& transform, FillRule rule, const IntRect& bounds) {
   if (path.isEmpty()) return {};
-  return rasterizeCoverage(path.transformed(transform).flatten(0.1f), rule, bounds);
+  // The path is flattened and rasterized relative to a whole device pixel at its own top left, so a shape's coverage does not
+  // depend on where on the surface it lands: moved by whole device pixels it gives the same mask moved (curve points computed
+  // at large coordinates round differently). The interactive window's scroll blit relies on that.
+  const Rect local = path.bounds();
+  double minX = std::numeric_limits<double>::infinity(), minY = minX;
+  for (int corner = 0; corner < 4; ++corner) {
+    const double x = (corner & 1) ? static_cast<double>(local.x) + local.width : local.x;
+    const double y = (corner & 2) ? static_cast<double>(local.y) + local.height : local.y;
+    minX = std::min(minX, transform.a * x + transform.c * y + transform.e);
+    minY = std::min(minY, transform.b * x + transform.d * y + transform.f);
+  }
+  if (!std::isfinite(minX) || !std::isfinite(minY) || std::fabs(minX) > 1e7 || std::fabs(minY) > 1e7)
+    return rasterizeCoverage(path.transformed(transform).flatten(0.1f), rule, bounds);
+  const int ox = static_cast<int>(std::floor(minX)), oy = static_cast<int>(std::floor(minY));
+  CoverageMask mask = rasterizeCoverage(path.transformed(AffineTransform::translation(-ox, -oy) * transform).flatten(0.1f), rule,
+                                        IntRect(bounds.x - ox, bounds.y - oy, bounds.width, bounds.height));
+  mask.rect.x += ox;
+  mask.rect.y += oy;
+  return mask;
 }
 
 }  // namespace web::gfx
