@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -114,11 +115,13 @@ class InteractiveWindow final : public PageClient {
   void uploadPage(const gfx::IntRect& deviceRect);
   void uploadStrip();
   void uploadAll();
+  void moveSurfacePixels(const ScrollBlit&);
   // events
   void dispatchEvent(const SDL_Event&);
   void handleMouseMotion(const SDL_MouseMotionEvent&);
   void handleMouseButton(const SDL_MouseButtonEvent&);
   void handleWheel(const SDL_MouseWheelEvent&);
+  void flushWheel();
   void handleKey(const SDL_KeyboardEvent&);
   void handleText(const SDL_TextInputEvent&);
   void handleEditing(const SDL_TextEditingEvent&);
@@ -187,6 +190,7 @@ class InteractiveWindow final : public PageClient {
   bool havePendingKey_ = false;
   bool composing_ = false, compositionEndPending_ = false;
   sdlinput::WheelMapper wheel_;
+  std::optional<PlatformWheelEvent> pendingWheel_;  // wheel events of this turn, summed (handleWheel)
   std::string cursorKeyword_ = "auto";
   bool cursorDirty_ = true;
   sdlinput::CursorChoice shownCursor_;
@@ -197,6 +201,7 @@ class InteractiveWindow final : public PageClient {
   Stats stats_;
   std::string pendingURL_;
   FrameTimes frameTimes_;  // the frame being prepared
+  std::vector<uint8_t> scrollPixels_;  // moveSurfacePixels' copy of the moved rows
   std::function<void(const FrameTimes&)> frameObserver_;
 };
 

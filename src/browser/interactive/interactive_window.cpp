@@ -147,6 +147,9 @@ void InteractiveWindow::buildSurface() {
   pageExt_ = std::make_unique<gfx::ExtCanvas>(*pageCanvas_);
   stripExt_ = std::make_unique<gfx::ExtCanvas>(*stripCanvas_);
   pageExt_->clear(gfx::Color::white());
+  // Paint only what the viewport shows (Frame::setCaptureRect: the paint cull rect, viewport space): a long page's display
+  // list, its diff and its raster then cost what one screen holds. A scroll paints again anyway.
+  page_->mainFrame().setCaptureRect(gfx::Rect(0, 0, static_cast<float>(viewport_.width), static_cast<float>(viewport_.height)));
   presenter_->resizeSurface(gfx::IntSize(std::max(output.width, pagePixels_.width), std::max(output.height, pagePixels_.height + stripPixels_)));
   damage_.reset();
   strip_.setWidth(static_cast<float>(window_.width));
@@ -164,22 +167,53 @@ void InteractiveWindow::relayout() {
   renderNow();
 }
 
+// The presenter reads the rows straight out of the canvas (cpp_canvas's pixelData: straight-alpha RGBA after everything
+// recorded has run), with no copy of its own in between.
 void InteractiveWindow::uploadPage(const gfx::IntRect& r) {
   gfx::IntRect clipped = r.intersection(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height));
   if (clipped.isEmpty()) return;
-  RefPtr<gfx::Bitmap> bitmap = pageExt_->readPixels(clipped);
-  if (!bitmap) return;
-  presenter_->upload(gfx::IntRect(clipped.x, clipped.y + stripPixels_, clipped.width, clipped.height), bitmap->data(), static_cast<int>(bitmap->stride()));
+  const uint8_t* pixels = pageCanvas_->pixelData();
+  const size_t stride = static_cast<size_t>(pageCanvas_->pixelWidth()) * 4;
+  presenter_->upload(gfx::IntRect(clipped.x, clipped.y + stripPixels_, clipped.width, clipped.height),
+                     pixels + static_cast<size_t>(clipped.y) * stride + static_cast<size_t>(clipped.x) * 4, static_cast<int>(stride));
   stats_.uploadedPixels += static_cast<uint64_t>(clipped.width) * clipped.height;
   presentNeeded_ = true;
 }
 
 void InteractiveWindow::uploadStrip() {
-  RefPtr<gfx::Bitmap> bitmap = stripExt_->readPixels(gfx::IntRect(0, 0, stripCanvas_->width(), stripCanvas_->height()));
-  if (!bitmap) return;
-  presenter_->upload(gfx::IntRect(0, 0, bitmap->width(), bitmap->height()), bitmap->data(), static_cast<int>(bitmap->stride()));
-  stats_.uploadedPixels += static_cast<uint64_t>(bitmap->width()) * bitmap->height();
+  const uint8_t* pixels = stripCanvas_->pixelData();
+  const int width = stripCanvas_->pixelWidth(), height = stripCanvas_->pixelHeight();
+  presenter_->upload(gfx::IntRect(0, 0, width, height), pixels, width * 4);
+  stats_.uploadedPixels += static_cast<uint64_t>(width) * height;
   presentNeeded_ = true;
+}
+
+// Scrolling: the pixels already on the surface move by the blit. They are copied once and written back with cpp_canvas's
+// device blit; that is an exact replace for opaque pixels, which every pixel of the page surface is (each raster starts
+// with the opaque base background). Anything else takes the general replace (writePixels).
+void InteractiveWindow::moveSurfacePixels(const ScrollBlit& b) {
+  const gfx::IntRect from(b.dest.x - b.dx, b.dest.y - b.dy, b.dest.width, b.dest.height);
+  if (from.isEmpty() || !gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height).contains(from)) return;
+  const uint8_t* pixels = pageCanvas_->pixelData();
+  const size_t stride = static_cast<size_t>(pageCanvas_->pixelWidth()) * 4, row = static_cast<size_t>(from.width) * 4;
+  scrollPixels_.resize(row * static_cast<size_t>(from.height));
+  uint8_t alpha = 255;
+  for (int y = 0; y < from.height; ++y) {
+    const uint8_t* source = pixels + static_cast<size_t>(from.y + y) * stride + static_cast<size_t>(from.x) * 4;
+    uint8_t* out = scrollPixels_.data() + static_cast<size_t>(y) * row;
+    std::memcpy(out, source, row);
+    for (size_t i = 3; i < row; i += 4) alpha &= out[i];
+  }
+  if (alpha == 255) {
+    pageCanvas_->save();
+    pageCanvas_->resetTransform();
+    pageCanvas_->setGlobalAlpha(1);
+    pageCanvas_->blitDevice(scrollPixels_.data(), from.width, from.height, b.dest.x, b.dest.y);
+    pageCanvas_->restore();
+    return;
+  }
+  auto moved = makeRef<gfx::Bitmap>(from.width, from.height, std::vector<uint8_t>(scrollPixels_.begin(), scrollPixels_.end()));
+  pageExt_->writePixels(*moved, gfx::IntPoint(b.dest.x, b.dest.y));
 }
 
 void InteractiveWindow::uploadAll() {
@@ -200,9 +234,7 @@ void InteractiveWindow::paintPage(RefPtr<const paint::DisplayList> list) {
   const uint64_t rasterBefore = stats_.rasterPixels, uploadBefore = stats_.uploadedPixels;
   if (damage.blit) {
     // Scrolling: the pixels already on the surface move; the exposed strip and whatever else changed are painted below.
-    const ScrollBlit& b = *damage.blit;
-    RefPtr<gfx::Bitmap> moved = pageExt_->readPixels(gfx::IntRect(b.dest.x - b.dx, b.dest.y - b.dy, b.dest.width, b.dest.height));
-    if (moved) pageExt_->writePixels(*moved, gfx::IntPoint(b.dest.x, b.dest.y));
+    moveSurfacePixels(*damage.blit);
     ++stats_.scrollBlits;
   }
   for (const gfx::IntRect& rect : damage.rects) {
@@ -286,6 +318,7 @@ void InteractiveWindow::requestFrame() {
 void InteractiveWindow::renderNow() {
   if (!page_ || page_->isTornDown() || !presenter_) return;
   if (relayoutNeeded_) return relayout();
+  flushWheel();
   const double start = nowSeconds();
   frameRequested_ = false;
   nextFrameTime_ = start + kFrameInterval;
@@ -312,6 +345,7 @@ void InteractiveWindow::step() {
   if (!page_ || page_->isTornDown() || !presenter_) return;
   const double now = nowSeconds();
   strip_.setTime(now);
+  flushWheel();
   flushComposition();
   if (relayoutNeeded_) relayout();
   EventLoop& loop = page_->eventLoop();
@@ -608,6 +642,7 @@ void InteractiveWindow::handleEvent(const SDL_Event& e) {
 }
 
 void InteractiveWindow::dispatchEvent(const SDL_Event& e) {
+  if (e.type != SDL_MOUSEWHEEL) flushWheel();
   switch (e.type) {
     case SDL_QUIT: quit_ = true; break;
     case SDL_WINDOWEVENT: handleWindow(e.window); break;
@@ -747,11 +782,30 @@ void InteractiveWindow::handleMouseButton(const SDL_MouseButtonEvent& e) {
   requestFrame();
 }
 
+// Wheel events that arrive together (a trackpad sends one every few ms) reach the page as one, as Chrome coalesces them
+// before each frame: one hit test, one wheel event and one scroll instead of one per SDL event. They are sent before the
+// next event of another kind, the next turn's tasks and the next frame (flushWheel).
 void InteractiveWindow::handleWheel(const SDL_MouseWheelEvent& e) {
   if (e.mouseY < AddressStrip::kHeight) return;
   PlatformWheelEvent w = wheel_.map(e, toPage(e.mouseX, e.mouseY), buttons_, sdlinput::modifiersFrom(mods_), nowSeconds());
+  if (pendingWheel_ && pendingWheel_->precise == w.precise && pendingWheel_->position == w.position && pendingWheel_->modifiers == w.modifiers &&
+      pendingWheel_->buttons == w.buttons) {
+    pendingWheel_->deltaX += w.deltaX;
+    pendingWheel_->deltaY += w.deltaY;
+    return;
+  }
+  flushWheel();
+  pendingWheel_ = w;
+}
+
+void InteractiveWindow::flushWheel() {
+  if (!pendingWheel_ || !page_ || page_->isTornDown()) return;
+  const double mark = monotonicNow();
+  const PlatformWheelEvent w = *pendingWheel_;
+  pendingWheel_.reset();
   page_->mainFrame().eventHandler().handleWheel(w);
   requestFrame();  // a scroll offset change does not ask for an update itself
+  frameTimes_.input += millisSince(mark);
 }
 
 void InteractiveWindow::flushComposition() {
