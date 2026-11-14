@@ -40,7 +40,7 @@ struct SVGTextBuilder {
 };
 
 // Characters beyond this many are not laid out (hostile documents stay bounded).
-constexpr size_t kMaxSVGTextChars = 1u << 20;
+constexpr size_t kMaxSVGTextChars = 1u << 18;
 
 void collectSVGText(const SVGElement& text, SVGTextBuilder&);
 void shapeSVGText(SVGTextBuilder&);

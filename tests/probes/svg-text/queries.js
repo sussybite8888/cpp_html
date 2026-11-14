@@ -1,5 +1,6 @@
 // svg-text probe: SVGTextContentElement queries and getBBox of the text layouts in queries.html (Chrome reference for
-// src/svg/test/svg_text_test.cpp, which renders the same page and compares every number).
+// src/svg/test/svg_text_test.cpp, which renders the same page and compares every number). Each entry is a JSON string so
+// the reference stays one line per element.
 await new Promise((r) => setTimeout(r, 50));
 var r = (v) => Math.round(v * 1000) / 1000;
 var rect = (b) => [r(b.x), r(b.y), r(b.width), r(b.height)];
@@ -14,10 +15,10 @@ for (var e of document.querySelectorAll('text, tspan, textPath')) {
   }
   o.chars = chars;
   if (o.n > 2) o.sub12 = r(e.getSubStringLength(1, 2));
-  out[e.id] = o;
+  out[e.id] = JSON.stringify(o);
 }
 var t = document.getElementById('plain');
 var p0 = t.getStartPositionOfChar(1);
-out.charAt = [t.getCharNumAtPosition({x: p0.x + 1, y: p0.y - 5}), t.getCharNumAtPosition({x: 0, y: 0}),
-              document.getElementById('nested').getCharNumAtPosition({x: 30, y: 232})];
+out.charAt = JSON.stringify([t.getCharNumAtPosition({x: p0.x + 1, y: p0.y - 5}), t.getCharNumAtPosition({x: 0, y: 0}),
+              document.getElementById('nested').getCharNumAtPosition({x: 30, y: 232})]);
 return out;

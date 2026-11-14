@@ -100,6 +100,8 @@ struct Page {
   }
 };
 
+std::shared_ptr<const SVGTextLayout> layoutOf(Page& p, const char* id) { return svgTextLayoutFor(static_cast<SVGElement&>(p.el(id))); }
+
 gfx::DoubleRect bbox(SVGTextContentElement& e) {
   RefPtr<dom::DOMRect> r = e.getBBox();
   return {r->x(), r->y(), r->width(), r->height()};
@@ -120,7 +122,7 @@ int inkIn(const gfx::Bitmap& b, int x0, int y0, int x1, int y1) {
 
 // --- Chrome parity of the SVGTextContentElement queries -----------------------------------------------------------------
 
-// Every number of tests/probes/svg-text/queries.chrome.json (Chrome 156 on the same page): getBBox, getNumberOfChars,
+// Every number of tests/probes/svg-text/queries.chrome.json (Chrome on the same page): getBBox, getNumberOfChars,
 // getComputedTextLength, getSubStringLength, getStart/EndPositionOfChar, getExtentOfChar, getRotationOfChar.
 TEST(SvgText, ChromeProbeQueries) {
   std::optional<std::string> html = readTextFile(std::string(CPP_HTML_SOURCE_DIR) + "/tests/probes/svg-text/queries.html");
@@ -139,8 +141,11 @@ TEST(SvgText, ChromeProbeQueries) {
     }
     if (misses[what.substr(0, what.find('.'))]++ < 3) std::cerr << "  " << what << ": ours " << ours << " chrome " << theirs << "\n";
   };
-  for (const auto& [id, value] : chrome->asObject()) {
+  for (const auto& [id, entry] : chrome->asObject()) {
     if (id == "charAt") continue;
+    const std::optional<JsonValue> parsed = JsonValue::parse(entry.asString());
+    ASSERT_TRUE(parsed.has_value());
+    const JsonValue& value = *parsed;
     dom::Element* found = p.doc->getElementById(AtomicString(String::fromUtf8(id)));
     ASSERT_TRUE(found != nullptr);
     auto& e = static_cast<SVGTextContentElement&>(*found);
@@ -175,7 +180,9 @@ TEST(SvgText, ChromeProbeQueries) {
       check(at + ".rotation", e.getRotationOfChar(u, es), c[5].asNumber(), 0.05);
     }
   }
-  const JsonValue& charAt = (*chrome)["charAt"];
+  const std::optional<JsonValue> charAtParsed = JsonValue::parse((*chrome)["charAt"].asString());
+  ASSERT_TRUE(charAtParsed.has_value());
+  const JsonValue& charAt = *charAtParsed;
   RefPtr<SVGPoint> p0 = p.text("plain").getStartPositionOfChar(1, *std::make_unique<ExceptionState>());
   check("charAt.0", p.text("plain").getCharNumAtPosition({p0->x() + 1, p0->y() - 5, 0, 1}), charAt[0].asNumber(), 0);
   check("charAt.1", p.text("plain").getCharNumAtPosition({0, 0, 0, 1}), charAt[1].asNumber(), 0);
@@ -194,7 +201,10 @@ TEST(SvgText, ChromeProbeInkInBoundingBox) {
   std::optional<JsonValue> chrome = JsonValue::parse(*ref);
   ASSERT_TRUE(chrome.has_value());
   Page p(*html, 800, 400, true);
-  for (const auto& [id, value] : chrome->asObject()) {
+  for (const auto& [id, entry] : chrome->asObject()) {
+    const std::optional<JsonValue> parsed = JsonValue::parse(entry.asString());
+    ASSERT_TRUE(parsed.has_value());
+    const JsonValue& value = *parsed;
     const gfx::DoubleRect b = bbox(p.text(id.c_str()));
     EXPECT_NEAR(b.x, value["bbox"][0].asNumber(), 0.3) << id;
     EXPECT_NEAR(b.y, value["bbox"][1].asNumber(), 0.3) << id;
@@ -205,11 +215,6 @@ TEST(SvgText, ChromeProbeInkInBoundingBox) {
 
 // --- layout algorithm ------------------------------------------------------------------------------------------------
 
-namespace {
-
-std::shared_ptr<const SVGTextLayout> layoutOf(Page& p, const char* id) { return svgTextLayoutFor(static_cast<SVGElement&>(p.el(id))); }
-
-}  // namespace
 
 // SVG 2 §11.4 / CSS Text 3 §4.1: collapsing, xml:space, and which content is addressable.
 TEST(SvgText, WhiteSpaceAndAddressableCharacters) {
@@ -227,6 +232,15 @@ TEST(SvgText, WhiteSpaceAndAddressableCharacters) {
   EXPECT_EQ(p.text("d").getNumberOfChars(), 3);    // the nested textPath does not render
   EXPECT_EQ(p.text("e").getNumberOfChars(), 5);    // UTF-16 units: the emoji is two
   EXPECT_EQ(p.text("f").getNumberOfChars(), 7);
+  // text-transform maps characters one to one.
+  Page t("<svg width=400 height=100 font-family=Helvetica font-size=20><text id=u style='text-transform: uppercase'>abc</text>"
+         "<text id=c style='text-transform: capitalize'>ab cd</text></svg>");
+  std::shared_ptr<const SVGTextLayout> u = layoutOf(t, "u"), c = layoutOf(t, "c");
+  EXPECT_EQ(u->chars[0].code, uint32_t('A'));
+  EXPECT_EQ(u->chars[2].code, uint32_t('C'));
+  EXPECT_EQ(c->chars[0].code, uint32_t('A'));
+  EXPECT_EQ(c->chars[1].code, uint32_t('b'));
+  EXPECT_EQ(c->chars[3].code, uint32_t('C'));
   std::shared_ptr<const SVGTextLayout> e = layoutOf(p, "e");
   ASSERT_TRUE(e != nullptr);
   ASSERT_EQ(e->chars.size(), 4u);               // a, the emoji, the combining acute, b

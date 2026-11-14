@@ -193,8 +193,21 @@ class Collector {
         emit(node, static_cast<uint32_t>(at), units, ' ', owner, textPath, true);
         continue;
       }
-      emit(node, static_cast<uint32_t>(at), units, cp, owner, textPath, false);
+      emit(node, static_cast<uint32_t>(at), units, transformed(cp, *layout_.elements[owner].style), owner, textPath, false);
     }
+  }
+
+  // CSS Text 3 §2.1 text-transform (Chrome applies it to SVG text): simple case mappings that keep one code point per
+  // character, so DOM offsets and positioning lists still line up; capitalize upper-cases a word's first letter.
+  uint32_t transformed(uint32_t cp, const style::ComputedStyle& s) const {
+    const style::ETextTransform t = s.textTransform();
+    if (t == style::ETextTransform::None || t == style::ETextTransform::MathAuto) return cp;
+    if (t == style::ETextTransform::Capitalize && !layout_.chars.empty() && layout_.chars.back().code != ' ') return cp;
+    const String one = String::fromCodePoint(cp);
+    const String mapped = t == style::ETextTransform::Lowercase ? one.toLowerUnicode() : one.toUpperUnicode();
+    size_t i = 0;
+    const uint32_t out = mapped.isEmpty() ? cp : decodeUtf16(mapped.view(), i);
+    return i == mapped.length() ? out : cp;
   }
 
   // SVG 2 §11.8.2: the referenced <path> (Chrome renders text on paths only), with its own transform as a
