@@ -25,6 +25,7 @@ float dist(Point a, Point b) { return std::hypot(b.x - a.x, b.y - a.y); }
 
 void Path::moveTo(Point p) {
   if (!finite(p)) return;
+  boundsValid_ = false;
   // Consecutive movetos collapse: only the last one starts a subpath.
   if (!elements_.empty() && elements_.back().verb == Verb::Move) {
     elements_.back().points[0] = p;
@@ -46,6 +47,7 @@ void Path::lineTo(Point p) {
     return;
   }
   resumeAfterClose();
+  boundsValid_ = false;
   elements_.push_back({Verb::Line, {p, {}, {}}});
   current_ = p;
 }
@@ -54,6 +56,7 @@ void Path::quadTo(Point c, Point end) {
   if (!finite(c) || !finite(end)) return;
   if (!hasCurrent_) moveTo(c);
   resumeAfterClose();
+  boundsValid_ = false;
   elements_.push_back({Verb::Quad, {c, end, {}}});
   current_ = end;
 }
@@ -62,12 +65,14 @@ void Path::cubicTo(Point c1, Point c2, Point end) {
   if (!finite(c1) || !finite(c2) || !finite(end)) return;
   if (!hasCurrent_) moveTo(c1);
   resumeAfterClose();
+  boundsValid_ = false;
   elements_.push_back({Verb::Cubic, {c1, c2, end}});
   current_ = end;
 }
 
 void Path::close() {
   if (!hasCurrent_ || elements_.empty() || elements_.back().verb == Verb::Close) return;
+  boundsValid_ = false;
   elements_.push_back({Verb::Close, {}});
   current_ = start_;
 }
@@ -222,6 +227,7 @@ void Path::arcTo(Size radii, float xAxisRotationDegrees, bool largeArc, bool swe
     return;
   }
   if (elements_.back().verb == Verb::Cubic) elements_.back().points[2] = end;  // land exactly on the endpoint
+  boundsValid_ = false;
   current_ = end;
 }
 
@@ -309,6 +315,7 @@ void Path::addEllipse(const Rect& b) {
 }
 
 void Path::addPath(const Path& other, const AffineTransform& t) {
+  if (!other.elements_.empty()) boundsValid_ = false;
   for (const Element& e : other.elements_) {
     Element m = e;
     for (Point& p : m.points) p = t.map(p);
@@ -389,6 +396,14 @@ Point quadAt(Point p0, Point c, Point p1, float t) {
 }  // namespace
 
 Rect Path::bounds() const {
+  if (!boundsValid_) {
+    boundsCache_ = computeBounds();
+    boundsValid_ = true;
+  }
+  return boundsCache_;
+}
+
+Rect Path::computeBounds() const {
   Bounds acc;
   Point cur, start;
   for (const Element& e : elements_) {

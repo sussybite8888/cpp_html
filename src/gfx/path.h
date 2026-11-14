@@ -50,7 +50,10 @@ class Path {
   Path() = default;
   bool isEmpty() const { return elements_.empty(); }
   const std::vector<Element>& elements() const { return elements_; }
-  void clear() { elements_.clear(); }
+  void clear() {
+    elements_.clear();
+    boundsValid_ = false;
+  }
 
   void moveTo(Point p);
   void lineTo(Point p);
@@ -74,7 +77,9 @@ class Path {
 
   Path transformed(const AffineTransform& t) const;
   void transform(const AffineTransform& t);
-  Rect bounds() const;  // tight bounds of the geometry (curve extrema, not control points); empty for an empty path
+  // Tight bounds of the geometry (curve extrema, not control points); empty for an empty path. Computed once and kept until
+  // the path changes: a glyph outline is measured for every run that draws it, by paint, damage tracking and raster alike.
+  Rect bounds() const;
   bool contains(Point p, FillRule rule = FillRule::NonZero) const;
   // Hit test against the stroke outline (Canvas isPointInStroke, SVG pointer-events: stroke): distance to the
   // flattened centre line within half the width, plus cap and join extents (miter joins are tested as round).
@@ -100,16 +105,22 @@ class Path {
   ::Path2D toPath2D() const;
   void appendToPath2D(::Path2D& out) const;
 
-  bool operator==(const Path&) const = default;
+  bool operator==(const Path& o) const {
+    return elements_ == o.elements_ && current_ == o.current_ && start_ == o.start_ && hasCurrent_ == o.hasCurrent_;
+  }
 
   // True when every coordinate is finite (the rasteriser and clips skip paths that are not).
   bool isFinite() const;
 
  private:
   void resumeAfterClose();  // a segment after Close starts a new subpath at the previous start (HTML §4.12.5.1.2)
+  Rect computeBounds() const;
   std::vector<Element> elements_;
   Point current_, start_;
   bool hasCurrent_ = false;
+  // bounds() of elements_; every change to elements_ clears boundsValid_. Main thread only, like the rest of paint.
+  mutable Rect boundsCache_;
+  mutable bool boundsValid_ = false;
 };
 
 // Anti-aliased coverage of a filled shape: the exact-area method (signed-area accumulation, as in font-rs and
