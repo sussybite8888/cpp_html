@@ -5,7 +5,7 @@ Measured tree: `main` at **`a3e434d2361989515d85d5404ebdb6884dce5cf4`** (`docs: 
 wave 3 started from. Everything below was measured on a build of that tree in a clean worktree (Release, `-j2`,
 `CPP_HTML_ENABLE_JS=ON`). The packages status-w3 runs beside (3a, 3b) were not merged when it measured.
 Reproduce: check out the hash, configure with
-`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCPP_CANVAS_DIR=/Users/darren/cpp_canvas`, then
+`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release` (it checks out the cpp_canvas submodule), then
 `ninja -j2 -k 0`, `ctest --no-tests=error --output-on-failure`, `python3 tools/loc.py [--projection --merged ...]`.
 Update this file at the end of every wave (the gate and status packages own it); every update records the commit hash
 it measured, the cpp_canvas HEAD and diff hash, and the installed Chrome version.
@@ -278,4 +278,4 @@ form. status-w3 aligns the docs; otherwise the named owner does it:
 | R10 | The SDK libcurl (8.7.1) has no `ws`/`wss` | webapi-websocket-eventsource implements RFC 6455 in-tree |
 | R11 | Peak RSS per compile 170-300 MB; late build dirs estimated at 0.8-1.3 GB | `-j2`, at most 4 concurrent builds, `df` check, dead-strip; measured at w1-gate: 53-60 MB per full build dir |
 | R12 | Chrome auto-update enabled | **Open**: needs the user's consent; version recorded at every status (no drift so far) |
-| R13 | `CPP_CANVAS_DIR` default only works for sibling checkouts | every build passes `-DCPP_CANVAS_DIR=/Users/darren/cpp_canvas` |
+| R13 | `CPP_CANVAS_DIR` default only works for sibling checkouts | resolved 2026-11-14: cpp_canvas is the submodule third_party/cpp_canvas (tools/update_canvas.py keeps it current) |

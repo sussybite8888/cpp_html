@@ -60,12 +60,25 @@ if(CPP_HTML_ENABLE_CURL AND NOT CURL_FOUND)
   find_package(CURL REQUIRED)
 endif()
 
-# Location of the read-only cpp_canvas checkout. Nothing is ever written there;
-# its sources are compiled into this build tree.
-set(CPP_CANVAS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cpp_canvas" CACHE PATH "Path to the cpp_canvas sources")
+# cpp_canvas is the git submodule third_party/cpp_canvas, which tracks the
+# upstream main branch; tools/update_canvas.py moves it to the newest upstream
+# commit and runs the checks. Nothing is ever written there; its sources are
+# compiled into this build tree. -DCPP_CANVAS_DIR=<path> builds against another
+# checkout instead.
+set(CPP_CANVAS_SUBMODULE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cpp_canvas")
+set(CPP_CANVAS_DIR "${CPP_CANVAS_SUBMODULE}" CACHE PATH "Path to the cpp_canvas sources")
 get_filename_component(CPP_CANVAS_DIR "${CPP_CANVAS_DIR}" ABSOLUTE)
+if(NOT EXISTS "${CPP_CANVAS_DIR}/canvas.h" AND CPP_CANVAS_DIR STREQUAL CPP_CANVAS_SUBMODULE)
+  # A fresh clone or worktree: check out the commit this tree pins.
+  find_package(Git QUIET)
+  if(GIT_FOUND)
+    message(STATUS "cpp_canvas: git submodule update --init third_party/cpp_canvas")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" submodule update --init third_party/cpp_canvas
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
+endif()
 if(NOT EXISTS "${CPP_CANVAS_DIR}/canvas.h")
-  message(FATAL_ERROR "cpp_canvas not found at ${CPP_CANVAS_DIR} (set -DCPP_CANVAS_DIR=...)")
+  message(FATAL_ERROR "cpp_canvas not found at ${CPP_CANVAS_DIR}: run git submodule update --init third_party/cpp_canvas (or set -DCPP_CANVAS_DIR=...)")
 endif()
 
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)

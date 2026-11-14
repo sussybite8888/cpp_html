@@ -21,7 +21,8 @@ implementer's whole briefing, together with `ARCHITECTURE.md` and the design doc
    implement around it and put the requested change in your final report; a later package or the next gate applies
    it.
 3. **Build.** Before configuring, check `df -g .` shows at least 3 GB free (else wait and tell the orchestrator).
-   `cmake -S . -B build-<id> -G Ninja -DCMAKE_BUILD_TYPE=Release -DCPP_CANVAS_DIR=/Users/darren/cpp_canvas`, then
+   `cmake -S . -B build-<id> -G Ninja -DCMAKE_BUILD_TYPE=Release` (cpp_canvas is the submodule third_party/cpp_canvas;
+   configure checks it out; never edit it), then
    `ninja -C build-<id> -j2 <targets>`. Never use more than `-j2` (8 GB RAM; several agents build at once); never
    enable debug info. During development build only `test_<module>` and your own runners. Before finishing, rebase
    onto the latest `main`, run the **full** build once (`ninja -C build-<id> -j2`) and the tests named in your

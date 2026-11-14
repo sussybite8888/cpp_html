@@ -182,9 +182,9 @@ A package that needs a change to a file it does not own records the request in i
 | `CPP_HTML_BUILD_TESTS` | ON | unit tests, conformance runners, page corpus test |
 | `CPP_HTML_BUILD_APPS` | ON | html_render, html_compare, html_view (native) or html_web (emscripten) |
 | `CPP_HTML_DEBUG_INFO` | OFF | `-g` (off by default for disk and RAM) |
-| `CPP_CANVAS_DIR` | `../cpp_canvas` | read-only source of cpp_canvas; compiled into this build tree. Agents always pass `/Users/darren/cpp_canvas` (worktrees are not siblings of it) |
+| `CPP_CANVAS_DIR` | `third_party/cpp_canvas` | read-only source of cpp_canvas, a git submodule tracking upstream main; configure runs `git submodule update --init` when it is missing, and the library target comes from its own CMakeLists.txt. `python3 tools/update_canvas.py --check --commit` moves it to the newest upstream commit after the full checks pass |
 
-Canonical commands: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCPP_CANVAS_DIR=/Users/darren/cpp_canvas
+Canonical commands: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 && ninja -C build -j2 && ctest --test-dir build -j2 --no-tests=error --output-on-failure`. `ninja -C build loc` prints
 the line budget. Emscripten: `emcmake cmake -S . -B build-web -G Ninja && ninja -C build-web -j2 html_web`. Every
 `ctest -R` regex in the work plan is anchored (`-R '^dom_unit$'`) and always run with `--no-tests=error`, so a

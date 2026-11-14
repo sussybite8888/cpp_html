@@ -5,21 +5,15 @@
 set(TP "${CMAKE_SOURCE_DIR}/third_party")
 
 # --- cpp_canvas --------------------------------------------------------------
-# canvas.cpp/font.cpp/svg.cpp/window.cpp from the user's checkout (not main.cpp).
-add_library(cpp_canvas STATIC
-  "${CPP_CANVAS_DIR}/canvas.cpp"
-  "${CPP_CANVAS_DIR}/font.cpp"
-  "${CPP_CANVAS_DIR}/svg.cpp"
-  "${CPP_CANVAS_DIR}/window.cpp")
-target_include_directories(cpp_canvas PUBLIC "${CPP_CANVAS_DIR}")
-target_compile_features(cpp_canvas PUBLIC cxx_std_17)
+# The library target comes from cpp_canvas's own CMakeLists.txt, so a newer
+# upstream that adds or renames sources builds without changes here. Only the
+# library is built: no demo, no upstream tests.
+set(CPP_CANVAS_BUILD_DEMO OFF)
+set(CPP_CANVAS_BUILD_TESTS OFF)
+add_subdirectory("${CPP_CANVAS_DIR}" "${CMAKE_BINARY_DIR}/cpp_canvas")
 # Upstream compiles its own tree without -Wall; silence its warnings here.
 target_compile_options(cpp_canvas PRIVATE -w)
-if(NOT EMSCRIPTEN)
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
-  target_link_libraries(cpp_canvas PUBLIC PkgConfig::SDL2)
-endif()
+target_compile_features(cpp_canvas PUBLIC cxx_std_17)
 
 # --- QuickJS-ng --------------------------------------------------------------
 if(CPP_HTML_ENABLE_JS)
