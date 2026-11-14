@@ -1,0 +1,60 @@
+{
+ "interfaces": {
+  "AnimationTimeline": {"idl": ["web-animations.idl", "web-animations-2.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::AnimationTimeline",
+   "members": {"play": {"hidden": true}}},
+  "DocumentTimeline": {"idl": ["web-animations.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::DocumentTimeline", "custom": true},
+  "ScrollTimeline": {"idl": ["scroll-animations.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::ScrollTimeline",
+   "members": {"constructor": {"custom": true}, "source": {"get": "sourceForBindings"}, "axis": {"get": "scrollAxis"}}},
+  "ViewTimeline": {"idl": ["scroll-animations.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::ViewTimeline",
+   "members": {"constructor": {"custom": true}, "subject": {"get": "subjectElement"}},
+   "unimplemented": ["startOffset", "endOffset"]},
+  "Animation": {"idl": ["web-animations.idl", "web-animations-2.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::Animation", "active": true,
+   "members": {"constructor": {"custom": true}, "trigger": {"hidden": true}, "commitStyles": {"throws": true}}},
+  "AnimationEffect": {"idl": ["web-animations.idl", "web-animations-2.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::AnimationEffect",
+   "members": {"getTiming": {"custom": true}, "getComputedTiming": {"custom": true}, "updateTiming": {"custom": true},
+               "parent": {"hidden": true}, "previousSibling": {"hidden": true}, "nextSibling": {"hidden": true},
+               "before": {"hidden": true}, "after": {"hidden": true}, "replace": {"hidden": true}, "remove": {"hidden": true}}},
+  "KeyframeEffect": {"idl": ["web-animations.idl", "web-animations-2.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::KeyframeEffect",
+   "members": {"constructor": {"custom": true}, "getKeyframes": {"custom": true}, "composite": {"custom": true}, "setKeyframes": {"custom": true},
+               "iterationComposite": {"hidden": true}}},
+  "CSSAnimation": {"idl": ["css-animations-2.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::CSSAnimation", "active": true,
+   "members": {"animationName": {"get": "animationNameForBindings"}}},
+  "CSSTransition": {"idl": ["css-transitions-2.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::CSSTransition", "active": true,
+   "members": {"transitionProperty": {"get": "transitionPropertyName"}}},
+  "AnimationPlaybackEvent": {"idl": ["web-animations-2.idl"], "header": "style/animation/animation_bindings.h",
+   "class": "web::style::AnimationPlaybackEvent"}
+ },
+ "partials": {
+  "AnimationEvent": {"idl": ["css-animations-2.idl"], "header": "style/animation/animation_bindings.h",
+   "freeFunctions": "web::style::bindings", "members": {"animation": {"get": "animationEventAnimation"}}},
+  "TransitionEvent": {"idl": ["css-transitions-2.idl"], "header": "style/animation/animation_bindings.h",
+   "freeFunctions": "web::style::bindings", "members": {"animation": {"get": "transitionEventAnimation"}}},
+  "Animatable": {"idl": ["web-animations.idl"], "header": "style/animation/animation_bindings.h",
+   "freeFunctions": "web::style::bindings",
+   "members": {"animate": {"custom": true}, "getAnimations": {"custom": true}}},
+  "Document": {"idl": ["web-animations.idl"], "header": "style/animation/animation_bindings.h",
+   "freeFunctions": "web::style::bindings", "members": {"timeline": {"get": "documentTimeline"}}}
+ },
+ "dictionaries": {
+  "AnimationPlaybackEventInit": {"header": "style/animation/animation_bindings.h", "struct": "web::style::AnimationPlaybackEvent::Init"}
+ },
+ "enums": {
+  "AnimationPlayState": {"header": "style/animation/animation_bindings.h", "enum": "web::style::Animation::PlayState",
+   "values": {"idle": "Idle", "running": "Running", "paused": "Paused", "finished": "Finished"}},
+  "AnimationReplaceState": {"header": "style/animation/animation_bindings.h", "enum": "web::style::Animation::ReplaceState",
+   "values": {"active": "Active", "removed": "Removed", "persisted": "Persisted"}},
+  "IterationCompositeOperation": {"header": "style/animation/animation_bindings.h", "enum": "web::style::IterationCompositeOperation",
+   "values": {"replace": "Replace", "accumulate": "Accumulate"}},
+  "ScrollAxis": {"header": "style/animation/animation_bindings.h", "enum": "web::style::Axis",
+   "values": {"block": "Block", "inline": "Inline", "x": "X", "y": "Y"}}
+ }
+}

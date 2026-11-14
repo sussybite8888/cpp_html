@@ -2,6 +2,7 @@
 // and interpolation (Web Animations 1 §5, CSS Values 4 §3). Declared by w0-style; owned by style-animations.
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -13,10 +14,14 @@ namespace web::style {
 class ComputedStyle;
 class StyleEngine;
 class StyleResolverState;
+class ElementAnimations;
 
 class AnimationEngine {
  public:
-  explicit AnimationEngine(StyleEngine& engine) : engine_(engine) {}
+  explicit AnimationEngine(StyleEngine& engine);
+  ~AnimationEngine();
+  AnimationEngine(const AnimationEngine&) = delete;
+  AnimationEngine& operator=(const AnimationEngine&) = delete;
   void updateAnimations(double timelineTimeMs);  // HTML "update animations and send events"
   void updateCSSAnimations(dom::Element&, dom::Element::PseudoId, const ComputedStyle* oldStyle,
                            const ComputedStyle& newStyle);  // called from recalc
@@ -35,11 +40,70 @@ class AnimationEngine {
   std::vector<RefPtr<Animation>> getAnimations(dom::Element&, bool subtree);
   DocumentTimeline& documentTimeline();
 
+  // --- additions ---
+  dom::Document& document() const;
+  // The engine of `document` (null when it has no StyleEngine: documents without a browsing context).
+  static AnimationEngine* from(const dom::Document&);
+  // document.timeline for any document: the engine's timeline, else an inactive timeline kept per document.
+  static DocumentTimeline& timelineFor(dom::Document&);
+  // An animation whose state may affect rendering is serviced every frame while it needs ticks (play state not idle).
+  void animationStateChanged(Animation&);
+  void animationDestroyed(Animation&);
+  void timelineAttached(AnimationTimeline&);
+  void timelineDetached(AnimationTimeline&);
+  // Queues an animation event for the next "update animations and send events" (scheduled time null: in queue order
+  // after the timed ones, Web Animations 1 §4.4.? "pending animation event queue").
+  void queueEvent(dom::EventTarget& target, RefPtr<dom::Event> event, std::optional<double> scheduledTime,
+                  const Animation* source);
+  // A rendering update is wanted (frames are produced only while something animates).
+  void scheduleFrame();
+  uint64_t nextSequence() { return ++sequence_; }
+  // Restyles `element` at the next opportunity: inside the frame (step 11) or at the next one (step 7). Clears the
+  // matched-properties cache, whose hits bypass the Animation and Transition origins (contract change request).
+  void requestRestyle(dom::Element&);
+  // Composite order (Web Animations 1 §5.4.1, CSS Animations 2 §4.1, CSS Transitions 2 §3.1).
+  static bool compositeOrderLess(const Animation&, const Animation&);
+  // The current value of a property for `element` from its CSS animations and script animations (the Animation
+  // origin): the effect stack sampled now. Used by transitions (before-change values) and commitStyles.
+  RefPtr<const css::CSSValue> sampleStack(ElementAnimations&, const PropertyKey&, StyleResolverState&, bool transitions,
+                                          const Animation* upTo = nullptr);
+  // The style of `element` without the Animation and Transition origins (CSS Transitions 1 §3 "after-change
+  // style"), with or without @starting-style rules.
+  std::shared_ptr<const ComputedStyle> baseStyle(dom::Element&, const ComputedStyle* parent,
+                                                 const ComputedStyle* layoutParent, bool startingStyle);
+  std::optional<double> timelineTime() const;
+  uint64_t transitionGeneration() { return ++transitionGeneration_; }
+  void releaseElementData(dom::Element&);
+
  private:
+  struct PendingEvent {
+    RefPtr<dom::EventTarget> target;
+    RefPtr<dom::Event> event;
+    std::optional<double> scheduledTime;
+    RefPtr<const Animation> source;
+    uint64_t order = 0;
+  };
+  void dispatchPendingEvents();
+  void removeReplacedAnimations();
+  void processDeferredRestyles();
+  void commitPendingTasks();
+  void pruneServiced();
+  std::vector<RefPtr<Animation>> relevantAnimations(const std::function<bool(const Animation&)>& filter);
+
   StyleEngine& engine_;
   RefPtr<DocumentTimeline> timeline_;
-  std::vector<RefPtr<Animation>> animations_;
+  std::vector<RefPtr<Animation>> animations_;     // serviced animations, in no particular order
+  std::vector<AnimationTimeline*> timelines_;     // attached timelines (raw: they detach when destroyed)
+  std::vector<PendingEvent> events_;
+  std::vector<RefPtr<dom::Element>> deferredRestyles_;
+  std::vector<RefPtr<dom::Event>> keptEvents_;   // see dispatchPendingEvents
+  std::vector<dom::Element*> elementsWithData_;
   double timeScale_ = 1;
+  uint64_t sequence_ = 0, eventOrder_ = 0, transitionGeneration_ = 0;
+  bool dispatching_ = false;
+  bool inUpdate_ = false;
+  bool inRecalcHook_ = false;   // inside updateCSSAnimations (called from the recalc walk)
+  friend class ElementAnimations;
 };
 
 // Interpolates two computed values of a property at `progress` (Web Animations 1 §5.3); nullopt when the values are

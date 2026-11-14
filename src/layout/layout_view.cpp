@@ -17,14 +17,81 @@
 namespace web::layout {
 
 // Scroll and view timelines read layout's scroll state through this interface (style never depends on layout).
+// Owned by style-animations (Scroll-driven Animations 1 §2-§3): the scroll offset and range come from the scroller's
+// ScrollableArea (the viewport for the root and the scrolling element), the subject's position from the geometry
+// mapper (getBoundingClientRect), in the scroller's axis.
 class LayoutScrollTimelineSource final : public style::ScrollTimelineSource {
  public:
-  // Wave-0 stub: no timeline is active; style-animations fills both from ScrollableArea and the mapper.
-  std::optional<style::ScrollTimelineData> scrollData(const dom::Element&, style::Axis) override {
-    return std::nullopt;
+  std::optional<style::ScrollTimelineData> scrollData(const dom::Element& scroller, style::Axis axis) override {
+    auto& e = const_cast<dom::Element&>(scroller);
+    ScrollableArea* area = areaFor(e);
+    if (!area) return std::nullopt;
+    const bool horizontal = physicalHorizontal(e, axis);
+    style::ScrollTimelineData d;
+    const gfx::Point offset = area->scrollOffset(), min = area->minimumScrollOffset(), max = area->maximumScrollOffset();
+    d.scrollOffset = horizontal ? offset.x - min.x : offset.y - min.y;
+    d.scrollRange = horizontal ? max.x - min.x : max.y - min.y;
+    d.isActive = true;
+    if (const auto& s = e.computedStyle()) d.writingMode = s->writingMode();
+    return d;
   }
-  std::optional<style::ViewTimelineData> viewData(const dom::Element&, const dom::Element&, style::Axis) override {
-    return std::nullopt;
+  std::optional<style::ViewTimelineData> viewData(const dom::Element& subject, const dom::Element& scroller,
+                                                  style::Axis axis) override {
+    auto& se = const_cast<dom::Element&>(scroller);
+    auto& sub = const_cast<dom::Element&>(subject);
+    ScrollableArea* area = areaFor(se);
+    if (!area || !sub.layoutObject()) return std::nullopt;
+    RefPtr<dom::DOMRect> rect = getBoundingClientRect(sub);
+    if (!rect) return std::nullopt;
+    const bool horizontal = physicalHorizontal(se, axis);
+    const bool viewport = isViewportScroller(se);
+    double portX = 0, portY = 0;
+    if (!viewport) {
+      RefPtr<dom::DOMRect> sr = getBoundingClientRect(se);
+      if (!sr) return std::nullopt;
+      portX = sr->x() + clientLeft(se);
+      portY = sr->y() + clientTop(se);
+    }
+    const gfx::Point offset = area->scrollOffset(), min = area->minimumScrollOffset();
+    const double scroll = horizontal ? offset.x - min.x : offset.y - min.y;
+    const PhysicalSize visible = area->visibleSize();
+    const double size = (horizontal ? visible.width : visible.height).toDouble();
+    style::ViewTimelineData d;
+    // The subject's border box in the scroller's content coordinates (independent of the scroll offset).
+    const double start = horizontal ? rect->x() - portX : rect->y() - portY;
+    const double length = horizontal ? rect->width() : rect->height();
+    d.subjectStart = start + scroll;
+    d.subjectEnd = d.subjectStart + length;
+    d.viewportStart = scroll;
+    d.viewportEnd = scroll + size;
+    d.startInset = d.endInset = 0;   // auto insets: the scroll-padding (0 unless set; not read here)
+    d.isActive = true;
+    return d;
+  }
+
+ private:
+  static bool isViewportScroller(dom::Element& e) {
+    return &e == e.document().documentElement() || &e == scrollingElement(e.document());
+  }
+  static ScrollableArea* areaFor(dom::Element& e) {
+    if (isViewportScroller(e)) {
+      if (dom::Element* se = scrollingElement(e.document())) {
+        if (ScrollableArea* a = scrollingAreaFor(*se)) return a;
+      }
+    }
+    return e.layoutObject() ? scrollingAreaFor(e) : nullptr;
+  }
+  // block / inline follow the scroller's writing mode (Scroll-driven Animations 1 §2.1 <axis>).
+  static bool physicalHorizontal(dom::Element& e, style::Axis axis) {
+    switch (axis) {
+      case style::Axis::X: return true;
+      case style::Axis::Y: return false;
+      default: break;
+    }
+    bool horizontalWritingMode = true;
+    if (const auto& s = e.computedStyle()) horizontalWritingMode = s->isHorizontalWritingMode();
+    const bool block = axis == style::Axis::Block;
+    return horizontalWritingMode ? !block : block;
   }
 };
 
