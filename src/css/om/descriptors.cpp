@@ -114,8 +114,9 @@ std::optional<String> fontFaceSrc(TokenRange value) {
   for (TokenRange item : splitCommas(value))
     if (!item.atEnd()) items.push_back(item);   // Blink skips empty list items (`src: ,url(a),`)
   if (items.empty()) return std::nullopt;
-  std::vector<String> out;
-  for (TokenRange it : items) {
+  // CSS Fonts 4 4.3.1 / Blink: a component that fails to parse (bad url, unknown format()/tech(), stray token) is dropped
+  // and the rest of the list survives; the descriptor is invalid only when no component is left.
+  auto component = [](TokenRange it) -> std::optional<String> {
     StringBuilder b;
     if (it.peek().type == TokenType::Function && identEquals(it.peek().value, "local")) {
       TokenRange args = it.consumeBlock();
@@ -171,8 +172,12 @@ std::optional<String> fontFaceSrc(TokenRange value) {
         }
       }
     }
-    out.push_back(b.releaseString());
-  }
+    return b.releaseString();
+  };
+  std::vector<String> out;
+  for (TokenRange it : items)
+    if (auto c = component(it)) out.push_back(std::move(*c));
+  if (out.empty()) return std::nullopt;
   return join(out, ", ");
 }
 

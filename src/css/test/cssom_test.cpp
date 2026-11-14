@@ -554,6 +554,36 @@ TEST(CSSOM, DescriptorsAreValidatedAndNormalized) {
             std::string("@font-palette-values --p { font-family: A, B; base-palette: dark; override-colors: 1 red, 0 rgb(0, 0, 255); }"));
 }
 
+TEST(CSSOM, FontFaceSrcKeepsValidComponents) {
+  // CSS Fonts 4 4.3.1: a component with an unknown format()/tech() or a stray token is dropped; the descriptor is invalid
+  // only when none is left. Expected strings captured from Chrome 157 (tests/probes/font-src/probe.js).
+  const char* cases[][2] = {
+      {R"(url(a.woff2) format("woff2 supports variations"), url(b.woff2) format("woff2-variations"))", R"(@font-face { font-family: T; src: url("b.woff2") format("woff2-variations"); })"},
+      {R"(url(a.woff2) format("woff2-variations"))", R"(@font-face { font-family: T; src: url("a.woff2") format("woff2-variations"); })"},
+      {R"(url(a) format(bogus))", R"(@font-face { font-family: T; })"},
+      {R"(url(a) format("bogus"))", R"(@font-face { font-family: T; })"},
+      {R"(url(a) format(bogus), url(b))", R"(@font-face { font-family: T; src: url("b"); })"},
+      {R"(url(a) tech(bogus), url(b))", R"(@font-face { font-family: T; src: url("b"); })"},
+      {R"(url(a) tech(variations, bogus))", R"(@font-face { font-family: T; })"},
+      {R"(url(a) tech(bogus))", R"(@font-face { font-family: T; })"},
+      {R"(url(a) format("woff2") tech(bogus), local(x))", R"(@font-face { font-family: T; src: local("x"); })"},
+      {R"(url(a) bogus, url(b))", R"(@font-face { font-family: T; src: url("b"); })"},
+      {R"(url(a), bogus, url(b))", R"(@font-face { font-family: T; src: url("a"), url("b"); })"},
+      {R"(url(a), local(), url(b))", R"(@font-face { font-family: T; src: url("a"), url("b"); })"},
+      {R"(url(a), url(b) format(woff2) format(woff))", R"(@font-face { font-family: T; src: url("a"); })"},
+      {R"(url(a) format(woff) tech(variations) tech(palettes), url(b))", R"(@font-face { font-family: T; src: url("b"); })"},
+      {R"(bogus)", R"(@font-face { font-family: T; })"},
+      {R"(url(a) format(1))", R"(@font-face { font-family: T; })"},
+      {R"(url(a) format(WOFF2), url(b) format("WOFF2"))", R"(@font-face { font-family: T; src: url("a") format("woff2"), url("b") format("WOFF2"); })"},
+      {R"(, url(a),)", R"(@font-face { font-family: T; src: url("a"); })"},
+  };
+  for (auto& c : cases) {
+    auto s = parseSheet(std::string("@font-face { font-family: T; src: ") + c[0] + "; }");
+    ASSERT_EQ(s->rules().size(), 1u) << c[0];
+    EXPECT_EQ(u8(rule(*s, 0)->cssText()), std::string(c[1])) << c[0];
+  }
+}
+
 TEST(CSSOM, PropertyRegistrationValidity) {
   const char* valid[] = {"@property --a { syntax: '<length>'; inherits: false; initial-value: 4px }",
                          "@property --a { syntax: '*'; inherits: true }",
