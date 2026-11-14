@@ -817,6 +817,18 @@ std::optional<std::vector<SVGClipOutline>> clipPathOutlines(const SVGElement& cl
     const SVGRenderKind k = renderKindOf(child);
     if (k == SVGRenderKind::Shape) {
       add(child, *s, elementTransform(child, *s));
+    } else if (k == SVGRenderKind::Text) {
+      // CSS Masking 1 §6 clipPath: a text child contributes the union of its glyph outlines (Chrome does the same);
+      // visibility and clip-rule are the text element's own, as for shapes.
+      if (s->visibility() != style::EVisibility::Visible) continue;
+      SVGTextLayoutHooks* hooks = svgTextLayoutHooks();
+      std::optional<gfx::Path> p = hooks ? hooks->clipOutline(child) : std::nullopt;
+      if (!p) continue;
+      const gfx::FillRule rule = toFillRule(s->clipRule());
+      if (first) region.rule = rule;
+      else if (rule != region.rule) mixed = true;
+      first = false;
+      region.path.addPath(*p, m * elementTransform(child, *s));
     } else if (k == SVGRenderKind::Use) {
       // §5.1: a use element that references a shape directly contributes that shape.
       for (dom::Element* i = dom::FlatTreeTraversal::firstChildElement(child); i; i = dom::FlatTreeTraversal::nextSiblingElement(*i)) {

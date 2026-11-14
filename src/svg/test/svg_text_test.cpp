@@ -592,6 +592,24 @@ TEST(SvgText, BridgeFallbackAndClipOutline) {
   EXPECT_NEAR(bounds.bottom(), 100, 2);
 }
 
+// CSS Masking 1 §6: text in a clipPath clips by its glyph outlines (not by its box).
+TEST(SvgText, TextInClipPathClipsByGlyphs) {
+  Page p("<svg width=200 height=100><clipPath id=c><text x=0 y=90 font-size=100 font-family=Helvetica font-weight=bold>I</text></clipPath>"
+         "<rect width=200 height=100 fill='red' clip-path='url(#c)'/></svg>");
+  RefPtr<gfx::Bitmap> b = p.paint();
+  ASSERT_TRUE(b != nullptr);
+  int ink = 0, inkRight = 0;
+  for (int y = 0; y < b->height(); ++y)
+    for (int x = 0; x < b->width(); ++x)
+      if (b->pixel(x, y).a > 0.5f && b->pixel(x, y).r > 0.5f && b->pixel(x, y).g < 0.5f) {
+        ++ink;
+        if (x >= 100) ++inkRight;
+      }
+  EXPECT_GT(ink, 300);              // the stem of the glyph is painted
+  EXPECT_LT(ink, 200 * 100 / 8);    // far less than the whole rect
+  EXPECT_EQ(inkRight, 0);
+}
+
 // SVG as an image draws its text (an isolated document with the same hooks).
 TEST(SvgText, TextInSvgImages) {
   html::registerHTMLElements();
