@@ -40,8 +40,11 @@ struct DamageResult {
 class DisplayListDamage {
  public:
   // Compares `next` with the list the surface shows and remembers it as the one the surface will show. The first call,
-  // and a call after reset(), a change of size or of scale factor, damages the whole surface (Kind::Full).
-  DamageResult update(RefPtr<const paint::DisplayList> next, gfx::IntSize viewportCss, float deviceScaleFactor);
+  // and a call after reset(), a change of size or of scale factor, damages the whole surface (Kind::Full). `rootScroll` is
+  // the root scroller's offset (CSS px) the list was painted at, when the caller knows it: a change of it is a scroll of the
+  // whole viewport even where no single transform item says so.
+  DamageResult update(RefPtr<const paint::DisplayList> next, gfx::IntSize viewportCss, float deviceScaleFactor,
+                      std::optional<gfx::Point> rootScroll = std::nullopt);
   // The surface was lost or cleared: the next update repaints everything.
   void reset();
   bool hasPrevious() const { return previous_ != nullptr; }
@@ -52,8 +55,10 @@ class DisplayListDamage {
     gfx::AffineTransform ctm;  // after the item
     gfx::Rect clip;            // after the item, viewport space CSS px
     gfx::Rect bounds;          // a draw's visible bounds (the extent of its widest effect layer); empty otherwise
+    gfx::Rect contentClip;     // the clip items alone (not the viewport), viewport space CSS px; meaningful when contentClipped
     uint32_t layerEnd = 0;     // BeginLayer: index of its EndLayer (0: none)
     bool isDraw = false;
+    bool contentClipped = false;
   };
   struct Walk {
     std::vector<Entry> entries;
@@ -67,12 +72,16 @@ class DisplayListDamage {
   Walk walk(const paint::DisplayList&, gfx::Rect viewport, const Override* override_) const;
   void diff(const Walk& before, const Walk& after, std::vector<gfx::Rect>& out) const;
   std::optional<DamageResult> tryScrollBlit(const paint::DisplayList& next, const Walk& before, const Walk& after, gfx::Rect viewport, float dsf);
+  std::optional<DamageResult> tryRootScrollBlit(const Walk& before, const Walk& after, gfx::Rect viewport, float dsf, gfx::Point delta, int dx,
+                                                int dy) const;
+  bool sameEntry(const Entry& x, const Entry& y) const;
   void addBackdropExtents(std::vector<gfx::Rect>& css, std::initializer_list<const Walk*> walks) const;
 
   RefPtr<const paint::DisplayList> previous_;
   Walk previousWalk_;
   gfx::IntSize viewport_;
   float dsf_ = 0;
+  std::optional<gfx::Point> previousRootScroll_;
 };
 
 // Whole-item equality used by the diff (exposed for tests): two items that draw the same pixels under the same state.

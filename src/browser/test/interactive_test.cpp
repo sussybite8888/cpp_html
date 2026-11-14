@@ -187,6 +187,86 @@ TEST(Damage, SolidFillsGradientsAndImagesCompareByContent) {
   EXPECT_TRUE(!displayItemsEqual(paint::DisplayItem(canvas), paint::DisplayItem(canvas)));  // a canvas draws in place: always changed
 }
 
+// The builder's way with the root scroller: every state segment of the scrolled content is a save, its own whole transform
+// and a restore, and only the rows in view are recorded (the paint cull rect is the viewport).
+RefPtr<const paint::DisplayList> segmented(float scroll, float thumbY = 10) {
+  DisplayListBuilder b;
+  b.fillRect(gfx::Rect(0, 0, 200, 300), solid(1, 1, 1));
+  for (int i = 0; i < 40; ++i) {
+    const float top = static_cast<float>(i * 20) - scroll;
+    if (top + 15 < 0 || top > 300) continue;
+    b.save();
+    b.transform(gfx::AffineTransform::translation(0, -scroll));
+    b.fillRect(gfx::Rect(10, static_cast<float>(i * 20), 100, 15), solid(0.2f, 0.3f, static_cast<float>(i) / 40));
+    b.restore();
+  }
+  b.fillRoundedRect(gfx::RoundedRect{gfx::Rect(190, thumbY, 6, 40), {3, 3}, {3, 3}, {3, 3}, {3, 3}}, solid(0, 0, 0));
+  return b.finish();
+}
+
+TEST(Damage, ARootScrollMovesEveryScrolledSegment) {
+  DisplayListDamage damage;
+  damage.update(segmented(0), gfx::IntSize(200, 300), 1, gfx::Point(0, 0));
+  DamageResult d = damage.update(segmented(40, 30), gfx::IntSize(200, 300), 1, gfx::Point(0, 40));
+  ASSERT_TRUE(d.kind == DamageResult::Kind::ScrollBlit && d.blit.has_value());
+  EXPECT_EQ(d.blit->dy, -40);
+  EXPECT_TRUE(covers(d, gfx::IntRect(0, 260, 200, 40)));   // what the scroll exposed
+  EXPECT_TRUE(covers(d, gfx::IntRect(190, 0, 6, 10)));     // the thumb, which did not scroll, where the blit moved it
+  EXPECT_TRUE(covers(d, gfx::IntRect(190, 30, 6, 40)));    // and where it is
+  EXPECT_TRUE(area(d.rects) < 200 * 300 / 3);
+  // Back up, by the same offsets.
+  DamageResult back = damage.update(segmented(0), gfx::IntSize(200, 300), 1, gfx::Point(0, 0));
+  ASSERT_TRUE(back.blit.has_value());
+  EXPECT_EQ(back.blit->dy, 40);
+  EXPECT_TRUE(covers(back, gfx::IntRect(0, 0, 200, 40)));
+  EXPECT_TRUE(area(back.rects) < 200 * 300 / 3);
+}
+
+TEST(Damage, AnItemThatComesOrGoesDoesNotShiftTheOthers) {
+  // A hover underline removed near the top and another added near the bottom damage those two places only.
+  auto list = [](int underlined) {
+    DisplayListBuilder b;
+    for (int i = 0; i < 14; ++i) {
+      b.fillRect(gfx::Rect(10, static_cast<float>(i * 20), 100, 15), solid(0.2f, 0.3f, static_cast<float>(i) / 14));
+      if (i == underlined) b.fillRect(gfx::Rect(10, static_cast<float>(i * 20 + 16), 100, 1), solid(0, 0, 1));
+    }
+    return b.finish();
+  };
+  DisplayListDamage damage;
+  damage.update(list(1), gfx::IntSize(200, 300), 1);
+  DamageResult d = damage.update(list(12), gfx::IntSize(200, 300), 1);
+  EXPECT_TRUE(d.kind == DamageResult::Kind::Partial);
+  EXPECT_TRUE(covers(d, gfx::IntRect(10, 36, 100, 1)));
+  EXPECT_TRUE(covers(d, gfx::IntRect(10, 256, 100, 1)));
+  EXPECT_TRUE(area(d.rects) < 2 * 110 * 10);
+}
+
+TEST(Damage, NothingInsideAGroupAtOpacityZeroDamages) {
+  auto list = [](float shade, float opacity) {
+    DisplayListBuilder b;
+    b.fillRect(gfx::Rect(0, 0, 200, 300), solid(1, 1, 1));
+    paint::LayerParams p;
+    p.opacity = opacity;
+    p.backdropFilters.push_back(gfx::FilterOp{gfx::FilterOp::Kind::Blur, 10});
+    p.keepWhenEmpty = true;
+    b.beginLayer(std::move(p));
+    b.fillRect(gfx::Rect(20, 20, 50, 50), solid(shade, 0, 0));
+    b.endLayer();
+    b.fillRect(gfx::Rect(100, 200, 20, 20), solid(0, shade, 0));
+    return b.finish();
+  };
+  DisplayListDamage damage;
+  damage.update(list(0.2f, 0), gfx::IntSize(200, 300), 1);
+  DamageResult d = damage.update(list(0.8f, 0), gfx::IntSize(200, 300), 1);
+  // The hidden group's content changed and so did the square below: only the square, whatever the group's backdrop blur covers.
+  EXPECT_TRUE(d.kind == DamageResult::Kind::Partial);
+  EXPECT_TRUE(covers(d, gfx::IntRect(100, 200, 20, 20)));
+  EXPECT_TRUE(area(d.rects) < 30 * 30);
+  // Shown, the group damages what it holds.
+  DamageResult shown = damage.update(list(0.8f, 1), gfx::IntSize(200, 300), 1);
+  EXPECT_TRUE(covers(shown, gfx::IntRect(20, 20, 50, 50)));
+}
+
 TEST(Damage, RectangleAlgebra) {
   std::vector<gfx::IntRect> parts = subtractRect(gfx::IntRect(0, 0, 100, 100), gfx::IntRect(20, 20, 30, 30));
   EXPECT_EQ(parts.size(), 4u);
@@ -201,6 +281,13 @@ TEST(Damage, RectangleAlgebra) {
   std::vector<gfx::IntRect> empties{{0, 0, 0, 5}, {1, 1, 4, 4}};
   mergeRects(empties, 3);
   EXPECT_EQ(empties.size(), 1u);
+  // A wide strip and a tall column touching it would make a union of mostly undamaged pixels: they stay two.
+  std::vector<gfx::IntRect> strip{{0, 0, 1000, 100}, {0, 100, 100, 900}};
+  mergeRects(strip, 6);
+  EXPECT_EQ(strip.size(), 2u);
+  std::vector<gfx::IntRect> inside{{0, 0, 100, 100}, {10, 10, 5, 5}};
+  mergeRects(inside, 6);
+  EXPECT_EQ(inside.size(), 1u);
 }
 
 // --- SDL mapping --------------------------------------------------------------------------------------------------------

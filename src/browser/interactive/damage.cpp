@@ -142,7 +142,9 @@ bool itemEq(const T& a, const T& b) {
       if (!(a.edges[i].color == b.edges[i].color) || a.edges[i].style != b.edges[i].style || a.edges[i].width != b.edges[i].width) return false;
     return true;
   } else if constexpr (std::is_same_v<T, DrawImageItem>)
-    return a.dest == b.dest && a.src == b.src && a.sampling == b.sampling && a.opacity == b.opacity && a.animationTime == b.animationTime &&
+    // The paint records the timeline time with every image, but only an animated one draws something else at another time.
+    return a.dest == b.dest && a.src == b.src && a.sampling == b.sampling && a.opacity == b.opacity &&
+           (a.animationTime == b.animationTime || !a.image || !a.image->isAnimated()) &&
            imagesEqual(a.image, b.image, a.src.isEmpty() ? gfx::Rect(0, 0, a.dest.width, a.dest.height) : a.src);
   else if constexpr (std::is_same_v<T, DrawImageTiledItem>)
     return a.tile == b.tile && a.area == b.area && a.spacing == b.spacing && a.sampling == b.sampling &&
@@ -175,6 +177,62 @@ bool itemEq(const T& a, const T& b) {
 // --- rectangles ----------------------------------------------------------------------------------------------------
 
 int64_t areaOf(const gfx::IntRect& r) { return r.isEmpty() ? 0 : static_cast<int64_t>(r.width) * r.height; }
+
+// --- alignment -----------------------------------------------------------------------------------------------------
+
+constexpr size_t kMaxEdits = 400;  // a longer edit script than this damages the whole differing middle instead
+
+// Myers' O(ND) shortest edit script between sequences of `n` and `m` elements ("An O(ND) Difference Algorithm and Its
+// Variations", 1986: the greedy forward search, keeping every step's furthest-reaching paths for the backtrack). Marks the
+// elements of the first sequence the script deletes and those of the second it inserts; the others pair up equal. A move
+// that would leave the edit graph is never taken. False when more than `maxEdits` edits are needed.
+template <typename Equal>
+bool shortestEditScript(size_t n, size_t m, Equal equal, size_t maxEdits, std::vector<uint8_t>& removed, std::vector<uint8_t>& inserted) {
+  removed.assign(n, 0);
+  inserted.assign(m, 0);
+  const long N = static_cast<long>(n), M = static_cast<long>(m);
+  const long limit = std::min<long>(N + M, static_cast<long>(maxEdits));
+  const long origin = limit + 1;
+  constexpr long kNone = -1;
+  std::vector<long> v(static_cast<size_t>(2 * limit + 3), kNone);  // furthest x on each diagonal k = x - y
+  v[origin + 1] = 0;
+  std::vector<long> ends;      // step d, diagonal k (-d, -d + 2, ..., d) at d (d + 1) / 2 + (k + d) / 2
+  std::vector<uint8_t> downs;  // whether that path's last edit was an insertion
+  auto at = [](long d, long k) { return static_cast<size_t>(d * (d + 1) / 2 + (k + d) / 2); };
+  for (long d = 0; d <= limit; ++d) {
+    for (long k = -d; k <= d; k += 2) {
+      long x = kNone;
+      bool down = true;
+      const long above = v[origin + k + 1];  // an insertion keeps x
+      if (above != kNone && above - k <= M) x = above;
+      const long left = v[origin + k - 1];   // a deletion advances it
+      if (left != kNone && left + 1 <= N && left + 1 - k <= M && left + 1 > x) {
+        x = left + 1;
+        down = false;
+      }
+      if (x != kNone)
+        for (long y = x - k; x < N && y < M && equal(static_cast<size_t>(x), static_cast<size_t>(y)); ++y) ++x;
+      v[origin + k] = x;
+      ends.push_back(x);
+      downs.push_back(down);
+      if (x == N && x - k == M) {
+        long cx = N, cy = M;
+        for (long e = d; e > 0; --e) {
+          const long ck = cx - cy;
+          const bool wasDown = downs[at(e, ck)];
+          const long pk = wasDown ? ck + 1 : ck - 1;
+          const long px = ends[at(e - 1, pk)], py = px - pk;
+          if (wasDown) inserted[static_cast<size_t>(py)] = 1;
+          else removed[static_cast<size_t>(px)] = 1;
+          cx = px;
+          cy = py;
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 bool touches(const gfx::IntRect& a, const gfx::IntRect& b) { return a.inflated(1, 1).intersects(b); }
 
@@ -214,17 +272,22 @@ std::vector<gfx::IntRect> subtractRect(const gfx::IntRect& a, const gfx::IntRect
 
 void mergeRects(std::vector<gfx::IntRect>& rects, size_t maxCount) {
   rects.erase(std::remove_if(rects.begin(), rects.end(), [](const gfx::IntRect& r) { return r.isEmpty(); }), rects.end());
-  // Overlapping or touching rectangles are one.
+  // Overlapping or touching rectangles become one when their union covers little else, and one inside another goes; others stay
+  // apart even where they overlap (a scroll's exposed strip and a tall fixed sidebar touching it are two rasters, not the
+  // whole surface).
   for (bool changed = true; changed;) {
     changed = false;
     for (size_t i = 0; i < rects.size() && !changed; ++i)
-      for (size_t j = i + 1; j < rects.size(); ++j)
-        if (touches(rects[i], rects[j])) {
-          rects[i] = rects[i].unionRect(rects[j]);
-          rects.erase(rects.begin() + static_cast<long>(j));
-          changed = true;
-          break;
-        }
+      for (size_t j = i + 1; j < rects.size(); ++j) {
+        if (!touches(rects[i], rects[j])) continue;
+        const gfx::IntRect u = rects[i].unionRect(rects[j]);
+        const int64_t covered = areaOf(rects[i]) + areaOf(rects[j]) - areaOf(rects[i].intersection(rects[j]));
+        if ((areaOf(u) - covered) * 4 > areaOf(u)) continue;
+        rects[i] = u;
+        rects.erase(rects.begin() + static_cast<long>(j));
+        changed = true;
+        break;
+      }
   }
   // Too many: join the pair that wastes the least area.
   while (rects.size() > std::max<size_t>(maxCount, 1)) {
@@ -237,12 +300,11 @@ void mergeRects(std::vector<gfx::IntRect>& rects, size_t maxCount) {
       }
     rects[bi] = rects[bi].unionRect(rects[bj]);
     rects.erase(rects.begin() + static_cast<long>(bj));
-    // The wider rectangle may now cover or touch others.
-    for (size_t k = 0; k < rects.size(); ++k)
-      if (k != bi && touches(rects[bi], rects[k])) {
-        rects[bi] = rects[bi].unionRect(rects[k]);
+    // The wider rectangle may now cover others.
+    for (size_t k = rects.size(); k-- > 0;)
+      if (k != bi && rects[bi].contains(rects[k])) {
         rects.erase(rects.begin() + static_cast<long>(k));
-        break;
+        if (k < bi) --bi;
       }
   }
 }
@@ -272,15 +334,24 @@ DisplayListDamage::Walk DisplayListDamage::walk(const DisplayList& list, gfx::Re
   struct State {
     gfx::AffineTransform ctm;
     gfx::Rect clip;
+    gfx::Rect contentClip;
+    bool contentClipped = false;
   };
   struct Layer {
     size_t index;
     gfx::Rect wideExtent;  // empty: not wide
+    bool hidden = false;   // opacity 0: nothing inside reaches the surface
   };
   std::vector<State> stack;
   std::vector<Layer> layers;
-  State cur{gfx::AffineTransform(), viewport};
+  State cur{gfx::AffineTransform(), viewport, gfx::Rect(), false};
+  auto clipTo = [&cur](const gfx::Rect& r) {
+    cur.clip = cur.clip.intersection(r);
+    cur.contentClip = cur.contentClipped ? cur.contentClip.intersection(r) : r;
+    cur.contentClipped = true;
+  };
   gfx::Rect wideUnion;  // union of the open wide layers' extents
+  int hiddenDepth = 0;  // open layers at opacity 0
   size_t overrideDepth = 0;
   bool overrideActive = false;
   for (size_t i = 0; i < items.size(); ++i) {
@@ -309,26 +380,27 @@ DisplayListDamage::Walk DisplayListDamage::walk(const DisplayList& list, gfx::Re
         cur.ctm = cur.ctm * t;
         break;
       }
-      case paint::DisplayItemType::ClipRect:
-        cur.clip = cur.clip.intersection(cur.ctm.mapRect(std::get<paint::ClipRectItem>(item).rect));
-        break;
-      case paint::DisplayItemType::ClipRoundedRect:
-        cur.clip = cur.clip.intersection(cur.ctm.mapRect(std::get<paint::ClipRoundedRectItem>(item).rect.rect));
-        break;
-      case paint::DisplayItemType::ClipPath:
-        cur.clip = cur.clip.intersection(cur.ctm.mapRect(std::get<paint::ClipPathItem>(item).path.bounds()));
-        break;
+      case paint::DisplayItemType::ClipRect: clipTo(cur.ctm.mapRect(std::get<paint::ClipRectItem>(item).rect)); break;
+      case paint::DisplayItemType::ClipRoundedRect: clipTo(cur.ctm.mapRect(std::get<paint::ClipRoundedRectItem>(item).rect.rect)); break;
+      case paint::DisplayItemType::ClipPath: clipTo(cur.ctm.mapRect(std::get<paint::ClipPathItem>(item).path.bounds())); break;
       case paint::DisplayItemType::BeginLayer: {
         const paint::LayerParams& p = std::get<paint::BeginLayerItem>(item).params;
         Layer layer{i, gfx::Rect()};
-        const bool wide = !p.filters.empty() || !p.backdropFilters.empty() || p.transform3d || p.reflection;
+        // A group at opacity 0 shows nothing, a backdrop filter included (Filter Effects 2 §3: the filtered backdrop shows
+        // through the element's opacity): what changes inside it damages nothing, and it reads no backdrop.
+        layer.hidden = p.opacity <= 0;
+        if (layer.hidden) ++hiddenDepth;
+        const bool wide = !layer.hidden && (!p.filters.empty() || !p.backdropFilters.empty() || p.transform3d || p.reflection);
         if (wide) {
           // The extent in viewport space: the recorded ink bounds plus how far the filters move pixels; everything when the
           // layer does not say (or sits in a 3D plane).
           gfx::Rect extent = viewport;
-          if (!p.transform3d && !p.reflection && !p.bounds.isEmpty()) {
+          if (!p.reflection && !p.bounds.isEmpty() && (!p.transform3d || p.transform3d->isAffine())) {
             float outset = std::max(paint::filterChainOutset(p.filters), paint::filterChainOutset(p.backdropFilters));
-            extent = p.bounds.inflated(outset, outset).intersection(viewport);
+            gfx::Rect reach = p.bounds.inflated(outset, outset);
+            // A flat plane (a 3D transform without perspective) lands where its matrix takes its bounds, as the raster culls it.
+            if (p.transform3d) reach = p.transform3d->mapRect(reach);
+            extent = reach.intersection(viewport);
           }
           if (extent.isEmpty()) extent = gfx::Rect(0, 0, 0.001f, 0.001f);  // wide but nowhere: stays non-empty
           layer.wideExtent = extent;
@@ -341,6 +413,7 @@ DisplayListDamage::Walk DisplayListDamage::walk(const DisplayList& list, gfx::Re
       case paint::DisplayItemType::EndLayer:
         if (!layers.empty()) {
           w.entries[layers.back().index].layerEnd = static_cast<uint32_t>(i);
+          if (layers.back().hidden) --hiddenDepth;
           layers.pop_back();
           wideUnion = gfx::Rect();
           for (const Layer& l : layers) wideUnion = wideUnion.unionRect(l.wideExtent);
@@ -350,29 +423,38 @@ DisplayListDamage::Walk DisplayListDamage::walk(const DisplayList& list, gfx::Re
     }
     if (std::optional<gfx::Rect> local = paint::drawItemBounds(item)) {
       e.isDraw = true;
-      if (!wideUnion.isEmpty()) e.bounds = wideUnion;
+      if (hiddenDepth > 0) e.bounds = gfx::Rect();
+      else if (!wideUnion.isEmpty()) e.bounds = wideUnion;
       else e.bounds = cur.ctm.mapRect(*local).intersection(cur.clip);
     }
     e.ctm = cur.ctm;
     e.clip = cur.clip;
+    e.contentClip = cur.contentClip;
+    e.contentClipped = cur.contentClipped;
     w.entries.push_back(e);
   }
   if (overrideActive) w.scrollEnd = items.size();
   return w;
 }
 
+// Draws that are clipped away on both sides change no pixel, whatever they are.
+bool DisplayListDamage::sameEntry(const Entry& x, const Entry& y) const {
+  if (x.isDraw != y.isDraw || !(x.bounds == y.bounds)) return false;
+  if (x.isDraw && x.bounds.isEmpty()) return true;
+  return x.ctm == y.ctm && x.clip == y.clip && displayItemsEqual(*x.item, *y.item);
+}
+
 void DisplayListDamage::diff(const Walk& before, const Walk& after, std::vector<gfx::Rect>& out) const {
   const std::vector<Entry>& a = before.entries;
   const std::vector<Entry>& b = after.entries;
-  auto same = [](const Entry& x, const Entry& y) {
-    return x.ctm == y.ctm && x.clip == y.clip && x.bounds == y.bounds && displayItemsEqual(*x.item, *y.item);
-  };
+  auto same = [this](const Entry& x, const Entry& y) { return sameEntry(x, y); };
   const size_t n = a.size(), m = b.size();
   size_t p = 0;
   while (p < n && p < m && same(a[p], b[p])) ++p;
   size_t s = 0;
   while (s < n - p && s < m - p && same(a[n - 1 - s], b[m - 1 - s])) ++s;
   const size_t ao = n - p - s, bo = m - p - s;
+  if (ao == 0 && bo == 0) return;
   // A changed draw damages where it was and where it is; a changed effect layer damages everything it composites.
   auto add = [&](const Walk& w, size_t i) {
     const Entry& e = w.entries[i];
@@ -384,7 +466,15 @@ void DisplayListDamage::diff(const Walk& before, const Walk& after, std::vector<
         if (w.entries[k].isDraw && !w.entries[k].bounds.isEmpty()) out.push_back(w.entries[k].bounds);
     }
   };
-  if (ao == bo) {
+  // The items between are aligned (an item that came or went no longer shifts the ones after it against their
+  // neighbours: a hover underline added here and removed there damages those two places, not everything between them).
+  std::vector<uint8_t> removed, inserted;
+  if (shortestEditScript(ao, bo, [&](size_t i, size_t j) { return same(a[p + i], b[p + j]); }, kMaxEdits, removed, inserted)) {
+    for (size_t k = 0; k < ao; ++k)
+      if (removed[k]) add(before, p + k);
+    for (size_t k = 0; k < bo; ++k)
+      if (inserted[k]) add(after, p + k);
+  } else if (ao == bo) {
     for (size_t k = 0; k < ao; ++k)
       if (!same(a[p + k], b[p + k])) {
         add(before, p + k);
@@ -399,6 +489,7 @@ void DisplayListDamage::diff(const Walk& before, const Walk& after, std::vector<
 void DisplayListDamage::reset() {
   previous_ = nullptr;
   previousWalk_ = Walk();
+  previousRootScroll_.reset();
 }
 
 // --- scrolling -----------------------------------------------------------------------------------------------------
@@ -486,6 +577,113 @@ std::optional<DamageResult> DisplayListDamage::tryScrollBlit(const DisplayList& 
   return result;
 }
 
+// The root scroller moved by `delta` CSS px (dx, dy device px). The builder writes the scroll offset into every item it
+// scrolls: each state change is a save, its clips and its whole transform in the root plane, and layer bounds are in the
+// root plane too. So instead of one transform to override, the scrolled items are found by aligning the two lists (the
+// draws and the layers; saves, clips and transforms live on in the draws' ctm and clips): a new item that is an old one
+// moved by `delta` sits on pixels the blit moved there. Every other item, including one that did not move (a fixed box),
+// is painted again where it is and where the blit took its old pixels.
+std::optional<DamageResult> DisplayListDamage::tryRootScrollBlit(const Walk& before, const Walk& after, gfx::Rect viewport, float dsf, gfx::Point delta,
+                                                                 int dx, int dy) const {
+  const gfx::IntRect surface(0, 0, static_cast<int>(std::lround(viewport.width * dsf)), static_cast<int>(std::lround(viewport.height * dsf)));
+  const gfx::IntRect valid = surface.intersection(surface.moved(gfx::IntPoint(dx, dy)));
+  if (valid.isEmpty()) return std::nullopt;
+  auto relevant = [](const Entry& e) {
+    const paint::DisplayItemType t = paint::typeOf(*e.item);
+    return e.isDraw || t == paint::DisplayItemType::BeginLayer || t == paint::DisplayItemType::EndLayer;
+  };
+  std::vector<uint32_t> ai, bi;
+  for (uint32_t i = 0; i < before.entries.size(); ++i)
+    if (relevant(before.entries[i])) ai.push_back(i);
+  for (uint32_t i = 0; i < after.entries.size(); ++i)
+    if (relevant(after.entries[i])) bi.push_back(i);
+  const gfx::AffineTransform shift = gfx::AffineTransform::translation(delta.x, delta.y);
+  // `n` is `o` scrolled: the same item under the same transform and clips, all moved by delta.
+  auto moved = [&](const Entry& o, const Entry& n) {
+    if (o.isDraw != n.isDraw || o.item->index() != n.item->index() || o.contentClipped != n.contentClipped) return false;
+    if (o.contentClipped && !(n.contentClip == o.contentClip.moved(delta))) return false;
+    if (!(n.ctm == shift * o.ctm)) return false;
+    if (o.isDraw) return displayItemsEqual(*o.item, *n.item);
+    if (const auto* layer = std::get_if<paint::BeginLayerItem>(o.item)) {
+      // Layer bounds and clip paths are in the root plane. Masks and reflections hold geometry of their own: such a group
+      // counts as changed.
+      paint::LayerParams p = layer->params;
+      const paint::LayerParams& q = std::get<paint::BeginLayerItem>(*n.item).params;
+      if (p.mask || !p.maskLayers.empty() || p.reflection || p.transform3d) return false;
+      if (!p.bounds.isEmpty()) p.bounds = p.bounds.moved(delta);
+      if (p.clipPath) p.clipPath = p.clipPath->transformed(shift);
+      return layerParamsEqual(p, q);
+    }
+    return true;  // EndLayer
+  };
+  std::vector<uint8_t> removed, inserted;
+  const bool aligned = shortestEditScript(
+      ai.size(), bi.size(), [&](size_t i, size_t j) {
+        const Entry& o = before.entries[ai[i]];
+        const Entry& n = after.entries[bi[j]];
+        return moved(o, n) || sameEntry(o, n);
+      },
+      kMaxEdits, removed, inserted);
+  if (!aligned) return std::nullopt;
+  std::vector<gfx::Rect> css;
+  // Damage where an old item's pixels went (moved by the blit) or where a new item is; a group damages what it holds.
+  auto addOld = [&](uint32_t index) {
+    const Entry& e = before.entries[index];
+    const size_t end = paint::typeOf(*e.item) == paint::DisplayItemType::BeginLayer ? (e.layerEnd ? e.layerEnd : before.entries.size()) : index + 1;
+    for (size_t k = index; k < end && k < before.entries.size(); ++k)
+      if (before.entries[k].isDraw && !before.entries[k].bounds.isEmpty()) {
+        gfx::Rect r = before.entries[k].bounds.moved(delta).intersection(viewport);
+        if (!r.isEmpty()) css.push_back(r);
+      }
+  };
+  auto addNew = [&](uint32_t index) {
+    const Entry& e = after.entries[index];
+    const size_t end = paint::typeOf(*e.item) == paint::DisplayItemType::BeginLayer ? (e.layerEnd ? e.layerEnd : after.entries.size()) : index + 1;
+    for (size_t k = index; k < end && k < after.entries.size(); ++k)
+      if (after.entries[k].isDraw && !after.entries[k].bounds.isEmpty()) css.push_back(after.entries[k].bounds);
+  };
+  // A fill of one opaque colour over the whole viewport (the canvas background) looks the same wherever the pixels moved.
+  auto uniform = [&](const Entry& e) {
+    if (!e.bounds.contains(viewport)) return false;
+    if (const auto* r = std::get_if<paint::FillRectItem>(e.item)) return r->paint.kind == gfx::Paint::Kind::Solid && r->paint.color.a >= 1;
+    if (const auto* r = std::get_if<paint::FillRoundedRectItem>(e.item))
+      return !r->rect.isRounded() && r->paint.kind == gfx::Paint::Kind::Solid && r->paint.color.a >= 1;
+    return false;
+  };
+  size_t i = 0, j = 0;
+  while (i < ai.size() || j < bi.size()) {
+    if (i < ai.size() && removed[i]) {
+      addOld(ai[i++]);
+    } else if (j < bi.size() && inserted[j]) {
+      addNew(bi[j++]);
+    } else if (i < ai.size() && j < bi.size()) {
+      const Entry& o = before.entries[ai[i]];
+      const Entry& n = after.entries[bi[j]];
+      if (!moved(o, n) && !(n.isDraw && uniform(n))) {  // it stayed: painted again at both places
+        addOld(ai[i]);
+        addNew(bi[j]);
+      }
+      ++i, ++j;
+    } else {
+      break;
+    }
+  }
+  std::vector<gfx::Rect> backdrops = after.backdropExtents;
+  for (const gfx::Rect& r : before.backdropExtents) backdrops.push_back(r.moved(delta).intersection(viewport));
+  Walk extents;
+  extents.backdropExtents = std::move(backdrops);
+  addBackdropExtents(css, {&extents});
+  if (css.size() > kMaxItemRects) css = {std::accumulate(css.begin(), css.end(), gfx::Rect(), [](const gfx::Rect& u, const gfx::Rect& r) { return u.unionRect(r); })};
+  std::vector<gfx::IntRect> dev = subtractRect(surface, valid);
+  for (const gfx::Rect& r : css) dev.push_back(toDevice(r, dsf, surface));
+  mergeRects(dev, kMaxRects);
+  DamageResult result;
+  result.kind = DamageResult::Kind::ScrollBlit;
+  result.blit = ScrollBlit{valid, dx, dy};
+  result.rects = std::move(dev);
+  return result;
+}
+
 // A layer whose backdrop filter reads the pixels behind it changes wherever those changed: its whole extent is damaged then.
 void DisplayListDamage::addBackdropExtents(std::vector<gfx::Rect>& css, std::initializer_list<const Walk*> walks) const {
   std::vector<gfx::Rect> pending;
@@ -503,7 +701,7 @@ void DisplayListDamage::addBackdropExtents(std::vector<gfx::Rect>& css, std::ini
   }
 }
 
-DamageResult DisplayListDamage::update(RefPtr<const DisplayList> next, gfx::IntSize viewportCss, float dsf) {
+DamageResult DisplayListDamage::update(RefPtr<const DisplayList> next, gfx::IntSize viewportCss, float dsf, std::optional<gfx::Point> rootScroll) {
   DamageResult result;
   if (!next) return result;
   fingerprintCache().clear();
@@ -526,9 +724,17 @@ DamageResult DisplayListDamage::update(RefPtr<const DisplayList> next, gfx::IntS
     int64_t area = 0;
     for (const gfx::IntRect& r : dev) area += areaOf(r);
     if (area > static_cast<int64_t>(static_cast<double>(surfaceArea) * kSurfaceFraction)) {
-      if (std::optional<DamageResult> blit = tryScrollBlit(*next, previousWalk_, now, viewport, dsf)) {
-        if (blit->area() * 5 < area * 4) result = std::move(*blit);
+      std::optional<DamageResult> blit = tryScrollBlit(*next, previousWalk_, now, viewport, dsf);
+      // The root scroller moved: its content moved by the opposite of the offset change, whole CSS px (ScrollableArea rounds).
+      if (rootScroll && previousRootScroll_ && !(*rootScroll == *previousRootScroll_)) {
+        const gfx::Point delta(previousRootScroll_->x - rootScroll->x, previousRootScroll_->y - rootScroll->y);
+        const double fx = static_cast<double>(delta.x) * dsf, fy = static_cast<double>(delta.y) * dsf;
+        const int dx = static_cast<int>(std::lround(fx)), dy = static_cast<int>(std::lround(fy));
+        if (std::fabs(fx - dx) <= 0.02 && std::fabs(fy - dy) <= 0.02 && std::abs(dx) < surface.width && std::abs(dy) < surface.height)
+          if (std::optional<DamageResult> root = tryRootScrollBlit(previousWalk_, now, viewport, dsf, delta, dx, dy))
+            if (!blit || root->area() < blit->area()) blit = std::move(root);
       }
+      if (blit && blit->area() * 5 < area * 4) result = std::move(*blit);
     }
     if (result.kind != DamageResult::Kind::ScrollBlit) {
       if (area * 10 >= surfaceArea * 7) {
@@ -543,9 +749,11 @@ DamageResult DisplayListDamage::update(RefPtr<const DisplayList> next, gfx::IntS
   fingerprintCache().clear();
   previous_ = std::move(next);
   previousWalk_ = std::move(now);
+  previousRootScroll_ = rootScroll;
   viewport_ = viewportCss;
   dsf_ = dsf;
   return result;
 }
+
 
 }  // namespace web::browser

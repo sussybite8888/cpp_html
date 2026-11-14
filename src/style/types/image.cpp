@@ -495,6 +495,12 @@ class CrossfadeGfxImage final : public gfx::Image {
     float opacity;
   };
   explicit CrossfadeGfxImage(std::vector<Layer> layers) : layers_(std::move(layers)) {}
+  // An animated image inside animates the blend (draw passes the time on).
+  bool isAnimated() const override {
+    for (const Layer& l : layers_)
+      if (l.image && l.image->isAnimated()) return true;
+    return false;
+  }
   gfx::IntrinsicSize intrinsicSize() const override {
     gfx::IntrinsicSize out;
     float w = 0, h = 0;

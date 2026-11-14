@@ -191,7 +191,9 @@ void InteractiveWindow::uploadAll() {
 void InteractiveWindow::paintPage(RefPtr<const paint::DisplayList> list) {
   double mark = monotonicNow();
   frameTimes_.items = countItems(*list);
-  DamageResult damage = damage_.update(list, viewport_, dsf_);
+  std::optional<gfx::Point> rootScroll;
+  if (page_->mainFrame().hasLayoutView()) rootScroll = page_->mainFrame().layoutView().viewportScroller().scrollOffset();
+  DamageResult damage = damage_.update(list, viewport_, dsf_, rootScroll);
   frameTimes_.damage += millisSince(mark);
   if (damage.kind == DamageResult::Kind::None) return;
   mark = monotonicNow();
