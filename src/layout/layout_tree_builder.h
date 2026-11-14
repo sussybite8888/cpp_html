@@ -80,7 +80,7 @@ class LayoutTreeBuilder {
   LayoutObject* layoutParentFor(const dom::Node&) const;
   void updateTopLayer(dom::Document&);
   bool inTopLayer(const dom::Element& e) const { return !topLayerElements_.empty() && topLayerElements_.count(&e); }
-  void finish();
+  void finish(bool countersMayHaveChanged = true);
   void markChildListChanged(LayoutObject&);
   void flushChildLists(LayoutObject&);
 

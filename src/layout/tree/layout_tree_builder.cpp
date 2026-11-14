@@ -737,12 +737,18 @@ void LayoutTreeBuilder::applyStyleChange(const style::StyleRecalcChange& change)
 
 void LayoutTreeBuilder::update(dom::Document& document, const std::vector<style::StyleRecalcChange>& changes) {
   if (!view_.firstChild() && !built_) return rebuildAll(document);
+  // No style change, no DOM change since the last sync, no top layer and no child list waiting: the box tree is the one the
+  // last update left, and so are the counters, quotes and marker texts CounterTree wrote into it. Every rendering update
+  // and every forced layout (a wheel event's hit test, a scroll) comes here; CounterTree::update walks the whole document.
+  const bool unchanged = changes.empty() && !needsDocumentSync_ && document.domTreeVersion() == syncedTreeVersion_ &&
+                         document.topLayerElements().empty() && view_.topLayerBoxes().empty() && !view_.childListDirty_ &&
+                         !view_.descendantChildListDirty_;
   topLayerElements_.clear();
   for (const auto& e : document.topLayerElements()) topLayerElements_.insert(e.get());
   for (const style::StyleRecalcChange& change : changes) applyStyleChange(change);
   if (needsDocumentSync_ || document.domTreeVersion() != syncedTreeVersion_) syncDocument(document);
   updateTopLayer(document);
-  finish();
+  finish(!unchanged);
 }
 
 // --- end of an update -------------------------------------------------------------------------------------------
@@ -765,9 +771,9 @@ void LayoutTreeBuilder::flushChildLists(LayoutObject& object) {
   }
 }
 
-void LayoutTreeBuilder::finish() {
+void LayoutTreeBuilder::finish(bool countersMayHaveChanged) {
   flushChildLists(view_);
-  CounterTree::update(view_);
+  if (countersMayHaveChanged) CounterTree::update(view_);
 }
 
 }  // namespace web::layout
