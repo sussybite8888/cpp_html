@@ -1,2 +1,2 @@
 # svg-layout-paint floor, kept by svg-text; filter-02 and filter-05 wait for svg-filters.
-image_pages >= 0.95
+image_pages >= 0.957
