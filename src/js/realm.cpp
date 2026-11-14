@@ -16,6 +16,7 @@
 #include "dom/execution_context.h"
 #include "js/bootstrap/bootstrap.h"
 #include "js/gc.h"
+#include "js/intl/intl.h"
 #include "js/quickjs_interop.h"
 #include "js/runtime.h"
 #include "js/script/module_map.h"
@@ -461,6 +462,8 @@ void Realm::create(const WrapperTypeInfo& globalType) {
   // non-isolated agent cluster, dedicated workers included.
   installVirtualDate(*this, ctx, st.global);
   if (runtime.isDeterministic()) installDeterministicRandom(*this, ctx, st.global, index);
+  // ECMA-402 Intl and the locale-sensitive built-ins (js-intl).
+  installIntl(*this);
   JSAtom sab = JS_NewAtom(ctx, "SharedArrayBuffer");
   JS_DeleteProperty(ctx, st.global, sab, 0);
   JS_FreeAtom(ctx, sab);
