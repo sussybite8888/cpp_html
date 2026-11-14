@@ -387,6 +387,10 @@ class Interpreter {
     const LayerParams& p = std::get<BeginLayerItem>(list.items()[index]).params;
     const size_t end = ends[index];
     if (p.transform3d && !p.transform3d->isInvertible()) return end;   // a singular plane has no area on screen
+    // A group at opacity 0 leaves every pixel as it was: its content composites at alpha 0, and a backdrop filter shows through
+    // the element's opacity (Filter Effects 2 §3, applyBackdropOpacity). Its content and filters are not worth running (a page
+    // can keep a full-screen backdrop blur at opacity 0 until it is needed).
+    if (!(p.opacity > 0)) return end;
     if (!p.bounds.isEmpty() && p.backdropFilters.empty()) {
       gfx::Rect reach = p.bounds;
       if (p.reflection) reach = reach.unionRect(p.reflection->mirror().mapRect(reach));
