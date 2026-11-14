@@ -243,6 +243,7 @@ class Shaper {
     const uint32_t us = b_.charStart[first];
     const uint32_t ue = end < L_.chars.size() ? b_.charStart[end] : static_cast<uint32_t>(b_.text.size());
     const StringView text = StringView(b_.text).substr(us, ue - us);
+    start_ = us;
     const uint8_t level = b_.levels[us];
     const std::vector<uint8_t> levels(text.size(), level);
     fonts::ItemizeOptions io;
@@ -295,10 +296,13 @@ class Shaper {
       const uint32_t c = charOfUnit[u];
       if (c == kNoIndex) continue;
       all.push_back(c);
-      if (parts.empty() || unicode::isGraphemeBoundary(text, u)) parts.push_back(c);
-      else L_.chars[c].middle = true;
+      // A character inside a grapheme cluster (SVG 2 "middle": a combining mark, an emoji modifier) has no position
+      // of its own, even when the shaper gave it a cluster (a mark the base's font lacks).
+      if (start_ + u > 0 && !unicode::isGraphemeBoundary(StringView(b_.text), start_ + u)) L_.chars[c].middle = true;
+      else parts.push_back(c);
     }
-    if (parts.empty()) return;
+    if (all.empty()) return;
+    if (parts.empty()) parts.push_back(all[0]);
     const bool rtl = shaped.direction == gfx::TextDirection::Rtl;
     const double share = width / k / static_cast<double>(parts.size());
     // Horizontal fragments grow with their fallback fonts' metrics; vertical ones keep the primary font's width
@@ -351,6 +355,7 @@ class Shaper {
   SVGTextBuilder& b_;
   SVGTextLayout& L_;
   std::map<const fonts::Font*, uint32_t> fontIndex_;
+  uint32_t start_ = 0;   // the segment's first unit in the whole text
 };
 
 bool sameFont(const SVGTextElementInfo& a, const SVGTextElementInfo& b) {

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <unordered_map>
 
 #include "fonts/opentype/bitmap_glyphs.h"
 #include "gfx/image.h"
@@ -149,9 +150,9 @@ class Painter {
     const style::ComputedStyle& s = *owner.style;
     const style::SVGPaint& fill = s.fill();
     const style::SVGPaint& stroke = s.stroke();
-    // Solid fills and solid undashed strokes go through glyph runs (Chrome draws SVG text with its text renderer);
-    // any other paint (gradients, patterns, context paints, dashes, non-scaling strokes) is the SVG painter's outline
-    // painting of the glyph outlines.
+    // Solid fills and strokes go through glyph runs (Chrome draws SVG text with its text renderer); any other paint
+    // (gradients, patterns, context paints, non-scaling strokes) is the SVG painter's outline painting of the glyph
+    // outlines.
     const bool solidFill = fill.isNone() || fill.type() == style::SVGPaint::Type::Color;
     const bool solidStroke = stroke.isNone() || (stroke.type() == style::SVGPaint::Type::Color && s.vectorEffect() == style::EVectorEffect::None);
     if (solidFill && solidStroke) {
@@ -161,13 +162,11 @@ class Painter {
         color.a *= std::clamp(s.fillOpacity(), 0.0f, 1.0f);
         if (color.a > 0) runs.fill = color;
       }
-      bool solid = true;
       if (!stroke.isNone()) {
         gfx::StrokeStyle style = strokeStyleFor(*owner.element, s, nullptr);
         gfx::Color color = stroke.color().resolve(currentColorOf(s));
         color.a *= std::clamp(s.strokeOpacity(), 0.0f, 1.0f);
-        if (!style.dash.empty()) solid = false;
-        else if (style.width > 0 && color.a > 0) {
+        if (style.width > 0 && color.a > 0) {
           runs.stroke = color;
           runs.strokeStyle = style;
         }
@@ -177,16 +176,14 @@ class Painter {
         if (layer == style::PaintLayer::Stroke) runs.strokeFirst = true;
         if (layer == style::PaintLayer::Fill) break;
       }
-      if (solid) {
-        if (!runs.fill && !runs.stroke) return;
-        if (glyphRuns(g, frame, inverse, runs)) return;
-      }
+      if (!runs.fill && !runs.stroke) return;
+      if (glyphRuns(g, frame, inverse, runs)) return;
     }
     gfx::Path outline;
     for (uint32_t i = g.first; i < g.end; ++i)
       for (uint32_t k = 0; k < L_.chars[i].glyphCount; ++k) addGlyphOutline(outline, L_, i, L_.glyphs[L_.chars[i].firstGlyph + k]);
     if (outline.isEmpty()) return;
-    ctx_.paintOutline(*owner.element, s, outline, L_.boundingBox(g.owner).value_or(gfx::DoubleRect()), {});
+    ctx_.paintOutline(*owner.element, s, outline, boxOf(g.owner), {});
   }
 
   struct Runs {
@@ -276,6 +273,8 @@ class Painter {
           const double device = style.width * paintScale_ * dsf_;
           style.width = static_cast<float>(effectiveStrokeWidth(device) / dsf_);
           if (!(style.width > 0)) return;
+          for (float& d : style.dash) d = static_cast<float>(d * paintScale_);
+          style.dashOffset = static_cast<float>(style.dashOffset * paintScale_);
           item.stroke = style;
           builder.drawGlyphs(std::move(item));
         };
@@ -370,13 +369,21 @@ class Painter {
         flush();
         if (path.isEmpty()) continue;
         path.transform(frame);
-        ctx_.paintOutline(*dec.element, *dec.style, path, L_.boundingBox(decorating).value_or(gfx::DoubleRect()), {});
+        ctx_.paintOutline(*dec.element, *dec.style, path, boxOf(decorating), {});
       }
     }
   }
 
+  // The object bounding box of an element (the reference box of its paint servers), computed once per paint.
+  gfx::DoubleRect boxOf(uint32_t element) {
+    auto it = boxes_.find(element);
+    if (it == boxes_.end()) it = boxes_.emplace(element, L_.boundingBox(element).value_or(gfx::DoubleRect())).first;
+    return it->second;
+  }
+
   const SVGTextLayout& L_;
   SVGTextPaintContext& ctx_;
+  std::unordered_map<uint32_t, gfx::DoubleRect> boxes_;
   double paintScale_;
   double dsf_;
 };

@@ -1,5 +1,6 @@
-# svg-layout-paint floors (svg-text owns the text pages: clip-03, css-04, paint-05, text-*).
-layout_pages >= 0.82
-node_rate >= 0.97
-text_rate >= 0.82
+# svg-layout-paint floors, raised by svg-text (text layout: clip-03 waits for layout objects under clipPath and
+# text-03 for per-fragment text entries in the layout JSON, both outside svg-text).
+layout_pages >= 0.95
+node_rate >= 0.99
+text_rate >= 0.95
 style_rate >= 0.99

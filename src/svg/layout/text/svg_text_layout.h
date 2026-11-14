@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 #include "base/ref_counted.h"
@@ -114,6 +115,7 @@ class SVGTextLayout {
   std::vector<SVGTextPathInfo> paths;
   bool vertical = false;
   double scale = 1;                        // screen size / user size of the fonts
+  std::unordered_map<const SVGElement*, uint32_t> elementIndex;   // element -> index into `elements`
 
   bool empty() const { return chars.empty(); }
   // The element's index, or kNoIndex.

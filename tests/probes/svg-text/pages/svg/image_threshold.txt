@@ -1,0 +1,2 @@
+[svgtext-*]
+image_pages >= 1.0

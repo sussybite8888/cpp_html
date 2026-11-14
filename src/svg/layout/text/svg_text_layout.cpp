@@ -46,10 +46,11 @@ class Positioner {
         c.hidden = true;
       }
     }
-    // A character that continues a grapheme cluster sits where its cluster starts.
+    // A character that continues a grapheme cluster follows the flow off a path; on one it sits where its cluster
+    // starts (it has no distance of its own along the path).
     for (size_t i = 1; i < n_; ++i) {
       SVGTextCharacter& c = L_.chars[i];
-      if (!c.middle) continue;
+      if (!c.middle || c.textPath == kNoIndex) continue;
       const SVGTextCharacter& p = L_.chars[i - 1];
       c.position = p.position;
       c.angle = p.angle;
@@ -262,6 +263,7 @@ std::unique_ptr<SVGTextLayout> layoutSVGText(const SVGElement& text, double scal
   SVGTextBuilder builder(*layout);
   collectSVGText(text, builder);
   if (layout->elements.empty()) return layout;
+  for (uint32_t i = 0; i < layout->elements.size(); ++i) layout->elementIndex.emplace(layout->elements[i].element, i);
   shapeSVGText(builder);
   positionSVGText(builder);
   return layout;
@@ -270,9 +272,8 @@ std::unique_ptr<SVGTextLayout> layoutSVGText(const SVGElement& text, double scal
 // --- geometry queries ---------------------------------------------------------------------------------------------
 
 uint32_t SVGTextLayout::indexOf(const SVGElement& e) const {
-  for (uint32_t i = 0; i < elements.size(); ++i)
-    if (elements[i].element == &e) return i;
-  return kNoIndex;
+  auto it = elementIndex.find(&e);
+  return it == elementIndex.end() ? kNoIndex : it->second;
 }
 
 double SVGTextLayout::frameAngle(uint32_t i) const { return vertical && chars[i].textPath == kNoIndex ? 90 : 0; }
@@ -330,6 +331,20 @@ std::optional<gfx::DoubleRect> SVGTextLayout::boundingBox(uint32_t index) const 
       r = gfx::DoubleQuad(m.map(gfx::DoublePoint(l.x, l.y)), m.map(gfx::DoublePoint(l.right(), l.y)),
                           m.map(gfx::DoublePoint(l.right(), l.bottom())), m.map(gfx::DoublePoint(l.x, l.bottom())))
               .boundingBox();
+      // Chrome's object bounding box of text also covers the glyphs' ink where it leaves the cell (a negative side
+      // bearing, an italic overhang, an accent above the ascent: tests/probes/svg-text/ink.chrome.json); vertical text
+      // keeps its cells (probe "vert": an upright ideograph hanging below its advance does not grow the box).
+      for (uint32_t k = 0; !vertical && k < c.glyphCount; ++k) {
+        const SVGTextGlyph& g = glyphs[c.firstGlyph + k];
+        const gfx::Rect ink = fonts[g.font]->glyphBoundsPx(g.id);
+        if (ink.isEmpty()) continue;
+        const double s = 1 / e.fontScale;
+        const gfx::AffineTransform gm = m * gfx::AffineTransform::translation(g.x, e.dominant + g.y) * gfx::AffineTransform::scaling(s, s);
+        const gfx::DoubleRect gr = gfx::DoubleQuad(gm.map(gfx::DoublePoint(ink.x, ink.y)), gm.map(gfx::DoublePoint(ink.right(), ink.y)),
+                                                   gm.map(gfx::DoublePoint(ink.right(), ink.bottom())), gm.map(gfx::DoublePoint(ink.x, ink.bottom())))
+                                       .boundingBox();
+        if (std::isfinite(gr.x) && std::isfinite(gr.y) && std::isfinite(gr.width) && std::isfinite(gr.height)) r = r.uniteEvenIfEmpty(gr);
+      }
     }
     box = box ? box->uniteEvenIfEmpty(r) : r;
   }

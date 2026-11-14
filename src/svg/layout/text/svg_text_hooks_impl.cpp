@@ -44,10 +44,40 @@ class TextHooks final : public SVGTextLayoutHooks {
     if (!layout) return out;
     const uint32_t index = layout->indexOf(owner);
     if (index == kNoIndex) return out;
-    for (uint32_t i = layout->elements[index].first; i < layout->elements[index].end; ++i) {
-      const SVGTextCharacter& c = layout->chars[i];
-      if (c.node != &node || c.hidden || c.offset + c.units <= start || c.offset >= end) continue;
-      out.push_back(layout->cell(i));
+    // One quad per text fragment (a run of characters of one inline item: they share their rotation, so the run's
+    // cells form one rectangle in its line space), as Chrome's Range.getClientRects reports SVG text.
+    const SVGTextLayout& L = *layout;
+    auto wanted = [&](uint32_t i) {
+      const SVGTextCharacter& c = L.chars[i];
+      return c.node == &node && !c.hidden && c.offset + c.units > start && c.offset < end;
+    };
+    for (uint32_t i = L.elements[index].first; i < L.elements[index].end;) {
+      if (!wanted(i)) {
+        ++i;
+        continue;
+      }
+      uint32_t j = i + 1;
+      while (j < L.elements[index].end && wanted(j) && L.chars[j].item == L.chars[i].item) ++j;
+      const gfx::AffineTransform first = L.charTransform(i);
+      gfx::AffineTransform frame = first;
+      frame.e = frame.f = 0;
+      std::optional<gfx::AffineTransform> inverse = frame.inverse();
+      if (!inverse) {
+        i = j;
+        continue;
+      }
+      std::optional<gfx::DoubleRect> run;
+      for (uint32_t k = i; k < j; ++k) {
+        const gfx::AffineTransform m = L.charTransform(k);
+        const gfx::DoublePoint origin = inverse->map(gfx::DoublePoint(m.e, m.f));
+        const gfx::DoubleRect cell = L.localCell(k);
+        const gfx::DoubleRect r{origin.x + cell.x, origin.y + cell.y, cell.width, cell.height};
+        run = run ? run->uniteEvenIfEmpty(r) : r;
+      }
+      const gfx::DoubleRect r = *run;
+      out.push_back({frame.map(gfx::DoublePoint(r.x, r.y)), frame.map(gfx::DoublePoint(r.right(), r.y)),
+                     frame.map(gfx::DoublePoint(r.right(), r.bottom())), frame.map(gfx::DoublePoint(r.x, r.bottom()))});
+      i = j;
     }
     return out;
   }

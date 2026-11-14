@@ -1,0 +1,10 @@
+# svg-text's real-page SVG text corpus (charts, logos, icons, textPath, vertical, bidi, SVG images), run with
+#   python3 tools/run_pages.py --pages tests/probes/svg-text/pages --area svg --glob 'svgtext-*'
+# Text entries split into several fragments by Chrome (per-character positions, textPath, textLength spacing, bidi
+# runs) need per-fragment entries in the layout JSON (contract change request); svgtext-04 and svgtext-07 also hit
+# DOMSnapshot sizes Chrome reports before the viewBox scale and the textLength stretch.
+[svgtext-*]
+layout_pages >= 0.50
+node_rate >= 0.91
+text_rate >= 0.71
+style_rate >= 0.97

@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>svgtext-05</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}svg{border:1px solid #ccc;margin:4px}</style>
+<body><svg width="420" height="260" viewBox="0 0 420 260" font-family="Helvetica" font-size="17">
+<defs><path id="arc" d="M 60 200 A 150 150 0 0 1 360 200"/><path id="wave" d="M 20 240 Q 70 200 120 240 T 220 240 T 320 240 T 420 240"/></defs>
+<use href="#arc" fill="none" stroke="#ccc"/>
+<text><textPath href="#arc" startOffset="50%" text-anchor="middle">Text centred on an arc of a circle</textPath></text>
+<text font-size="14" fill="#06c"><textPath href="#wave" startOffset="5">riding the wave along a quadratic path</textPath></text>
+<text font-size="13" dy="-6"><textPath href="#arc" startOffset="2%">start</textPath></text>
+</svg>
