@@ -441,12 +441,17 @@ void ExtCanvas::drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& s
     const bool flipX = x1 < x0, flipY = y1 < y0;
     if (flipX) std::swap(x0, x1);
     if (flipY) std::swap(y0, y1);
-    Rect dev(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1 - x0), static_cast<float>(y1 - y0));
+    if (!std::isfinite(x0) || !std::isfinite(y0) || std::fabs(x0) > 1e9 || std::fabs(y0) > 1e9) return;
+    // Resampled relative to the image's own whole device pixel (`o`), so the same image moved by whole device pixels gives the
+    // same pixels moved: a compositor tile and a full repaint place it at different device positions, and float positions of
+    // different magnitudes round differently (as rasterizePath does for paths).
+    const IntPoint o(static_cast<int>(std::floor(x0)), static_cast<int>(std::floor(y0)));
+    Rect dev(static_cast<float>(x0 - o.x), static_cast<float>(y0 - o.y), static_cast<float>(x1 - x0), static_cast<float>(y1 - y0));
     if (dev.isEmpty() || !allFinite(dev)) return;
-    IntRect full = enclosingIntRect(dev);
+    IntRect full = enclosingIntRect(dev).moved(o);
     IntRect vis = full.intersection(impl_->state.clipBounds).intersection(canvasRect);
     if (vis.isEmpty()) return;
-    const bool aligned = full.width > 0 && std::fabs(dev.x - full.x) < 1e-3f && std::fabs(dev.y - full.y) < 1e-3f &&
+    const bool aligned = full.width > 0 && std::fabs(dev.x - (full.x - o.x)) < 1e-3f && std::fabs(dev.y - (full.y - o.y)) < 1e-3f &&
                          std::fabs(dev.width - std::round(dev.width)) < 1e-3f && std::fabs(dev.height - std::round(dev.height)) < 1e-3f;
     // 1:1 integer blit: no resampling at all, the source pixels are the destination pixels.
     if (aligned && !flipX && !flipY && std::round(dev.width) == s.width && std::round(dev.height) == s.height &&
@@ -457,7 +462,7 @@ void ExtCanvas::drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& s
         crop = bitmap.cropped(region);
         blit = crop.get();
       }
-      emit(*blit, IntPoint(static_cast<int>(std::round(dev.x)), static_cast<int>(std::round(dev.y))));
+      emit(*blit, IntPoint(o.x + static_cast<int>(std::round(dev.x)), o.y + static_cast<int>(std::round(dev.y))));
       return;
     }
     std::shared_ptr<Chain> chain = chainFor(bitmap, region);
@@ -474,7 +479,7 @@ void ExtCanvas::drawBitmap(const Bitmap& bitmap, const Rect& dest, const Rect& s
       }
     }
     IntRect target = (cacheable && wholeRegion) ? full : vis;
-    RefPtr<Bitmap> out = renderAxisAligned(*chain, srcRel, dev, flipX, flipY, target, sampling);
+    RefPtr<Bitmap> out = renderAxisAligned(*chain, srcRel, dev, flipX, flipY, target.moved(IntPoint(-o.x, -o.y)), sampling);
     if (cacheable && wholeRegion) drawCache().insert(key, out, static_cast<size_t>(out->width()) * out->height() * 4 + 64);
     emit(*out, IntPoint(target.x, target.y));
     return;

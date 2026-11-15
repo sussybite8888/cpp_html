@@ -1084,7 +1084,8 @@ CoverageMask rasterizeCoverage(const std::vector<std::vector<Point>>& polygons, 
     if (n < 2) continue;
     for (size_t i = 0; i < n; ++i) {
       Point p = poly[i], q = poly[(i + 1) % n];
-      acc.line(p.x - x0, p.y - y0, q.x - x0, q.y - y0);
+      // In double: float coordinates made relative to different mask origins would round differently.
+      acc.line(static_cast<double>(p.x) - x0, static_cast<double>(p.y) - y0, static_cast<double>(q.x) - x0, static_cast<double>(q.y) - y0);
     }
   }
   out.rect = IntRect(x0, y0, w, h);
