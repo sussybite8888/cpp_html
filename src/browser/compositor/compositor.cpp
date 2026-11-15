@@ -176,6 +176,7 @@ bool Compositor::hits(const std::vector<std::pair<gfx::Rect, bool>>& regions, gf
 bool Compositor::scrollByWheel(const PlatformWheelEvent& w, double nowSeconds) {
   auto toEngine = [&](std::string reason) {
     mainThreadReason_ = std::move(reason);
+    ++mainThreadWheels_;
     return false;
   };
   if (!commit_.layered) return toEngine(commit_.reason.empty() ? "no layered frame yet" : commit_.reason);
@@ -184,8 +185,10 @@ bool Compositor::scrollByWheel(const PlatformWheelEvent& w, double nowSeconds) {
   const ScrollHitRegions& r = commit_.regions;
   if (r.everywhere) return toEngine("blocking wheel listener on the document");
   if (hits(r.blocking, w.position)) return toEngine("blocking wheel listener");
-  if (hits(r.mainThread, w.position)) return toEngine("scroller or frame the compositor does not scroll");
-  mainThreadReason_.clear();
+  if (hits(r.mainThread, w.position)) return toEngine("frame the compositor does not scroll");
+  if ((w.deltaX != 0 && hits(r.scrollersX, w.position)) || (w.deltaY != 0 && hits(r.scrollersY, w.position)))
+    return toEngine("scroller the compositor does not scroll");
+  if (r.rootSnaps) return toEngine("root scroll snapping");
   // UI Events: positive deltas scroll right and down; a notch is a line of 40 px (ScrollManager's line).
   const double scale = w.precise ? 1.0 : 40.0;
   const gfx::Point delta(static_cast<float>(w.deltaX * scale), static_cast<float>(w.deltaY * scale));

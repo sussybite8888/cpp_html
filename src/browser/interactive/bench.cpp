@@ -117,6 +117,8 @@ struct Scenario {
   double firstFrameMs = -1, loadMs = -1;  // load only
   uint64_t repaintDifference = 0, cullDifference = 0;
   uint64_t warmPaints = 0, warmTiles = 0;   // warm: full paints and tiles the engine did for a scroll over rasterized tiles
+  uint64_t engineWheels = 0;                 // wheels the compositor sent to the engine (a main-thread scrolling reason)
+  std::string engineWheelReason;             // the last such reason
   bool repaintChecked = false;
   int steps = 0;
 };
@@ -185,6 +187,7 @@ struct Runner {
   std::vector<Scenario> done;
   Scenario* current = nullptr;
   double wallStart = 0, cpuStart = 0;
+  uint64_t engineWheelsStart = 0;
   bool failed = false;
   uint32_t wheelIds = 0;
   gfx::IntSize window = off.windowSize();  // points, before the resize scenario
@@ -196,11 +199,16 @@ struct Runner {
     current = &s;
     wallStart = monotonicNow();
     cpuStart = cpuSeconds();
+    engineWheelsStart = w.compositor().mainThreadWheels();
   }
   void pause() {
     if (!current) return;
     current->wallMs += (monotonicNow() - wallStart) * 1000.0;
     current->cpuMs += (cpuSeconds() - cpuStart) * 1000.0;
+    if (w.compositor().mainThreadWheels() > engineWheelsStart) {
+      current->engineWheels += w.compositor().mainThreadWheels() - engineWheelsStart;
+      current->engineWheelReason = w.compositor().lastMainThreadReason();
+    }
     current = nullptr;
   }
   // The page area of the last presented frame (UI thread).
@@ -220,9 +228,18 @@ struct Runner {
   // After the scroll settles and the engine caught up, the composed frame must equal a full repaint at that offset, and the
   // culled recording must paint what an unculled paint does (compositor.md §3 "Exactness").
   void check(Scenario& s, const char* after) {
-    settle();
-    // The engine holds its frames so the frame shown is the last commit's (a page that animates would commit again).
-    w.runOnEngine([](InteractiveWindow& e) { e.holdFrames(true); });
+    // The engine holds its tasks and frames so the frame shown is the last commit's (a page that animates would commit
+    // again); a task that changed the page after that commit means settling again.
+    for (int attempt = 0;; ++attempt) {
+      settle();
+      bool current = false;
+      w.runOnEngine([&](InteractiveWindow& e) {
+        e.holdFrames(true);
+        current = e.paintCurrent();
+      });
+      if (current || attempt == 4) break;
+      w.runOnEngine([](InteractiveWindow& e) { e.holdFrames(false); });
+    }
     w.runLoop([&] { return w.drawn(); }, 2.0);
     gfx::IntRect where;
     RefPtr<gfx::Bitmap> presented = w.compositor().isSettled() ? presentedPage() : nullptr;
@@ -541,6 +558,8 @@ struct Runner {
         std::printf("  wheel-to-present p50/p95/max %.1f/%.1f/%.1f ms (%d unshown), checkerboard mean/max %.2f/%.2f%%", m.latencyP50, m.latencyP95,
                     m.latencyMax, m.unpresentedWheels, m.checkerMean * 100, m.checkerMax * 100);
       if (m.vsyncHit >= 0) std::printf(", vsync hit %.1f%%", m.vsyncHit * 100);
+      if (s.engineWheels)
+        std::printf(", %llu wheels scrolled by the engine (%s)", static_cast<unsigned long long>(s.engineWheels), s.engineWheelReason.c_str());
       std::printf("\n");
     }
     std::printf("(phase columns: mean ms per engine frame, upload and present per compositor frame; p50/p95/max: the compositor's time per "
@@ -576,6 +595,10 @@ struct Runner {
       }
       if (m.vsyncHit >= 0) {
         std::snprintf(buf, sizeof buf, ",\"vsync_hit\":%.5f", m.vsyncHit);
+        j += buf;
+      }
+      if (!s.wheels.empty()) {
+        std::snprintf(buf, sizeof buf, ",\"engine_wheels\":%llu", static_cast<unsigned long long>(s.engineWheels));
         j += buf;
       }
       j += ",\"phases\":{";

@@ -37,8 +37,9 @@ class Compositor {
   bool scrollByWheel(const PlatformWheelEvent&, double nowSeconds);
   // The offset change not yet sent to the engine, if any (it is then counted as sent).
   std::optional<ScrollSync> takeScrollSync();
-  // Why the last wheel went to the engine (empty when it scrolled here).
+  // Why the last wheel that went to the engine went there (cc's MainThreadScrollingReasons), and how many went so far.
   const std::string& lastMainThreadReason() const { return mainThreadReason_; }
+  uint64_t mainThreadWheels() const { return mainThreadWheels_; }
 
   // Something changed since the last frame (a commit, tiles, a scroll, a running animation).
   bool needsDraw() const { return needsDraw_ || animation_.has_value(); }
@@ -88,6 +89,7 @@ class Compositor {
   gfx::IntRect damage_;   // window device px changed since the last frame
   int uploadsSinceDraw_ = 0;
   std::string mainThreadReason_;
+  uint64_t mainThreadWheels_ = 0;
 };
 
 }  // namespace web::browser::compositor

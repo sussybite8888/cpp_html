@@ -130,6 +130,8 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   const paint::PropertyTrees& propertyTrees() const { return *trees_; }
   const std::string& compositingReason() const { return compositingReason_; }
   uint64_t paintCount() const { return paintCount_; }   // full paints so far (html_view --bench: a scroll paints nothing)
+  // Rendering updates the document asked for and style or layout changes reaching pre-paint so far (a scroll asks for neither).
+  uint64_t pageChanges() const { return pageChanges_; }
   // Where this child frame's document origin lies in its parent's document (the owner's content box); (0, 0) without one.
   gfx::Point ownerContentOrigin() const;
   // HTML §7.3 the browsing context's target name; survives navigations (from the owner's `name` when created).
@@ -224,6 +226,7 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   std::string compositingReason_;
   bool compositingBlocked_ = false;  // the reason holds until style or layout changes
   uint64_t paintCount_ = 0;
+  uint64_t pageChanges_ = 0;
   RefPtr<const paint::DisplayList> displayList_;
   DocumentLifecycle lifecycle_ = DocumentLifecycle::Inactive;
   bool layoutTreeBuilt_ = false, sheetsNeedUpdate_ = true, inLifecycle_ = false, detached_ = false;

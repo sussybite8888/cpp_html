@@ -60,21 +60,29 @@ paint being the walk itself.
 **Main-thread scrolling reasons** (the page is then flat: drawn as one texture by the old damage path, wheels go to the
 engine, the bench prints the reason): mix-blend-mode in the root stacking context (the root group isolates across layers),
 `background-attachment: fixed`, an effect group holding content that scrolls differently, a clip from another space that
-is not a plain rectangle, more than 32 layers, a fractional device scale factor. A group at opacity 0 is never recorded (it
+is not a plain rectangle, more than 32 layers, a fractional device scale factor; wheels alone go to the engine when the root
+snaps (CSS Scroll Snap 1: the engine chooses where the scroll ends). A group at opacity 0 is never recorded (it
 shows nothing, a backdrop filter included, Filter Effects 2 §3). **Deviation:** a layer above the bottom one whose top-level
 group reads what is below it (a backdrop filter, a blend mode: apple.com's navigation bar) is drawn from the patches, the
 engine's full repaint of its area at the committed offset, moved with the layer; Chrome computes the backdrop on the
 compositor, ours cannot read the pixels below a texture. While the compositor scrolls ahead of the engine, what such a layer
 shows through lags by the frames the engine is behind; once settled it is exact. Per wheel, the compositor also sends the wheel to the engine over a non-passive wheel listener
-(DOM §2.6 default passive: window, document, `<html>` and `<body>` listeners are passive unless they opt out), over an overflow
-scroller or an iframe (they are not composited here), and with Control, Command or Shift held.
+(DOM §2.6 default passive: window, document, `<html>` and `<body>` listeners are passive unless they opt out), over an iframe
+or over an overflow scroller that can move along the wheel's axis (they are not composited here; along an axis it cannot
+move in, the wheel chains to the root, which the compositor scrolls, as cc chains on the impl thread), and with Control,
+Command or Shift held. The bench prints how many wheels went to the engine and the last reason.
 
 **Exactness.** Layers are composited with alpha blending, which is not bit-identical to drawing everything into one surface.
 So every commit also carries **patches**: a full repaint of the page at the committed offset, over the union of the layers
 above the bottom one. While the compositor's offset equals the committed one (the scroll has settled and the engine has
 caught up), it draws the bottom layer's tiles and the patches instead of those layers: the settled frame is exactly a full
 repaint. Tiles themselves are exact: a scroll moves them by whole device px (whole CSS px offsets at DSF 1 or 2), raster is
-translation-invariant at whole device px, and a tile is rasterized with the neighbourhood a backdrop filter reads.
+translation-invariant at whole device px, and a tile is rasterized with the neighbourhood a backdrop filter reads. Translation
+invariance is gfx's: paths, rounded-rect rings and resampled images are rasterized relative to their own whole device pixel
+and coverage is accumulated relative to the mask in double, so a shape a tile draws 117 px lower gives the same pixels (float
+device coordinates of different magnitudes round differently: GitHub's large rounded cards and apple.com's photos were one
+level off along their edges). A layer that reads its backdrop is patched whole, in one canvas (a backdrop filter reads
+around each pixel within its element); the other layers' ink is patched outside it.
 
 ## 4. Tiles
 

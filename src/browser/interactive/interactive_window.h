@@ -84,7 +84,10 @@ class InteractiveWindow final : public PageClient {
   void noteWakeTask() { ++wakeTasks_; }   // a task posted only to wake the loop for the UI thread's messages
   // html_view --bench: no rendering update and no raster-ahead while held, so what the UI thread shows stays the last commit
   // while it is compared with a full repaint (an animating page would commit again in between).
+  // The bench's exactness check: no tasks and no rendering updates while held, so the last paint stays what is shown.
   void holdFrames(bool held) { held_ = held; }
+  // The last paint is the document as it is (no task changed it since).
+  bool paintCurrent() const;
   // Records frames for the compositor (layers, tiles) when it can take them; off, every frame is the flat damage path.
   void setCompositing(bool on);
   compositor::Compositor* compositor() { return compositor_.get(); }   // null when threaded
@@ -111,7 +114,7 @@ class InteractiveWindow final : public PageClient {
     uint64_t frames = 0, partialRasters = 0, fullRasters = 0, scrollBlits = 0, rasterPixels = 0, uploadedPixels = 0, presents = 0;
     uint64_t failurePages = 0;  // error pages shown for navigations that failed
     uint64_t aheadTiles = 0;    // tiles rasterized ahead in idle time
-    uint64_t scrollOnlyPaints = 0;   // full paints in rendering updates that had nothing but scrolls to take (want: none)
+    uint64_t scrollOnlyPaints = 0;   // full paints in rendering updates with nothing but scrolls to take (want: none)
   };
   const Stats& stats() const { return stats_; }
   // Wall time (ms) of one rendered frame and of the work that led to it since the previous one, for html_view --bench.
@@ -133,7 +136,7 @@ class InteractiveWindow final : public PageClient {
     int64_t checkerboard = 0;
     // Compositing: drawn by the compositor alone (no rendering update), tiles rasterized, full paints, why the frame was flat.
     bool compositorFrame = false, layered = false;
-    bool scrollOnly = false;          // nothing but scrolls since the previous rendering update (compositor.md §5)
+    bool scrollOnly = false;          // nothing but scrolls since the previous update, and no page change in it (compositor.md §5)
     uint64_t tiles = 0, paints = 0;   // page tiles rasterized (the scrollbar's thumb aside), full paints
     std::string flatReason;
   };

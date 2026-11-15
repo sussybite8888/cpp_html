@@ -855,6 +855,29 @@ TEST(Compositor, AScrollerInsideWithStickyItemsStaysExact) {
   expectExactWhileScrolling(w, {120, 333, -90});
 }
 
+TEST(Compositor, AWheelAlongAnAxisAScrollerCannotMoveInIsTheCompositors) {
+  Win w;
+  w.load("<style>body{margin:0;height:4000px}#h{overflow-x:auto;overflow-y:hidden;width:300px;height:120px;margin:60px 20px;"
+         "white-space:nowrap}#h div{display:inline-block;width:400px;height:100px;background:#8cf}</style><div id=h><div>a</div><div>b</div></div>");
+  EXPECT_TRUE(w.window.compositor()->isLayered());
+  const uint64_t toEngine = w.window.compositor()->mainThreadWheels();
+  // Vertical, over a scroller that moves only horizontally: it chains to the root, which the compositor scrolls.
+  wheelAndSettle(w, 150, 100, static_cast<int>(AddressStrip::kHeight) + 60 + 50);
+  EXPECT_EQ(scrollTop(w), 150);
+  EXPECT_EQ(w.window.compositor()->mainThreadWheels(), toEngine);
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+}
+
+TEST(Compositor, ARootThatSnapsScrollsOnTheEngine) {
+  Win w;
+  w.load("<style>html{scroll-snap-type:y mandatory}body{margin:0}section{height:700px;scroll-snap-align:start;border-bottom:1px solid}</style>"
+         "<section>1</section><section>2</section><section>3</section>");
+  const uint64_t toEngine = w.window.compositor()->mainThreadWheels();
+  wheelAndSettle(w, 150);
+  EXPECT_EQ(w.window.compositor()->mainThreadWheels(), toEngine + 1);
+  EXPECT_EQ(w.window.compositor()->lastMainThreadReason(), std::string("root scroll snapping"));
+}
+
 TEST(Compositor, TransformsAndOpacityStayExact) {
   Win w;
   w.load("<style>body{margin:0;height:5000px}div{width:120px;height:80px;margin:40px;background:#48c}"

@@ -286,6 +286,7 @@ void Frame::runPrePaint(LifecycleTarget target) {
   paint::PaintPropertyTreeBuilder().update(*layoutView_, *layers_, *trees_);
   prePaintValid_ = true;
   paintInvalidated_ = true;
+  ++pageChanges_;
   compositingBlocked_ = false;   // style or layout changed: what kept the compositor out may be gone
   lifecycle_ = DocumentLifecycle::PrePaintClean;
 }
@@ -546,6 +547,7 @@ bool Frame::hasFocus() const { return page_.settings().headless || page_.focusCo
 void Frame::scheduleRenderingUpdate() {
   if (detached_ || page_.isTornDown()) return;
   paintInvalidated_ = true;   // what asked for the update may change what is painted (a canvas, an image)
+  ++pageChanges_;
   if (lifecycle_ != DocumentLifecycle::Inactive) lifecycle_ = DocumentLifecycle::VisualUpdatePending;
   page_.renderingScheduler().scheduleFrame();
 }

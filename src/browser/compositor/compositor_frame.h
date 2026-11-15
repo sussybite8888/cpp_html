@@ -86,9 +86,13 @@ struct ScrollState {
 // the wheel goes to the engine, which dispatches a cancelable event and scrolls.
 struct ScrollHitRegions {
   bool everywhere = false;   // a blocking wheel listener on window, document, <html> or <body>
+  bool rootSnaps = false;    // the root scroller snaps (CSS Scroll Snap 1): the engine chooses where a scroll ends
   // Rectangles in document space when the flag is set (they move with the root scroller), viewport space otherwise.
   std::vector<std::pair<gfx::Rect, bool>> blocking;     // boxes with a non-passive wheel listener and what they hold
-  std::vector<std::pair<gfx::Rect, bool>> mainThread;   // scrollers and frames the compositor does not scroll
+  std::vector<std::pair<gfx::Rect, bool>> mainThread;   // frames the compositor does not scroll
+  // Scrollers inside the page that can move along x, along y: a wheel along an axis a scroller under it cannot move in
+  // chains to the root (scroll_input.cpp; cc chains on the impl thread too), so only those axes go to the engine.
+  std::vector<std::pair<gfx::Rect, bool>> scrollersX, scrollersY;
 };
 
 struct Commit {

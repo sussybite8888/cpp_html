@@ -293,17 +293,42 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
   // The patches: a full repaint at `scroll` over every layer above the bottom one, exact where those layers blend.
   c.keepPatches = !patchesStale_ && scroll == lastPatchScroll_;
   if (c.keepPatches) return;
-  std::vector<gfx::IntRect> region;
+  // A layer that reads its backdrop is repainted whole in one canvas: a backdrop filter reads around each pixel within its
+  // element (Filter Effects 2 §3), so a piece of it rasterized alone would see less backdrop than the full repaint does.
+  // The other layers' ink is repainted outside those.
+  std::vector<gfx::IntRect> whole, region;
   const gfx::IntRect page(gfx::IntPoint(), viewport_);
   for (size_t i = 1; i < layers_.size(); ++i) {
     const LayerSpec& l = layers_[i]->spec;
     const gfx::IntRect clip = layerClip(l, scroll, dsf_, page);
+    if (l.fromPatches) {
+      const gfx::IntRect r = l.bounds.moved(layerOffset(l, scroll, dsf_)).intersection(clip);
+      if (!r.isEmpty()) whole.push_back(r);
+      continue;
+    }
     for (const auto& [tile, ink] : layers_[i]->ink) {
       const gfx::IntRect r = ink.moved(layerOffset(l, scroll, dsf_)).intersection(clip);
       if (!r.isEmpty()) region.push_back(r);
     }
   }
+  for (bool merged = true; merged;) {   // overlapping wholes become one
+    merged = false;
+    for (size_t a = 0; a < whole.size() && !merged; ++a)
+      for (size_t b = a + 1; b < whole.size() && !merged; ++b)
+        if (whole[a].intersects(whole[b])) {
+          whole[a] = whole[a].unionRect(whole[b]);
+          whole.erase(whole.begin() + static_cast<std::ptrdiff_t>(b));
+          merged = true;
+        }
+  }
   mergeRects(region, 8);
+  for (const gfx::IntRect& w : whole) {
+    std::vector<gfx::IntRect> outside;
+    for (const gfx::IntRect& r : region)
+      for (const gfx::IntRect& piece : subtractRect(r, w)) outside.push_back(piece);
+    region = std::move(outside);
+  }
+  region.insert(region.end(), whole.begin(), whole.end());
   for (const gfx::IntRect& r : region) {
     ::Canvas canvas = ::Canvas::createVirtual(r.width, r.height);
     gfx::ExtCanvas ext(canvas);

@@ -32,6 +32,7 @@
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"
 #include "browser/scroll/scroll_manager.h"
+#include "browser/scroll/scroll_util.h"
 #include "paint/compositing.h"
 #include "paint/hit_test/hit_test.h"
 #include "paint/raster.h"
@@ -397,6 +398,10 @@ uint64_t InteractiveWindow::fullRepaintDifference(const RefPtr<gfx::Bitmap>& pre
   return rasterDifference(*lastList_, presented, where);
 }
 
+bool InteractiveWindow::paintCurrent() const {
+  return page_ && !page_->isTornDown() && page_->mainFrame().lifecycleState() == DocumentLifecycle::PaintClean;
+}
+
 // The last list (viewport-culled, or the composited layers recorded for the interest rect) against a paint of the whole page
 // without culling and without layers.
 uint64_t InteractiveWindow::cullDifference(gfx::IntRect* where) {
@@ -503,8 +508,11 @@ compositor::ScrollHitRegions InteractiveWindow::scrollHitRegions() {
     const gfx::Point lo = s.area->minimumScrollOffset(), hi = s.area->maximumScrollOffset();
     if (lo.x >= hi.x && lo.y >= hi.y) continue;
     const gfx::Rect port = trees.transformToAncestor(node.parent, 0).mapRect(s.containerRect);
-    r.mainThread.push_back(place(port, scrollsWithRoot(node.parent)));
+    if (lo.x < hi.x) r.scrollersX.push_back(place(port, scrollsWithRoot(node.parent)));
+    if (lo.y < hi.y) r.scrollersY.push_back(place(port, scrollsWithRoot(node.parent)));
   }
+  if (const style::ComputedStyle* rs = scroll::scrollerStyle(frame.layoutView().viewportScroller()))
+    r.rootSnaps = rs->scrollSnapType().axis != style::ScrollSnapType::Axis::None;
   for (const auto& child : frame.children()) {
     const gfx::IntSize size = child->frameViewportSize();
     if (child->owner() && size.width > 0 && size.height > 0)
@@ -572,9 +580,9 @@ void InteractiveWindow::renderNow() {
   // No task ran and no input but scrolls came since the last frame: repaint nothing the frame does not know is stale
   // (compositor.md §5; a scroll alone leaves a composited paint as it is).
   if (onlyScrolled_) page_->skipNextPaintInvalidation();
-  frameTimes_.scrollOnly = onlyScrolled_;
+  const bool onlyScrolled = onlyScrolled_;
   onlyScrolled_ = true;
-  const uint64_t paintsBefore = page_->mainFrame().paintCount();
+  const uint64_t paintsBefore = page_->mainFrame().paintCount(), changesBefore = page_->mainFrame().pageChanges();
   applyScrollSyncs();
   if (page_->mainFrame().hasLayoutView()) compositorOffset_ = page_->mainFrame().layoutView().viewportScroller().scrollOffset();
   page_->renderingScheduler().runFrame();
@@ -585,6 +593,8 @@ void InteractiveWindow::renderNow() {
   syncClipboardToSystem();
   frameTimes_.wheelId = appliedWheelId_;
   frameTimes_.paints = page_->mainFrame().paintCount() - paintsBefore;
+  // Scroll-only: nothing but scrolls came, and the page changed nothing in response (its scroll listeners, animations).
+  frameTimes_.scrollOnly = onlyScrolled && page_->mainFrame().pageChanges() == changesBefore;
   if (frameTimes_.scrollOnly && frameTimes_.layered) stats_.scrollOnlyPaints += frameTimes_.paints;
   commitFrame();
   frameTimes_.render = millisSince(start);
@@ -605,7 +615,7 @@ void InteractiveWindow::step() {
   size_t ran = 0;
   const double until = now + kTaskBudget;
   const double tasksStart = monotonicNow();
-  while (monotonicNow() < until && loop.runOneTask()) ++ran;
+  while (!held_ && monotonicNow() < until && loop.runOneTask()) ++ran;
   if (ran) frameTimes_.tasks += millisSince(tasksStart);
   if (ran > wakeTasks_) onlyScrolled_ = false;   // a task may change what is painted without saying so (a decoded image)
   wakeTasks_ = 0;
