@@ -11,3 +11,10 @@ cpp_html_add_module(browser DEPENDS base dom html css style layout paint js weba
 if(CPP_HTML_ENABLE_JS AND TARGET test_browser)
   target_compile_definitions(test_browser PRIVATE CPP_HTML_HAVE_BINDINGS=1)
 endif()
+# html_web (emscripten) has its own host, src/browser/web: html_view's SDL window, its presenters and the compositor that
+# draws through them are native only (the damage tracker, interactive/damage.cpp, is shared).
+if(EMSCRIPTEN)
+  file(GLOB _native_window_sources "${CMAKE_CURRENT_SOURCE_DIR}/interactive/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/compositor/*.cpp")
+  list(FILTER _native_window_sources EXCLUDE REGEX "/(damage|address_strip)\\.cpp$")
+  set_source_files_properties(${_native_window_sources} PROPERTIES HEADER_FILE_ONLY ON)
+endif()

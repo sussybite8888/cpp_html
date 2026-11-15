@@ -28,6 +28,14 @@ struct WorkerPool::Impl {
   static size_t chooseThreadCount() {
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     return 0;  // no threads in a single-threaded WebAssembly build: work runs synchronously
+#elif defined(__EMSCRIPTEN_PTHREADS__)
+    // html_web: every thread is a Web Worker from the pool the module starts with (apps/html_web, -sPTHREAD_POOL_SIZE,
+    // which counts these four). One created beyond that pool would only start once the main thread returned to the
+    // browser, so a waitForIdle() on the main thread could wait for it forever.
+    {
+      const unsigned hc = std::thread::hardware_concurrency();  // navigator.hardwareConcurrency
+      return std::min<size_t>(hc > 2 ? hc - 2 : 0, 4);
+    }
 #endif
     if (const char* env = std::getenv("CPP_HTML_WORKER_THREADS")) {
       char* end = nullptr;

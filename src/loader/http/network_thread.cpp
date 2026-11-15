@@ -3,13 +3,14 @@
 #include <algorithm>
 #include <map>
 
-#ifdef CPP_HTML_ENABLE_CURL
+#if defined(CPP_HTML_ENABLE_CURL) && !defined(__EMSCRIPTEN__)
 #include <curl/curl.h>
 #endif
 
 namespace web::loader {
 
-#ifdef CPP_HTML_ENABLE_CURL
+// html_web (emscripten) runs its transfers on blocking sockets through the socket proxy: network_thread_web.cpp.
+#if defined(CPP_HTML_ENABLE_CURL) && !defined(__EMSCRIPTEN__)
 
 namespace {
 
@@ -239,7 +240,7 @@ void NetworkThread::cancel(uint64_t id) {
   curl_multi_wakeup(impl_->multi);
 }
 
-#else  // !CPP_HTML_ENABLE_CURL
+#elif !defined(CPP_HTML_ENABLE_CURL)
 
 struct NetworkThread::Impl {
   uint64_t nextId = 1;

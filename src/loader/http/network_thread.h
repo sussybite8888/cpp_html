@@ -48,6 +48,18 @@ class NetworkThread {
   // Stops delivery for the transfer; no sink call happens after cancel() returns... except one that is already running.
   void cancel(uint64_t id);
   static constexpr int kMaxPerHost = 6, kMaxActive = 32;
+#ifdef __EMSCRIPTEN__
+  // html_web (network_thread_web.cpp): the state of Emscripten's socket bridge, the WebSocket to the native proxy
+  // (docs/design/browser.md section 8). Set on the main thread from the bridge's callbacks; transfers wait while it
+  // connects and fail when there is none or it closed.
+  enum class Bridge : uint8_t { None, Connecting, Open, Closed };
+  static void setBridgeState(Bridge);
+  struct WebStats {
+    int workers = 0, active = 0, pending = 0, sockets = 0;
+    uint64_t transfers = 0, failures = 0, bytes = 0, roundTrips = 0;
+  };
+  static WebStats webStats();
+#endif
 
  private:
   NetworkThread();

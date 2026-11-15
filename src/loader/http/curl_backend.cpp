@@ -7,9 +7,23 @@
 
 #include "loader/http/http_loader.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/threading.h>
+#endif
+
 namespace web::loader {
 
 void LoaderBackend::loadHttp(Resource& res) {
+#ifdef __EMSCRIPTEN__
+  // html_web: the socket proxy's replies reach the transfer threads through the browser's main thread, so that thread
+  // must never wait for the network. Synchronous http(s) loads (sync XHR, importScripts) fail there.
+  if (emscripten_is_main_browser_thread()) {
+    res.response_.url = res.request_.url;
+    res.status_ = Resource::Status::Failed;
+    res.error_ = LoadError::NetworkError;
+    return;
+  }
+#endif
   struct Queue {
     std::mutex mutex;
     std::condition_variable cv;

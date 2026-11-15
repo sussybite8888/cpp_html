@@ -44,9 +44,10 @@ option(CPP_HTML_BUILD_TESTS "Build unit tests and conformance runners" ON)
 option(CPP_HTML_BUILD_APPS "Build html_render / html_compare" ON)
 option(CPP_HTML_WARNINGS_AS_ERRORS "Treat selected warnings as errors" OFF)
 
-# libcurl: default ON when found (and never on emscripten).
+# libcurl: default ON when found. On emscripten (html_web) curl and mbedTLS are fetched and built for wasm
+# (cmake/WebDependencies.cmake) and reach the network through Emscripten's socket proxy.
 if(EMSCRIPTEN)
-  set(_curl_default OFF)
+  set(_curl_default ON)
 else()
   find_package(CURL QUIET)
   if(CURL_FOUND)
@@ -56,7 +57,9 @@ else()
   endif()
 endif()
 option(CPP_HTML_ENABLE_CURL "Enable http(s) loading through system libcurl" ${_curl_default})
-if(CPP_HTML_ENABLE_CURL AND NOT CURL_FOUND)
+if(CPP_HTML_ENABLE_CURL AND EMSCRIPTEN)
+  include(WebDependencies)
+elseif(CPP_HTML_ENABLE_CURL AND NOT CURL_FOUND)
   find_package(CURL REQUIRED)
 endif()
 
@@ -111,10 +114,22 @@ if(EMSCRIPTEN)
   target_compile_definitions(cpp_html_options INTERFACE CPP_HTML_WEB=1)
 endif()
 
+# html_web (docs/design/browser.md section 8): every object of the wasm module is built for shared memory (pthreads: the
+# network threads and the worker pool) and native wasm exceptions (the engine catches a few of its own), at -O2 without
+# LTO. Directory scope, so cpp_canvas, QuickJS and brotli get the same flags.
+if(EMSCRIPTEN)
+  add_compile_options(-pthread -fwasm-exceptions)
+  add_link_options(-pthread -fwasm-exceptions)
+  foreach(lang C CXX)
+    string(REPLACE "-O3" "-O2" CMAKE_${lang}_FLAGS_RELEASE "${CMAKE_${lang}_FLAGS_RELEASE}")
+  endforeach()
+endif()
+
 # enable_testing() must run BEFORE the module loop: cpp_html_add_module calls
 # add_test, and tests added before enable_testing() in the same directory tree
 # are not registered (every <module>_unit would silently not exist).
-if(CPP_HTML_BUILD_TESTS)
+# On emscripten the browser test of html_web (tools/web/test_web.mjs) is registered even without the unit tests.
+if(CPP_HTML_BUILD_TESTS OR EMSCRIPTEN)
   enable_testing()
 endif()
 
