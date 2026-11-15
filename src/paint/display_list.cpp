@@ -99,6 +99,21 @@ gfx::AffineTransform Reflection::mirror() const {
   return {};
 }
 
+RefPtr<const DisplayList> DisplayList::concatenate(RefPtr<const DisplayList> first, RefPtr<const DisplayList> next) {
+  auto out = makeRef<DisplayList>();
+  for (const DisplayList* part : {first.get(), next.get()}) {
+    if (!part) continue;
+    auto& src = const_cast<DisplayList&>(*part);
+    const bool own = part->refCount() == 1;   // the parameter is the only holder: the caller moved its reference in
+    for (size_t i = 0; i < src.items_.size(); ++i) {
+      out->items_.push_back(own ? std::move(src.items_[i]) : src.items_[i]);
+      out->states_.push_back(src.states_[i]);
+    }
+    out->bounds_ = out->bounds_.unionRect(part->bounds_);
+  }
+  return out;
+}
+
 DisplayListBuilder::DisplayListBuilder(const PropertyTrees* trees, gfx::Rect cullRect, uint32_t rootPlane)
     : list_(makeRef<DisplayList>()), trees_(trees) {
   Scope root;
@@ -210,7 +225,8 @@ RefPtr<const DisplayList> DisplayListBuilder::takeList() {
 
 void DisplayListBuilder::cutSegment() {
   if (!segmenter_) return;
-  const uint32_t key = override_ ? *override_ : segmenter_(requested_);
+  const SegmentChoice choice = override_ ? SegmentChoice{*override_, 0} : segmenter_(requested_);
+  const uint64_t key = choice.key;
   if (scopes_.size() > 1) {
     if (segmentKey_ && key != *segmentKey_) mixed_ = true;
     return;
@@ -222,6 +238,11 @@ void DisplayListBuilder::cutSegment() {
     segments_.push_back({takeList(), *segmentKey_});
   }
   segmentKey_ = key;
+  if (scopes_.front().baseClip != choice.baseClip) {
+    closeStateSave();
+    scopes_.front().baseClip = choice.baseClip;
+    clearApplied();
+  }
 }
 
 std::vector<DisplayListBuilder::Segment> DisplayListBuilder::finishSegments() {
@@ -230,6 +251,8 @@ std::vector<DisplayListBuilder::Segment> DisplayListBuilder::finishSegments() {
   std::vector<Segment> out = std::move(segments_);
   segments_.clear();
   segmentKey_.reset();
+  scopes_.front().baseClip = 0;
+  clearApplied();
   return out;
 }
 
@@ -351,9 +374,11 @@ void DisplayListBuilder::endLayer() {
   auto& items = list_->items_;
   auto& states = list_->states_;
   LayerParams& params = std::get<BeginLayerItem>(items[scope.beginIndex]).params;
-  // Nothing visible inside, opacity 0, or an empty clip path (CSS Masking 1 §5: everything is clipped): drop the group.
+  // Nothing visible inside, opacity 0, or an empty clip path (CSS Masking 1 §5: everything is clipped): drop the group. At
+  // opacity 0 a backdrop filter shows nothing either (Filter Effects 2 §3: the filtered backdrop shows through the element's
+  // opacity; raster skips such a group): it would only widen what the compositor's layer covers.
   const bool emptyClip = params.clipPath && params.clipPath->isEmpty();
-  const bool invisible = emptyClip || (params.opacity <= 0 && params.backdropFilters.empty());
+  const bool invisible = emptyClip || params.opacity <= 0;
   if ((scope.drawCount == 0 && !params.keepWhenEmpty) || invisible) {
     items.resize(scope.firstIndex);
     states.resize(scope.firstIndex);

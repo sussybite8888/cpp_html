@@ -82,6 +82,9 @@ class InteractiveWindow final : public PageClient {
   // Raster-ahead (compositor.md §4): one more tile of the interest rect when there is one to do; false when none.
   bool rasterAhead();
   void noteWakeTask() { ++wakeTasks_; }   // a task posted only to wake the loop for the UI thread's messages
+  // html_view --bench: no rendering update and no raster-ahead while held, so what the UI thread shows stays the last commit
+  // while it is compared with a full repaint (an animating page would commit again in between).
+  void holdFrames(bool held) { held_ = held; }
   // Records frames for the compositor (layers, tiles) when it can take them; off, every frame is the flat damage path.
   void setCompositing(bool on);
   compositor::Compositor* compositor() { return compositor_.get(); }   // null when threaded
@@ -221,6 +224,7 @@ class InteractiveWindow final : public PageClient {
   compositor::ScrollHitRegions regions_;
   uint64_t regionsPaint_ = UINT64_MAX;   // the frame's paint count the regions were computed at
   size_t wakeTasks_ = 0;                  // tasks that only woke the loop for the UI thread's messages
+  bool held_ = false;
   // surfaces (device px)
   std::unique_ptr<::Canvas> pageCanvas_, stripCanvas_;
   std::unique_ptr<gfx::ExtCanvas> pageExt_, stripExt_;

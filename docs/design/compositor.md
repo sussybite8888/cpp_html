@@ -44,7 +44,12 @@ of the items changes at the root scope (`SegmentClassifier`): what their transfo
 translation, a sticky translation whose scroll container is the viewport, nothing), the viewport's scrollbar. Each segment is
 a layer, in paint order: the bottom one (the scrolling contents, with the canvas background) is opaque, the others are drawn
 over it with alpha. Sticky offsets are computed on the compositor from the copied constraints, as cc does
-(`StickyConstraints::computeOffset`), and the scrollbar thumb is moved along its track.
+(`StickyConstraints::computeOffset`), and the scrollbar thumb is moved along its track. A clip around a layer's content that
+moves with an outer space (Wikipedia's sticky sidebars sit in tall columns that clip) is not recorded: when it and the clips
+above it are rectangles of one space, they are the layer's clip, applied when the compositor draws it (cc's clip node). A
+later segment that scrolls joins the bottom layer when nothing painted between them can overlap it at any scroll offset
+(Blink's overlap testing: fixed content may be anywhere along the scroll, sticky content anywhere its containing block lets it
+go, within its layer clip); Wikipedia paints its article column after the sticky sidebars beside it.
 
 **Recording beyond the viewport** (CullRectUpdater): content that scrolls is culled to an interest rect, the viewport expanded
 by 4000 CSS px each way (clamped to the scrollable extent, on whole tiles), chosen after layout; viewport-fixed content to the
@@ -54,9 +59,13 @@ paint being the walk itself.
 
 **Main-thread scrolling reasons** (the page is then flat: drawn as one texture by the old damage path, wheels go to the
 engine, the bench prints the reason): mix-blend-mode in the root stacking context (the root group isolates across layers),
-`background-attachment: fixed`, an effect group holding content that scrolls differently, a clip that scrolls differently
-from what it clips, a blend mode or backdrop filter at the top of a layer above the bottom one, more than 32 layers, a
-fractional device scale factor. Per wheel, the compositor also sends the wheel to the engine over a non-passive wheel listener
+`background-attachment: fixed`, an effect group holding content that scrolls differently, a clip from another space that
+is not a plain rectangle, more than 32 layers, a fractional device scale factor. A group at opacity 0 is never recorded (it
+shows nothing, a backdrop filter included, Filter Effects 2 §3). **Deviation:** a layer above the bottom one whose top-level
+group reads what is below it (a backdrop filter, a blend mode: apple.com's navigation bar) is drawn from the patches, the
+engine's full repaint of its area at the committed offset, moved with the layer; Chrome computes the backdrop on the
+compositor, ours cannot read the pixels below a texture. While the compositor scrolls ahead of the engine, what such a layer
+shows through lags by the frames the engine is behind; once settled it is exact. Per wheel, the compositor also sends the wheel to the engine over a non-passive wheel listener
 (DOM §2.6 default passive: window, document, `<html>` and `<body>` listeners are passive unless they opt out), over an overflow
 scroller or an iframe (they are not composited here), and with Control, Command or Shift held.
 
@@ -76,7 +85,9 @@ interest rect between tasks, nearest the viewport first, ahead of the scroll dir
 memory is capped at 128 MB (about 48 tiles of a 2560 px wide viewport, 3000 CSS px of page); past that the farthest tile is
 evicted. Invalidation is the view-perf display-list diff per layer: the changed rectangle of a held tile is rasterized again
 and uploaded into its texture (cc's partial raster); a tile far from the viewport with much changed is dropped instead. A
-tile is rasterized with the neighbourhood a backdrop filter reads. The compositor redraws only what changed when the
+tile is rasterized with the neighbourhood a backdrop filter reads. A layer above the bottom one has tiles only where it draws
+(its ink, kept per tile from the damage walk), and its patches cover only that ink: a sparse layer over a long page costs
+what it draws. The compositor redraws only what changed when the
 presenter keeps its frame (the offscreen one; SDL redraws whole frames, cheap on the GPU).
 
 ## 5. Scroll offsets and the event loop

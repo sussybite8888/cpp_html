@@ -26,6 +26,12 @@ float thumbPosition(const ScrollbarTrack& t, float offset) {
 
 }  // namespace
 
+gfx::IntRect layerClip(const LayerSpec& l, gfx::Point scroll, float dsf, const gfx::IntRect& page) {
+  if (!l.clip) return page;
+  const gfx::Rect c = l.clipScrolls ? l.clip->moved(gfx::Point(-scroll.x, -scroll.y)) : *l.clip;
+  return gfx::enclosingIntRect(gfx::Rect(c.x * dsf, c.y * dsf, c.width * dsf, c.height * dsf)).moved(page.origin()).intersection(page);
+}
+
 Compositor::Compositor(Presenter& presenter) : presenter_(presenter) {}
 
 Compositor::~Compositor() { dropAll(); }
@@ -250,7 +256,15 @@ Compositor::FrameStats Compositor::draw(double nowSeconds) {
       const LayerSpec& layer = commit_.layers[i];
       if (i > 0 && stats.settled) continue;   // the patches show these exactly
       const gfx::IntPoint at = layerOffset(layer, offset_, commit_.deviceScaleFactor) + pageArea.origin();
-      const gfx::IntRect visible = gfx::IntRect(page.x - at.x, page.y - at.y, page.width, page.height).intersection(layer.bounds);
+      const gfx::IntRect clip = layerClip(layer, offset_, commit_.deviceScaleFactor, pageArea).intersection(page).intersection(layer.bounds.moved(at));
+      if (layer.fromPatches) {
+        // What it shows is the engine's last full repaint of its area, moved as the layer moved since (exact once settled).
+        const gfx::IntPoint moved = at - pageArea.origin() - layerOffset(layer, commit_.scroll.offset, commit_.deviceScaleFactor);
+        for (const auto& [t, r] : patches_)
+          presenter_.drawTexture(t.id, gfx::IntRect(gfx::IntPoint(), t.size), r.origin() + pageArea.origin() + moved, clip, false);
+        continue;
+      }
+      const gfx::IntRect visible = gfx::IntRect(clip.x - at.x, clip.y - at.y, clip.width, clip.height).intersection(layer.bounds);
       if (visible.isEmpty() || tile.isEmpty()) continue;
       const auto floorDiv = [](int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
       for (int row = floorDiv(visible.y, tile.height); row * tile.height < visible.bottom(); ++row)
@@ -258,7 +272,7 @@ Compositor::FrameStats Compositor::draw(double nowSeconds) {
           const gfx::IntRect cell(col * tile.width, row * tile.height, tile.width, tile.height);
           auto it = tiles_.find(std::make_tuple(layer.id, col, row));
           if (it != tiles_.end()) {
-            presenter_.drawTexture(it->second.id, gfx::IntRect(gfx::IntPoint(), it->second.size), cell.origin() + at, page, !layer.opaque);
+            presenter_.drawTexture(it->second.id, gfx::IntRect(gfx::IntPoint(), it->second.size), cell.origin() + at, clip, !layer.opaque);
             ++stats.tilesDrawn;
           } else if (layer.opaque) {
             // Checkerboarding: what has not been rasterized yet shows the page's background (Chrome's safe background color).

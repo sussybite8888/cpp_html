@@ -49,6 +49,8 @@ class DisplayListDamage {
   // differently from the list given last time (everything the first time). Nothing is clipped to a viewport: a layer's tiles
   // cover what was recorded, and an item the interest rect newly takes in or leaves out is a change where it is.
   std::vector<gfx::Rect> changedRects(RefPtr<const paint::DisplayList> next);
+  // Where the list given last to changedRects draws (each draw's visible extent, effects included), list space CSS px.
+  std::vector<gfx::Rect> inkRects() const;
   // The surface was lost or cleared: the next update repaints everything.
   void reset();
   bool hasPrevious() const { return previous_ != nullptr; }

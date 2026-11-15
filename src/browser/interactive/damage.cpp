@@ -719,6 +719,13 @@ std::vector<gfx::Rect> DisplayListDamage::changedRects(RefPtr<const DisplayList>
   return css;
 }
 
+std::vector<gfx::Rect> DisplayListDamage::inkRects() const {
+  std::vector<gfx::Rect> out;
+  for (const Entry& e : previousWalk_.entries)
+    if (e.isDraw && !e.bounds.isEmpty()) out.push_back(e.bounds);
+  return out;
+}
+
 DamageResult DisplayListDamage::update(RefPtr<const DisplayList> next, gfx::IntSize viewportCss, float dsf, std::optional<gfx::Point> rootScroll) {
   DamageResult result;
   if (!next) return result;

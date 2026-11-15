@@ -611,7 +611,7 @@ void InteractiveWindow::step() {
   wakeTasks_ = 0;
   // A decoded image, a finished fetch: not everything that changes what is painted asks for a rendering update itself.
   if (ran && (networkBefore || !page_->isNetworkIdle())) requestFrame();
-  if (frameRequested_ && now >= nextFrameTime_) {
+  if (frameRequested_ && now >= nextFrameTime_ && !held_) {
     renderNow();
   } else {
     refreshChrome();
@@ -682,7 +682,7 @@ bool InteractiveWindow::runLoop(const std::function<bool()>& done, double second
     }
     timeout = std::min(timeout, std::max(0.0, deadline - nowSeconds()));
     // Raster-ahead (compositor.md §4): idle time goes to the interest rect's tiles, nearest the viewport first, one per turn.
-    if (timeout > 0.001 && rasterAhead()) timeout = 0;
+    if (timeout > 0.001 && !held_ && rasterAhead()) timeout = 0;
     SDL_Event ev;
     if (presenter_->waitEvent(&ev, timeout)) {
       dispatch(ev);

@@ -157,6 +157,8 @@ class DisplayList final : public RefCounted<DisplayList> {
   const std::vector<PropertyTreeState>& states() const { return states_; }  // per item
   gfx::Rect bounds() const { return bounds_; }   // union of the draw items' clipped bounds, in the builder's root plane
   size_t byteSize() const;
+  // `next` drawn after `first`, in one list (both balanced at their root). The items are moved when nothing else holds them.
+  static RefPtr<const DisplayList> concatenate(RefPtr<const DisplayList> first, RefPtr<const DisplayList> next);
 
  private:
   friend class DisplayListBuilder;
@@ -194,11 +196,17 @@ class DisplayListBuilder {
   // Compositing (docs/design/compositor.md §3): the recording is cut into one list per run of items with the same segment key
   // (what they move with when the viewport scrolls), at the root scope only. A group holding items of another key than its own
   // makes the segments mixed (they cannot be composited). The override replaces the key while it is set (the scrollbar).
-  void setSegmenter(std::function<uint32_t(PropertyTreeState)> segmenter) { segmenter_ = std::move(segmenter); }
-  void setSegmentOverride(std::optional<uint32_t> key) { override_ = key; }
+  // The segmenter's choice for a state: its key, and the clip node the segment starts its clip chains below (clips above it
+  // are applied by the compositor when it draws the layer, Blink's layer clip).
+  struct SegmentChoice {
+    uint64_t key = 0;
+    uint32_t baseClip = 0;
+  };
+  void setSegmenter(std::function<SegmentChoice(PropertyTreeState)> segmenter) { segmenter_ = std::move(segmenter); }
+  void setSegmentOverride(std::optional<uint64_t> key) { override_ = key; }
   struct Segment {
     RefPtr<const DisplayList> list;
-    uint32_t key = 0;
+    uint64_t key = 0;
   };
   std::vector<Segment> finishSegments();
   bool segmentsMixed() const { return mixed_; }
@@ -239,8 +247,8 @@ class DisplayListBuilder {
   std::vector<gfx::AffineTransform> localStack_;
   std::optional<Resolved> resolved_;                 // reset when the state or the scope changes
   std::vector<Scope> scopes_;
-  std::function<uint32_t(PropertyTreeState)> segmenter_;
-  std::optional<uint32_t> override_, segmentKey_;
+  std::function<SegmentChoice(PropertyTreeState)> segmenter_;
+  std::optional<uint64_t> override_, segmentKey_;
   std::vector<Segment> segments_;
   bool mixed_ = false;
 };

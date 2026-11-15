@@ -406,7 +406,10 @@ void Frame::runPaint() {
       // Composited: the caret is a last layer that scrolls with the document (document space).
       paint::DisplayListBuilder builder;
       builder.drawCaret({caret.rect.moved(scroll), caret.color});
-      composited_->segments.push_back({builder.finish(), paint::SegmentKey{paint::SegmentKind::Contents, 0}, true, {}});
+      paint::PaintSegment caretSegment;
+      caretSegment.list = builder.finish();
+      caretSegment.scrollsWithViewport = true;
+      composited_->segments.push_back(std::move(caretSegment));
       displayList_ = paint::composeSegments(*composited_, *trees_, scroll);
     } else if (caret.visible && caret.rect.height > 0 && displayList_) {
       paint::DisplayListBuilder builder;

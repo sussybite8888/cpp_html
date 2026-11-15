@@ -866,14 +866,6 @@ TEST(Compositor, TransformsAndOpacityStayExact) {
 
 TEST(Compositor, WhatTheCompositorCannotTakeIsPaintedFlatWithAReason) {
   {
-    Win w;   // a backdrop filter over the scrolling content reads what scrolls under it
-    w.load("<style>body{margin:0;height:4000px;background:repeating-linear-gradient(#fff 0 20px,#9cf 20px 40px)}"
-           "header{position:fixed;top:0;width:100%;height:50px;background:rgba(255,255,255,.5);backdrop-filter:blur(6px)}</style><header>h</header>");
-    EXPECT_TRUE(!w.window.compositor()->isLayered());
-    EXPECT_TRUE(w.window.page().mainFrame().compositingReason().find("backdrop") != std::string::npos);
-    expectExactWhileScrolling(w, {130, -60});
-  }
-  {
     Win w;   // mix-blend-mode isolates the root group across every layer
     w.load("<style>body{margin:0;height:4000px}div{width:200px;height:100px;background:#f80;mix-blend-mode:multiply}</style><div></div>");
     EXPECT_TRUE(!w.window.compositor()->isLayered());
@@ -911,4 +903,37 @@ TEST(Compositor, AHoverRastersOnlyWhatChanged) {
   EXPECT_TRUE(tiles <= 2u);
   EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
   w.window.setFrameObserver(nullptr);
+}
+
+// Wikipedia's sticky sidebars: a sticky box inside a tall column that clips (overflow: clip is no scroll container). The
+// column's clip is the sticky layer's clip, applied when the compositor draws it (cc's clip node of the layer).
+TEST(Compositor, StickyInsideAClippingColumnHasALayerClip) {
+  Win w;
+  w.load("<style>body{margin:0}#col{overflow:clip;width:180px;height:2400px;margin-top:50px;background:#eef}"
+         "#toc{position:sticky;top:0;height:120px;background:#9c6}"
+         "main{position:relative;margin:-2400px 0 0 200px;height:2600px;background:linear-gradient(#fff,#cde)}</style>"
+         "<div id=col><nav id=toc>toc</nav></div><main>the article, painted after the sticky column beside it</main>");
+  ASSERT_TRUE(w.window.compositor()->isLayered());
+  bool clipped = false;
+  int contents = 0;
+  for (const compositor::LayerSpec& l : w.window.compositor()->lastCommit().layers) {
+    if (l.kind == compositor::LayerKind::Sticky) clipped = l.clip.has_value() && l.clipScrolls;
+    contents += l.kind == compositor::LayerKind::Contents;
+  }
+  EXPECT_TRUE(clipped);
+  EXPECT_EQ(contents, 1);   // <main> cannot overlap the column at any offset: it joins the bottom layer (overlap testing)
+  expectExactWhileScrolling(w, {100, 900, 1500, -700});
+}
+
+// A fixed header with a backdrop filter reads what scrolls under it, which the compositor cannot: the layer shows the engine's
+// last full repaint of its area (apple.com's navigation bar), exact once the scroll settles.
+TEST(Compositor, ABackdropFilterOverScrollingContentShowsTheEnginesRepaint) {
+  Win w;
+  w.load("<style>body{margin:0;height:4000px;background:repeating-linear-gradient(#fff 0 20px,#9cf 20px 40px)}"
+         "header{position:fixed;top:0;width:100%;height:50px;background:rgba(255,255,255,.5);backdrop-filter:blur(6px)}</style><header>h</header>");
+  ASSERT_TRUE(w.window.compositor()->isLayered());
+  bool fromPatches = false;
+  for (const compositor::LayerSpec& l : w.window.compositor()->lastCommit().layers) fromPatches |= l.fromPatches;
+  EXPECT_TRUE(fromPatches);
+  expectExactWhileScrolling(w, {130, 377, -60});
 }

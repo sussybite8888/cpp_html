@@ -394,7 +394,7 @@ void paintBoxLayerContents(const PaintLayer& layer, const BoxPaintProperties& pr
     for (const PaintLayer* top : ctx.layers().topLayerList()) paintLayer(*top, ctx);
     if (const PhysicalBoxFragment* f = box.firstFragment()) {
       // The viewport's scrollbar is a layer of its own for the compositor, which moves the thumb (compositor.md §3).
-      ctx.builder().setSegmentOverride(SegmentKey{SegmentKind::Scrollbar, 0}.encode());
+      ctx.builder().setSegmentOverride(SegmentKey{SegmentKind::Scrollbar, 0, 0}.encode());
       paintSelf(*f, PhysicalOffset{}, PaintPhase::Overlay, ctx);
       ctx.builder().setSegmentOverride(std::nullopt);
     }

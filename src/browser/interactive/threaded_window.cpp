@@ -274,6 +274,11 @@ bool ThreadedWindow::idle() {
   return !status_.frameRequested && !status_.readyTasks && !compositor_->needsDraw() && compositor_->isSettled();
 }
 
+bool ThreadedWindow::drawn() {
+  std::lock_guard<std::mutex> l(mutex_);
+  return commits_.empty() && requests_.empty() && !compositor_->needsDraw();
+}
+
 void ThreadedWindow::setFrameObserver(std::function<void(const InteractiveWindow::FrameTimes&)> observer) {
   std::lock_guard<std::mutex> l(observerMutex_);
   observer_ = std::move(observer);

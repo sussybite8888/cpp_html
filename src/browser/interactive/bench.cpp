@@ -221,13 +221,18 @@ struct Runner {
   // culled recording must paint what an unculled paint does (compositor.md §3 "Exactness").
   void check(Scenario& s, const char* after) {
     settle();
+    // The engine holds its frames so the frame shown is the last commit's (a page that animates would commit again).
+    w.runOnEngine([](InteractiveWindow& e) { e.holdFrames(true); });
+    w.runLoop([&] { return w.drawn(); }, 2.0);
     gfx::IntRect where;
-    RefPtr<gfx::Bitmap> presented = presentedPage();
+    RefPtr<gfx::Bitmap> presented = w.compositor().isSettled() ? presentedPage() : nullptr;
+    if (!presented) std::fprintf(stderr, "bench: the compositor did not settle after %s\n", after);
     uint64_t diff = 0, cull = 0;
     gfx::IntRect cullWhere;
     w.runOnEngine([&](InteractiveWindow& e) {
       diff = e.fullRepaintDifference(presented, &where);
       cull = e.cullDifference(&cullWhere);
+      e.holdFrames(false);
     });
     settle();
     s.repaintChecked = true;

@@ -55,6 +55,8 @@ class ThreadedWindow final : public CompositorLink {
   EngineStatus engineStatus();
   // Quiet: the engine has nothing to do and the compositor shows its last commit, settled.
   bool idle();
+  // The compositor has applied and drawn every commit sent so far.
+  bool drawn();
   // Compositor frames (this thread, FrameTimes::compositorFrame) and engine frames (the engine thread), one at a time.
   void setFrameObserver(std::function<void(const InteractiveWindow::FrameTimes&)>);
 

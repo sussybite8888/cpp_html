@@ -53,7 +53,16 @@ struct LayerSpec {
   gfx::IntRect bounds;          // device px in the layer's space: what is recorded (tiles never reach past it)
   std::vector<StickyNode> sticky;  // outermost first
   ScrollbarTrack scrollbar;
+  // The layer's clip (cc's clip node): CSS px in the document (moves with the scroll offset) or in the viewport.
+  std::optional<gfx::Rect> clip;
+  bool clipScrolls = false;
+  // It reads the layers below (a backdrop filter, a blend mode), which a texture copy cannot: it has no tiles and shows the
+  // patches (the engine's full repaint at the committed offset) over its area, moved with it.
+  bool fromPatches = false;
 };
+
+// The layer's clip in the page area (device px) when the root scroller is at `scroll`; the whole page area without one.
+gfx::IntRect layerClip(const LayerSpec&, gfx::Point scroll, float deviceScaleFactor, const gfx::IntRect& page);
 
 struct TileKey {
   uint32_t layer = 0;

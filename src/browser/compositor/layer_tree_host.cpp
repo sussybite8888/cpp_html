@@ -39,7 +39,11 @@ struct LayerTreeHost::Layer {
   std::set<std::pair<int, int>> tiles;   // (row, column) the compositor holds
   std::map<std::pair<int, int>, gfx::IntRect> dirty;   // held tiles whose content changed there (device px, layer space)
   DisplayListDamage damage;              // the previous list, for invalidation
+  // Where a layer above the bottom one draws, per tile (device px, the union within the tile): its only tiles.
+  std::map<std::pair<int, int>, gfx::IntRect> ink;
   int margin = 0;
+  // A tile a layer can need: any of the bottom layer's, only those with ink for the others (a sparse layer over a long page).
+  bool inks(int column, int row, const gfx::IntRect& cell) const { return spec.opaque ? cell.intersects(spec.bounds) : ink.count({row, column}) > 0; }
 };
 
 LayerTreeHost::LayerTreeHost() = default;
@@ -117,6 +121,9 @@ bool LayerTreeHost::update(const paint::CompositedPaint& p, const paint::Propert
       case paint::SegmentKind::Unsupported: return fail("a clip that scrolls differently from what it clips");
     }
     spec.bounds = toDevice(css, dsf_);
+    spec.clip = segment.clip;
+    spec.clipScrolls = segment.clipScrolls;
+    spec.fromPatches = segment.readsBackdrop;
     if (spec.kind == LayerKind::Fixed) spec.bounds = spec.bounds.intersection(gfx::IntRect(gfx::IntPoint(), viewport_));
     // The same layer as before keeps its tiles where its content did not change.
     std::unique_ptr<Layer> layer;
@@ -130,8 +137,20 @@ bool LayerTreeHost::update(const paint::CompositedPaint& p, const paint::Propert
     // Invalidation (cc's invalidation region): where the new recording draws differently is rasterized again in the tiles it
     // touches (partial raster); a tile outside the recording goes.
     std::vector<gfx::IntRect> changed;
-    if (layer->list != segment.list)
+    if (layer->list != segment.list) {
       for (const gfx::Rect& r : layer->damage.changedRects(segment.list)) changed.push_back(toDevice(r, dsf_).inflated(1, 1));
+      layer->ink.clear();
+      if (!spec.opaque)
+        for (const gfx::Rect& css : layer->damage.inkRects()) {
+          const gfx::IntRect r = toDevice(css, dsf_).inflated(2, 2).intersection(spec.bounds);
+          for (int row = r.y / tile_.height - (r.y < 0); !r.isEmpty() && row * tile_.height < r.bottom(); ++row)
+            for (int col = r.x / tile_.width - (r.x < 0); col * tile_.width < r.right(); ++col) {
+              gfx::IntRect& in = layer->ink[{row, col}];
+              const gfx::IntRect part = r.intersection(tileRect(col, row));
+              in = in.isEmpty() ? part : in.unionRect(part);
+            }
+        }
+    }
     for (auto it = layer->tiles.begin(); it != layer->tiles.end();) {
       const gfx::IntRect cell = tileRect(it->second, it->first);
       if (!cell.intersects(spec.bounds) || (spec.opaque && !spec.bounds.contains(cell))) {
@@ -241,9 +260,10 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
   // What the commit needs: every tile of the layers above the bottom one (they are small and the patches assume them), and
   // the bottom layer's tiles visible where the compositor is now (cc's tiles required for activation).
   for (auto& l : layers_) {
-    // The bottom layer's tiles visible at the committed offset and where the compositor is (two places while it is ahead).
-    std::vector<gfx::IntRect> needs = {l->spec.bounds};
-    if (l->spec.opaque) needs = {l->spec.bounds.intersection(visibleIn(*l, scroll)), l->spec.bounds.intersection(visibleIn(*l, priorityOffset_))};
+    if (l->spec.fromPatches) continue;   // drawn from the patches
+    // Each layer's tiles visible at the committed offset and where the compositor is (two places while it is ahead); the rest
+    // of the interest rect comes from raster-ahead.
+    const std::vector<gfx::IntRect> needs = {l->spec.bounds.intersection(visibleIn(*l, scroll)), l->spec.bounds.intersection(visibleIn(*l, priorityOffset_))};
     // Changed tiles: the changed part again (cc's partial raster), or, far from the viewport with much changed, dropped.
     for (auto it = l->dirty.begin(); it != l->dirty.end();) {
       const auto [row, column] = it->first;
@@ -264,7 +284,7 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
       if (n.isEmpty()) continue;
       for (int row = n.y / tile_.height - (n.y < 0); row * tile_.height < n.bottom(); ++row)
         for (int column = n.x / tile_.width - (n.x < 0); column * tile_.width < n.right(); ++column)
-          if (!l->tiles.count({row, column})) {
+          if (!l->tiles.count({row, column}) && l->inks(column, row, tileRect(column, row))) {
             evictFor(c, *l);
             rasterTile(*l, column, row, c);
           }
@@ -276,10 +296,14 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
   std::vector<gfx::IntRect> region;
   const gfx::IntRect page(gfx::IntPoint(), viewport_);
   for (size_t i = 1; i < layers_.size(); ++i) {
-    const gfx::IntRect r = layers_[i]->spec.bounds.moved(layerOffset(layers_[i]->spec, scroll, dsf_)).intersection(page);
-    if (!r.isEmpty()) region.push_back(r);
+    const LayerSpec& l = layers_[i]->spec;
+    const gfx::IntRect clip = layerClip(l, scroll, dsf_, page);
+    for (const auto& [tile, ink] : layers_[i]->ink) {
+      const gfx::IntRect r = ink.moved(layerOffset(l, scroll, dsf_)).intersection(clip);
+      if (!r.isEmpty()) region.push_back(r);
+    }
   }
-  mergeRects(region, 4);
+  mergeRects(region, 8);
   for (const gfx::IntRect& r : region) {
     ::Canvas canvas = ::Canvas::createVirtual(r.width, r.height);
     gfx::ExtCanvas ext(canvas);
@@ -302,10 +326,10 @@ bool LayerTreeHost::nextAhead(Layer*& layer, int& column, int& row) {
   const int64_t tileBytes = static_cast<int64_t>(tile_.width) * tile_.height * 4;
   for (auto& l : layers_) {
     const gfx::IntRect b = l->spec.bounds;
-    if (b.isEmpty()) continue;
+    if (b.isEmpty() || l->spec.fromPatches) continue;
     for (int r = b.y / tile_.height - (b.y < 0); r * tile_.height < b.bottom(); ++r)
       for (int col = b.x / tile_.width - (b.x < 0); col * tile_.width < b.right(); ++col) {
-        if (l->tiles.count({r, col})) continue;
+        if (l->tiles.count({r, col}) || !l->inks(col, r, tileRect(col, r))) continue;
         const double p = priority(*l, col, r);
         if (!layer || p < best) layer = l.get(), column = col, row = r, best = p;
       }
