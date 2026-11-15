@@ -1,9 +1,6 @@
 // CSS Animations 1/2: animation-* lists create CSSAnimation objects from @keyframes (per tree scope), their timing and
 // play state follow the properties until script overrides them, events (animationstart / iteration / end / cancel)
 // and getAnimations() order (WPT css/css-animations/CSSAnimation-*, event-dispatch, Element-getAnimations).
-// The animation engine starts with the first rendering update; ask for it before the first style changes (see the
-// style-animations report: StyleEngine creates it lazily).
-document.getAnimations();
 const frame = () => new Promise((r) => requestAnimationFrame(r));
 const frames = async (n) => { for (let i = 0; i < n; i++) await frame(); };
 const style = document.createElement('style');
@@ -138,3 +135,11 @@ test((t) => {
   getComputedStyle(el).opacity;
   assert_equals(a.playState, 'idle', 'display: none cancels');
 }, 'display none cancels CSS animations');
+
+test((t) => {
+  const el = stage(t, '');
+  el.style.opacity = '1';
+  assert_equals(cs(el, 'opacity'), '1');
+  el.className = 'fade';
+  assert_equals(cs(el, 'opacity'), '0', 'the style update that creates the animation applies its first keyframe');
+}, 'a CSS animation applies in the style change event that creates it');

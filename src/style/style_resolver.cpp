@@ -784,8 +784,17 @@ void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& p
 
 std::shared_ptr<const ComputedStyle> StyleResolver::cascadeAndBuild(StyleResolverState& state, const MatchResult& r,
                                                                     const ElementStyleFlags* flags, bool cacheable) {
+  // The Animation and Transition origins (CSS Cascade 5 §6.1; Web Animations 1 §5.4, CSS Transitions 1 §3) of the
+  // element or of its pseudo-element (not nested ones): an element they animate neither reads nor fills the cache,
+  // whose entries hold only the matched declarations' result.
+  const ActiveInterpolations* interpolations[2] = {nullptr, nullptr};
+  if (AnimationEngine* animations = state.engine().animationsIfCreated(); animations && !state.pseudoKey().parent) {
+    interpolations[0] = animations->interpolationsFor(state.element(), state.pseudoId(), CascadeOrigin::Animation);
+    interpolations[1] = animations->interpolationsFor(state.element(), state.pseudoId(), CascadeOrigin::Transition);
+  }
   std::optional<MatchedPropertiesCache::Key> key;
-  if (cacheable && state.parentStyle()) key = MatchedPropertiesCache::keyFor(r);
+  if (cacheable && state.parentStyle() && !interpolations[0] && !interpolations[1])
+    key = MatchedPropertiesCache::keyFor(r);
   if (key) {
     if (std::shared_ptr<const ComputedStyle> cached = cache_->find(*key, *state.parentStyle())) {
       ComputedStyleBuilder copy(*cached);
@@ -799,14 +808,8 @@ std::shared_ptr<const ComputedStyle> StyleResolver::cascadeAndBuild(StyleResolve
   }
   StyleCascade cascade(state);
   cascade.addMatchResult(r);
-  if (AnimationEngine* animations = state.engine().animationsIfCreated(); animations && state.pseudoKey().isNone()) {
-    for (CascadeOrigin o : {CascadeOrigin::Animation, CascadeOrigin::Transition}) {
-      if (const ActiveInterpolations* list = animations->interpolationsFor(state.element(), state.pseudoId(), o)) {
-        cascade.addInterpolations(*list, o);
-        key.reset();
-      }
-    }
-  }
+  if (interpolations[0]) cascade.addInterpolations(*interpolations[0], CascadeOrigin::Animation);
+  if (interpolations[1]) cascade.addInterpolations(*interpolations[1], CascadeOrigin::Transition);
   cascade.apply();
   state.recordUnitFlags();
   // sibling-index() / sibling-count() make the style depend on the element's position among its siblings.

@@ -22,14 +22,13 @@
 #include "style/animation/interpolation.h"
 #include "style/computed/computed_value.h"
 #include "style/computed_style.h"
-#include "style/matched_properties_cache.h"
 #include "style/style_engine.h"
 #include "style/style_resolver.h"
 
 namespace web::style {
 
-// The engine is created on first use (StyleEngine::animations()), possibly after elements were styled without it:
-// the next recalc revisits every element so that their CSS animations and transitions start.
+// StyleEngine creates the engine before styling anything; one created later (after elements were styled without it)
+// has the next recalc revisit every element so that their CSS animations and transitions start.
 AnimationEngine::AnimationEngine(StyleEngine& engine) : engine_(engine) {
   if (dom::Element* root = engine.document().documentElement()) {
     if (root->computedStyle()) root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
@@ -55,6 +54,8 @@ AnimationEngine::~AnimationEngine() {
     if (t->isScrollTimeline()) static_cast<ScrollTimeline*>(t)->releaseElements();
   }
   timelines_.clear();
+  // Undispatched events may hold a count on their animation's wrapper too (dom::ForeignRef): kept like dispatched ones.
+  for (const PendingEvent& e : events_) keepIfWrapperHeld(e);
   events_.clear();
   deferredRestyles_.clear();
   animations_.clear();
@@ -142,8 +143,24 @@ void AnimationEngine::animationStateChanged(Animation& a) {
 
 void AnimationEngine::animationDestroyed(Animation& a) {
   // Only reached when nothing (this list included) holds the animation.
-  events_.erase(std::remove_if(events_.begin(), events_.end(), [&](const PendingEvent& e) { return e.source.get() == &a; }),
+  events_.erase(std::remove_if(events_.begin(), events_.end(),
+                               [&](const PendingEvent& e) {
+                                 if (e.source.get() != &a) return false;
+                                 keepIfWrapperHeld(e);
+                                 return true;
+                               }),
                 events_.end());
+}
+
+// dom::ForeignRef (AnimationEvent / TransitionEvent .animation) has no destructor releasing the animation's wrapper:
+// an event without a wrapper of its own whose CSS animation or transition is wrapped stays allocated, so the JS
+// runtime's held-ref bookkeeping never reads freed memory (contract change request: ~ForeignRef() { retarget(nullptr); }).
+bool AnimationEngine::wrapperHeld(const PendingEvent& e) {
+  return e.source && e.source->kind() != Animation::Kind::Script && e.source->hasWrapper() && !e.event->hasWrapper();
+}
+
+void AnimationEngine::keepIfWrapperHeld(const PendingEvent& e) {
+  if (wrapperHeld(e)) keptEvents_.push_back(e.event);
 }
 
 void AnimationEngine::releaseElementData(dom::Element& e) {
@@ -155,12 +172,8 @@ void AnimationEngine::scheduleFrame() {
 }
 
 void AnimationEngine::requestRestyle(dom::Element& e) {
-  // Matched-properties-cache hits skip the Animation and Transition origins (StyleResolver::cascadeAndBuild looks
-  // them up only on a miss): an animated element must miss (contract change request: consult interpolations first).
-  // Resolutions with interpolations are never cached, so an empty cache cannot hit: a page whose only restyles are
-  // its animated elements (a spinner) clears it once, not every frame.
-  MatchedPropertiesCache& cache = engine_.resolver().cache();
-  if (cache.size()) cache.clear();
+  // An element with interpolations skips the matched-properties cache (StyleResolver::cascadeAndBuild), which needs
+  // no clearing here.
   if (&e.document() != &document() || !e.isConnected()) return;
   // Inside the recalc hook a dirty bit would be cleared by the walk (and leave stale child bits on the ancestors it
   // already visited): defer to the end of the frame.
@@ -192,11 +205,8 @@ void AnimationEngine::dispatchPendingEvents() {
   });
   for (PendingEvent& e : events) {
     if (e.source && e.source->pendingEvents_) --const_cast<Animation&>(*e.source).pendingEvents_;
-    // dom::ForeignRef (AnimationEvent / TransitionEvent .animation) has no destructor releasing the animation's
-    // wrapper, so such an event must die through its own wrapper's finalizer: one that got no wrapper during dispatch
-    // while the animation had one is kept (contract change request: ~ForeignRef() { retarget(nullptr); }).
-    const bool animationWrapped = e.source && e.source->kind() != Animation::Kind::Script && e.source->hasWrapper() &&
-                                  !e.event->hasWrapper();
+    // An event that got a wrapper during dispatch dies through that wrapper's finalizer; see keepIfWrapperHeld.
+    const bool animationWrapped = wrapperHeld(e);
     e.target->dispatchEvent(*e.event);
     if (animationWrapped && !e.event->hasWrapper()) keptEvents_.push_back(e.event);
   }

@@ -87,6 +87,9 @@ StyleEngine::StyleEngine(dom::Document& document)
   CascadeLayerMap layers;
   emptyRules_->finalize(layers);
   initialStyle_ = ComputedStyle::initialStyle();
+  // Created before anything is styled, so that a transition started before the first rendering update is not missed
+  // (CSS Transitions 1 §3: every style change event can start one).
+  animations_ = std::make_unique<AnimationEngine>(*this);
 }
 
 StyleEngine::~StyleEngine() {
@@ -383,12 +386,18 @@ void StyleEngine::recalcStyle() {
   inRecalc_ = true;
   if (gInvalidationHandler) gInvalidationHandler->beforeRecalc(*this);
   if (sheetsDirty_ || document_.styleSheetsDirty()) updateActiveStyleSheets();
-  if (dom::Element* root = document_.documentElement()) {
-    ScopeActivationSession session(resolver_->scopeActivations());  // @scope roots shared along the walk
-    recalcElement(*root, nullptr, nullptr, RecalcFlags{});
+  // CSS Animations 1 §3 / CSS Transitions 1 §3: an animation or transition started by this style change applies in
+  // the same style change event (getComputedStyle sees its start), so the elements whose ones started in the walk
+  // are resolved once more. Each pass starts nothing new unless a style read by the first changed; two at most.
+  for (int pass = 0; pass < 2; ++pass) {
+    if (dom::Element* root = document_.documentElement()) {
+      ScopeActivationSession session(resolver_->scopeActivations());  // @scope roots shared along the walk
+      recalcElement(*root, nullptr, nullptr, RecalcFlags{});
+    }
+    document_.clearNeedsStyleRecalc();
+    document_.setChildNeedsStyleRecalc(false);
+    if (pass || !animations_ || !animations_->applyDeferredRestyles()) break;
   }
-  document_.clearNeedsStyleRecalc();
-  document_.setChildNeedsStyleRecalc(false);
   inRecalc_ = false;
 }
 
@@ -495,6 +504,10 @@ void StyleEngine::updatePseudoStyles(dom::Element& element, const ComputedStyle&
     }
     const auto& old = element.pseudoElementStyle(key);
     if (!old && !pseudo) continue;
+    // CSS Animations 1 §3 / CSS Transitions 1 §3: pseudo-elements run CSS animations and transitions too; one that
+    // stops generating a box cancels them.
+    if (animations_ && pseudo) animations_->updateCSSAnimations(element, id, old.get(), *pseudo);
+    else if (animations_) animations_->pseudoElementRemoved(element, id);
     if (!old || !pseudo) change.reattach = true;
     else change.diff.merge(old->diff(*pseudo));
     element.setPseudoElementStyle(key, std::move(pseudo));

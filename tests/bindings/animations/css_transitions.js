@@ -1,9 +1,6 @@
 // CSS Transitions 1/2: before/after-change styles, CSSTransition objects, transition events, reversing, interruption,
 // transition-behavior: allow-discrete and @starting-style (WPT css/css-transitions/CSSTransition-*, event-dispatch,
 // starting-style-*, transition-behavior).
-// The animation engine starts with the first rendering update; ask for it before the first style changes (see the
-// style-animations report: StyleEngine creates it lazily).
-document.getAnimations();
 const frame = () => new Promise((r) => requestAnimationFrame(r));
 const frames = async (n) => { for (let i = 0; i < n; i++) await frame(); };
 function stage(t, css) {
@@ -124,3 +121,10 @@ test((t) => {
   list[0].currentTime = 500;
   assert_equals(cs(el, 'opacity'), '0.5');
 }, '@starting-style');
+
+test((t) => {
+  const el = stage(t, 'opacity: 1; transition: opacity 1s linear');
+  el.style.opacity = '0';
+  assert_equals(cs(el, 'opacity'), '1', 'the style update that starts the transition applies its start');
+  assert_equals(el.getAnimations().length, 1);
+}, 'a transition applies in the style change event that starts it');

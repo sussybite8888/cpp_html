@@ -59,8 +59,7 @@ class AnimationEngine {
   void scheduleFrame();
   uint64_t nextSequence() { return ++sequence_; }
   // Restyles `element` (and its pseudo-elements) at the next opportunity: inside the frame (step 11) or at the next
-  // one (step 7). Clears a non-empty matched-properties cache, whose hits bypass the Animation and Transition
-  // origins (contract change request).
+  // one (step 7).
   void requestRestyle(dom::Element&);
   // Composite order (Web Animations 1 §5.4.1, CSS Animations 2 §4.1, CSS Transitions 2 §3.1).
   static bool compositeOrderLess(const Animation&, const Animation&);
@@ -94,6 +93,8 @@ class AnimationEngine {
     uint64_t order = 0;
   };
   void dispatchPendingEvents();
+  static bool wrapperHeld(const PendingEvent&);
+  void keepIfWrapperHeld(const PendingEvent&);
   void removeReplacedAnimations();
   void processDeferredRestyles();
   void commitPendingTasks();

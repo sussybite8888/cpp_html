@@ -17,7 +17,6 @@
 #include "style/animation/interpolation.h"
 #include "style/computed/computed_value.h"
 #include "style/computed_style.h"
-#include "style/matched_properties_cache.h"
 #include "style/style_engine.h"
 #include "style/style_resolver.h"
 #include "style/types/scroll.h"
@@ -485,6 +484,13 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
   const bool isPseudo = pseudo != dom::PseudoId::None;
   ElementAnimations* d = ElementAnimations::get(element);
   AnimationSlot* existing = d ? d->slot(pseudo) : nullptr;
+  if (!existing) {   // the common case, checked without copying the lists: nothing animates or can transition
+    bool any = false;
+    for (const auto& n : newStyle.animationName()) any |= !n.none;
+    for (double v : newStyle.transitionDuration()) any |= v > 0;
+    for (double v : newStyle.transitionDelay()) any |= v > 0;
+    if (!any) return;
+  }
   const AnimationList list = AnimationList::of(newStyle);
   bool hasNames = false;
   for (const auto& n : list.names) hasNames |= !n.none;
@@ -503,19 +509,10 @@ void AnimationEngine::updateCSSAnimations(dom::Element& element, dom::Element::P
   } hookScope(inRecalcHook_);
   ElementAnimations& elementData = d ? *d : ElementAnimations::ensure(element);
   AnimationSlot& data = elementData.ensureSlot(pseudo);
+  // Whether this resolution included the Animation/Transition origins (StyleResolver::cascadeAndBuild asks for them
+  // before the matched-properties cache, which an animated element skips).
   const bool sampled = data.sampledThisPass;
   data.sampledThisPass = false;
-  // A matched-properties-cache hit bypassed the Animation/Transition origins: restyle once more (pseudo-element
-  // styles are never cached).
-  bool hasEffects = false;
-  for (Animation* a : elementData.animations) {
-    KeyframeEffect* k = a->keyframeEffect();
-    if (k && k->pseudo() == pseudo && k->isInEffect()) hasEffects = true;
-  }
-  if (hasEffects && !sampled && !isPseudo) {
-    engine_.resolver().cache().clear();
-    deferredRestyles_.push_back(RefPtr<dom::Element>(&element));
-  }
   if (!hasNames && !hasTransitions && data.cssAnimations.empty() && data.transitions.empty()) {
     data.lastAfterChange.reset();
     data.passBase.reset();
