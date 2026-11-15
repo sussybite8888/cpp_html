@@ -355,7 +355,9 @@ void ThreadedWindow::takeMessages() {
 void ThreadedWindow::draw() {
   const double start = monotonicNow();
   const compositor::Compositor::FrameStats drawn = compositor_->draw(start);
-  nextVsync_ = start + kVsync;
+  // A display's vsync is a fixed clock: the next tick follows the last one, not the draw (which wakes a little late; timed
+  // from the draw, the frames drifted to 16.7 ms plus that and missed about one interval in twelve of a 60 Hz scroll).
+  nextVsync_ = nextVsync_ + kVsync > start ? nextVsync_ + kVsync : start + kVsync;
   // A wheel-notch animation runs here: its steps go to the engine as they are drawn.
   if (std::optional<compositor::ScrollSync> sync = compositor_->takeScrollSync()) {
     std::lock_guard<std::mutex> l(mutex_);
