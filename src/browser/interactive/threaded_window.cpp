@@ -2,6 +2,9 @@
 #include "browser/interactive/threaded_window.h"
 
 #include <pthread.h>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 
 #include <algorithm>
 #include <limits>
@@ -164,6 +167,12 @@ ThreadedWindow::ThreadedWindow(const InteractiveOptions& options, std::unique_pt
   auto* start = new Start{this, options};
   sizes_ = {presenter_->windowSize(), presenter_->outputSize()};
   pthread_t thread;
+#if defined(__APPLE__)
+  // Chrome runs its compositor thread at display priority: the UI thread draws at every vsync even while the engine and
+  // cpp_canvas's raster bands (which spread over every core) are busy. GitHub's paced scroll missed one interval in ten.
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+  pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INITIATED, 0);
+#endif
   const int failed = pthread_create(&thread, &attr, [](void* p) -> void* {
     std::unique_ptr<Start> s(static_cast<Start*>(p));
     s->self->engineMain(s->options);
