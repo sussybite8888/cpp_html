@@ -928,6 +928,26 @@ TEST(Compositor, AHoverRastersOnlyWhatChanged) {
   w.window.setFrameObserver(nullptr);
 }
 
+// The patches (a full repaint over the layers above the bottom one) stay while a hover changes the bottom layer away from
+// them, and are made again when it changes what they cover.
+TEST(Compositor, AHoverAwayFromTheOverlaysKeepsTheirPatches) {
+  Win w;
+  w.load("<style>body{margin:0;height:3000px}header{position:fixed;top:0;left:0;right:0;height:50px;background:rgba(20,40,200,.7);pointer-events:none}"
+         "a{display:block;width:120px;height:30px;margin:30px}a:hover{background:#fc0}#under{margin-top:10px}</style>"
+         "<header>fixed</header><a id=under href='#u'>under</a><div style='height:200px'></div><a href='#x'>away</a>");
+  ASSERT_TRUE(w.window.compositor()->isLayered());
+  SDL_Event away = w.motion(60, static_cast<int>(AddressStrip::kHeight) + 315);
+  w.window.handleEvent(away);
+  w.window.renderNow();
+  EXPECT_TRUE(w.window.compositor()->lastCommit().keepPatches);
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+  SDL_Event under = w.motion(60, static_cast<int>(AddressStrip::kHeight) + 25);
+  w.window.handleEvent(under);
+  w.window.renderNow();
+  EXPECT_TRUE(!w.window.compositor()->lastCommit().keepPatches);
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+}
+
 // Wikipedia's sticky sidebars: a sticky box inside a tall column that clips (overflow: clip is no scroll container). The
 // column's clip is the sticky layer's clip, applied when the compositor draws it (cc's clip node of the layer).
 TEST(Compositor, StickyInsideAClippingColumnHasALayerClip) {

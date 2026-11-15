@@ -85,6 +85,7 @@ class LayerTreeHost {
   std::unique_ptr<gfx::ExtCanvas> scratchExt_;
   gfx::Point lastPatchScroll_;
   bool patchesStale_ = true;
+  std::vector<gfx::IntRect> bottomChanges_;   // what changed in the bottom layer since the last commit (its device px)
   Counters counters_;
 };
 

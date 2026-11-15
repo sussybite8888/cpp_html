@@ -76,7 +76,9 @@ Command or Shift held. The bench prints how many wheels went to the engine and t
 So every commit also carries **patches**: a full repaint of the page at the committed offset, over the union of the layers
 above the bottom one. While the compositor's offset equals the committed one (the scroll has settled and the engine has
 caught up), it draws the bottom layer's tiles and the patches instead of those layers: the settled frame is exactly a full
-repaint. Tiles themselves are exact: a scroll moves them by whole device px (whole CSS px offsets at DSF 1 or 2), raster is
+repaint. The patches are kept while the offset, the layers above the bottom one and what they show stay the same and the
+bottom layer changes only away from them (a hover in the article under a sticky header): a commit then says so instead of
+repainting them. Tiles themselves are exact: a scroll moves them by whole device px (whole CSS px offsets at DSF 1 or 2), raster is
 translation-invariant at whole device px, and a tile is rasterized with the neighbourhood a backdrop filter reads. Translation
 invariance is gfx's: paths, rounded-rect rings and resampled images are rasterized relative to their own whole device pixel
 and coverage is accumulated relative to the mask in double, so a shape a tile draws 117 px lower gives the same pixels (float

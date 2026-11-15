@@ -60,6 +60,7 @@ void LayerTreeHost::reset(float deviceScaleFactor, gfx::IntSize viewportPixels) 
   scratch_.reset();
   scratchExt_.reset();
   patchesStale_ = true;
+  bottomChanges_.clear();
 }
 
 const std::vector<LayerSpec>& LayerTreeHost::layers() const { return specs_; }
@@ -133,12 +134,15 @@ bool LayerTreeHost::update(const paint::CompositedPaint& p, const paint::Propert
         break;
       }
     if (!layer) layer = std::make_unique<Layer>();
-    if (layer->list != segment.list) patchesStale_ = true;
     // Invalidation (cc's invalidation region): where the new recording draws differently is rasterized again in the tiles it
     // touches (partial raster); a tile outside the recording goes.
     std::vector<gfx::IntRect> changed;
     if (layer->list != segment.list) {
       for (const gfx::Rect& r : layer->damage.changedRects(segment.list)) changed.push_back(toDevice(r, dsf_).inflated(1, 1));
+      // The patches repaint the layers above the bottom one: a change there makes them stale, one in the bottom layer only
+      // where it reaches them (commit()).
+      if (i == 0) bottomChanges_.insert(bottomChanges_.end(), changed.begin(), changed.end());
+      else if (!changed.empty()) patchesStale_ = true;
       layer->ink.clear();
       if (!spec.opaque)
         for (const gfx::Rect& css : layer->damage.inkRects()) {
@@ -183,6 +187,16 @@ bool LayerTreeHost::update(const paint::CompositedPaint& p, const paint::Propert
         bytes_ -= static_cast<int64_t>(tile_.width) * tile_.height * 4;
         patchesStale_ = true;
       }
+  // Layers above the bottom one that came, went or moved make other patches.
+  auto sameOverlays = [](const std::vector<LayerSpec>& a, const std::vector<LayerSpec>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 1; i < a.size(); ++i)
+      if (a[i].id != b[i].id || a[i].kind != b[i].kind || a[i].bounds != b[i].bounds || a[i].clip != b[i].clip ||
+          a[i].fromPatches != b[i].fromPatches || a[i].scrollsWithRoot != b[i].scrollsWithRoot)
+        return false;
+    return true;
+  };
+  if (!sameOverlays(specs_, specs)) patchesStale_ = true;
   if (scroll.y != lastScroll_.y || scroll.x != lastScroll_.x) lastDirection_ = scroll - lastScroll_;
   lastScroll_ = scroll;
   layers_ = std::move(next);
@@ -291,8 +305,6 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
     }
   }
   // The patches: a full repaint at `scroll` over every layer above the bottom one, exact where those layers blend.
-  c.keepPatches = !patchesStale_ && scroll == lastPatchScroll_;
-  if (c.keepPatches) return;
   // A layer that reads its backdrop is repainted whole in one canvas: a backdrop filter reads around each pixel within its
   // element (Filter Effects 2 §3), so a piece of it rasterized alone would see less backdrop than the full repaint does.
   // The other layers' ink is repainted outside those.
@@ -329,6 +341,21 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
     region = std::move(outside);
   }
   region.insert(region.end(), whole.begin(), whole.end());
+  // Kept while nothing they show changed: a hover in the bottom layer away from the overlays leaves them as they are (with
+  // the reach of the overlays' backdrop filters around each change).
+  bool keep = !patchesStale_ && scroll == lastPatchScroll_;
+  if (keep && !bottomChanges_.empty() && !layers_.empty()) {
+    int reach = 0;
+    for (size_t i = 1; i < layers_.size(); ++i) reach = std::max(reach, layers_[i]->margin);
+    const gfx::IntPoint at = layerOffset(layers_[0]->spec, scroll, dsf_);
+    for (const gfx::IntRect& change : bottomChanges_) {
+      const gfx::IntRect moved = change.moved(at).inflated(reach, reach);
+      for (const gfx::IntRect& r : region) keep = keep && !moved.intersects(r);
+    }
+  }
+  bottomChanges_.clear();
+  c.keepPatches = keep;
+  if (keep) return;
   for (const gfx::IntRect& r : region) {
     ::Canvas canvas = ::Canvas::createVirtual(r.width, r.height);
     gfx::ExtCanvas ext(canvas);
