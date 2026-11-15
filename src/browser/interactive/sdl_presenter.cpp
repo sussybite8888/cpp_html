@@ -9,6 +9,7 @@
 #include <map>
 #include <thread>
 
+#include "base/time.h"
 #include "browser/interactive/presenter.h"
 
 namespace web::browser {
@@ -160,13 +161,18 @@ class Offscreen final : public OffscreenPresenter {
   void captureMouse(bool) override {}
   uint16_t modifierState() override { return mods_; }
   bool waitEvent(SDL_Event* out, double timeoutSeconds) override {
-    if (events_.empty() && timeoutSeconds > 0) std::this_thread::sleep_for(std::chrono::duration<double>(std::min(timeoutSeconds, 1.0)));
-    if (events_.empty()) return false;
-    *out = events_.front();
+    const double now = monotonicNow();
+    double wait = std::min(std::max(timeoutSeconds, 0.0), 1.0);
+    if (!events_.empty()) wait = std::min(wait, std::max(0.0, events_.front().second - now));
+    if (wait > 0) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
+    if (events_.empty() || events_.front().second > monotonicNow()) return false;
+    *out = events_.front().first;
     events_.pop_front();
     return true;
   }
-  void pushEvent(const SDL_Event& e) override { events_.push_back(e); }
+  void pushEvent(const SDL_Event& e) override { events_.emplace_back(e, 0.0); }
+  void pushEventAt(const SDL_Event& e, double dueTime) override { events_.emplace_back(e, dueTime); }
+  size_t pendingEvents() const override { return events_.size(); }
   const std::string& title() const override { return title_; }
   const sdlinput::CursorChoice& cursor() const override { return cursor_; }
   int presentCount() const override { return presents_; }
@@ -185,7 +191,7 @@ class Offscreen final : public OffscreenPresenter {
   gfx::IntRect last_;
   int presents_ = 0, uploads_ = 0;
   uint16_t mods_ = 0;
-  std::deque<SDL_Event> events_;
+  std::deque<std::pair<SDL_Event, double>> events_;  // with the time each arrives
 };
 
 }  // namespace

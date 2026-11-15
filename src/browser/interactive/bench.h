@@ -4,11 +4,15 @@
 //   load    open the page, until the load event, an idle network and no pending frame (time to the first frame too)
 //   idle    2 s with nothing happening: an idle page renders no frame and uses next to no CPU
 //   hover   20 mouse moves over the links in the viewport
-//   scroll  40 wheel steps of 100 CSS px down, then 40 up (trackpad pixel deltas, applied at once)
+//   scroll  40 wheel steps of 100 CSS px down, then 40 up (trackpad pixel deltas, applied at once); with --bench-paced the
+//           steps arrive at 60 Hz in real time, as a trackpad sends them, whether or not the window keeps up
 //   jump    the End key: an animated scroll to the bottom of the page
 //   resize  the window shrinks once
 // After the scrolls, the jump, the hovers and the resize it checks that the damage-tracked surface equals a full repaint
-// (InteractiveWindow::fullRepaintDifference). See docs/design/browser.md §8.
+// (InteractiveWindow::fullRepaintDifference). See docs/design/browser.md §8. Scroll scenarios also report the wheel-to-present
+// latency (from the time a wheel event arrives to the present of the first frame that reflects it), the share of 60 Hz vsync
+// intervals of a paced scroll that presented a frame, and the share of the viewport shown without content (checkerboard).
+// "generated:busy" is the generated page with a script that busy-loops 300 ms every 500 ms (scrolling while the page is busy).
 #pragma once
 
 #include <string>
@@ -24,6 +28,7 @@ struct BenchOptions {
   int repeat = 1;          // run the hover, scroll and jump scenarios this many times (profiling)
   bool expectIdle = false; // fail when the idle scenario renders a frame
   bool verbose = false;    // print every frame
+  bool paced = false;      // scroll steps arrive at 60 Hz in real time
 };
 
 // Returns the process exit code: 0 when the page loaded and every repaint check passed, 1 otherwise.

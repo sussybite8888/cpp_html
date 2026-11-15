@@ -357,12 +357,14 @@ void InteractiveWindow::renderNow() {
   refreshChrome();
   if (stripDirty_) paintStrip();
   syncClipboardToSystem();
+  frameTimes_.wheelId = appliedWheelId_;
   if (presentNeeded_) {
     const double mark = monotonicNow();
     presenter_->present();
     presentNeeded_ = false;
     ++stats_.presents;
     frameTimes_.present += millisSince(mark);
+    frameTimes_.presentedAt = monotonicNow();
   }
   frameTimes_.render = millisSince(start);
   if (frameObserver_) frameObserver_(frameTimes_);
@@ -822,10 +824,12 @@ void InteractiveWindow::handleWheel(const SDL_MouseWheelEvent& e) {
       pendingWheel_->buttons == w.buttons) {
     pendingWheel_->deltaX += w.deltaX;
     pendingWheel_->deltaY += w.deltaY;
+    pendingWheelId_ = std::max(pendingWheelId_, e.timestamp);
     return;
   }
   flushWheel();
   pendingWheel_ = w;
+  pendingWheelId_ = e.timestamp;
 }
 
 void InteractiveWindow::flushWheel() {
@@ -833,6 +837,7 @@ void InteractiveWindow::flushWheel() {
   const double mark = monotonicNow();
   const PlatformWheelEvent w = *pendingWheel_;
   pendingWheel_.reset();
+  appliedWheelId_ = std::max(appliedWheelId_, pendingWheelId_);
   page_->mainFrame().eventHandler().handleWheel(w);
   requestFrame();  // a scroll offset change does not ask for an update itself
   frameTimes_.input += millisSince(mark);

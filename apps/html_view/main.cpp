@@ -2,8 +2,8 @@
 //
 //   html_view [url|path] [--width N] [--height N] [--no-js] [--color-scheme light|dark|system] [--user-agent UA]
 //             [--log-level error|warn|info] [--smoke [url|path] [--smoke-png out.png] [--verbose]]
-//             [--bench url|path|generated:long [--bench-json out.json] [--bench-scenarios list] [--bench-repeat N]
-//              [--bench-expect-idle] [--verbose]]
+//             [--bench url|path|generated:long|generated:busy [--bench-json out.json] [--bench-scenarios list]
+//              [--bench-repeat N] [--bench-expect-idle] [--bench-paced] [--verbose]]
 //
 // Without an argument it opens about:blank with the address field focused. Keys: Cmd+L focus the address field (Enter
 // loads it, a bare host gets https://, Esc cancels), Cmd+[ / Cmd+] or Alt+Left / Alt+Right back and forward, Cmd+R reload,
@@ -45,12 +45,13 @@ const char kUsage[] =
     "usage: html_view [url|path] [--width N] [--height N] [--no-js] [--color-scheme light|dark|system]\n"
     "                 [--user-agent UA] [--log-level error|warn|info]\n"
     "                 [--smoke [url|path] [--smoke-png out.png] [--verbose]]\n"
-    "                 [--bench url|path|generated:long [--bench-json out.json] [--bench-scenarios load,idle,hover,scroll,jump,resize]\n"
-    "                  [--bench-repeat N] [--bench-expect-idle] [--verbose]]\n";
+    "                 [--bench url|path|generated:long|generated:busy [--bench-json out.json]\n"
+    "                  [--bench-scenarios load,idle,hover,scroll,jump,resize] [--bench-repeat N] [--bench-expect-idle] [--bench-paced]\n"
+    "                  [--verbose]]\n";
 
 struct Options {
   std::string url, userAgent, smokePng;
-  bool bench = false, benchExpectIdle = false;
+  bool bench = false, benchExpectIdle = false, benchPaced = false;
   std::string benchJson, benchScenarios;
   int benchRepeat = 1;
   int width = 1280, height = 800;
@@ -100,6 +101,7 @@ Options parseArgs(int argc, char** argv) {
     else if (a == "--bench-scenarios") o.benchScenarios = need(i, "--bench-scenarios");
     else if (a == "--bench-repeat") o.benchRepeat = std::max(1, std::atoi(need(i, "--bench-repeat")));
     else if (a == "--bench-expect-idle") o.benchExpectIdle = true;
+    else if (a == "--bench-paced") o.benchPaced = true;
     else if (a == "--verbose") o.verbose = true;
     else if (a == "--sdl-dummy") o.dummyDriver = true;  // the real SDL path on SDL's dummy video driver (tests, no display)
     else if (a == "--exit-after-frames") o.exitAfterFrames = std::atoi(need(i, "--exit-after-frames"));
@@ -111,7 +113,8 @@ Options parseArgs(int argc, char** argv) {
   if (!o.smoke && !o.smokePng.empty()) throw UsageError{"--smoke-png belongs to --smoke"};
   if (!o.smoke && !o.bench && o.verbose) throw UsageError{"--verbose belongs to --smoke or --bench"};
   if (o.smoke && o.bench) throw UsageError{"--smoke and --bench are separate runs"};
-  if (!o.bench && (!o.benchJson.empty() || !o.benchScenarios.empty() || o.benchExpectIdle)) throw UsageError{"the --bench-* options belong to --bench"};
+  if (!o.bench && (!o.benchJson.empty() || !o.benchScenarios.empty() || o.benchExpectIdle || o.benchPaced))
+    throw UsageError{"the --bench-* options belong to --bench"};
   return o;
 }
 
@@ -201,6 +204,7 @@ int run(int argc, char** argv) {
     if (!o.benchScenarios.empty()) bench.scenarios = o.benchScenarios;
     bench.repeat = o.benchRepeat;
     bench.expectIdle = o.benchExpectIdle;
+    bench.paced = o.benchPaced;
     bench.verbose = o.verbose;
     return web::browser::runBench(window, bench);
   }

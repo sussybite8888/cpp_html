@@ -61,6 +61,10 @@ class OffscreenPresenter : public Presenter {
   virtual int uploadCount() const = 0;
   // Queues an event for waitEvent, which otherwise sleeps out its timeout as SDL_WaitEventTimeout does (html_view --bench).
   virtual void pushEvent(const SDL_Event&) = 0;
+  // Queues an event that arrives at `dueTime` (monotonicNow seconds), as real input arrives while the loop is busy: waitEvent
+  // returns it no earlier, in order of arrival (html_view --bench's paced scrolling).
+  virtual void pushEventAt(const SDL_Event&, double dueTime) = 0;
+  virtual size_t pendingEvents() const = 0;
 };
 
 }  // namespace web::browser

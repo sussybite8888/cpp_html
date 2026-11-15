@@ -98,6 +98,11 @@ class InteractiveWindow final : public PageClient {
     uint64_t rasterPixels = 0, uploadedPixels = 0;
     size_t items = 0;      // items of the display list (child frame lists included)
     bool scrollBlit = false, fullRaster = false;
+    // html_view --bench latency: the SDL timestamp of the newest wheel event this frame reflects, and when it was presented
+    // (monotonicNow seconds; 0 when nothing was presented). Viewport device px shown without content (checkerboard).
+    uint32_t wheelId = 0;
+    double presentedAt = 0;
+    int64_t checkerboard = 0;
   };
   void setFrameObserver(std::function<void(const FrameTimes&)> observer) { frameObserver_ = std::move(observer); }
   bool frameRequested() const { return frameRequested_; }
@@ -199,6 +204,7 @@ class InteractiveWindow final : public PageClient {
   bool composing_ = false, compositionEndPending_ = false;
   sdlinput::WheelMapper wheel_;
   std::optional<PlatformWheelEvent> pendingWheel_;  // wheel events of this turn, summed (handleWheel)
+  uint32_t pendingWheelId_ = 0, appliedWheelId_ = 0;  // SDL timestamps of the newest wheel event summed / handled
   std::string cursorKeyword_ = "auto";
   bool cursorDirty_ = true;
   sdlinput::CursorChoice shownCursor_;

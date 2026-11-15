@@ -37,7 +37,9 @@ double cpuSeconds() {
 }
 
 // A long article: headings, paragraphs with links (a:hover changes the underline), a list and a table every few sections.
-std::string generatedLongPage() {
+constexpr double kVsync = 1.0 / 60.0;
+
+std::string generatedLongPage(bool busy) {
   static const char* kWords[] = {"lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", "elit", "sed", "do",
                                  "eiusmod", "tempor", "incididunt", "ut", "labore", "et", "dolore", "magna", "aliqua", "enim",
                                  "ad", "minim", "veniam", "quis", "nostrud", "exercitation", "ullamco", "laboris", "nisi", "aliquip"};
@@ -71,6 +73,8 @@ std::string generatedLongPage() {
     }
   }
   html += "</main>";
+  // Scrolling while the page is busy: a script that keeps the engine thread 300 ms out of every 500 ms.
+  if (busy) html += "<script>setInterval(() => { const end = performance.now() + 300; while (performance.now() < end) {} }, 500);</script>";
   return html;
 }
 
@@ -103,6 +107,8 @@ const Phase kPhases[] = {
 struct Scenario {
   std::string name;
   std::vector<FrameTimes> frames;
+  std::vector<std::pair<uint32_t, double>> wheels;  // wheel event id (SDL timestamp) and the time it arrived
+  std::vector<std::pair<double, double>> paced;     // the arrival times of the first and last wheel event of each paced run
   double wallMs = 0, cpuMs = 0;
   double firstFrameMs = -1, loadMs = -1;  // load only
   uint64_t repaintDifference = 0, cullDifference = 0;
@@ -110,17 +116,44 @@ struct Scenario {
   int steps = 0;
 };
 
-// Whole-frame percentiles and per-frame sums of one scenario.
+// Whole-frame percentiles and per-frame sums of one scenario, and the latency, vsync and checkerboard figures of its scrolls.
 struct Summary {
   double p50 = 0, p95 = 0, max = 0, items = 0, raster = 0, upload = 0;
-  explicit Summary(const Scenario& s) {
+  double latencyP50 = 0, latencyP95 = 0, latencyMax = 0;  // ms from a wheel event's arrival to the present that shows it
+  int unpresentedWheels = 0;                              // wheel events no presented frame reflects
+  double vsyncHit = -1;                                   // share of the paced scrolls' vsync intervals with a present (-1: none)
+  double checkerMean = 0, checkerMax = 0;                 // share of the viewport without content, per presented frame
+  Summary(const Scenario& s, double viewportPixels) {
     std::vector<double> totals;
+    std::vector<const FrameTimes*> presented;
     for (const FrameTimes& t : s.frames) {
       totals.push_back(t.total());
       items += static_cast<double>(t.items), raster += static_cast<double>(t.rasterPixels), upload += static_cast<double>(t.uploadedPixels);
+      if (t.presentedAt > 0) presented.push_back(&t);
     }
     p50 = percentile(totals, 50), p95 = percentile(totals, 95);
     max = totals.empty() ? 0.0 : *std::max_element(totals.begin(), totals.end());
+    std::sort(presented.begin(), presented.end(), [](const FrameTimes* a, const FrameTimes* b) { return a->presentedAt < b->presentedAt; });
+    std::vector<double> latencies;
+    for (const auto& [id, arrived] : s.wheels) {
+      auto shown = std::find_if(presented.begin(), presented.end(), [&](const FrameTimes* t) { return t->wheelId >= id && t->presentedAt >= arrived; });
+      if (shown == presented.end()) ++unpresentedWheels;
+      else latencies.push_back(((*shown)->presentedAt - arrived) * 1000.0);
+    }
+    latencyP50 = percentile(latencies, 50), latencyP95 = percentile(latencies, 95);
+    latencyMax = latencies.empty() ? 0.0 : *std::max_element(latencies.begin(), latencies.end());
+    // A paced run spans the intervals from its first wheel event to one interval after its last.
+    int intervals = 0, hits = 0;
+    for (const auto& [first, last] : s.paced) {
+      for (double t = first; t < last + kVsync - 1e-9; t += kVsync, ++intervals)
+        hits += std::any_of(presented.begin(), presented.end(), [&](const FrameTimes* f) { return f->presentedAt >= t && f->presentedAt < t + kVsync; });
+    }
+    if (intervals) vsyncHit = static_cast<double>(hits) / intervals;
+    for (const FrameTimes* t : presented) {
+      const double share = viewportPixels > 0 ? static_cast<double>(t->checkerboard) / viewportPixels : 0;
+      checkerMean += share / static_cast<double>(presented.size());
+      checkerMax = std::max(checkerMax, share);
+    }
   }
 };
 
@@ -132,6 +165,7 @@ struct Runner {
   Scenario* current = nullptr;
   double wallStart = 0, cpuStart = 0;
   bool failed = false;
+  uint32_t wheelIds = 0;
   gfx::IntSize window = off.windowSize();  // points, before the resize scenario
 
   Page& page() { return w.page(); }
@@ -171,14 +205,18 @@ struct Runner {
 
   // --- events, queued for run()'s loop ------------------------------------------------------------------------------------
   void push(const SDL_Event& e) { off.pushEvent(e); }
-  void wheel(float dy, int x, int y) {
+  // A wheel event arriving at `due` (now when 0); its SDL timestamp identifies it in the frames that reflect it.
+  void wheel(float dy, int x, int y, double due = 0) {
     SDL_Event e{};
     e.type = SDL_MOUSEWHEEL;
     e.wheel.preciseY = dy;
     e.wheel.y = static_cast<int>(dy);
     e.wheel.mouseX = x;
     e.wheel.mouseY = y;
-    push(e);
+    e.wheel.timestamp = ++wheelIds;
+    if (current) current->wheels.emplace_back(e.wheel.timestamp, due > 0 ? due : monotonicNow());
+    if (due > 0) off.pushEventAt(e, due);
+    else push(e);
   }
   void motion(int x, int y) {
     SDL_Event e{};
@@ -317,25 +355,29 @@ struct Runner {
     const int x = viewport.width / 2, y = static_cast<int>(AddressStrip::kHeight) + viewport.height / 2;
     motion(x, y);
     settle();
-    begin(s);
-    // 100 CSS px a step as two trackpad deltas (fractional SDL values are pixels at 10 px a unit, applied at once).
-    for (int i = 0; i < 40; ++i) {
-      wheel(-9.5f, x, y);
-      wheel(-0.5f, x, y);
-      settle();
-      ++s.steps;
+    for (const float sign : {1.0f, -1.0f}) {
+      begin(s);
+      if (options.paced) {
+        // A trackpad's events come at the display's rate whatever the window is doing: they queue while it is busy.
+        const double first = monotonicNow() + 0.01;
+        for (int i = 0; i < 40; ++i, ++s.steps) {
+          wheel(-9.5f * sign, x, y, first + i * kVsync);
+          wheel(-0.5f * sign, x, y, first + i * kVsync);
+        }
+        s.paced.emplace_back(first, first + 39 * kVsync);
+        w.runLoop([&] { return off.pendingEvents() == 0; }, 30.0);
+        settle();
+      } else {
+        // 100 CSS px a step as two trackpad deltas (fractional SDL values are pixels at 10 px a unit, applied at once).
+        for (int i = 0; i < 40; ++i, ++s.steps) {
+          wheel(-9.5f * sign, x, y);
+          wheel(-0.5f * sign, x, y);
+          settle();
+        }
+      }
+      pause();
+      check(s, sign > 0 ? "scrolling down" : "scrolling up");
     }
-    pause();
-    check(s, "scrolling down");
-    begin(s);
-    for (int i = 0; i < 40; ++i) {
-      wheel(9.5f, x, y);
-      wheel(0.5f, x, y);
-      settle();
-      ++s.steps;
-    }
-    pause();
-    check(s, "scrolling up");
   }
 
   void jump(Scenario& s) {
@@ -370,8 +412,14 @@ struct Runner {
   void report(const FrameTimes& t) {
     std::fprintf(stderr, "frame %7.2f ms:", t.total());
     for (const Phase& p : kPhases) std::fprintf(stderr, " %s %.2f", p.name, p.get(t));
-    std::fprintf(stderr, " | items %zu raster %llu px upload %llu px%s%s\n", t.items, static_cast<unsigned long long>(t.rasterPixels),
-                 static_cast<unsigned long long>(t.uploadedPixels), t.scrollBlit ? " blit" : "", t.fullRaster ? " full" : "");
+    std::fprintf(stderr, " | items %zu raster %llu px upload %llu px%s%s wheel %u checker %lld\n", t.items, static_cast<unsigned long long>(t.rasterPixels),
+                 static_cast<unsigned long long>(t.uploadedPixels), t.scrollBlit ? " blit" : "", t.fullRaster ? " full" : "", t.wheelId,
+                 static_cast<long long>(t.checkerboard));
+  }
+
+  double viewportPixels() {
+    const gfx::IntSize v = w.viewportSize();
+    return static_cast<double>(v.width) * v.height * w.deviceScaleFactor() * w.deviceScaleFactor();
   }
 
   void print(const std::string& url) {
@@ -381,7 +429,7 @@ struct Runner {
     for (const Phase& p : kPhases) std::printf(" %8s", p.name);
     std::printf(" | %7s %9s %9s\n", "items", "raster px", "upload px");
     for (const Scenario& s : done) {
-      const Summary m(s);
+      const Summary m(s, viewportPixels());
       std::printf("%-8s %6zu %8.0f %8.0f %7.2f %7.2f %7.2f |", s.name.c_str(), s.frames.size(), s.wallMs, s.cpuMs, m.p50, m.p95, m.max);
       for (const Phase& p : kPhases) {
         double sum = 0;
@@ -393,6 +441,10 @@ struct Runner {
       if (s.name == "load") std::printf("  first frame %.0f ms, load event %.0f ms", s.firstFrameMs, s.loadMs);
       if (s.repaintChecked)
         std::printf("  repaint diff %llu cull diff %llu", static_cast<unsigned long long>(s.repaintDifference), static_cast<unsigned long long>(s.cullDifference));
+      if (!s.wheels.empty())
+        std::printf("  wheel-to-present p50/p95/max %.1f/%.1f/%.1f ms (%d unshown), checkerboard mean/max %.2f/%.2f%%", m.latencyP50, m.latencyP95,
+                    m.latencyMax, m.unpresentedWheels, m.checkerMean * 100, m.checkerMax * 100);
+      if (m.vsyncHit >= 0) std::printf(", vsync hit %.1f%%", m.vsyncHit * 100);
       std::printf("\n");
     }
     std::printf("(phase columns: mean ms per frame; p50/p95/max: whole frame = input + tasks + rendering update + raster + upload + present)\n");
@@ -407,7 +459,7 @@ struct Runner {
     j += buf;
     for (size_t i = 0; i < done.size(); ++i) {
       const Scenario& s = done[i];
-      const Summary m(s);
+      const Summary m(s, viewportPixels());
       std::snprintf(buf, sizeof buf, "%s{\"name\":\"%s\",\"frames\":%zu,\"steps\":%d,\"wall_ms\":%.3f,\"cpu_ms\":%.3f,\"p50\":%.3f,\"p95\":%.3f,\"max\":%.3f",
                     i ? "," : "", s.name.c_str(), s.frames.size(), s.steps, s.wallMs, s.cpuMs, m.p50, m.p95, m.max);
       j += buf;
@@ -418,6 +470,15 @@ struct Runner {
       if (s.repaintChecked) {
         std::snprintf(buf, sizeof buf, ",\"repaint_difference\":%llu,\"cull_difference\":%llu", static_cast<unsigned long long>(s.repaintDifference),
                       static_cast<unsigned long long>(s.cullDifference));
+        j += buf;
+      }
+      if (!s.wheels.empty()) {
+        std::snprintf(buf, sizeof buf, ",\"latency_p50\":%.3f,\"latency_p95\":%.3f,\"latency_max\":%.3f,\"unshown_wheels\":%d,\"checker_mean\":%.5f,\"checker_max\":%.5f",
+                      m.latencyP50, m.latencyP95, m.latencyMax, m.unpresentedWheels, m.checkerMean, m.checkerMax);
+        j += buf;
+      }
+      if (m.vsyncHit >= 0) {
+        std::snprintf(buf, sizeof buf, ",\"vsync_hit\":%.5f", m.vsyncHit);
         j += buf;
       }
       j += ",\"phases\":{";
@@ -450,7 +511,7 @@ int runBench(InteractiveWindow& window, const BenchOptions& options) {
     return 1;
   }
   std::string target = options.url, generatedDir;
-  if (target == "generated:long") {
+  if (target == "generated:long" || target == "generated:busy") {
     const char* tmp = std::getenv("TMPDIR");
     std::string pattern = std::string(tmp && *tmp ? tmp : "/tmp") + "/html_view_bench_XXXXXX";
     std::vector<char> buf(pattern.begin(), pattern.end());
@@ -461,7 +522,7 @@ int runBench(InteractiveWindow& window, const BenchOptions& options) {
     }
     generatedDir = buf.data();
     target = generatedDir + "/long.html";
-    if (!writeTextFile(target, generatedLongPage())) {
+    if (!writeTextFile(target, generatedLongPage(options.url == "generated:busy"))) {
       std::fprintf(stderr, "bench: cannot write %s\n", target.c_str());
       return 1;
     }
