@@ -753,8 +753,6 @@ TEST(InteractiveWindow, ViewportCullingKeepsAnHTMLFilterReachingIn) {
 }
 
 TEST(InteractiveWindow, ViewportCullingKeepsAnSVGFilterReachingIn) {
-  // svg_painter.cpp begins an element's filter group without LayerPlacement::noCull (view-perf contract change request).
-  TEST_SKIP_UNTIL("svg (view-perf CCR: noCull for SVG filter groups)");
   expectGreenShadowInView("<svg style='position:absolute;top:1300px' width=300 height=900 overflow=visible>"
                           "<rect x=0 y=-50 width=40 height=40 fill=red style='filter:drop-shadow(0 400px 0 green)'/></svg>");
 }

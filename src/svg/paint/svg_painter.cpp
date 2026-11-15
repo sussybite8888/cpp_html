@@ -266,7 +266,14 @@ void SVGPainter::paintElement(const SVGElement& e, const SVGPaintState& state) {
   }
   std::optional<paint::LayerParams> layer = effectLayer(e, *s, st, bbox);
   if (layer && layer->opacity <= 0 && layer->blend == gfx::BlendMode::Normal) return;
-  if (layer) target_.builder->beginLayer(std::move(*layer));
+  if (layer) {
+    // Filter Effects 1 §5: a filter can move pixels from outside the cull rect into it (a drop-shadow offset, a blur's
+    // spread), so the group's content must not be culled before the filter runs; html_view paints with the viewport as
+    // its cull rect. Any non-empty filter list is a safe stand-in for "moves pixels".
+    paint::LayerPlacement placement;
+    placement.noCull = !layer->filters.empty();
+    target_.builder->beginLayer(std::move(*layer), placement);
+  }
   switch (kind) {
     case SVGRenderKind::Shape:
       if (std::optional<gfx::Path> path = shapePath(e, *s)) paintOutline(e, *s, *path, toDouble(path->bounds()), st, takesMarkers(e));
