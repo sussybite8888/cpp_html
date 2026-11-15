@@ -441,7 +441,9 @@ struct Runner {
           wheel(-0.5f * sign, x, y, first + i * kVsync);
         }
         s.paced.emplace_back(first, first + 39 * kVsync);
-        w.runLoop([&] { return off.pendingEvents() == 0; }, 30.0);
+        // Until the last step is drawn too (the loop stopped once it was taken: its present came only with the check, a second
+        // later, or never, and showed as the largest latency of every page).
+        w.runLoop([&] { return off.pendingEvents() == 0 && !w.compositor().needsDraw(); }, 30.0);
       } else {
         // 100 CSS px a step as two trackpad deltas (fractional SDL values are pixels at 10 px a unit, applied at once).
         for (int i = 0; i < 40; ++i, ++s.steps) {
