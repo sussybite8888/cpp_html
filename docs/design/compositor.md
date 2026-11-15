@@ -1,0 +1,94 @@
+# Compositor: scrolling off the engine thread (html_view)
+
+How the interactive window scrolls the way Chrome does without a GPU: the page is recorded beyond the viewport, split into
+composited layers, rasterized in tiles that are kept, and drawn by a compositor on its own thread that applies wheel scrolls
+itself. Code: `src/browser/compositor/` (compositor side and layer tree host), `src/paint/compositing.{h,cpp}` (segmented
+recording), `src/browser/interactive/` (the window, the threads, the presenter). Headless `html_render` is unchanged: it
+never composites.
+
+## 1. Threads
+
+| Thread | Runs | Owns |
+|---|---|---|
+| UI / compositor (the process main thread: SDL's window, event pump and renderer must stay there on macOS) | SDL events, wheel routing, impl-side scrolling and its smooth-scroll animation, tile textures, sticky and scrollbar positions, drawing and presenting at vsync | the `Presenter`, the `Compositor` |
+| Engine (64 MB stack, ARCHITECTURE.md §2.4) | the Page: event loop, DOM, style, layout, JS, paint, layerization, **raster** of tiles and patches, the address strip | the `InteractiveWindow`, `LayerTreeHost`, every cpp_canvas surface |
+| Network, decode workers | unchanged (ARCHITECTURE.md §16) | |
+
+cpp_canvas is drawn from exactly one thread, the engine thread: it is single-threaded per process (process-global glyph
+cache and band pool), and the engine itself draws with it outside raster (canvas 2D from script, `shape-outside` images in
+layout, SVG images). So raster runs between engine tasks, in idle time for raster-ahead, and the compositor never draws: it
+copies textures. Chrome's raster workers are therefore missing here; while a script runs, no new tiles appear, and the
+compositor shows the tiles it has and the page background where it has none (checkerboarding).
+
+`html_view --smoke`, the unit tests and `InteractiveWindow` used directly run both sides on one thread (Chrome's
+`SingleThreadProxy`): a frame commits and draws synchronously.
+
+## 2. What crosses between them
+
+Engine to compositor, in order on one queue (`compositor_frame.h`):
+- **Commit** after each rendering update: the layer list (kind, bounds, sticky constraints copied by value, scrollbar
+  track), the root scroller's offset/range and the newest ScrollSync applied, the regions where wheels must go to the engine,
+  rasterized tiles and tile evictions, the **patches** (below), or, when the page cannot be layered, the reason and the
+  damaged rectangles of the flat page texture (the view-perf damage path). Pixels are copied out of cpp_canvas; nothing
+  in a commit points into the engine.
+- Tiles-only commits from raster-ahead; window requests (title, cursor, clipboard, IME rectangle, mouse capture).
+
+Compositor to engine: every SDL event except wheels the compositor scrolled; for those, a non-cancelable wheel event to
+dispatch (passive listeners still see it) and a **ScrollSync** (an offset delta with an id).
+
+## 3. Layers (Blink's PaintArtifactCompositor, reduced)
+
+The main frame is painted with the viewport's scroll translation at zero (`Frame::setInterestRect`), so the scrolling contents
+are recorded in document space and stay valid at every offset. `DisplayListBuilder` cuts the list where the **segment key**
+of the items changes at the root scope (`SegmentClassifier`): what their transform node moves with (the viewport scroll
+translation, a sticky translation whose scroll container is the viewport, nothing), the viewport's scrollbar. Each segment is
+a layer, in paint order: the bottom one (the scrolling contents, with the canvas background) is opaque, the others are drawn
+over it with alpha. Sticky offsets are computed on the compositor from the copied constraints, as cc does
+(`StickyConstraints::computeOffset`), and the scrollbar thumb is moved along its track.
+
+**Recording beyond the viewport** (CullRectUpdater): content that scrolls is culled to an interest rect, the viewport expanded
+by 4000 CSS px each way (clamped to the document, snapped to tile rows); viewport-fixed content to the viewport; sticky content
+is not culled (it travels). The engine records again when the viewport comes within 1000 px of the interest rect's edge.
+
+**Main-thread scrolling reasons** (the page is then flat: drawn as one texture by the old damage path, wheels go to the
+engine, the bench prints the reason): mix-blend-mode in the root stacking context (the root group isolates across layers),
+`background-attachment: fixed`, an effect group holding content that scrolls differently, a clip that scrolls differently
+from what it clips, a blend mode or backdrop filter at the top of a layer above the bottom one, more than 32 layers, a
+fractional device scale factor. Per wheel, the compositor also sends the wheel to the engine over a non-passive wheel listener
+(DOM §2.6 default passive: window, document, `<html>` and `<body>` listeners are passive unless they opt out), over an overflow
+scroller or an iframe (they are not composited here), and with Control, Command or Shift held.
+
+**Exactness.** Layers are composited with alpha blending, which is not bit-identical to drawing everything into one surface.
+So every commit also carries **patches**: a full repaint of the page at the committed offset, over the union of the layers
+above the bottom one. While the compositor's offset equals the committed one (the scroll has settled and the engine has
+caught up), it draws the bottom layer's tiles and the patches instead of those layers: the settled frame is exactly a full
+repaint. Tiles themselves are exact: a scroll moves them by whole device px (whole CSS px offsets at DSF 1 or 2), raster is
+translation-invariant at whole device px, and a tile is rasterized with the neighbourhood a backdrop filter reads.
+
+## 4. Tiles
+
+Tiles are 256 device px tall and as wide as the viewport (cc's GPU-raster tile shape; one display-list walk per 256 rows),
+keyed by layer and grid position in the layer's space. The commit rasterizes the tiles visible where the compositor is now
+and every tile of the layers above the bottom one; raster-ahead rasterizes the rest of the interest rect between tasks,
+nearest the viewport first, ahead of the scroll direction first (cc's TilePriority). Tile memory is capped at 128 MB (about
+48 tiles of a 2560 px wide viewport, 3000 CSS px of page); past that the farthest tile is evicted. Damage (the view-perf
+display-list diff, per layer) drops the tiles a change touched; the visible ones are rasterized again before the commit.
+
+## 5. Scroll offsets and the event loop
+
+The compositor owns the root scroller's offset while it scrolls. A wheel with no main-thread reason moves it (precise deltas
+at once, notches through the same `ScrollOffsetAnimation` the engine uses), the frame is drawn at the next vsync, and the
+delta goes to the engine as a ScrollSync. At the start of its next rendering update the engine applies every pending sync
+(`ScrollManager::scrollFromCompositor`, a user scroll: running animations stop and `scroll` is queued), so the `scroll` event
+fires in that update's scroll steps (HTML §8.1.7.3 step 5), before requestAnimationFrame callbacks, as in Chrome. The commit
+reports the newest sync applied; the compositor's offset is then the committed offset plus the deltas still unacknowledged
+(cc's SyncedScrollOffset), so programmatic scrolls, scroll anchoring and clamping by the engine win over stale impl offsets.
+A scroll-only rendering update paints nothing (`Page::setPaintStale(false)`; the property trees take the new offsets in place)
+unless the interest rect moved; it re-records only the scrollbar and rasterizes the patches.
+
+## 6. Engine-side lifecycle (view-perf's change requests)
+
+`Frame` is a `paint::HitTestTreeSource`: hit tests use the frame's own PaintLayerTree and PropertyTrees, brought to
+PrePaint, with scroll offsets synced in place. `Frame` keeps its property trees while style and layout are clean: an
+interactive frame repaints (`invalidatePaint`, "only paint is stale") without rebuilding them, and a scroll offset change
+updates the scroll translations and sticky translations in place (`PropertyTrees::updateScrollOffsets`).

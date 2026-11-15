@@ -1377,10 +1377,13 @@ native grayscale AA is 10-14% lighter than Chrome's macOS text (capabilities §5
   implements an `execCommand` subset and an in-process clipboard; paint draws `::selection` highlight and the caret.
 - **Headless CLI**: `apps/html_render` drives `browser::HeadlessRenderer` (load, settle per §8.5, write PNG and layout
   JSON). Section 14.3 lists its options.
-- **Interactive window**: `apps/html_view` uses `browser::InteractiveWindow`, its own SDL2 presenter (not cpp_canvas's
-  `Window`, which is not HiDPI and lacks input, capabilities §7 and §11.12): `SDL_WINDOW_ALLOW_HIGHDPI`, canvas at
-  renderer output size, DSF = output/window size, full key/IME/clipboard/cursor mapping, damage-rect repaint and
-  partial texture upload, resize without content loss.
+- **Interactive window**: `apps/html_view` uses `browser::InteractiveWindow` on an engine thread and a compositor on the
+  UI thread (docs/design/compositor.md), with its own SDL2 presenter (not cpp_canvas's `Window`, which is not HiDPI and
+  lacks input, capabilities §7 and §11.12): `SDL_WINDOW_ALLOW_HIGHDPI`, DSF = output/window size, full
+  key/IME/clipboard/cursor mapping, resize without content loss. The page is recorded for an interest rect around the
+  viewport, split into composited layers (scrolling contents, fixed, sticky, the scrollbar), rasterized in kept tiles and
+  composed with `SDL_RenderCopy`; the compositor scrolls the root itself unless a main-thread scrolling reason applies, and
+  pages it cannot layer fall back to damage-rect repaint of one texture.
 - **Emscripten**: `apps/html_web` runs the same engine in WebAssembly, painting through cpp_canvas's browser backend
   into the page's `<canvas>`; `emscripten_set_main_loop` drives the EventLoop and rendering at the browser's rAF; no
   libcurl (only `data:`, `blob:`, `about:` and HTML passed through `cpp_html_load_html`); fonts are preloaded into the
@@ -1582,8 +1585,15 @@ test or by `html_render --probe` output. Corpus pages are named `<feature>-<nn>.
 
 ## 16. Threading
 
-- **Main thread**: DOM, CSS, style, layout, paint, raster, JS, event dispatch, all cpp_canvas path-API calls
-  (cpp_canvas's static scratch buffers make concurrent painting on two canvases abort, capabilities §8.3).
+- **Engine thread** (the main thread in headless `html_render`, a 64 MB-stack thread in `html_view`): DOM, CSS, style,
+  layout, paint, layerization, raster, JS, event dispatch, and every cpp_canvas drawing call. cpp_canvas is drawn from
+  exactly this one thread (single-threaded per process: its glyph cache and band pool are process-global, capabilities
+  §8.3), since the engine itself draws with it outside raster (canvas 2D, `shape-outside` images, SVG images).
+- **UI / compositor thread** (`html_view` only, the process main thread: SDL's window, event pump and renderer must stay
+  there on macOS): SDL events, wheel scrolling of the root scroller without the engine (no main-thread scrolling reason),
+  tile textures, sticky and scrollbar positions, drawing and presenting at vsync. It never calls cpp_canvas: tiles,
+  patches and the address strip arrive rasterized in commits (plain data, pixels copied), and scroll offsets go back to the
+  engine as deltas applied at its next rendering update (docs/design/compositor.md).
 - **Network thread** (only with libcurl): `curl_multi` loop; posts completions with `EventLoop::postCrossThread`.
 - **Optional worker pool** (`base/worker_pool.h`, a stub declared in wave 0 and implemented by codec-jpeg, the first
   package that needs it): pure kernels on plain buffers

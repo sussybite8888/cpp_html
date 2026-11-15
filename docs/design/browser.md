@@ -273,12 +273,13 @@ caret navigation, Tab focus, Space/Enter activation, arrow/page/home/end scrolli
 
 ## 8. Interactive window and web target
 
-`InteractiveWindow` (`apps/html_view`) opens its own SDL2 window with `SDL_WINDOW_ALLOW_HIGHDPI`, creates the cpp_canvas
-`Canvas` at the renderer output size, sets DSF = output width / window width, maps SDL events to the Platform*Event
-structs (all keys from SDL scancodes/keycodes, text input and editing for IME, horizontal and precise wheel, enter/
-leave, window focus), repaints only damaged rects (paint keeps the previous display list and diffs fragment visual
-rects), uploads damaged sub-rectangles of `getImageData` output into a streaming texture, sets cursors with
-`SDL_CreateSystemCursor`, supports the clipboard via `SDL_SetClipboardText`, and handles resize by relayout without
-content loss. `apps/html_web` (emscripten) exports `cpp_html_load_html(const char*)`, drives the loop with
+`InteractiveWindow` (`apps/html_view`) opens its own SDL2 window with `SDL_WINDOW_ALLOW_HIGHDPI`, sets DSF = output
+width / window width, maps SDL events to the Platform*Event structs (all keys from SDL scancodes/keycodes, text input and
+editing for IME, horizontal and precise wheel, enter/leave, window focus), sets cursors with `SDL_CreateSystemCursor`,
+supports the clipboard via `SDL_SetClipboardText`, and handles resize by relayout without content loss. The window runs
+the page on an engine thread and composites on the UI thread (docs/design/compositor.md): the main frame is recorded for
+an interest rect around the viewport, split into layers, rasterized in tiles that are kept as textures, and the
+compositor scrolls the root by itself; a page it cannot layer is repainted in damaged rects into one texture (the
+previous display list is diffed, docs/design/compositor.md §3 lists the reasons). `apps/html_web` (emscripten) exports `cpp_html_load_html(const char*)`, drives the loop with
 `emscripten_set_main_loop`, paints into `<canvas id=canvas>` through cpp_canvas's browser backend, forwards DOM input
 events of the host page as Platform*Events, and loads fonts preloaded under `/fonts`.
