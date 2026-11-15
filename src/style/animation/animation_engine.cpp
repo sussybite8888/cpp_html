@@ -338,8 +338,11 @@ void AnimationEngine::updateAnimations(double timeMs) {
         continue;
       }
     }
+    // A finished animation's output stopped changing when it finished: it is restyled in the update that finishes it,
+    // not in every later one (each restyle asks for another rendering update, so the page never went idle).
+    const bool wasFinished = a->playState() == Animation::PlayState::Finished;
     a->timelineTicked();
-    if (a->needsTicks() || a->playState() == Animation::PlayState::Finished) {
+    if (a->needsTicks() || (a->playState() == Animation::PlayState::Finished && !wasFinished)) {
       if (dom::Element* target = a->effectTarget()) requestRestyle(*target);
     }
   }

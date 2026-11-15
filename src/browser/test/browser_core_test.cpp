@@ -153,6 +153,29 @@ TEST(Window, TimersAndAnimationFramesOnVirtualTime) {
   EXPECT_GE(page.renderingScheduler().frameCount(), 1u);
 }
 
+// Finished CSS animations (with and without fill) stop asking for rendering updates once they finish: Wikipedia's page
+// rendered 47 frames a second forever after its animations ended (each frame restyled them, which asked for the next one).
+// Animations of elements that display:none takes out of rendering do not run (CSS Animations 1 §3).
+TEST(Window, FinishedAnimationsRequestNoFrames) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><style>@keyframes f{from{opacity:0}to{opacity:1}}#a{animation:f 50ms}#b{animation:f 80ms forwards}"
+                "#c{animation:f 30ms 2}.inf{animation:f 1s infinite}</style><div id=a>a</div><div id=b>b</div><div id=c>c</div>"
+                "<div style=display:none><div class=inf>hidden inside</div></div><div class=inf style=display:none>hidden</div>",
+                url::URL::parse(std::string_view("about:blank")));
+  Window& window = page.mainFrame().window();
+  bool done = false;
+  window.setTimeout(dom::NativeTimerHandler::create([&] { done = true; }), 1000, {});
+  runUntil(page, [&] { return done; });
+  ASSERT_TRUE(done);
+  const uint64_t frames = page.renderingScheduler().frameCount();
+  EXPECT_GE(frames, 3u);   // the animations ran
+  EXPECT_FALSE(page.renderingScheduler().isFrameScheduled());
+  done = false;
+  window.setTimeout(dom::NativeTimerHandler::create([&] { done = true; }), 2000, {});
+  runUntil(page, [&] { return done; });
+  EXPECT_EQ(page.renderingScheduler().frameCount(), frames);
+}
+
 TEST(Window, LocationGettersAndFileOrigin) {
   Page page(PageSettings(), nullptr);
   page.loadHTML("<p>x", url::URL::parse(std::string_view("file:///tmp/a%20b/page.html?q=1#frag")));
