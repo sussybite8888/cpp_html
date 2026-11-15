@@ -116,6 +116,9 @@ class Page {
   void updateRendering(double frameTimeMs);
   bool isRenderingNeeded() const;
   const RenderingTimes& lastRenderingTimes() const { return renderingTimes_; }
+  // The interactive client knows that nothing but compositor scrolls happened since the last rendering update (no task ran,
+  // no other input): the next one repaints only what the frames themselves know is stale (docs/design/compositor.md §5).
+  void skipNextPaintInvalidation() { skipPaintInvalidation_ = true; }
   bool isLoadComplete() const;  // top document load event fired (or the load failed)
   bool loadFailed() const;
   bool isNetworkIdle() const;
@@ -160,6 +163,7 @@ class Page {
   IdlePeriod idlePeriod_;
   bool tornDown_ = false;
   RenderingTimes renderingTimes_;
+  bool skipPaintInvalidation_ = false;
 };
 
 }  // namespace web::browser

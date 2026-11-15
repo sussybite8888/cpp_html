@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -190,6 +191,18 @@ class DisplayListBuilder {
   void drawCaret(DrawCaretItem); void drawFocusRing(DrawFocusRingItem);
   RefPtr<const DisplayList> finish();
 
+  // Compositing (docs/design/compositor.md §3): the recording is cut into one list per run of items with the same segment key
+  // (what they move with when the viewport scrolls), at the root scope only. A group holding items of another key than its own
+  // makes the segments mixed (they cannot be composited). The override replaces the key while it is set (the scrollbar).
+  void setSegmenter(std::function<uint32_t(PropertyTreeState)> segmenter) { segmenter_ = std::move(segmenter); }
+  void setSegmentOverride(std::optional<uint32_t> key) { override_ = key; }
+  struct Segment {
+    RefPtr<const DisplayList> list;
+    uint32_t key = 0;
+  };
+  std::vector<Segment> finishSegments();
+  bool segmentsMixed() const { return mixed_; }
+
  private:
   // One recording target: the list itself (scopes_[0]) or an open layer.
   struct Scope {
@@ -215,6 +228,8 @@ class DisplayListBuilder {
   void push(DisplayItem item);
   void pushDraw(DisplayItem item);
   void clearApplied();
+  void cutSegment();   // before an item: a new list when the segment key changes at the root scope
+  RefPtr<const DisplayList> takeList();
   RefPtr<DisplayList> list_;
   const PropertyTrees* trees_;
   PropertyTreeState requested_, applied_;
@@ -224,6 +239,10 @@ class DisplayListBuilder {
   std::vector<gfx::AffineTransform> localStack_;
   std::optional<Resolved> resolved_;                 // reset when the state or the scope changes
   std::vector<Scope> scopes_;
+  std::function<uint32_t(PropertyTreeState)> segmenter_;
+  std::optional<uint32_t> override_, segmentKey_;
+  std::vector<Segment> segments_;
+  bool mixed_ = false;
 };
 
 }  // namespace web::paint

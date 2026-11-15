@@ -7,6 +7,7 @@
 
 #include "browser/frame.h"
 #include "browser/page.h"
+#include "browser/rendering.h"
 #include "browser/scroll/scroll_state.h"
 #include "browser/scroll/scroll_util.h"
 #include "browser/window.h"
@@ -67,8 +68,9 @@ ScrollerState* ScrollManager::stateFor(const layout::ScrollableArea& area, bool 
   return node ? stateFor(*node, create) : nullptr;
 }
 
+// A scroll, its animation or its events want a frame; nothing painted is stale by that (Frame::scrollOffsetChanged).
 void ScrollManager::requestFrame(dom::Node& node) {
-  if (Frame* frame = scroll::frameOf(node)) frame->scheduleRenderingUpdate();
+  if (Frame* frame = scroll::frameOf(node)) frame->scrollOffsetChanged();
 }
 
 bool ScrollManager::isAnimating(const layout::ScrollableArea& area) const {
@@ -105,8 +107,27 @@ bool ScrollManager::applyOffset(layout::ScrollableArea& area, gfx::Point target,
   }
   if (frame) {
     if (frame->hasLayoutView()) layout::updateAnchorScrollOffsets(frame->layoutView());
-    frame->scheduleRenderingUpdate();
+    frame->scrollOffsetChanged();
   }
+  return true;
+}
+
+bool ScrollManager::scrollFromCompositor(Frame& frame, gfx::Point delta) {
+  if (!frame.hasLayoutView()) return false;
+  layout::ScrollableArea& area = frame.layoutView().viewportScroller();
+  const gfx::Point before = area.scrollOffset();
+  area.setScrollOffset(before + delta, layout::ScrollType::User);
+  if (area.scrollOffset() == before) return false;
+  dom::Node* node = scroll::nodeOf(area);
+  if (!node) return true;
+  markScrolled(*node);
+  if (ScrollerState* st = stateFor(*node, true)) {
+    if (st->anim) cancelAnimation(*st);
+    st->scrolledSinceEnd = true;
+    if (scroll::layoutIsClean(frame)) st->anchor.save(area);
+  }
+  layout::updateAnchorScrollOffsets(frame.layoutView());
+  frame.scrollOffsetChanged();
   return true;
 }
 

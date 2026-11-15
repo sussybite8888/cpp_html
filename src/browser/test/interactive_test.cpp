@@ -1,6 +1,9 @@
 // browser-interactive-web tests (docs/design/browser.md §8): display list damage and scroll blits, the SDL event mapping, the
 // address strip's editing and URL normalization, and the InteractiveWindow on an offscreen presenter (events, relayout, the
 // clipboard, cursors, the title). The scripted end-to-end check is `html_view --smoke`.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -590,6 +593,7 @@ namespace {
 struct Win {
   InteractiveWindow window;
   OffscreenPresenter* off = nullptr;
+  uint64_t rastered = 0;
   static InteractiveOptions options() {
     InteractiveOptions o;
     o.smoke = true;
@@ -763,4 +767,148 @@ TEST(InteractiveWindow, NewWindowRequestsAreRecordedNotLostInSmokeMode) {
   w.window.openNewWindow(url::URL::parse(std::string_view("https://example.com/")));
   ASSERT_EQ(w.window.newWindowRequests().size(), 1u);
   EXPECT_EQ(w.window.newWindowRequests()[0], "https://example.com/");
+}
+
+// --- compositing (docs/design/compositor.md): the window's own compositor on one thread -----------------------------------
+
+namespace {
+
+// A trackpad wheel of `pixels` CSS px down (negative: up) at the middle of the page, taken by the compositor when it can; then
+// the engine's rendering update that learns the offset and commits.
+void wheelAndSettle(Win& w, float pixels, int x = 200, int y = 180) {
+  SDL_Event e{};
+  e.type = SDL_MOUSEWHEEL;
+  e.wheel.preciseY = -pixels / 10.0f;
+  if (std::fabs(e.wheel.preciseY - std::round(e.wheel.preciseY)) < 0.01f) e.wheel.preciseY += pixels > 0 ? -0.025f : 0.025f;  // a pixel delta
+  e.wheel.mouseX = x;
+  e.wheel.mouseY = y;
+  w.window.handleEvent(e);
+  w.window.renderNow();
+}
+
+int scrollTop(Win& w) { return static_cast<int>(w.window.page().mainFrame().layoutView().viewportScroller().scrollOffset().y); }
+
+std::vector<compositor::LayerKind> layerKinds(Win& w) {
+  std::vector<compositor::LayerKind> kinds;
+  for (const compositor::LayerSpec& l : w.window.compositor()->lastCommit().layers) kinds.push_back(l.kind);
+  return kinds;
+}
+
+// After each scroll settles, the composed frame is exactly a full repaint at that offset and the recording culled to the
+// interest rect paints what an unculled paint does (the brief's adversarial pages).
+void expectExactWhileScrolling(Win& w, std::initializer_list<float> steps) {
+  for (float step : steps) {
+    wheelAndSettle(w, step);
+    gfx::IntRect where;
+    const uint64_t repaint = w.window.fullRepaintDifference(&where);
+    if (repaint) std::fprintf(stderr, "  scrollTop %d: %llu px differ from a full repaint in %d,%d %dx%d\n", scrollTop(w),
+                              static_cast<unsigned long long>(repaint), where.x, where.y, where.width, where.height);
+    EXPECT_EQ(repaint, 0u);
+    const uint64_t cull = w.window.cullDifference(&where);
+    if (cull) std::fprintf(stderr, "  scrollTop %d: %llu px differ from an unculled paint in %d,%d %dx%d\n", scrollTop(w),
+                           static_cast<unsigned long long>(cull), where.x, where.y, where.width, where.height);
+    EXPECT_EQ(cull, 0u);
+  }
+}
+
+}  // namespace
+
+TEST(Compositor, AScrollIsTheCompositorsAndPaintsNothing) {
+  Win w;
+  w.load("<body style='margin:0'><div style='height:6000px;background:linear-gradient(#fff,#468)'><p>top</p></div>");
+  ASSERT_TRUE(w.window.compositor() != nullptr);
+  EXPECT_TRUE(w.window.compositor()->isLayered());
+  const uint64_t paints = w.window.page().mainFrame().paintCount();
+  wheelAndSettle(w, 300);
+  EXPECT_EQ(scrollTop(w), 300);                                    // the engine learned the compositor's offset
+  EXPECT_EQ(w.window.compositor()->scrollOffset().y, 300.0f);
+  EXPECT_EQ(w.window.page().mainFrame().paintCount(), paints);     // and recorded nothing: the layers hold the content
+  EXPECT_TRUE(w.window.compositor()->isSettled());
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+}
+
+TEST(Compositor, FixedStickyAndScrollbarAreLayersOfTheirOwn) {
+  Win w;
+  w.load("<style>body{margin:0}header{position:fixed;top:0;left:0;right:0;height:40px;background:rgba(20,40,200,.8);z-index:2}"
+         "h2{position:sticky;top:40px;background:#fd8;margin:0;height:30px}section{height:900px;border-bottom:1px solid #888}</style>"
+         "<header>fixed</header><section><h2>one</h2></section><section><h2>two</h2></section><section><h2>three</h2></section>");
+  const std::vector<compositor::LayerKind> kinds = layerKinds(w);
+  ASSERT_TRUE(!kinds.empty());
+  EXPECT_TRUE(kinds[0] == compositor::LayerKind::Contents);
+  EXPECT_TRUE(std::count(kinds.begin(), kinds.end(), compositor::LayerKind::Sticky) == 3);
+  EXPECT_TRUE(std::count(kinds.begin(), kinds.end(), compositor::LayerKind::Fixed) >= 1);
+  EXPECT_TRUE(std::count(kinds.begin(), kinds.end(), compositor::LayerKind::Scrollbar) == 1);
+  expectExactWhileScrolling(w, {150, 700, 655, -400, 1200});
+}
+
+TEST(Compositor, AScrollerInsideWithStickyItemsStaysExact) {
+  Win w;
+  w.load("<style>body{margin:0;height:4000px}#s{overflow:auto;height:200px;width:300px;margin:60px 20px}"
+         "#s h3{position:sticky;top:0;background:#cfc;margin:0}#s p{height:300px;margin:0}</style>"
+         "<div id=s><h3>a</h3><p>1</p><h3>b</h3><p>2</p></div><p>below</p>");
+  EXPECT_TRUE(w.window.compositor()->isLayered());
+  // A wheel over the inner scroller is the engine's (the compositor scrolls the root alone): the scroller moves, the root not.
+  wheelAndSettle(w, 150, 100, static_cast<int>(AddressStrip::kHeight) + 60 + 100);
+  EXPECT_EQ(scrollTop(w), 0);
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+  EXPECT_EQ(w.window.cullDifference(), 0u);
+  expectExactWhileScrolling(w, {120, 333, -90});
+}
+
+TEST(Compositor, TransformsAndOpacityStayExact) {
+  Win w;
+  w.load("<style>body{margin:0;height:5000px}div{width:120px;height:80px;margin:40px;background:#48c}"
+         "#r{transform:rotate(17deg)}#p{transform:perspective(300px) rotateY(25deg)}#o{opacity:.45;transition:opacity 3s}</style>"
+         "<div id=r>rotated</div><div id=p>3d</div><div id=o>faded</div><div style='height:1000px'></div><div id=r>again</div>");
+  EXPECT_TRUE(w.window.compositor()->isLayered());
+  expectExactWhileScrolling(w, {90, 260, -125, 811});
+}
+
+TEST(Compositor, WhatTheCompositorCannotTakeIsPaintedFlatWithAReason) {
+  {
+    Win w;   // a backdrop filter over the scrolling content reads what scrolls under it
+    w.load("<style>body{margin:0;height:4000px;background:repeating-linear-gradient(#fff 0 20px,#9cf 20px 40px)}"
+           "header{position:fixed;top:0;width:100%;height:50px;background:rgba(255,255,255,.5);backdrop-filter:blur(6px)}</style><header>h</header>");
+    EXPECT_TRUE(!w.window.compositor()->isLayered());
+    EXPECT_TRUE(w.window.page().mainFrame().compositingReason().find("backdrop") != std::string::npos);
+    expectExactWhileScrolling(w, {130, -60});
+  }
+  {
+    Win w;   // mix-blend-mode isolates the root group across every layer
+    w.load("<style>body{margin:0;height:4000px}div{width:200px;height:100px;background:#f80;mix-blend-mode:multiply}</style><div></div>");
+    EXPECT_TRUE(!w.window.compositor()->isLayered());
+    expectExactWhileScrolling(w, {77});
+  }
+  {
+    Win w;   // background-attachment: fixed paints relative to the viewport at every offset
+    w.load("<style>body{margin:0;height:4000px}div{height:3000px;background:linear-gradient(red,blue) fixed}</style><div></div>");
+    EXPECT_TRUE(!w.window.compositor()->isLayered());
+    EXPECT_EQ(w.window.page().mainFrame().compositingReason(), std::string("background-attachment: fixed"));
+    expectExactWhileScrolling(w, {200});
+  }
+}
+
+TEST(Compositor, AnSVGFilterReachingInFromAboveIsRecorded) {
+  Win w;
+  w.load("<body style='margin:0;height:6000px'><svg style='position:absolute;top:1300px' width=300 height=900 overflow=visible>"
+         "<rect x=0 y=-50 width=40 height=40 fill=red style='filter:drop-shadow(0 400px 0 green)'/></svg>");
+  expectExactWhileScrolling(w, {1500});
+  gfx::Color shadow = w.window.composite()->pixel(40, (1670 - 1500 + 40) * 2);
+  EXPECT_TRUE(shadow.g > 0.4f && shadow.r < 0.1f);
+}
+
+TEST(Compositor, AHoverRastersOnlyWhatChanged) {
+  Win w;
+  w.load("<style>body{margin:0;height:3000px}a{display:block;width:120px;height:30px;margin:30px}a:hover{background:#fc0}</style>"
+         "<a href='#x'>one</a><a href='#y'>two</a>");
+  uint64_t tiles = 0;
+  w.window.setFrameObserver([&](const InteractiveWindow::FrameTimes& t) { tiles += t.tiles, w.rastered += t.rasterPixels; });
+  SDL_Event e = w.motion(60, 40 + 45);
+  w.window.handleEvent(e);
+  w.window.renderNow();
+  EXPECT_TRUE(w.rastered > 0);
+  EXPECT_TRUE(w.rastered < 100u * 1000u);   // the link's part of a tile (cc's partial raster), not whole tiles of 832 x 256 px
+  EXPECT_TRUE(tiles <= 2u);
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+  w.window.setFrameObserver(nullptr);
 }

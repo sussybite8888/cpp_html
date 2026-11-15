@@ -5,7 +5,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstring>
+#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -16,6 +19,7 @@
 #include "base/time.h"
 #include "browser/frame.h"
 #include "browser/interactive/interactive_window.h"
+#include "browser/interactive/threaded_window.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/geometry/dom_rect.h"
@@ -112,27 +116,44 @@ struct Scenario {
   double wallMs = 0, cpuMs = 0;
   double firstFrameMs = -1, loadMs = -1;  // load only
   uint64_t repaintDifference = 0, cullDifference = 0;
+  uint64_t warmPaints = 0, warmTiles = 0;   // warm: full paints and tiles the engine did for a scroll over rasterized tiles
   bool repaintChecked = false;
   int steps = 0;
 };
 
 // Whole-frame percentiles and per-frame sums of one scenario, and the latency, vsync and checkerboard figures of its scrolls.
+// With a compositor (html_view's two threads) the frame percentiles are the compositor's frames (what it spends per frame it
+// presents) and the engine's frames (rendering updates and commits) get their own; the phase columns are averaged over the
+// engine's frames, but for the compositor's own `upload` (applying commits) and `present` (drawing) per presented frame.
 struct Summary {
   double p50 = 0, p95 = 0, max = 0, items = 0, raster = 0, upload = 0;
+  size_t engineFrames = 0, compositorFrames = 0;
+  double engineP50 = 0, engineP95 = 0, engineMax = 0;
+  uint64_t tiles = 0, paints = 0, scrollOnlyTiles = 0, scrollOnlyPaints = 0;
   double latencyP50 = 0, latencyP95 = 0, latencyMax = 0;  // ms from a wheel event's arrival to the present that shows it
   int unpresentedWheels = 0;                              // wheel events no presented frame reflects
   double vsyncHit = -1;                                   // share of the paced scrolls' vsync intervals with a present (-1: none)
   double checkerMean = 0, checkerMax = 0;                 // share of the viewport without content, per presented frame
   Summary(const Scenario& s, double viewportPixels) {
-    std::vector<double> totals;
+    std::vector<double> totals, engine;
     std::vector<const FrameTimes*> presented;
     for (const FrameTimes& t : s.frames) {
-      totals.push_back(t.total());
+      if (t.compositorFrame) ++compositorFrames;
+      else {
+        ++engineFrames;
+        engine.push_back(t.total());
+        tiles += t.tiles, paints += t.paints;
+        if (t.scrollOnly) scrollOnlyTiles += t.tiles, scrollOnlyPaints += t.paints;
+      }
       items += static_cast<double>(t.items), raster += static_cast<double>(t.rasterPixels), upload += static_cast<double>(t.uploadedPixels);
       if (t.presentedAt > 0) presented.push_back(&t);
     }
+    for (const FrameTimes& t : s.frames)
+      if (t.compositorFrame || !compositorFrames) totals.push_back(t.total());
     p50 = percentile(totals, 50), p95 = percentile(totals, 95);
     max = totals.empty() ? 0.0 : *std::max_element(totals.begin(), totals.end());
+    engineP50 = percentile(engine, 50), engineP95 = percentile(engine, 95);
+    engineMax = engine.empty() ? 0.0 : *std::max_element(engine.begin(), engine.end());
     std::sort(presented.begin(), presented.end(), [](const FrameTimes* a, const FrameTimes* b) { return a->presentedAt < b->presentedAt; });
     std::vector<double> latencies;
     for (const auto& [id, arrived] : s.wheels) {
@@ -158,7 +179,7 @@ struct Summary {
 };
 
 struct Runner {
-  InteractiveWindow& w;
+  ThreadedWindow& w;
   OffscreenPresenter& off;
   const BenchOptions& options;
   std::vector<Scenario> done;
@@ -168,8 +189,8 @@ struct Runner {
   uint32_t wheelIds = 0;
   gfx::IntSize window = off.windowSize();  // points, before the resize scenario
 
-  Page& page() { return w.page(); }
-  dom::Document* doc() { return page().mainFrame().document(); }
+  ThreadedWindow::EngineStatus status() { return w.engineStatus(); }
+  std::mutex framesMutex;   // frames come from both threads
 
   void begin(Scenario& s) {
     current = &s;
@@ -182,10 +203,33 @@ struct Runner {
     current->cpuMs += (cpuSeconds() - cpuStart) * 1000.0;
     current = nullptr;
   }
+  // The page area of the last presented frame (UI thread).
+  RefPtr<gfx::Bitmap> presentedPage() {
+    const compositor::Commit& c = w.compositor().lastCommit();
+    const gfx::IntSize out = off.outputSize();
+    const std::vector<uint8_t>& px = off.pixels();
+    if (px.size() != static_cast<size_t>(out.width) * out.height * 4 || out.width < c.viewportPixels.width || out.height < c.stripPixels + c.viewportPixels.height)
+      return nullptr;
+    std::vector<uint8_t> rows(static_cast<size_t>(c.viewportPixels.width) * c.viewportPixels.height * 4);
+    const size_t row = static_cast<size_t>(c.viewportPixels.width) * 4;
+    for (int y = 0; y < c.viewportPixels.height; ++y)
+      std::memcpy(rows.data() + y * row, px.data() + static_cast<size_t>(c.stripPixels + y) * out.width * 4, row);
+    return makeRef<gfx::Bitmap>(c.viewportPixels.width, c.viewportPixels.height, std::move(rows));
+  }
+
+  // After the scroll settles and the engine caught up, the composed frame must equal a full repaint at that offset, and the
+  // culled recording must paint what an unculled paint does (compositor.md §3 "Exactness").
   void check(Scenario& s, const char* after) {
-    w.renderNow();
+    settle();
     gfx::IntRect where;
-    const uint64_t diff = w.fullRepaintDifference(&where);
+    RefPtr<gfx::Bitmap> presented = presentedPage();
+    uint64_t diff = 0, cull = 0;
+    gfx::IntRect cullWhere;
+    w.runOnEngine([&](InteractiveWindow& e) {
+      diff = e.fullRepaintDifference(presented, &where);
+      cull = e.cullDifference(&cullWhere);
+    });
+    settle();
     s.repaintChecked = true;
     s.repaintDifference += diff;
     if (diff) {
@@ -193,8 +237,7 @@ struct Runner {
       std::fprintf(stderr, "bench: FAIL: the surface differs from a full repaint in %llu pixels after %s (device px %d,%d %dx%d, scrollY %d)\n",
                    static_cast<unsigned long long>(diff), after, where.x, where.y, where.width, where.height, scrollY());
     }
-    // The repaint above rasterizes the same viewport-culled list; this one compares it with a paint of the whole page.
-    const uint64_t cull = w.cullDifference(&where);
+    where = cullWhere;
     s.cullDifference += cull;
     if (cull) {
       failed = true;
@@ -235,25 +278,21 @@ struct Runner {
     push(e);
   }
 
-  // Runs the loop until the queued input has been handled, at least one frame rendered and no other frame is pending (an
-  // animated scroll or a transition runs to its end); a page that keeps animating stops after half a second.
+  // Runs the loops until the queued input has been handled on both threads, the engine has nothing to render and the
+  // compositor shows its last commit, settled (an animated scroll or a transition runs to its end); a page that keeps
+  // animating stops after half a second.
   void settle() {
-    const uint64_t before = w.stats().frames;
     const double start = monotonicNow();
-    w.runLoop([&] {
-      const bool rendered = w.stats().frames > before;
-      return rendered && (!w.frameRequested() || monotonicNow() - start > 0.5);
-    }, 3.0);
+    w.runLoop([&] { return off.pendingEvents() == 0 && (w.idle() || monotonicNow() - start > 0.5); }, 3.0);
   }
   // Until the page is quiet: loaded, nothing in flight, no frame pending.
   bool quiesce(double seconds) {
-    return w.runLoop([&] { return page().isLoadComplete() && page().isNetworkIdle() && !w.frameRequested() && !page().eventLoop().hasReadyTasks(); },
-                     seconds);
+    return w.runLoop([&] {
+      const ThreadedWindow::EngineStatus st = status();
+      return st.loadComplete && st.networkIdle && w.idle();
+    }, seconds);
   }
-  int scrollY() {
-    Frame& f = page().mainFrame();
-    return f.hasLayoutView() ? static_cast<int>(f.layoutView().viewportScroller().scrollOffset().y) : 0;
-  }
+  int scrollY() { return static_cast<int>(status().scroll.y); }
 
   bool wants(const char* name) const {
     const std::string& list = options.scenarios;
@@ -268,35 +307,44 @@ struct Runner {
   }
 
   // --- scenarios ----------------------------------------------------------------------------------------------------------
+  void observe(const FrameTimes& t) {
+    std::lock_guard<std::mutex> l(framesMutex);
+    if (current) current->frames.push_back(t);
+    if (options.verbose) report(t);
+  }
+
   bool load(const std::string& target) {
     Scenario s{"load"};
     const double opened = monotonicNow();
-    const uint64_t failuresBefore = w.stats().failurePages;
-    bool rendered = false;
+    const uint64_t failuresBefore = status().failurePages;
+    std::atomic<bool> rendered{false};
     begin(s);
+    bool opening = false;
     std::string error;
     w.setFrameObserver([&](const FrameTimes& t) {
-      if (current) current->frames.push_back(t);
-      if (options.verbose) report(t);
-      const bool pageFrame = t.items > 0 && doc() && doc()->url().serialize() != "about:blank";
-      rendered = rendered || pageFrame;
-      if (s.firstFrameMs < 0 && pageFrame && t.items > 2) s.firstFrameMs = (monotonicNow() - opened) * 1000.0;
+      observe(t);
+      // The first engine frame with the page's content (the window opens on about:blank).
+      if (!t.compositorFrame && t.items > 2 && opening) {
+        if (!rendered.exchange(true)) s.firstFrameMs = (monotonicNow() - opened) * 1000.0;
+      }
     });
-    if (!w.open(target, &error)) {
+    bool openedOk = false;
+    w.runOnEngine([&](InteractiveWindow& e) {
+      openedOk = e.open(target, &error);
+      opening = true;
+    });
+    if (!openedOk) {
       std::fprintf(stderr, "bench: cannot open %s: %s\n", target.c_str(), error.c_str());
       return false;
     }
-    const bool loaded = w.runLoop([&] { return page().isLoadComplete(); }, 60);
+    const bool loaded = w.runLoop([&] { return status().loadComplete; }, 60);
     s.loadMs = (monotonicNow() - opened) * 1000.0;
     quiesce(15);
     pause();
-    w.setFrameObserver([this](const FrameTimes& t) {
-      if (current) current->frames.push_back(t);
-      if (options.verbose) report(t);
-    });
+    w.setFrameObserver([this](const FrameTimes& t) { observe(t); });
     done.push_back(std::move(s));
     // A failed navigation shows html_view's error page, which loads fine: count it as the failure it is.
-    if (!loaded || page().loadFailed() || w.stats().failurePages > failuresBefore || !rendered) {
+    if (!loaded || status().loadFailed || status().failurePages > failuresBefore || !rendered) {
       std::fprintf(stderr, "bench: %s did not load%s\n", target.c_str(), loaded && !rendered ? " (no frame rendered)" : "");
       return false;
     }
@@ -314,11 +362,17 @@ struct Runner {
     done.push_back(std::move(s));
   }
 
-  // The centres of the links in the viewport (window points), at most `count`, spread over the ones there are.
+  // The centres of the links in the viewport (window points), at most `count`, spread over the ones there are (engine thread).
   std::vector<std::pair<int, int>> linkPoints(size_t count) {
+    std::vector<std::pair<int, int>> out;
+    w.runOnEngine([&](InteractiveWindow& e) { out = linkPoints(e, count); });
+    return out;
+  }
+  static std::vector<std::pair<int, int>> linkPoints(InteractiveWindow& w, size_t count) {
     std::vector<std::pair<int, int>> all;
     const gfx::IntSize viewport = w.viewportSize();
-    for (dom::Node* n = doc(); n; n = dom::NodeTraversal::next(*n)) {
+    dom::Document* doc = w.page().mainFrame().document();
+    for (dom::Node* n = doc; n; n = dom::NodeTraversal::next(*n)) {
       if (!n->isElementNode()) continue;
       auto& e = static_cast<dom::Element&>(*n);
       if (e.localName() != "a" || !e.hasAttribute(dom::QualifiedName::attribute(AtomicString("href")))) continue;
@@ -351,7 +405,7 @@ struct Runner {
   }
 
   void scroll(Scenario& s) {
-    const gfx::IntSize viewport = w.viewportSize();
+    const gfx::IntSize viewport = status().viewport;
     const int x = viewport.width / 2, y = static_cast<int>(AddressStrip::kHeight) + viewport.height / 2;
     motion(x, y);
     settle();
@@ -366,7 +420,6 @@ struct Runner {
         }
         s.paced.emplace_back(first, first + 39 * kVsync);
         w.runLoop([&] { return off.pendingEvents() == 0; }, 30.0);
-        settle();
       } else {
         // 100 CSS px a step as two trackpad deltas (fractional SDL values are pixels at 10 px a unit, applied at once).
         for (int i = 0; i < 40; ++i, ++s.steps) {
@@ -392,11 +445,45 @@ struct Runner {
     settle();
   }
 
+  // A scroll the compositor can do entirely from tiles it holds (html_view_bench): after a warm-up pass over the same range,
+  // the engine's frames that take the scroll must paint nothing and rasterize nothing again (compositor.md §5).
+  void warmScroll() {
+    Scenario s{"warm"};
+    const gfx::IntSize viewport = status().viewport;
+    // In the page's left margin: the hover state that follows a scroll (Blink's fake mouse move) changes no style there.
+    const int x = 6, y = static_cast<int>(AddressStrip::kHeight) + viewport.height / 2;
+    motion(x, y);
+    settle();
+    w.runLoop(nullptr, 0.2);
+    settle();
+    auto pass = [&](bool measure) {
+      for (const float sign : {1.0f, -1.0f})
+        for (int i = 0; i < 6; ++i) {
+          wheel(-10.0f * sign + 0.25f * sign, x, y);
+          settle();
+          if (measure) ++s.steps;
+        }
+    };
+    pass(false);
+    begin(s);
+    pass(true);
+    pause();
+    check(s, "the warm scroll");
+    const Summary m(s, viewportPixels());
+    s.warmPaints = m.scrollOnlyPaints, s.warmTiles = m.scrollOnlyTiles;
+    if (m.scrollOnlyPaints || m.scrollOnlyTiles) {
+      failed = true;
+      std::fprintf(stderr, "bench: FAIL: scroll-only frames over rasterized tiles painted %llu times and rasterized %llu tiles\n",
+                   static_cast<unsigned long long>(m.scrollOnlyPaints), static_cast<unsigned long long>(m.scrollOnlyTiles));
+    }
+    done.push_back(std::move(s));
+  }
+
   void resize() {
     Scenario s{"resize"};
     const gfx::IntSize was = off.windowSize();
     begin(s);
-    off.resizeWindow(gfx::IntSize(std::max(320, was.width - 180), std::max(240, was.height - 100)));
+    off.resizeWindow(gfx::IntSize(std::max(320, was.width - 180), std::max(240, was.height - 100)));   // read on the UI thread
     SDL_Event e{};
     e.type = SDL_WINDOWEVENT;
     e.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
@@ -418,13 +505,14 @@ struct Runner {
   }
 
   double viewportPixels() {
-    const gfx::IntSize v = w.viewportSize();
-    return static_cast<double>(v.width) * v.height * w.deviceScaleFactor() * w.deviceScaleFactor();
+    const ThreadedWindow::EngineStatus st = status();
+    return static_cast<double>(st.viewport.width) * st.viewport.height * st.deviceScaleFactor * st.deviceScaleFactor;
   }
 
   void print(const std::string& url) {
-    std::printf("html_view --bench %s (%dx%d points, dsf %.0f)\n", url.c_str(), window.width, window.height,
-                static_cast<double>(w.deviceScaleFactor()));
+    std::printf("html_view --bench %s (%dx%d points, dsf %.0f)%s%s\n", url.c_str(), window.width, window.height,
+                static_cast<double>(status().deviceScaleFactor), w.compositor().isLayered() ? "" : ", flat: ",
+                w.compositor().isLayered() ? "" : w.compositor().flatReason().c_str());
     std::printf("%-7s %6s %8s %8s %7s %7s %7s |", "scenario", "frames", "wall ms", "cpu ms", "p50", "p95", "max");
     for (const Phase& p : kPhases) std::printf(" %8s", p.name);
     std::printf(" | %7s %9s %9s\n", "items", "raster px", "upload px");
@@ -439,6 +527,9 @@ struct Runner {
       const double n = std::max<double>(1, static_cast<double>(s.frames.size()));
       std::printf(" | %7.0f %9.0f %9.0f", m.items / n, m.raster / n, m.upload / n);
       if (s.name == "load") std::printf("  first frame %.0f ms, load event %.0f ms", s.firstFrameMs, s.loadMs);
+      if (m.compositorFrames)
+        std::printf("  engine frames %zu p50/p95/max %.2f/%.2f/%.2f, paints %llu, tiles %llu", m.engineFrames, m.engineP50, m.engineP95, m.engineMax,
+                    static_cast<unsigned long long>(m.paints), static_cast<unsigned long long>(m.tiles));
       if (s.repaintChecked)
         std::printf("  repaint diff %llu cull diff %llu", static_cast<unsigned long long>(s.repaintDifference), static_cast<unsigned long long>(s.cullDifference));
       if (!s.wheels.empty())
@@ -447,7 +538,8 @@ struct Runner {
       if (m.vsyncHit >= 0) std::printf(", vsync hit %.1f%%", m.vsyncHit * 100);
       std::printf("\n");
     }
-    std::printf("(phase columns: mean ms per frame; p50/p95/max: whole frame = input + tasks + rendering update + raster + upload + present)\n");
+    std::printf("(phase columns: mean ms per engine frame, upload and present per compositor frame; p50/p95/max: the compositor's time per "
+                "presented frame; engine frames: input + tasks + rendering update + layers, raster and commit)\n");
   }
 
   bool writeJson(const std::string& path, const std::string& url) {
@@ -455,7 +547,7 @@ struct Runner {
     for (char c : url) j += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
     char buf[256];
     std::snprintf(buf, sizeof buf, "\",\"width\":%d,\"height\":%d,\"dsf\":%.2f,\"scenarios\":[", window.width, window.height,
-                  static_cast<double>(w.deviceScaleFactor()));
+                  static_cast<double>(status().deviceScaleFactor));
     j += buf;
     for (size_t i = 0; i < done.size(); ++i) {
       const Scenario& s = done[i];
@@ -492,7 +584,11 @@ struct Runner {
         j += buf;
         first = false;
       }
-      std::snprintf(buf, sizeof buf, "},\"items_sum\":%.0f,\"raster_px\":%.0f,\"upload_px\":%.0f}", m.items, m.raster, m.upload);
+      std::snprintf(buf, sizeof buf, "},\"engine_frames\":%zu,\"engine_p50\":%.3f,\"engine_p95\":%.3f,\"engine_max\":%.3f,\"compositor_frames\":%zu,\"paints\":%llu,\"tiles\":%llu",
+                    m.engineFrames, m.engineP50, m.engineP95, m.engineMax, m.compositorFrames, static_cast<unsigned long long>(m.paints),
+                    static_cast<unsigned long long>(m.tiles));
+      j += buf;
+      std::snprintf(buf, sizeof buf, ",\"items_sum\":%.0f,\"raster_px\":%.0f,\"upload_px\":%.0f}", m.items, m.raster, m.upload);
       j += buf;
     }
     j += "]}\n";
@@ -504,8 +600,8 @@ struct Runner {
 
 }  // namespace
 
-int runBench(InteractiveWindow& window, const BenchOptions& options) {
-  auto* off = dynamic_cast<OffscreenPresenter*>(window.presenter());
+int runBench(ThreadedWindow& window, const BenchOptions& options) {
+  auto* off = dynamic_cast<OffscreenPresenter*>(&window.presenter());
   if (!off) {
     std::fprintf(stderr, "bench: needs the offscreen presenter\n");
     return 1;
@@ -532,6 +628,10 @@ int runBench(InteractiveWindow& window, const BenchOptions& options) {
   if (ok) {
     if (r.wants("idle")) r.idle();
     Scenario hover{"hover"}, scroll{"scroll"}, jump{"jump"};
+    if (options.warmup && r.wants("scroll")) {
+      Scenario warmup{"warmup"};
+      r.scroll(warmup);
+    }
     for (int i = 0; i < std::max(1, options.repeat); ++i) {
       if (r.wants("hover")) r.hover(hover);
       if (r.wants("scroll")) r.scroll(scroll);
@@ -540,6 +640,7 @@ int runBench(InteractiveWindow& window, const BenchOptions& options) {
     if (r.wants("hover")) r.done.push_back(std::move(hover));
     if (r.wants("scroll")) r.done.push_back(std::move(scroll));
     if (r.wants("jump")) r.done.push_back(std::move(jump));
+    if (r.wants("warm")) r.warmScroll();
     if (r.wants("resize")) r.resize();
   }
   window.setFrameObserver(nullptr);

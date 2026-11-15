@@ -22,6 +22,8 @@
 #include "layout/fragment/physical_fragment.h"
 #include "layout/layout_tree_builder.h"
 #include "layout/layout_view.h"
+#include "layout/scroll/scrollable_area.h"
+#include "paint/compositing.h"
 #include "paint/display_list.h"
 #include "paint/paint_layer.h"
 #include "paint/painter.h"
@@ -92,6 +94,9 @@ void Frame::installDocument(RefPtr<dom::Document> doc) {
   layers_ = std::make_unique<paint::PaintLayerTree>();
   trees_ = std::make_unique<paint::PropertyTrees>();
   prePaintValid_ = false;
+  composited_.reset();
+  interestRect_ = gfx::Rect();
+  compositingBlocked_ = false;
   displayList_ = nullptr;
   layoutTreeBuilt_ = false;
   sheetsNeedUpdate_ = true;
@@ -270,7 +275,9 @@ void Frame::runPrePaint(LifecycleTarget target) {
   // Nested frames update before their parent pre-paints and paints.
   for (const auto& child : children_) child->updateLifecycle(target);
   if (prePaintValid_) {
-    if (trees_->updateScrollOffsets() && lifecycle_ > DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
+    const int moved = trees_->updateScrollOffsets();
+    if (moved & paint::PropertyTrees::kAnchorMoved) paintInvalidated_ = true;
+    if (moved && lifecycle_ > DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
     if (lifecycle_ < DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
     return;
   }
@@ -278,6 +285,8 @@ void Frame::runPrePaint(LifecycleTarget target) {
   layers_->update(*layoutView_);
   paint::PaintPropertyTreeBuilder().update(*layoutView_, *layers_, *trees_);
   prePaintValid_ = true;
+  paintInvalidated_ = true;
+  compositingBlocked_ = false;   // style or layout changed: what kept the compositor out may be gone
   lifecycle_ = DocumentLifecycle::PrePaintClean;
 }
 
@@ -287,6 +296,67 @@ bool Frame::treesForHitTest(const paint::PaintLayerTree*& layers, const paint::P
   if (!prePaintValid_ || lifecycle_ < DocumentLifecycle::PrePaintClean) return false;
   layers = layers_.get();
   trees = trees_.get();
+  return true;
+}
+
+void Frame::setCompositing(std::optional<CompositingPolicy> policy) {
+  compositing_ = policy;
+  interestRect_ = gfx::Rect();
+  if (lifecycle_ > DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
+}
+
+// Blink's CullRectUpdater for the root scroller (kPixelDistanceToExpand): after layout, so the scrollable extent is current.
+void Frame::chooseInterestRect() {
+  if (!compositing_ || parent_ || !layoutView_) {
+    interestRect_ = gfx::Rect();
+    return;
+  }
+  const layout::ScrollableArea& area = layoutView_->viewportScroller();
+  const gfx::IntSize size = frameViewportSize();
+  const gfx::Point s = area.scrollOffset(), lo = area.minimumScrollOffset(), hi = area.maximumScrollOffset();
+  const gfx::Rect extent(lo.x, lo.y, hi.x - lo.x + static_cast<float>(size.width), hi.y - lo.y + static_cast<float>(size.height));
+  const gfx::Rect visible(s.x, s.y, static_cast<float>(size.width), static_cast<float>(size.height));
+  const float margin = compositing_->reRecordMargin, expansion = compositing_->expansion;
+  if (!interestRect_.isEmpty() && interestRect_.contains(visible.inflated(margin, margin).intersection(extent))) return;
+  const gfx::Rect wanted = visible.inflated(expansion, expansion).intersection(extent);
+  const float cw = compositing_->grid.width, ch = compositing_->grid.height;
+  if (wanted.isEmpty() || !(cw > 0) || !(ch > 0)) {
+    interestRect_ = gfx::Rect();
+    return;
+  }
+  interestRect_ = gfx::Rect::fromEdges(std::floor(wanted.x / cw) * cw, std::floor(wanted.y / ch) * ch, std::ceil(wanted.right() / cw) * cw,
+                                       std::ceil(wanted.bottom() / ch) * ch);
+}
+
+// Paint for the compositor (compositor.md §3): the viewport's scroll translation goes to zero for the recording, so what scrolls
+// is recorded in document space, and comes back for hit testing and geometry.
+bool Frame::paintComposited(paint::PaintOptions& options) {
+  const float dsf = page_.settings().deviceScaleFactor;
+  if (std::fabs(dsf - std::round(dsf)) > 1e-3) {
+    compositingReason_ = "a fractional device scale factor";
+    return false;
+  }
+  layout::ScrollableArea& viewport = layoutView_->viewportScroller();
+  const gfx::Point scroll = viewport.scrollOffset();
+  const gfx::IntSize size = frameViewportSize();
+  options.cullRect = gfx::Rect(0, 0, static_cast<float>(size.width), static_cast<float>(size.height));
+  options.interestRect = interestRect_;
+  // The canvas: every position the viewport can scroll to, and the document.
+  const gfx::Point lo = viewport.minimumScrollOffset(), hi = viewport.maximumScrollOffset();
+  options.canvasRect = gfx::Rect(lo.x, lo.y, hi.x - lo.x + static_cast<float>(size.width), hi.y - lo.y + static_cast<float>(size.height))
+                           .unionRect(gfx::Rect(layoutView_->documentRect().x.toFloat(), layoutView_->documentRect().y.toFloat(),
+                                                     layoutView_->documentRect().width.toFloat(), layoutView_->documentRect().height.toFloat()));
+  trees_->setViewportScrollTranslation(gfx::Point());
+  paint::CompositedPaint painted = paint::paintDocumentForCompositing(*layoutView_, *layers_, *trees_, options);
+  trees_->setViewportScrollTranslation(scroll);
+  if (!painted.unsupported.empty()) {
+    compositingReason_ = std::move(painted.unsupported);
+    compositingBlocked_ = true;
+    return false;
+  }
+  compositingReason_.clear();
+  composited_ = std::make_unique<paint::CompositedPaint>(std::move(painted));
+  compositedInterest_ = interestRect_;
   return true;
 }
 
@@ -306,12 +376,39 @@ void Frame::runPaint() {
     return nullptr;
   };
   options.selection = editor_->selectionForPainting();  // CSS Pseudo 4 ::selection
-  displayList_ = paint::paintDocument(*layoutView_, *layers_, *trees_, options);
+  chooseInterestRect();
+  const bool compositing = !parent_ && !interestRect_.isEmpty();
+  const gfx::Point scroll = layoutView_->viewportScroller().scrollOffset();
+  if (compositing && composited_ && !paintInvalidated_ && compositedInterest_ == interestRect_) {
+    // Only scroll offsets moved: the layers stand; the scrollbar is recorded again and everything composed at the new offset.
+    options.cullRect = gfx::Rect(0, 0, static_cast<float>(frameViewportSize().width), static_cast<float>(frameViewportSize().height));
+    for (paint::PaintSegment& s : composited_->segments)
+      if (s.key.kind == paint::SegmentKind::Scrollbar) s.list = paint::paintViewportScrollbar(*layoutView_, *layers_, *trees_, options);
+    displayList_ = paint::composeSegments(*composited_, *trees_, scroll);
+    lifecycle_ = DocumentLifecycle::PaintClean;
+    return;
+  }
+  ++paintCount_;
+  paintInvalidated_ = false;
+  if (compositing && !compositingBlocked_ && paintComposited(options)) {
+    displayList_ = paint::composeSegments(*composited_, *trees_, scroll);
+  } else {
+    composited_.reset();
+    options.cullRect = captureRect_;
+    options.interestRect = options.canvasRect = gfx::Rect();
+    displayList_ = paint::paintDocument(*layoutView_, *layers_, *trees_, options);
+  }
   // The caret of the focused frame's collapsed editable selection, over the page (never in headless dumps, §8.5). The
   // page's list is wrapped as a child list so that the caret item can follow it.
   if (options.paintCaret && &page_.focusController().focusedFrame() == this) {
     const CaretRect caret = editor_->caretRectInViewport();
-    if (caret.visible && caret.rect.height > 0 && displayList_) {
+    if (caret.visible && caret.rect.height > 0 && displayList_ && composited_) {
+      // Composited: the caret is a last layer that scrolls with the document (document space).
+      paint::DisplayListBuilder builder;
+      builder.drawCaret({caret.rect.moved(scroll), caret.color});
+      composited_->segments.push_back({builder.finish(), paint::SegmentKey{paint::SegmentKind::Contents, 0}, true, {}});
+      displayList_ = paint::composeSegments(*composited_, *trees_, scroll);
+    } else if (caret.visible && caret.rect.height > 0 && displayList_) {
       paint::DisplayListBuilder builder;
       builder.drawChildFrame({displayList_, gfx::Rect(), gfx::Point()});
       builder.drawCaret({caret.rect, caret.color});
@@ -352,7 +449,15 @@ gfx::Point Frame::ownerContentOrigin() const {
           static_cast<float>(rect->y() + (fragment->borders().top + fragment->padding().top).toDouble())};
 }
 
+void Frame::scrollOffsetChanged() {
+  if (detached_ || page_.isTornDown()) return;
+  if (lifecycle_ > DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
+  if (eventHandler_) eventHandler_->updateHoverAfterScroll();
+  page_.renderingScheduler().scheduleFrame();
+}
+
 void Frame::invalidatePaint() {
+  paintInvalidated_ = true;
   if (lifecycle_ > DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
   if (eventHandler_) eventHandler_->updateHoverAfterLayout();  // a scroll moved content under the mouse
   for (const auto& child : children_) child->invalidatePaint();
@@ -437,6 +542,7 @@ bool Frame::hasFocus() const { return page_.settings().headless || page_.focusCo
 
 void Frame::scheduleRenderingUpdate() {
   if (detached_ || page_.isTornDown()) return;
+  paintInvalidated_ = true;   // what asked for the update may change what is painted (a canvas, an image)
   if (lifecycle_ != DocumentLifecycle::Inactive) lifecycle_ = DocumentLifecycle::VisualUpdatePending;
   page_.renderingScheduler().scheduleFrame();
 }

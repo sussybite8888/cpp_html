@@ -1,8 +1,10 @@
 // InteractiveWindow (docs/design/browser.md §8, ARCHITECTURE.md §13 "Interactive window"): apps/html_view's browser
-// window. A Page in interactive mode paints into a surface of the window's drawable size (SDL_WINDOW_ALLOW_HIGHDPI, DSF =
-// drawable / window), below an address strip drawn by AddressStrip. Each rendering update hands its display list to
-// didRenderFrame, which diffs it against the previous one (damage.h), moves the pixels of a scroll, re-rasterizes only the
-// damaged rectangles and uploads just those to the streaming texture. SDL events map to the Platform*Event structs of the
+// window, the engine side of it (docs/design/compositor.md). A Page in interactive mode is painted for the window's drawable
+// (SDL_WINDOW_ALLOW_HIGHDPI, DSF = drawable / window), below an address strip drawn by AddressStrip. Each rendering update
+// hands its display list to didRenderFrame: a frame painted in layers goes to the LayerTreeHost, which invalidates and
+// rasterizes tiles; any other is diffed against the previous one (damage.h), its scroll moved and only its damaged
+// rectangles rasterized. Either way the result is a Commit for the compositor, which draws it: here on the same thread, or
+// on the UI thread when a CompositorLink is set (threaded_window.h). SDL events map to the Platform*Event structs of the
 // EventHandler (sdl_input.h): all keys from scancodes, text input and IME composition, buttons and wheel, enter/leave and
 // window focus, cursors, clipboard, drag-and-drop of files, and resize by relayout. Browser shortcuts (Cmd+L, Cmd+R,
 // Cmd+[ / ], Alt+Left / Right, Cmd+Q) and the editing shortcuts (Cmd+C / X / V / Z) are handled here.
@@ -17,6 +19,8 @@
 #include <vector>
 
 #include "base/ref_counted.h"
+#include "browser/compositor/compositor.h"
+#include "browser/compositor/layer_tree_host.h"
 #include "browser/interactive/address_strip.h"
 #include "browser/interactive/damage.h"
 #include "browser/interactive/presenter.h"
@@ -35,6 +39,13 @@ struct InteractiveOptions : PageSettings {
   int logLevel = 1;                  // console messages at or above this level are printed (0 info, 1 warn, 2 error)
   bool dummyVideoDriver = false;     // SDL's dummy video driver with the software renderer
   std::function<bool()> appearanceProbe;  // true when the OS is dark; asked when the window gains focus (empty: the scheme is fixed)
+};
+
+// Where the window's commits go when the compositor is on another thread (threaded_window.h).
+class CompositorLink {
+ public:
+  virtual ~CompositorLink() = default;
+  virtual void commit(compositor::Commit&&) = 0;
 };
 
 class InteractiveWindow final : public PageClient {
@@ -64,11 +75,23 @@ class InteractiveWindow final : public PageClient {
   bool quitRequested() const { return quit_; }
   // Flushes the pending frame now (a rendering update, paint, damage raster, upload and present).
   void renderNow();
+  // Threaded (html_view, the bench): commits go to the UI thread's compositor, which also routes wheels; the UI thread sends the
+  // scrolls it did and the wheels it scrolled by (compositorScrolled). Null: the compositor is this window's own.
+  void setCompositorLink(CompositorLink* link) { link_ = link; }
+  void compositorScrolled(const compositor::ScrollSync&, const SDL_MouseWheelEvent*);
+  // Raster-ahead (compositor.md §4): one more tile of the interest rect when there is one to do; false when none.
+  bool rasterAhead();
+  void noteWakeTask() { ++wakeTasks_; }   // a task posted only to wake the loop for the UI thread's messages
+  // Records frames for the compositor (layers, tiles) when it can take them; off, every frame is the flat damage path.
+  void setCompositing(bool on);
+  compositor::Compositor* compositor() { return compositor_.get(); }   // null when threaded
 
   // --- inspection -------------------------------------------------------------------------------------------------------
   // Paints the last display list from scratch and counts the pixels where that differs from what the incremental updates left on
   // the surface (always 0 unless the damage tracking misses something); `where` receives their bounds (device px).
   uint64_t fullRepaintDifference(gfx::IntRect* where = nullptr);
+  // The same against the page area of a frame presented elsewhere (the UI thread's presenter, device px).
+  uint64_t fullRepaintDifference(const RefPtr<gfx::Bitmap>& presentedPage, gfx::IntRect* where);
   // Paints the page once more without the viewport cull rect and counts the pixels where its raster differs from that of a
   // culled paint made just before (always 0 unless culling drops something that reaches the viewport, such as a filter's
   // output). Leaves the culled list painted; `where` as above.
@@ -84,6 +107,8 @@ class InteractiveWindow final : public PageClient {
     int64_t lastDamageArea = 0;
     uint64_t frames = 0, partialRasters = 0, fullRasters = 0, scrollBlits = 0, rasterPixels = 0, uploadedPixels = 0, presents = 0;
     uint64_t failurePages = 0;  // error pages shown for navigations that failed
+    uint64_t aheadTiles = 0;    // tiles rasterized ahead in idle time
+    uint64_t scrollOnlyPaints = 0;   // full paints in rendering updates that had nothing but scrolls to take (want: none)
   };
   const Stats& stats() const { return stats_; }
   // Wall time (ms) of one rendered frame and of the work that led to it since the previous one, for html_view --bench.
@@ -103,6 +128,11 @@ class InteractiveWindow final : public PageClient {
     uint32_t wheelId = 0;
     double presentedAt = 0;
     int64_t checkerboard = 0;
+    // Compositing: drawn by the compositor alone (no rendering update), tiles rasterized, full paints, why the frame was flat.
+    bool compositorFrame = false, layered = false;
+    bool scrollOnly = false;          // nothing but scrolls since the previous rendering update (compositor.md §5)
+    uint64_t tiles = 0, paints = 0;   // page tiles rasterized (the scrollbar's thumb aside), full paints
+    std::string flatReason;
   };
   void setFrameObserver(std::function<void(const FrameTimes&)> observer) { frameObserver_ = std::move(observer); }
   bool frameRequested() const { return frameRequested_; }
@@ -128,6 +158,14 @@ class InteractiveWindow final : public PageClient {
   void uploadPage(const gfx::IntRect& deviceRect);
   void uploadStrip();
   void uploadAll();
+  // compositing
+  void updateInterestRect();
+  void applyScrollSyncs();
+  void commitFrame();
+  void drawCompositor(bool alone);
+  bool routeWheel(const PlatformWheelEvent&, uint32_t wheelId);
+  RefPtr<gfx::Bitmap> presentedPage();
+  compositor::ScrollHitRegions scrollHitRegions();
   void moveSurfacePixels(const ScrollBlit&);
   // events
   void dispatchEvent(const SDL_Event&);
@@ -170,6 +208,19 @@ class InteractiveWindow final : public PageClient {
   AddressStrip strip_;
   DisplayListDamage damage_;
   RefPtr<const paint::DisplayList> lastList_;
+  // compositing (docs/design/compositor.md)
+  compositor::LayerTreeHost host_;
+  std::unique_ptr<compositor::Compositor> compositor_;   // single-thread: the compositor draws here
+  CompositorLink* link_ = nullptr;                        // threaded: commits go to the UI thread
+  compositor::Commit pending_;                            // what the next commit carries besides the page
+  std::vector<compositor::ScrollSync> syncs_;             // compositor scrolls to apply at the next rendering update
+  uint64_t appliedSync_ = 0, commits_ = 0;
+  gfx::Point compositorOffset_;                           // where the compositor is (tiles are prioritized around it)
+  bool compositing_ = true, layeredShown_ = false, onlyScrolled_ = false;
+  std::vector<RefPtr<const paint::DisplayList>> hostLists_;   // the segments the host has (an unchanged paint skips update)
+  compositor::ScrollHitRegions regions_;
+  uint64_t regionsPaint_ = UINT64_MAX;   // the frame's paint count the regions were computed at
+  size_t wakeTasks_ = 0;                  // tasks that only woke the loop for the UI thread's messages
   // surfaces (device px)
   std::unique_ptr<::Canvas> pageCanvas_, stripCanvas_;
   std::unique_ptr<gfx::ExtCanvas> pageExt_, stripExt_;

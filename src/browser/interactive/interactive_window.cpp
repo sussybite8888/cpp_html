@@ -22,11 +22,17 @@
 #include "browser/rendering.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/geometry/dom_rect.h"
+#include "dom/node_traversal.h"
+#include "layout/cssom_view.h"
+#include "paint/property_trees.h"
 #include "html/elements/forms/html_controls.h"
 #include "html/elements/forms/html_input_element.h"
 #include "html/elements/html_element.h"
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"
+#include "browser/scroll/scroll_manager.h"
+#include "paint/compositing.h"
 #include "paint/hit_test/hit_test.h"
 #include "paint/raster.h"
 
@@ -38,6 +44,10 @@ namespace {
 
 constexpr double kFrameInterval = 1.0 / 60.0;
 constexpr double kTaskBudget = 0.006;  // seconds of engine tasks per loop turn before input and painting get their share
+// Blink's CullRectUpdater: scrolling contents are recorded for the viewport expanded by kPixelDistanceToExpand in every
+// direction; they are recorded again once the viewport comes within this much of the recorded rect's edge (compositor.md §3).
+constexpr float kInterestExpansion = 4000;
+constexpr float kInterestReRecordMargin = 1000;
 
 bool isTextField(html::forms::InputType t) {
   using T = html::forms::InputType;
@@ -115,6 +125,7 @@ bool InteractiveWindow::createWindow(std::string* error) {
 
 void InteractiveWindow::attachPresenter(std::unique_ptr<Presenter> presenter) {
   presenter_ = std::move(presenter);
+  if (!link_) compositor_ = std::make_unique<compositor::Compositor>(*presenter_);
   presenter_->onLiveResize = [this] {
     if (inLiveResize_ || !page_ || page_->isTornDown()) return;
     inLiveResize_ = true;
@@ -150,7 +161,12 @@ void InteractiveWindow::buildSurface() {
   // Paint only what the viewport shows (Frame::setCaptureRect: the paint cull rect, viewport space): a long page's display
   // list, its diff and its raster then cost what one screen holds. A scroll paints again anyway.
   page_->mainFrame().setCaptureRect(viewportCullRect());
-  presenter_->resizeSurface(gfx::IntSize(std::max(output.width, pagePixels_.width), std::max(output.height, pagePixels_.height + stripPixels_)));
+  host_.reset(dsf_, pagePixels_);
+  updateInterestRect();
+  hostLists_.clear();
+  layeredShown_ = false;
+  pending_ = compositor::Commit();
+  pending_.resized = true;
   damage_.reset();
   strip_.setWidth(static_cast<float>(window_.width));
   stripDirty_ = true;
@@ -167,23 +183,33 @@ void InteractiveWindow::relayout() {
   renderNow();
 }
 
-// The presenter reads the rows straight out of the canvas (cpp_canvas's pixelData: straight-alpha RGBA after everything
-// recorded has run), with no copy of its own in between.
+namespace {
+
+// Rows of `r` copied out of a cpp_canvas surface (pixelData: straight-alpha RGBA after everything recorded has run): commits
+// carry their own pixels, the engine keeps drawing on its surfaces.
+compositor::Pixels copyPixels(::Canvas& canvas, const gfx::IntRect& r) {
+  compositor::Pixels p;
+  p.rect = r;
+  p.rgba.resize(static_cast<size_t>(r.width) * r.height * 4);
+  const uint8_t* pixels = canvas.pixelData();
+  const size_t stride = static_cast<size_t>(canvas.pixelWidth()) * 4, row = static_cast<size_t>(r.width) * 4;
+  for (int y = 0; y < r.height; ++y) std::memcpy(p.rgba.data() + y * row, pixels + static_cast<size_t>(r.y + y) * stride + static_cast<size_t>(r.x) * 4, row);
+  return p;
+}
+
+}  // namespace
+
 void InteractiveWindow::uploadPage(const gfx::IntRect& r) {
   gfx::IntRect clipped = r.intersection(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height));
   if (clipped.isEmpty()) return;
-  const uint8_t* pixels = pageCanvas_->pixelData();
-  const size_t stride = static_cast<size_t>(pageCanvas_->pixelWidth()) * 4;
-  presenter_->upload(gfx::IntRect(clipped.x, clipped.y + stripPixels_, clipped.width, clipped.height),
-                     pixels + static_cast<size_t>(clipped.y) * stride + static_cast<size_t>(clipped.x) * 4, static_cast<int>(stride));
+  pending_.flat.push_back(copyPixels(*pageCanvas_, clipped));
   stats_.uploadedPixels += static_cast<uint64_t>(clipped.width) * clipped.height;
   presentNeeded_ = true;
 }
 
 void InteractiveWindow::uploadStrip() {
-  const uint8_t* pixels = stripCanvas_->pixelData();
   const int width = stripCanvas_->pixelWidth(), height = stripCanvas_->pixelHeight();
-  presenter_->upload(gfx::IntRect(0, 0, width, height), pixels, width * 4);
+  pending_.strip = copyPixels(*stripCanvas_, gfx::IntRect(0, 0, width, height));
   stats_.uploadedPixels += static_cast<uint64_t>(width) * height;
   presentNeeded_ = true;
 }
@@ -217,14 +243,50 @@ void InteractiveWindow::moveSurfacePixels(const ScrollBlit& b) {
 }
 
 void InteractiveWindow::uploadAll() {
-  uploadPage(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height));
+  if (!layeredShown_) uploadPage(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height));
   uploadStrip();
 }
 
-// Re-rasterizes what changed since the previous list (damage.h) and hands exactly that to the presenter.
+// A frame painted in layers updates the LayerTreeHost, which invalidates and rasterizes tiles (compositor.md §3-§4); any other
+// re-rasterizes what changed since the previous list (damage.h) on the flat surface. Both end in the next commit.
 void InteractiveWindow::paintPage(RefPtr<const paint::DisplayList> list) {
   double mark = monotonicNow();
   frameTimes_.items = countItems(*list);
+  Frame& frame = page_->mainFrame();
+  if (const paint::CompositedPaint* composited = frame.compositedPaint(); composited && frame.hasLayoutView()) {
+    const gfx::Point scroll = frame.layoutView().viewportScroller().scrollOffset();
+    std::vector<RefPtr<const paint::DisplayList>> lists;
+    for (const paint::PaintSegment& s : composited->segments) lists.push_back(s.list);
+    std::string reason;
+    bool ok = true;
+    if (lists != hostLists_ || !layeredShown_) ok = host_.update(*composited, frame.propertyTrees(), frame.layoutView(), scroll, frame.interestRect(), &reason);
+    if (ok) {
+      hostLists_ = std::move(lists);
+      frameTimes_.damage += millisSince(mark);
+      host_.setPriorityOffset(compositor_ ? compositor_->scrollOffset() : compositorOffset_);
+      host_.commit(pending_, scroll, *list);
+      pending_.background = composited->background;
+      const compositor::LayerTreeHost::Counters c = host_.takeCounters();
+      frameTimes_.raster += c.ms;
+      frameTimes_.rasterPixels += c.pixels;
+      frameTimes_.tiles += c.tiles;
+      stats_.rasterPixels += c.pixels;
+      frameTimes_.layered = true;
+      if (!layeredShown_) damage_.reset();   // the flat surface is stale from now on
+      layeredShown_ = true;
+      presentNeeded_ = true;
+      return;
+    }
+    frameTimes_.flatReason = reason;
+  } else {
+    frameTimes_.flatReason = frame.compositingReason();
+  }
+  if (layeredShown_) {
+    layeredShown_ = false;
+    hostLists_.clear();
+    host_.reset(dsf_, pagePixels_);
+    damage_.reset();
+  }
   std::optional<gfx::Point> rootScroll;
   if (page_->mainFrame().hasLayoutView()) rootScroll = page_->mainFrame().layoutView().viewportScroller().scrollOffset();
   DamageResult damage = damage_.update(list, viewport_, dsf_, rootScroll);
@@ -276,14 +338,23 @@ void InteractiveWindow::didRenderFrame(const paint::DisplayList* list) {
   paintPage(lastList_);
 }
 
+// What the compositor presented last (the offscreen presenter keeps it): strip and page, device px.
 RefPtr<gfx::Bitmap> InteractiveWindow::composite() {
-  if (!pageExt_) return nullptr;
-  RefPtr<gfx::Bitmap> out = gfx::Bitmap::create(pagePixels_.width, stripPixels_ + pagePixels_.height);
-  if (RefPtr<gfx::Bitmap> strip = stripExt_->readPixels(gfx::IntRect(0, 0, stripCanvas_->width(), stripCanvas_->height())))
-    out->compositeSourceOver(*strip, 0, 0);
-  if (RefPtr<gfx::Bitmap> content = pageExt_->readPixels(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height)))
-    out->compositeSourceOver(*content, 0, stripPixels_);
-  return out;
+  auto* off = dynamic_cast<OffscreenPresenter*>(presenter_.get());
+  if (!off || off->pixels().empty()) return nullptr;
+  const gfx::IntSize out = off->outputSize();
+  if (off->pixels().size() != static_cast<size_t>(out.width) * out.height * 4) return nullptr;
+  return makeRef<gfx::Bitmap>(out.width, out.height, std::vector<uint8_t>(off->pixels().begin(), off->pixels().end()));
+}
+
+RefPtr<gfx::Bitmap> InteractiveWindow::presentedPage() {
+  RefPtr<gfx::Bitmap> whole = composite();
+  if (!whole || whole->width() < pagePixels_.width || whole->height() < stripPixels_ + pagePixels_.height) return nullptr;
+  std::vector<uint8_t> rows(static_cast<size_t>(pagePixels_.width) * pagePixels_.height * 4);
+  const size_t stride = static_cast<size_t>(whole->width()) * 4, row = static_cast<size_t>(pagePixels_.width) * 4;
+  for (int y = 0; y < pagePixels_.height; ++y)
+    std::memcpy(rows.data() + y * row, whole->bytes().data() + static_cast<size_t>(stripPixels_ + y) * stride, row);
+  return makeRef<gfx::Bitmap>(pagePixels_.width, pagePixels_.height, std::move(rows));
 }
 
 gfx::Rect InteractiveWindow::viewportCullRect() const {
@@ -315,26 +386,35 @@ uint64_t InteractiveWindow::rasterDifference(const paint::DisplayList& list, con
   return different;
 }
 
-uint64_t InteractiveWindow::fullRepaintDifference(gfx::IntRect* where) {
+// The presented page against a raster from scratch of the list it shows (composed at the committed offset when layered): what
+// the tiles, the patches, the damage path and the compositor left on screen must be exactly that. Asked when the compositor
+// has settled at the engine's offset (compositor.md §3 "Exactness"); without the offscreen presenter there is nothing to read.
+uint64_t InteractiveWindow::fullRepaintDifference(gfx::IntRect* where) { return fullRepaintDifference(presentedPage(), where); }
+
+uint64_t InteractiveWindow::fullRepaintDifference(const RefPtr<gfx::Bitmap>& presented, gfx::IntRect* where) {
   if (where) *where = gfx::IntRect();
   if (!lastList_ || !pageExt_) return 0;
-  return rasterDifference(*lastList_, pageExt_->readPixels(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height)), where);
+  return rasterDifference(*lastList_, presented, where);
 }
 
+// The last list (viewport-culled, or the composited layers recorded for the interest rect) against a paint of the whole page
+// without culling and without layers.
 uint64_t InteractiveWindow::cullDifference(gfx::IntRect* where) {
   if (where) *where = gfx::IntRect();
-  if (!pageExt_ || !page_ || page_->isTornDown() || !page_->mainFrame().hasLayoutView()) return 0;
+  if (!pageExt_ || !page_ || page_->isTornDown() || !page_->mainFrame().hasLayoutView() || !lastList_) return 0;
   Frame& frame = page_->mainFrame();
-  auto paintWith = [&](const gfx::Rect& cull) {
-    frame.setCaptureRect(cull);
-    frame.invalidatePaint();
-    frame.updateLifecycle(LifecycleTarget::Paint);
-    return frame.displayList();
-  };
-  RefPtr<const paint::DisplayList> culled = paintWith(viewportCullRect());
-  RefPtr<const paint::DisplayList> whole = paintWith(gfx::Rect());
-  paintWith(viewportCullRect());
-  if (!culled || !whole) return 0;
+  RefPtr<const paint::DisplayList> culled = lastList_;
+  frame.setCompositing(std::nullopt);
+  frame.setCaptureRect(gfx::Rect());
+  frame.invalidatePaint();
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  RefPtr<const paint::DisplayList> whole = frame.displayList();
+  frame.setCaptureRect(viewportCullRect());
+  updateInterestRect();
+  frame.invalidatePaint();
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  hostLists_.clear();   // the host compares what it rasterized with the next paint
+  if (!whole) return 0;
   return rasterDifference(*whole, rasterWhole(*culled), where);
 }
 
@@ -344,6 +424,144 @@ void InteractiveWindow::requestFrame() {
   if (page_ && !page_->isTornDown()) page_->renderingScheduler().scheduleFrame();
 }
 
+// The compositor's scrolls reach the engine at the start of the rendering update (cc's BeginMainFrame applies the scroll
+// deltas first), so the update's scroll steps fire `scroll` for them (HTML §8.1.7.3 step 5, compositor.md §5).
+void InteractiveWindow::applyScrollSyncs() {
+  if (syncs_.empty() || !page_->mainFrame().hasLayoutView()) return;
+  for (const compositor::ScrollSync& s : syncs_) {
+    page_->scrollManager().scrollFromCompositor(page_->mainFrame(), s.delta);
+    appliedSync_ = std::max(appliedSync_, s.id);
+  }
+  syncs_.clear();
+}
+
+void InteractiveWindow::setCompositing(bool on) {
+  compositing_ = on;
+  if (page_ && !page_->isTornDown()) updateInterestRect();
+}
+
+// The main frame records for the compositor (Frame::setCompositing): the interest rect on whole tiles of the LayerTreeHost.
+void InteractiveWindow::updateInterestRect() {
+  if (!compositing_) return page_->mainFrame().setCompositing(std::nullopt);
+  const gfx::IntSize tile = host_.tileSize();
+  Frame::CompositingPolicy policy;
+  policy.expansion = kInterestExpansion;
+  policy.reRecordMargin = kInterestReRecordMargin;
+  policy.grid = gfx::Size(static_cast<float>(tile.width) / dsf_, static_cast<float>(tile.height) / dsf_);
+  page_->mainFrame().setCompositing(policy);
+}
+
+// Where the compositor must leave a wheel to the engine (compositor.md §3, Chrome's wheel event handler region and non-fast
+// scrollable region): over a non-passive wheel listener (DOM §2.6 "default passive value": window, document, <html> and <body>
+// listeners are passive unless they opt out), over a scroller it does not scroll, over a frame. Recomputed after full paints
+// (a DOM or listener change comes with one).
+compositor::ScrollHitRegions InteractiveWindow::scrollHitRegions() {
+  Frame& frame = page_->mainFrame();
+  dom::Document* doc = frame.document();
+  if (!doc || !frame.hasLayoutView()) return {};
+  if (frame.paintCount() == regionsPaint_) return regions_;
+  regionsPaint_ = frame.paintCount();
+  compositor::ScrollHitRegions r;
+  const paint::PropertyTrees& trees = frame.propertyTrees();
+  const gfx::Point scroll = frame.layoutView().viewportScroller().scrollOffset();
+  auto scrollsWithRoot = [&](uint32_t transform) {
+    for (uint32_t n = transform, guard = 0; n != 0 && guard < 4096; n = trees.transform(n).parent, ++guard)
+      if (n == paint::PropertyTrees::kViewportScrollTranslation) return true;
+    return false;
+  };
+  auto place = [&](gfx::Rect viewportRect, bool scrolls) { return std::make_pair(scrolls ? viewportRect.moved(scroll) : viewportRect, scrolls); };
+  static const AtomicString wheel("wheel"), mousewheel("mousewheel");
+  auto blocks = [&](const dom::EventTarget& t) {
+    for (const dom::RegisteredListener& l : t.listeners())
+      if (!l.removed && !l.passive && (l.type == wheel || l.type == mousewheel)) return true;
+    return false;
+  };
+  dom::EventTarget* window = doc->windowEventTarget();
+  r.everywhere = (window && blocks(*window)) || blocks(*doc);
+  for (dom::Node* n = doc->documentElement(); n && !r.everywhere; n = dom::NodeTraversal::next(*n)) {
+    if (!n->hasAnyEventListeners() || !blocks(*n) || !n->isElementNode()) continue;
+    if (n == doc->documentElement() || n == doc->body()) {
+      r.everywhere = true;
+      break;
+    }
+    // The element and everything it holds (events from its descendants reach the listener).
+    gfx::Rect area;
+    for (dom::Node* d = n; d; d = dom::NodeTraversal::next(*d, n))
+      if (d->isElementNode())
+        if (RefPtr<dom::DOMRect> b = layout::getBoundingClientRect(static_cast<dom::Element&>(*d)))
+          area = area.unionRect(gfx::Rect(static_cast<float>(b->x()), static_cast<float>(b->y()), static_cast<float>(b->width()), static_cast<float>(b->height())));
+    const layout::LayoutObject* o = n->layoutObject();
+    const paint::BoxPaintProperties* p = o ? trees.propertiesFor(*o) : nullptr;
+    if (!area.isEmpty()) r.blocking.push_back(place(area, !p || scrollsWithRoot(p->local.transform)));
+  }
+  // Scrollers inside the page (the compositor scrolls the root only) that can move.
+  for (size_t t = 1; t < trees.transformCount(); ++t) {
+    const paint::TransformNode& node = trees.transform(static_cast<uint32_t>(t));
+    if (!node.scrollNode || t == paint::PropertyTrees::kViewportScrollTranslation) continue;
+    const paint::ScrollNode& s = trees.scroll(node.scrollNode);
+    if (!s.area) continue;
+    const gfx::Point lo = s.area->minimumScrollOffset(), hi = s.area->maximumScrollOffset();
+    if (lo.x >= hi.x && lo.y >= hi.y) continue;
+    const gfx::Rect port = trees.transformToAncestor(node.parent, 0).mapRect(s.containerRect);
+    r.mainThread.push_back(place(port, scrollsWithRoot(node.parent)));
+  }
+  for (const auto& child : frame.children()) {
+    const gfx::IntSize size = child->frameViewportSize();
+    if (child->owner() && size.width > 0 && size.height > 0)
+      r.mainThread.push_back(place(gfx::Rect(child->ownerContentOrigin(), gfx::Size(static_cast<float>(size.width), static_cast<float>(size.height))), true));
+  }
+  regions_ = r;
+  return r;
+}
+
+void InteractiveWindow::commitFrame() {
+  compositor::Commit c = std::move(pending_);
+  pending_ = compositor::Commit();
+  c.frame = ++commits_;
+  c.deviceScaleFactor = dsf_;
+  c.viewportPixels = pagePixels_;
+  c.stripPixels = stripPixels_;
+  c.tileSize = host_.tileSize();
+  c.wheelId = appliedWheelId_;
+  c.layered = layeredShown_;
+  if (!c.layered) c.reason = frameTimes_.flatReason.empty() ? page_->mainFrame().compositingReason() : frameTimes_.flatReason;
+  if (page_->mainFrame().hasLayoutView()) {
+    const layout::ScrollableArea& area = page_->mainFrame().layoutView().viewportScroller();
+    c.scroll = {area.scrollOffset(), area.minimumScrollOffset(), area.maximumScrollOffset(), appliedSync_};
+    if (c.layered) c.regions = scrollHitRegions();
+  }
+  const double mark = monotonicNow();
+  if (link_) {
+    link_->commit(std::move(c));
+  } else {
+    compositor_->apply(std::move(c));
+    frameTimes_.upload += millisSince(mark);
+    drawCompositor(false);
+  }
+  presentNeeded_ = false;
+}
+
+void InteractiveWindow::drawCompositor(bool alone) {
+  if (!compositor_) return;
+  const compositor::Compositor::FrameStats drawn = compositor_->draw(nowSeconds());
+  ++stats_.presents;
+  if (alone) {
+    FrameTimes t;
+    t.compositorFrame = true;
+    t.present = drawn.drawMs;
+    t.render = drawn.drawMs;
+    t.presentedAt = monotonicNow();
+    t.wheelId = appliedWheelId_;
+    t.checkerboard = drawn.checkerboard;
+    t.layered = compositor_->isLayered();
+    if (frameObserver_) frameObserver_(t);
+    return;
+  }
+  frameTimes_.present += drawn.drawMs;
+  frameTimes_.presentedAt = monotonicNow();
+  frameTimes_.checkerboard = drawn.checkerboard;
+}
+
 void InteractiveWindow::renderNow() {
   if (!page_ || page_->isTornDown() || !presenter_) return;
   if (relayoutNeeded_) return relayout();
@@ -351,6 +569,14 @@ void InteractiveWindow::renderNow() {
   const double start = nowSeconds();
   frameRequested_ = false;
   nextFrameTime_ = start + kFrameInterval;
+  // No task ran and no input but scrolls came since the last frame: repaint nothing the frame does not know is stale
+  // (compositor.md §5; a scroll alone leaves a composited paint as it is).
+  if (onlyScrolled_) page_->skipNextPaintInvalidation();
+  frameTimes_.scrollOnly = onlyScrolled_;
+  onlyScrolled_ = true;
+  const uint64_t paintsBefore = page_->mainFrame().paintCount();
+  applyScrollSyncs();
+  if (page_->mainFrame().hasLayoutView()) compositorOffset_ = page_->mainFrame().layoutView().viewportScroller().scrollOffset();
   page_->renderingScheduler().runFrame();
   ++stats_.frames;
   frameTimes_.page = page_->lastRenderingTimes();
@@ -358,14 +584,9 @@ void InteractiveWindow::renderNow() {
   if (stripDirty_) paintStrip();
   syncClipboardToSystem();
   frameTimes_.wheelId = appliedWheelId_;
-  if (presentNeeded_) {
-    const double mark = monotonicNow();
-    presenter_->present();
-    presentNeeded_ = false;
-    ++stats_.presents;
-    frameTimes_.present += millisSince(mark);
-    frameTimes_.presentedAt = monotonicNow();
-  }
+  frameTimes_.paints = page_->mainFrame().paintCount() - paintsBefore;
+  if (frameTimes_.scrollOnly && frameTimes_.layered) stats_.scrollOnlyPaints += frameTimes_.paints;
+  commitFrame();
   frameTimes_.render = millisSince(start);
   if (frameObserver_) frameObserver_(frameTimes_);
   frameTimes_ = FrameTimes();
@@ -386,6 +607,8 @@ void InteractiveWindow::step() {
   const double tasksStart = monotonicNow();
   while (monotonicNow() < until && loop.runOneTask()) ++ran;
   if (ran) frameTimes_.tasks += millisSince(tasksStart);
+  if (ran > wakeTasks_) onlyScrolled_ = false;   // a task may change what is painted without saying so (a decoded image)
+  wakeTasks_ = 0;
   // A decoded image, a finished fetch: not everything that changes what is painted asks for a rendering update itself.
   if (ran && (networkBefore || !page_->isNetworkIdle())) requestFrame();
   if (frameRequested_ && now >= nextFrameTime_) {
@@ -395,9 +618,21 @@ void InteractiveWindow::step() {
     if (stripDirty_) paintStrip();
     syncClipboardToSystem();
     if (presentNeeded_) {
-      presenter_->present();
+      compositor::Commit c = std::move(pending_);   // the strip (and tiles) alone: not a new frame of the page
+      pending_ = compositor::Commit();
+      c.frame = 0;
+      if (link_) link_->commit(std::move(c));
+      else compositor_->apply(std::move(c)), drawCompositor(true);
       presentNeeded_ = false;
-      ++stats_.presents;
+    }
+    // An impl-side scroll animation (wheel notches) advances at the frame rate; its offset reaches the engine as syncs.
+    if (compositor_ && compositor_->needsDraw() && now >= nextFrameTime_) {
+      nextFrameTime_ = now + kFrameInterval;
+      drawCompositor(true);
+      if (std::optional<compositor::ScrollSync> sync = compositor_->takeScrollSync()) {
+        syncs_.push_back(*sync);
+        requestFrame();
+      }
     }
   }
   if (cursorDirty_) updateCursor();
@@ -446,6 +681,8 @@ bool InteractiveWindow::runLoop(const std::function<bool()>& done, double second
       if (strip_.animates(stripState_)) timeout = std::min(timeout, 0.033);
     }
     timeout = std::min(timeout, std::max(0.0, deadline - nowSeconds()));
+    // Raster-ahead (compositor.md §4): idle time goes to the interest rect's tiles, nearest the viewport first, one per turn.
+    if (timeout > 0.001 && rasterAhead()) timeout = 0;
     SDL_Event ev;
     if (presenter_->waitEvent(&ev, timeout)) {
       dispatch(ev);
@@ -668,6 +905,7 @@ void InteractiveWindow::syncClipboardToSystem() {
 
 void InteractiveWindow::handleEvent(const SDL_Event& e) {
   if (!page_ || page_->isTornDown() || !presenter_) return;
+  if (e.type != SDL_MOUSEWHEEL) onlyScrolled_ = false;
   const double mark = monotonicNow();
   dispatchEvent(e);
   frameTimes_.input += millisSince(mark);
@@ -701,7 +939,7 @@ void InteractiveWindow::handleWindow(const SDL_WindowEvent& w) {
       if (presenter_->windowSize() != window_ || presenter_->outputSize().width != static_cast<int>(std::lround(window_.width * dsf_))) relayoutNeeded_ = true;
       break;
     case SDL_WINDOWEVENT_EXPOSED:
-      uploadAll();
+      if (compositor_) drawCompositor(true);   // the textures are all there: draw them again
       break;
     case SDL_WINDOWEVENT_FOCUS_GAINED:
     case SDL_WINDOWEVENT_FOCUS_LOST: {
@@ -838,9 +1076,53 @@ void InteractiveWindow::flushWheel() {
   const PlatformWheelEvent w = *pendingWheel_;
   pendingWheel_.reset();
   appliedWheelId_ = std::max(appliedWheelId_, pendingWheelId_);
-  page_->mainFrame().eventHandler().handleWheel(w);
+  if (!routeWheel(w, pendingWheelId_)) {
+    onlyScrolled_ = false;
+    page_->mainFrame().eventHandler().handleWheel(w);
+  }
   requestFrame();  // a scroll offset change does not ask for an update itself
   frameTimes_.input += millisSince(mark);
+}
+
+// Single-thread mode: the window's own compositor gets the wheel first, as the UI thread's does (threaded_window.cpp). When
+// it scrolls, the frame is drawn at once and the engine dispatches the wheel event without cancelling or scrolling.
+bool InteractiveWindow::routeWheel(const PlatformWheelEvent& w, uint32_t) {
+  if (!compositor_ || !compositing_ || !compositor_->scrollByWheel(w, nowSeconds())) return false;
+  if (std::optional<compositor::ScrollSync> sync = compositor_->takeScrollSync()) syncs_.push_back(*sync);
+  drawCompositor(true);
+  page_->mainFrame().eventHandler().dispatchCompositorWheel(w);
+  return true;
+}
+
+// Threaded mode: the UI thread's compositor scrolled (and, for a wheel, the event is still to be dispatched here).
+void InteractiveWindow::compositorScrolled(const compositor::ScrollSync& sync, const SDL_MouseWheelEvent* e) {
+  if (!page_ || page_->isTornDown()) return;
+  if (sync.id) {
+    syncs_.push_back(sync);
+    compositorOffset_ = compositorOffset_ + sync.delta;
+  }
+  if (e) {
+    if (e->mouseY >= AddressStrip::kHeight)
+      page_->mainFrame().eventHandler().dispatchCompositorWheel(
+          wheel_.map(*e, toPage(e->mouseX, e->mouseY), buttons_, sdlinput::modifiersFrom(mods_), nowSeconds()));
+    appliedWheelId_ = std::max(appliedWheelId_, e->timestamp);
+  }
+  requestFrame();
+}
+
+bool InteractiveWindow::rasterAhead() {
+  if (!layeredShown_ || !page_ || page_->isTornDown()) return false;
+  host_.setPriorityOffset(compositor_ ? compositor_->scrollOffset() : compositorOffset_);
+  compositor::Commit c;
+  const bool did = host_.rasterAhead(c);
+  const compositor::LayerTreeHost::Counters counters = host_.takeCounters();   // idle work, not a frame's
+  stats_.aheadTiles += counters.tiles;
+  stats_.rasterPixels += counters.pixels;
+  if (!did) return false;
+  c.frame = 0;
+  if (link_) link_->commit(std::move(c));
+  else compositor_->apply(std::move(c));
+  return true;
 }
 
 void InteractiveWindow::flushComposition() {

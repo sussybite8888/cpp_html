@@ -2,9 +2,9 @@
 
 How the interactive window scrolls the way Chrome does without a GPU: the page is recorded beyond the viewport, split into
 composited layers, rasterized in tiles that are kept, and drawn by a compositor on its own thread that applies wheel scrolls
-itself. Code: `src/browser/compositor/` (compositor side and layer tree host), `src/paint/compositing.{h,cpp}` (segmented
-recording), `src/browser/interactive/` (the window, the threads, the presenter). Headless `html_render` is unchanged: it
-never composites.
+itself. Code: `src/browser/compositor/` (`Compositor` on the UI thread, `LayerTreeHost` on the engine thread, the commit
+types), `src/paint/compositing.{h,cpp}` (segmented recording), `src/browser/interactive/` (`InteractiveWindow`, the engine
+side; `ThreadedWindow`, the UI thread and the engine thread; the presenters). Headless `html_render` never composites.
 
 ## 1. Threads
 
@@ -38,7 +38,7 @@ dispatch (passive listeners still see it) and a **ScrollSync** (an offset delta 
 
 ## 3. Layers (Blink's PaintArtifactCompositor, reduced)
 
-The main frame is painted with the viewport's scroll translation at zero (`Frame::setInterestRect`), so the scrolling contents
+The main frame is painted with the viewport's scroll translation at zero (`Frame::setCompositing`), so the scrolling contents
 are recorded in document space and stay valid at every offset. `DisplayListBuilder` cuts the list where the **segment key**
 of the items changes at the root scope (`SegmentClassifier`): what their transform node moves with (the viewport scroll
 translation, a sticky translation whose scroll container is the viewport, nothing), the viewport's scrollbar. Each segment is
@@ -47,8 +47,10 @@ over it with alpha. Sticky offsets are computed on the compositor from the copie
 (`StickyConstraints::computeOffset`), and the scrollbar thumb is moved along its track.
 
 **Recording beyond the viewport** (CullRectUpdater): content that scrolls is culled to an interest rect, the viewport expanded
-by 4000 CSS px each way (clamped to the document, snapped to tile rows); viewport-fixed content to the viewport; sticky content
-is not culled (it travels). The engine records again when the viewport comes within 1000 px of the interest rect's edge.
+by 4000 CSS px each way (clamped to the scrollable extent, on whole tiles), chosen after layout; viewport-fixed content to the
+viewport; sticky content is not culled (it travels). The frame records again when the viewport comes within 1000 px of the
+interest rect's edge. Measured cost of the larger recording: Wikipedia hover paint 3.8 -> 4.7 ms (253 -> 831 items), most of a
+paint being the walk itself.
 
 **Main-thread scrolling reasons** (the page is then flat: drawn as one texture by the old damage path, wheels go to the
 engine, the bench prints the reason): mix-blend-mode in the root stacking context (the root group isolates across layers),
@@ -68,11 +70,14 @@ translation-invariant at whole device px, and a tile is rasterized with the neig
 ## 4. Tiles
 
 Tiles are 256 device px tall and as wide as the viewport (cc's GPU-raster tile shape; one display-list walk per 256 rows),
-keyed by layer and grid position in the layer's space. The commit rasterizes the tiles visible where the compositor is now
-and every tile of the layers above the bottom one; raster-ahead rasterizes the rest of the interest rect between tasks,
-nearest the viewport first, ahead of the scroll direction first (cc's TilePriority). Tile memory is capped at 128 MB (about
-48 tiles of a 2560 px wide viewport, 3000 CSS px of page); past that the farthest tile is evicted. Damage (the view-perf
-display-list diff, per layer) drops the tiles a change touched; the visible ones are rasterized again before the commit.
+keyed by layer and grid position in the layer's space. The commit rasterizes the tiles visible at the committed offset and
+where the compositor is now, and every tile of the layers above the bottom one; raster-ahead rasterizes the rest of the
+interest rect between tasks, nearest the viewport first, ahead of the scroll direction first (cc's TilePriority). Tile
+memory is capped at 128 MB (about 48 tiles of a 2560 px wide viewport, 3000 CSS px of page); past that the farthest tile is
+evicted. Invalidation is the view-perf display-list diff per layer: the changed rectangle of a held tile is rasterized again
+and uploaded into its texture (cc's partial raster); a tile far from the viewport with much changed is dropped instead. A
+tile is rasterized with the neighbourhood a backdrop filter reads. The compositor redraws only what changed when the
+presenter keeps its frame (the offscreen one; SDL redraws whole frames, cheap on the GPU).
 
 ## 5. Scroll offsets and the event loop
 
@@ -83,8 +88,11 @@ delta goes to the engine as a ScrollSync. At the start of its next rendering upd
 fires in that update's scroll steps (HTML §8.1.7.3 step 5), before requestAnimationFrame callbacks, as in Chrome. The commit
 reports the newest sync applied; the compositor's offset is then the committed offset plus the deltas still unacknowledged
 (cc's SyncedScrollOffset), so programmatic scrolls, scroll anchoring and clamping by the engine win over stale impl offsets.
-A scroll-only rendering update paints nothing (`Page::setPaintStale(false)`; the property trees take the new offsets in place)
-unless the interest rect moved; it re-records only the scrollbar and rasterizes the patches.
+A scroll marks no painted content stale (`Frame::scrollOffsetChanged`, also for the engine's own scrolls); a rendering update
+with nothing but scrolls since the previous one (no task ran, no other input: `Page::skipNextPaintInvalidation`) paints
+nothing unless the interest rect moved: it re-records the scrollbar thumb (so the composed frame stays exactly a full
+repaint), and the patches are rasterized at the new offset. The hover state of content that scrolled under a still mouse
+follows once scrolling pauses, 100 ms after the last scroll (Blink's fake mouse move after a scroll), not every frame.
 
 ## 6. Engine-side lifecycle (view-perf's change requests)
 

@@ -188,7 +188,7 @@ void paintCanvasBackground(PaintContext& ctx, const layout::PhysicalBoxFragment&
     root = snappedRect(offset - (mine - theirs), rootBox.size());
   }
   options.positioningArea = root;
-  options.paintingArea = viewportInLocalSpace(ctx).unionRect(root);
+  options.paintingArea = canvasAreaInLocalSpace(ctx).unionRect(root);
   paintBackground(ctx, f, offset, g, s, currentColor, options);
 }
 

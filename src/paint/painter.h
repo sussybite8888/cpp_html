@@ -20,5 +20,8 @@ RefPtr<const DisplayList> paintDocument(const layout::LayoutView&, const PaintOp
 // Paints with trees the caller's pre-paint step already built for this frame.
 RefPtr<const DisplayList> paintDocument(const layout::LayoutView&, const PaintLayerTree&, const PropertyTrees&,
                                         const PaintOptions&);
+// The canvas background and the root layer into `ctx` (paintDocument, paintDocumentForCompositing); `canvasColor` receives
+// the canvas background (white when it is transparent).
+void paintDocumentContents(const layout::LayoutView&, const PaintLayerTree&, const PropertyTrees&, PaintContext&, gfx::Color* canvasColor);
 
 }  // namespace web::paint

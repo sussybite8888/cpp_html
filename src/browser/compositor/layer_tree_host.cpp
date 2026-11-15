@@ -1,0 +1,345 @@
+// LayerTreeHost (see layer_tree_host.h).
+#include "browser/compositor/layer_tree_host.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "base/time.h"
+#include "layout/layout_view.h"
+#include "paint/display_list.h"
+#include "paint/property_trees.h"
+#include "paint/raster.h"
+
+namespace web::browser::compositor {
+
+namespace {
+
+constexpr size_t kMaxLayers = 32;
+
+gfx::IntRect toDevice(const gfx::Rect& css, float dsf) {
+  return gfx::enclosingIntRect(gfx::Rect(css.x * dsf, css.y * dsf, css.width * dsf, css.height * dsf));
+}
+
+// How far a backdrop filter in the list reads around what it covers (device px): a tile is rasterized with that much of its
+// neighbourhood so the filter sees the same backdrop as in a full repaint.
+int backdropReach(const paint::DisplayList& list, float dsf) {
+  float reach = 0;
+  for (const paint::DisplayItem& item : list.items())
+    if (const auto* begin = std::get_if<paint::BeginLayerItem>(&item))
+      if (!begin->params.backdropFilters.empty()) reach = std::max(reach, paint::filterChainOutset(begin->params.backdropFilters) + 1);
+  return static_cast<int>(std::ceil(reach * dsf));
+}
+
+}  // namespace
+
+struct LayerTreeHost::Layer {
+  LayerSpec spec;
+  RefPtr<const paint::DisplayList> list;
+  std::set<std::pair<int, int>> tiles;   // (row, column) the compositor holds
+  std::map<std::pair<int, int>, gfx::IntRect> dirty;   // held tiles whose content changed there (device px, layer space)
+  DisplayListDamage damage;              // the previous list, for invalidation
+  int margin = 0;
+};
+
+LayerTreeHost::LayerTreeHost() = default;
+LayerTreeHost::~LayerTreeHost() = default;
+
+void LayerTreeHost::reset(float deviceScaleFactor, gfx::IntSize viewportPixels) {
+  dsf_ = deviceScaleFactor;
+  viewport_ = viewportPixels;
+  tile_ = gfx::IntSize((std::max(1, viewportPixels.width) + 63) / 64 * 64, kTileHeight);
+  layers_.clear();
+  specs_.clear();
+  drops_.clear();
+  bytes_ = 0;
+  scratch_.reset();
+  scratchExt_.reset();
+  patchesStale_ = true;
+}
+
+const std::vector<LayerSpec>& LayerTreeHost::layers() const { return specs_; }
+
+gfx::IntRect LayerTreeHost::tileRect(int column, int row) const {
+  return gfx::IntRect(column * tile_.width, row * tile_.height, tile_.width, tile_.height);
+}
+
+gfx::IntRect LayerTreeHost::visibleIn(const Layer& l, gfx::Point scroll) const {
+  const gfx::IntPoint at = layerOffset(l.spec, scroll, dsf_);
+  return gfx::IntRect(-at.x, -at.y, viewport_.width, viewport_.height);
+}
+
+bool LayerTreeHost::update(const paint::CompositedPaint& p, const paint::PropertyTrees& trees, const layout::LayoutView& view,
+                           gfx::Point scroll, gfx::Rect interestRect, std::string* reason) {
+  auto fail = [&](std::string r) {
+    *reason = std::move(r);
+    return false;
+  };
+  if (!p.unsupported.empty()) return fail(p.unsupported);
+  // Scroll offsets are whole CSS px: at a whole scale factor a scroll moves tiles by whole device px, which composes exactly.
+  if (std::fabs(dsf_ - std::round(dsf_)) > 1e-3) return fail("a fractional device scale factor");
+  if (p.segments.empty()) return fail("nothing was painted");
+  if (p.segments.size() > kMaxLayers) return fail("more than 32 layers");
+  std::vector<std::unique_ptr<Layer>> next;
+  std::vector<LayerSpec> specs;
+  for (size_t i = 0; i < p.segments.size(); ++i) {
+    const paint::PaintSegment& segment = p.segments[i];
+    LayerSpec spec;
+    spec.id = static_cast<uint32_t>(i + 1);
+    spec.opaque = i == 0;
+    gfx::Rect css = segment.list->bounds();
+    css.inflate(2, 2);   // anti-aliasing just past the recorded ink
+    switch (segment.key.kind) {
+      case paint::SegmentKind::Contents:
+        spec.kind = LayerKind::Contents;
+        spec.scrollsWithRoot = true;
+        if (i == 0) css = interestRect;   // the bottom layer is the whole recorded interest rect (the canvas fills it)
+        break;
+      case paint::SegmentKind::Fixed: spec.kind = LayerKind::Fixed; break;
+      case paint::SegmentKind::Scrollbar:
+        if (std::optional<paint::ViewportThumb> thumb = paint::viewportThumb(view)) {
+          spec.kind = LayerKind::Scrollbar;
+          spec.scrollbar = {thumb->trackLength, thumb->thumbLength, thumb->visible, thumb->content, thumb->minOffset, scroll.y};
+        } else {
+          spec.kind = LayerKind::Fixed;
+        }
+        break;
+      case paint::SegmentKind::Sticky: {
+        // The stick offsets the recording has baked in come with the segment: the trees have moved on since if only scrolls
+        // happened after the paint; the constraints themselves do not change with the scroll offset.
+        spec.kind = LayerKind::Sticky;
+        spec.scrollsWithRoot = segment.scrollsWithViewport;
+        for (const auto& [node, recorded] : segment.stickies)
+          if (const layout::StickyConstraints* constraints = trees.transform(node).sticky) spec.sticky.push_back({*constraints, recorded});
+        std::reverse(spec.sticky.begin(), spec.sticky.end());
+        break;
+      }
+      case paint::SegmentKind::Unsupported: return fail("a clip that scrolls differently from what it clips");
+    }
+    spec.bounds = toDevice(css, dsf_);
+    if (spec.kind == LayerKind::Fixed) spec.bounds = spec.bounds.intersection(gfx::IntRect(gfx::IntPoint(), viewport_));
+    // The same layer as before keeps its tiles where its content did not change.
+    std::unique_ptr<Layer> layer;
+    for (auto& old : layers_)
+      if (old && old->spec.id == spec.id && old->spec.kind == spec.kind) {
+        layer = std::move(old);
+        break;
+      }
+    if (!layer) layer = std::make_unique<Layer>();
+    if (layer->list != segment.list) patchesStale_ = true;
+    // Invalidation (cc's invalidation region): where the new recording draws differently is rasterized again in the tiles it
+    // touches (partial raster); a tile outside the recording goes.
+    std::vector<gfx::IntRect> changed;
+    if (layer->list != segment.list)
+      for (const gfx::Rect& r : layer->damage.changedRects(segment.list)) changed.push_back(toDevice(r, dsf_).inflated(1, 1));
+    for (auto it = layer->tiles.begin(); it != layer->tiles.end();) {
+      const gfx::IntRect cell = tileRect(it->second, it->first);
+      if (!cell.intersects(spec.bounds) || (spec.opaque && !spec.bounds.contains(cell))) {
+        drops_.push_back({spec.id, it->second, it->first});
+        bytes_ -= static_cast<int64_t>(tile_.width) * tile_.height * 4;
+        layer->dirty.erase(*it);
+        it = layer->tiles.erase(it);
+        patchesStale_ = true;
+        continue;
+      }
+      for (const gfx::IntRect& r : changed) {
+        const gfx::IntRect part = r.intersection(cell);
+        if (part.isEmpty()) continue;
+        gfx::IntRect& d = layer->dirty[*it];
+        d = d.isEmpty() ? part : d.unionRect(part);
+      }
+      ++it;
+    }
+    layer->spec = spec;
+    layer->list = segment.list;
+    layer->margin = backdropReach(*segment.list, dsf_);
+    specs.push_back(spec);
+    next.push_back(std::move(layer));
+  }
+  // Layers that are gone (or changed kind) take their tiles with them.
+  for (auto& old : layers_)
+    if (old)
+      for (const auto& [row, column] : old->tiles) {
+        drops_.push_back({old->spec.id, column, row});
+        bytes_ -= static_cast<int64_t>(tile_.width) * tile_.height * 4;
+        patchesStale_ = true;
+      }
+  if (scroll.y != lastScroll_.y || scroll.x != lastScroll_.x) lastDirection_ = scroll - lastScroll_;
+  lastScroll_ = scroll;
+  layers_ = std::move(next);
+  specs_ = std::move(specs);
+  return true;
+}
+
+double LayerTreeHost::priority(const Layer& l, int column, int row) const {
+  const gfx::IntRect v = visibleIn(l, priorityOffset_), c = tileRect(column, row);
+  const int dx = std::max({0, v.x - c.right(), c.x - v.right()}), dy = std::max({0, v.y - c.bottom(), c.y - v.bottom()});
+  double d = std::max(dx, dy);
+  // cc's TilePriority: the tiles the scroll is heading for come before those it leaves behind.
+  if ((lastDirection_.y > 0 && c.y >= v.bottom()) || (lastDirection_.y < 0 && c.bottom() <= v.y)) d *= 0.5;
+  return d;
+}
+
+void LayerTreeHost::evictFor(Commit& c, const Layer& keepLayer) {
+  const int64_t tileBytes = static_cast<int64_t>(tile_.width) * tile_.height * 4;
+  while (bytes_ + tileBytes > kTileBudgetBytes) {
+    Layer* worst = nullptr;
+    std::pair<int, int> worstTile;
+    double worstPriority = 0;
+    for (auto& l : layers_)
+      for (const auto& t : l->tiles) {
+        const double p = priority(*l, t.second, t.first);
+        if (p > worstPriority) worst = l.get(), worstTile = t, worstPriority = p;
+      }
+    if (!worst) return;   // everything held is visible: the budget gives way
+    (void)keepLayer;
+    c.tiles.push_back({{worst->spec.id, worstTile.second, worstTile.first}, {}});
+    worst->tiles.erase(worstTile);
+    bytes_ -= tileBytes;
+  }
+}
+
+void LayerTreeHost::rasterTile(Layer& l, int column, int row, Commit& c, std::optional<gfx::IntRect> part) {
+  const double start = monotonicNow();
+  const bool whole = !part;
+  const gfx::IntRect cell = part ? *part : tileRect(column, row);
+  const int m = l.margin;
+  const gfx::IntSize size(cell.width + 2 * m, cell.height + 2 * m);
+  if (!scratch_ || scratch_->pixelWidth() != size.width || scratch_->pixelHeight() != size.height) {
+    scratchExt_.reset();
+    scratch_ = std::make_unique<::Canvas>(::Canvas::createVirtual(size.width, size.height));
+    scratchExt_ = std::make_unique<gfx::ExtCanvas>(*scratch_);
+  }
+  if (!l.spec.opaque) scratchExt_->clear(gfx::Color::transparent());
+  paint::RasterOptions options;
+  options.deviceScaleFactor = dsf_;
+  options.origin = gfx::IntPoint(cell.x - m, cell.y - m);
+  options.baseBackground = l.spec.opaque ? gfx::Color::white() : gfx::Color::transparent();
+  paint::rasterize(*l.list, *scratchExt_, options);
+  TileUpdate t;
+  t.key = {l.spec.id, column, row};
+  t.pixels.rect = cell;
+  t.pixels.rgba.resize(static_cast<size_t>(cell.width) * cell.height * 4);
+  const uint8_t* pixels = scratch_->pixelData();
+  const size_t stride = static_cast<size_t>(size.width) * 4, rowBytes = static_cast<size_t>(cell.width) * 4;
+  for (int y = 0; y < cell.height; ++y)
+    std::memcpy(t.pixels.rgba.data() + static_cast<size_t>(y) * rowBytes, pixels + static_cast<size_t>(y + m) * stride + static_cast<size_t>(m) * 4, rowBytes);
+  c.tiles.push_back(std::move(t));
+  l.dirty.erase({row, column});
+  if (whole && l.tiles.insert({row, column}).second) bytes_ += static_cast<int64_t>(tile_.width) * tile_.height * 4;
+  ++(l.spec.kind == LayerKind::Scrollbar ? counters_.scrollbarTiles : counters_.tiles);
+  counters_.pixels += static_cast<uint64_t>(cell.width) * cell.height;
+  counters_.ms += (monotonicNow() - start) * 1000.0;
+}
+
+void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayList& reference) {
+  c.layered = true;
+  c.tileSize = tile_;
+  c.layers = specs_;
+  for (const TileKey& k : drops_) c.tiles.push_back({k, {}});
+  drops_.clear();
+  // What the commit needs: every tile of the layers above the bottom one (they are small and the patches assume them), and
+  // the bottom layer's tiles visible where the compositor is now (cc's tiles required for activation).
+  for (auto& l : layers_) {
+    // The bottom layer's tiles visible at the committed offset and where the compositor is (two places while it is ahead).
+    std::vector<gfx::IntRect> needs = {l->spec.bounds};
+    if (l->spec.opaque) needs = {l->spec.bounds.intersection(visibleIn(*l, scroll)), l->spec.bounds.intersection(visibleIn(*l, priorityOffset_))};
+    // Changed tiles: the changed part again (cc's partial raster), or, far from the viewport with much changed, dropped.
+    for (auto it = l->dirty.begin(); it != l->dirty.end();) {
+      const auto [row, column] = it->first;
+      const gfx::IntRect part = it->second;
+      ++it;
+      const gfx::IntRect cell = tileRect(column, row);
+      const bool visible = std::any_of(needs.begin(), needs.end(), [&](const gfx::IntRect& n) { return cell.intersects(n); });
+      if (visible || static_cast<int64_t>(part.width) * part.height * 4 < static_cast<int64_t>(cell.width) * cell.height) {
+        rasterTile(*l, column, row, c, part);
+      } else {
+        c.tiles.push_back({{l->spec.id, column, row}, {}});
+        l->tiles.erase({row, column});
+        l->dirty.erase({row, column});
+        bytes_ -= static_cast<int64_t>(tile_.width) * tile_.height * 4;
+      }
+    }
+    for (const gfx::IntRect& n : needs) {
+      if (n.isEmpty()) continue;
+      for (int row = n.y / tile_.height - (n.y < 0); row * tile_.height < n.bottom(); ++row)
+        for (int column = n.x / tile_.width - (n.x < 0); column * tile_.width < n.right(); ++column)
+          if (!l->tiles.count({row, column})) {
+            evictFor(c, *l);
+            rasterTile(*l, column, row, c);
+          }
+    }
+  }
+  // The patches: a full repaint at `scroll` over every layer above the bottom one, exact where those layers blend.
+  c.keepPatches = !patchesStale_ && scroll == lastPatchScroll_;
+  if (c.keepPatches) return;
+  std::vector<gfx::IntRect> region;
+  const gfx::IntRect page(gfx::IntPoint(), viewport_);
+  for (size_t i = 1; i < layers_.size(); ++i) {
+    const gfx::IntRect r = layers_[i]->spec.bounds.moved(layerOffset(layers_[i]->spec, scroll, dsf_)).intersection(page);
+    if (!r.isEmpty()) region.push_back(r);
+  }
+  mergeRects(region, 4);
+  for (const gfx::IntRect& r : region) {
+    ::Canvas canvas = ::Canvas::createVirtual(r.width, r.height);
+    gfx::ExtCanvas ext(canvas);
+    paint::RasterOptions options;
+    options.deviceScaleFactor = dsf_;
+    options.origin = r.origin();
+    paint::rasterize(reference, ext, options);
+    Pixels p;
+    p.rect = r;
+    p.rgba.assign(canvas.pixelData(), canvas.pixelData() + static_cast<size_t>(r.width) * r.height * 4);
+    c.patches.push_back(std::move(p));
+  }
+  patchesStale_ = false;
+  lastPatchScroll_ = scroll;
+}
+
+bool LayerTreeHost::nextAhead(Layer*& layer, int& column, int& row) {
+  layer = nullptr;
+  double best = 0;
+  const int64_t tileBytes = static_cast<int64_t>(tile_.width) * tile_.height * 4;
+  for (auto& l : layers_) {
+    const gfx::IntRect b = l->spec.bounds;
+    if (b.isEmpty()) continue;
+    for (int r = b.y / tile_.height - (b.y < 0); r * tile_.height < b.bottom(); ++r)
+      for (int col = b.x / tile_.width - (b.x < 0); col * tile_.width < b.right(); ++col) {
+        if (l->tiles.count({r, col})) continue;
+        const double p = priority(*l, col, r);
+        if (!layer || p < best) layer = l.get(), column = col, row = r, best = p;
+      }
+  }
+  if (!layer) return false;
+  if (bytes_ + tileBytes <= kTileBudgetBytes) return true;
+  // Full: only a tile nearer than the farthest one held is worth an eviction.
+  for (auto& l : layers_)
+    for (const auto& t : l->tiles)
+      if (priority(*l, t.second, t.first) > best) return true;
+  layer = nullptr;
+  return false;
+}
+
+bool LayerTreeHost::hasPendingRaster() {
+  Layer* layer;
+  int column, row;
+  return nextAhead(layer, column, row);
+}
+
+bool LayerTreeHost::rasterAhead(Commit& c) {
+  Layer* layer;
+  int column, row;
+  c.tileSize = tile_;
+  if (!nextAhead(layer, column, row)) return false;
+  evictFor(c, *layer);
+  rasterTile(*layer, column, row, c);
+  return true;
+}
+
+LayerTreeHost::Counters LayerTreeHost::takeCounters() {
+  Counters out = counters_;
+  counters_ = Counters();
+  return out;
+}
+
+}  // namespace web::browser::compositor

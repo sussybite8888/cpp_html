@@ -12,6 +12,7 @@
 
 #include "canvas.h"
 #include "gfx/canvas_ext.h"
+#include "paint/property_trees.h"
 
 namespace web::browser {
 
@@ -699,6 +700,23 @@ void DisplayListDamage::addBackdropExtents(std::vector<gfx::Rect>& css, std::ini
       break;
     }
   }
+}
+
+std::vector<gfx::Rect> DisplayListDamage::changedRects(RefPtr<const DisplayList> next) {
+  if (!next) return {};
+  fingerprintCache().clear();
+  Walk now = walk(*next, paint::infiniteRect(), nullptr);
+  std::vector<gfx::Rect> css;
+  if (!previous_) {
+    css.push_back(paint::infiniteRect());
+  } else {
+    diff(previousWalk_, now, css);
+    addBackdropExtents(css, {&previousWalk_, &now});
+  }
+  fingerprintCache().clear();
+  previous_ = std::move(next);
+  previousWalk_ = std::move(now);
+  return css;
 }
 
 DamageResult DisplayListDamage::update(RefPtr<const DisplayList> next, gfx::IntSize viewportCss, float dsf, std::optional<gfx::Point> rootScroll) {

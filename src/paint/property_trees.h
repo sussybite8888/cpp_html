@@ -48,6 +48,8 @@ struct TransformNode {
   // updates the offset in place (PropertyTrees::updateScrollOffsets); there is one for every sticky box, even at offset 0.
   const layout::StickyConstraints* sticky = nullptr;
   bool stickyToViewport = false;            // its scroll container is the viewport: the compositor moves it (compositor.md §3)
+  // An anchor-scroll translation (CSS Anchor Positioning 1 §3.5): the box whose AnchorScrollData it follows, likewise in place.
+  const layout::LayoutBox* anchorScrollBox = nullptr;
 };
 struct ClipNode {
   uint32_t parent = 0;
@@ -128,9 +130,11 @@ class PropertyTrees {
   // kViewportScrollTranslation = the viewport's scroll translation, under which document content paints.
   static constexpr uint32_t kViewportScrollTranslation = 1;
 
-  // Brings every scroll translation and sticky translation up to date with the scroll offsets of the ScrollableAreas, in
-  // place: a scroll needs no rebuild (Blink updates only the scroll translation node). True when anything moved.
-  bool updateScrollOffsets();
+  // Brings every scroll translation, sticky translation and anchor-scroll translation up to date with the scroll offsets of
+  // the ScrollableAreas, in place: a scroll needs no rebuild (Blink updates only the scroll translation node). Returns
+  // kScrollMoved and/or kAnchorMoved (an anchored box moved: what the compositor recorded for it is stale), 0 for nothing.
+  static constexpr int kScrollMoved = 1, kAnchorMoved = 2;
+  int updateScrollOffsets();
   // Paint for the compositor records the scrolling contents with the viewport scrolled to `offset` (zero: document space);
   // hit testing and geometry need the real offset back afterwards (Frame does both).
   void setViewportScrollTranslation(gfx::Point offset);

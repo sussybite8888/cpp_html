@@ -40,5 +40,8 @@ gfx::Path textClipPath(const layout::PhysicalBoxFragment&, layout::PhysicalOffse
 
 // The viewport rectangle in the current transform space (the positioning area of background-attachment: fixed).
 gfx::Rect viewportInLocalSpace(const PaintContext&);
+// What of the canvas can ever be visible, in the current transform space: the viewport, or the whole document when painting
+// for the compositor (every scroll offset).
+gfx::Rect canvasAreaInLocalSpace(const PaintContext&);
 
 }  // namespace web::paint::box

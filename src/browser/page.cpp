@@ -448,8 +448,10 @@ void Page::updateRendering(double frameTimeMs) {
   }
   // A frame only runs when something changed, and not every change passes through Frame::scheduleRenderingUpdate (a
   // decoded image): an interactive frame repaints (with the property trees of the last pre-paint unless style or layout
-  // changed; scroll offsets are updated in place); the client diffs for damage.
-  mainFrame_->invalidatePaint();
+  // changed; scroll offsets are updated in place); the client diffs for damage. After compositor scrolls alone the frame
+  // knows what is stale (a composited paint only re-records its scrollbar).
+  if (!skipPaintInvalidation_) mainFrame_->invalidatePaint();
+  skipPaintInvalidation_ = false;
   mainFrame_->updateLifecycle(LifecycleTarget::PrePaint);
   lap(times.prePaint);
   mainFrame_->updateLifecycle(LifecycleTarget::Paint);

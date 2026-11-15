@@ -89,7 +89,10 @@ void applyClip(DisplayListBuilder& b, const LayerClip& c) {
 gfx::Rect positioningAreaFor(PaintContext& ctx, const layout::PhysicalBoxFragment& f, const BoxGeometry& g,
                              const style::ComputedStyle& s, const style::FillLayer& layer, const BackgroundOptions& options) {
   if (options.positioningArea) return *options.positioningArea;
-  if (layer.attachment == style::FillAttachment::Fixed) return viewportInLocalSpace(ctx);   // §2.10: the viewport
+  if (layer.attachment == style::FillAttachment::Fixed) {   // §2.10: the viewport
+    if (ctx.compositing()) ctx.noteScrollDependentPaint();
+    return viewportInLocalSpace(ctx);
+  }
   if (layer.attachment == style::FillAttachment::Local) {
     // Local backgrounds scroll with the content of a scroll container: the origin box is the scrollable overflow area.
     const layout::LayoutObject* o = f.layoutObject();
@@ -241,6 +244,12 @@ TileGeometry computeTileGeometry(const style::FillLayer& l, const gfx::Intrinsic
   out.tile = gfx::Rect(area.x + ox, area.y + oy, w, h);
   out.spacing = gfx::Size(sx, sy);
   return out;
+}
+
+gfx::Rect canvasAreaInLocalSpace(const PaintContext& ctx) {
+  if (!ctx.compositing()) return viewportInLocalSpace(ctx);
+  std::optional<gfx::Transform> inverse = ctx.trees().transformToAncestor(ctx.state().transform, 0).inverse();
+  return inverse ? inverse->mapRect(ctx.options().canvasRect) : ctx.options().canvasRect;
 }
 
 gfx::Rect viewportInLocalSpace(const PaintContext& ctx) {

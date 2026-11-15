@@ -13,6 +13,8 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "base/ref_counted.h"
@@ -32,6 +34,8 @@ namespace web::paint {
 class DisplayList;
 class PaintLayerTree;
 class PropertyTrees;
+struct CompositedPaint;
+struct PaintOptions;
 }  // namespace web::paint
 namespace web::js {
 class Realm;
@@ -100,11 +104,32 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   // property trees stay ("only paint is stale"): they are rebuilt only when style or layout changed, and a scroll updates
   // their offsets in place.
   void invalidatePaint();
+  // A scroll offset moved (ScrollManager): a frame is wanted and pre-paint brings the trees to the new offset, but nothing
+  // painted is stale by that alone (a composited paint does not depend on the offset; an ordinary one is repainted because
+  // pre-paint saw the offset move). The hover state follows the content that moved under the mouse once scrolling pauses.
+  void scrollOffsetChanged();
   // paint::HitTestTreeSource (installed by Page): this frame's PaintLayerTree and PropertyTrees at PrePaint with current scroll
   // offsets, so hit tests do not build their own. False while the frame is inside its lifecycle or cannot reach PrePaint.
   bool treesForHitTest(const paint::PaintLayerTree*& layers, const paint::PropertyTrees*& trees);
   // Full-page capture: the next Paint covers this rectangle (root space CSS px) instead of the viewport; empty = no capture.
   void setCaptureRect(const gfx::Rect& rect) { captureRect_ = rect; }
+  // Compositing (docs/design/compositor.md §3), main frame only. While on, Paint records for the compositor
+  // (paint::paintDocumentForCompositing: layers, the viewport scroll at zero) for an interest rect chosen after layout as
+  // Blink's CullRectUpdater does: the viewport expanded by `expansion` CSS px each way within the scrollable extent, on whole
+  // cells of `grid` (the tiles), chosen again only when the viewport comes within `reRecordMargin` of its edge.
+  // displayList() is the layers composed at the scroll offset; when only scroll offsets changed since, Paint re-records the
+  // scrollbar alone and composes again. A frame the compositor cannot take paints the ordinary way and says why in
+  // compositingReason() until its style or layout changes.
+  struct CompositingPolicy {
+    float expansion = 4000, reRecordMargin = 1000;
+    gfx::Size grid;
+  };
+  void setCompositing(std::optional<CompositingPolicy>);
+  const gfx::Rect& interestRect() const { return interestRect_; }
+  const paint::CompositedPaint* compositedPaint() const { return composited_.get(); }   // null: the last paint was ordinary
+  const paint::PropertyTrees& propertyTrees() const { return *trees_; }
+  const std::string& compositingReason() const { return compositingReason_; }
+  uint64_t paintCount() const { return paintCount_; }   // full paints so far (html_view --bench: a scroll paints nothing)
   // Where this child frame's document origin lies in its parent's document (the owner's content box); (0, 0) without one.
   gfx::Point ownerContentOrigin() const;
   // HTML §7.3 the browsing context's target name; survives navigations (from the owner's `name` when created).
@@ -190,6 +215,15 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   std::unique_ptr<paint::PaintLayerTree> layers_;
   std::unique_ptr<paint::PropertyTrees> trees_;
   bool prePaintValid_ = false;  // layers_ and trees_ match style and layout (scroll offsets are synced in place)
+  bool paintInvalidated_ = true;  // something besides scroll offsets changed since the last full paint
+  bool paintComposited(paint::PaintOptions&);
+  void chooseInterestRect();
+  std::optional<CompositingPolicy> compositing_;
+  gfx::Rect interestRect_, compositedInterest_;
+  std::unique_ptr<paint::CompositedPaint> composited_;
+  std::string compositingReason_;
+  bool compositingBlocked_ = false;  // the reason holds until style or layout changes
+  uint64_t paintCount_ = 0;
   RefPtr<const paint::DisplayList> displayList_;
   DocumentLifecycle lifecycle_ = DocumentLifecycle::Inactive;
   bool layoutTreeBuilt_ = false, sheetsNeedUpdate_ = true, inLifecycle_ = false, detached_ = false;

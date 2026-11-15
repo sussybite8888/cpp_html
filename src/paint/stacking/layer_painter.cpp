@@ -7,6 +7,8 @@
 // and only then the z-index 0 / auto and positive z-order layers, so a positioned child covers an ancestor's outline.
 #include "paint/stacking/layer_painter.h"
 
+#include "paint/compositing.h"
+
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -343,7 +345,7 @@ void paintCanvasBackgroundImages(PaintContext& ctx) {
     options.paintColor = false;
     gfx::Rect rootRect = box::snappedRect(p->paintOffset - (layout::fragmentOffsetInRoot(sourceBox, 0) - layout::fragmentOffsetInRoot(rootBox, 0)), rootBox.size());
     options.positioningArea = rootRect;
-    options.paintingArea = box::viewportInLocalSpace(ctx).unionRect(rootRect);
+    options.paintingArea = box::canvasAreaInLocalSpace(ctx).unionRect(rootRect);
     box::paintBackground(ctx, *fragment, p->paintOffset, box::computeBoxGeometry(*fragment, p->paintOffset, s), s, s.color().resolve(gfx::Color::black()), options);
   } else {
     paintSelf(*fragment, p->paintOffset, PaintPhase::BlockBackground, ctx);
@@ -390,7 +392,12 @@ void paintBoxLayerContents(const PaintLayer& layer, const BoxPaintProperties& pr
   if (isRoot) {
     // (j) the top layer, in top-layer order, above everything else (CSS Position 4): each ::backdrop, then its element.
     for (const PaintLayer* top : ctx.layers().topLayerList()) paintLayer(*top, ctx);
-    if (const PhysicalBoxFragment* f = box.firstFragment()) paintSelf(*f, PhysicalOffset{}, PaintPhase::Overlay, ctx);
+    if (const PhysicalBoxFragment* f = box.firstFragment()) {
+      // The viewport's scrollbar is a layer of its own for the compositor, which moves the thumb (compositor.md §3).
+      ctx.builder().setSegmentOverride(SegmentKey{SegmentKind::Scrollbar, 0}.encode());
+      paintSelf(*f, PhysicalOffset{}, PaintPhase::Overlay, ctx);
+      ctx.builder().setSegmentOverride(std::nullopt);
+    }
   }
 }
 

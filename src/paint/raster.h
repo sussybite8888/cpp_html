@@ -15,6 +15,9 @@ namespace web::paint {
 struct RasterOptions {
   float deviceScaleFactor = 1;
   gfx::IntRect damage;                              // device px; empty = everything
+  // Device px of the list's space at the canvas's (0, 0): a tile of a larger surface (the compositor's tiles and patches).
+  // Raster is translation-invariant at whole device px, so a tile equals that part of the whole surface.
+  gfx::IntPoint origin;
   gfx::Color baseBackground = gfx::Color::white();  // painted under everything (transparent = none)
   bool textContrastBoost = true;
   bool exactCoverage = true;   // exact-area rasteriser for glyphs and small paths (gfx-raster-core)

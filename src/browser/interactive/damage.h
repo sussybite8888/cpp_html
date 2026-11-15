@@ -45,6 +45,10 @@ class DisplayListDamage {
   // whole viewport even where no single transform item says so.
   DamageResult update(RefPtr<const paint::DisplayList> next, gfx::IntSize viewportCss, float deviceScaleFactor,
                       std::optional<gfx::Point> rootScroll = std::nullopt);
+  // A composited layer's invalidation (compositor.md §4): the CSS px rectangles, in the list's own space, where `next` draws
+  // differently from the list given last time (everything the first time). Nothing is clipped to a viewport: a layer's tiles
+  // cover what was recorded, and an item the interest rect newly takes in or leaves out is a change where it is.
+  std::vector<gfx::Rect> changedRects(RefPtr<const paint::DisplayList> next);
   // The surface was lost or cleared: the next update repaints everything.
   void reset();
   bool hasPrevious() const { return previous_ != nullptr; }

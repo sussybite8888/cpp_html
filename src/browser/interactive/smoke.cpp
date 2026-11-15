@@ -247,13 +247,16 @@ struct Runner {
     check(static_cast<OffscreenPresenter*>(w.presenter())->cursor().cursor == SDL_SYSTEM_CURSOR_HAND, "the hand cursor is set");
     expectSurfaceMatchesRepaint("hover");
 
-    // The stats before the scroll, to see that scrolling moves pixels instead of painting them again.
-    const uint64_t blitsBefore = w.stats().scrollBlits;
+    // The stats before the scroll, to see that scrolling moves pixels instead of painting them again: the compositor's layers
+    // move without a paint (docs/design/compositor.md), or the flat page's pixels are blitted.
+    const uint64_t blitsBefore = w.stats().scrollBlits, paintsBefore = w.stats().scrollOnlyPaints;
+    const bool layered = w.compositor() && w.compositor()->isLayered();
     wheel(-3, 400, 300);
     settleScroll();
     check(scrollY() > 0, "the wheel scrolls", "scrollY " + std::to_string(scrollY()));
     expectSurfaceMatchesRepaint("scrolling");
-    check(w.stats().scrollBlits > blitsBefore, "scrolling moved pixels instead of repainting everything", "last damage " + std::to_string(w.stats().lastDamageArea) + " px");
+    check(layered ? w.stats().scrollOnlyPaints == paintsBefore : w.stats().scrollBlits > blitsBefore,
+          "scrolling moved pixels instead of repainting everything", "last damage " + std::to_string(w.stats().lastDamageArea) + " px");
     wheel(3, 400, 300);
     settleScroll();
     check(scrollY() == 0, "scrolling back reaches the top", "scrollY " + std::to_string(scrollY()));

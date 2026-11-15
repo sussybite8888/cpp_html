@@ -32,9 +32,25 @@ void PaintContext::updateLocalCull() {
     return;
   }
   localCull_ = trees_.clipRectInTransformSpace(state_.clip, state_.transform);
-  if (!options_.cullRect.isEmpty()) {
+  gfx::Rect cull = options_.cullRect;
+  if (compositing()) {
+    // Blink's CullRectUpdater: what scrolls with the viewport is recorded for the interest rect around it; what sticks
+    // travels with the scroll, so it is not culled; what is fixed to the viewport is culled to the viewport.
+    for (uint32_t n = state_.transform, guard = 0; guard < 4096; n = trees_.transform(n).parent, ++guard) {
+      if (n == PropertyTrees::kViewportScrollTranslation) {
+        cull = options_.interestRect;
+        break;
+      }
+      if (trees_.transform(n).stickyToViewport) {
+        cull = gfx::Rect();
+        break;
+      }
+      if (n == 0) break;
+    }
+  }
+  if (!cull.isEmpty()) {
     std::optional<gfx::Transform> inverse = trees_.transformToAncestor(state_.transform, 0).inverse();
-    localCull_ = localCull_.intersection(inverse ? inverse->mapRect(options_.cullRect) : options_.cullRect);
+    localCull_ = localCull_.intersection(inverse ? inverse->mapRect(cull) : cull);
   }
   cullCache_[key] = localCull_;
 }
@@ -87,6 +103,38 @@ const layout::LayoutObject* canvasBackgroundSource(const layout::LayoutView& vie
 
 }  // namespace
 
+void paintDocumentContents(const layout::LayoutView& view, const PaintLayerTree& layers, const PropertyTrees& trees, PaintContext& ctx,
+                           gfx::Color* canvasColor) {
+  DisplayListBuilder& builder = ctx.builder();
+  const PaintOptions& options = ctx.options();
+  gfx::Color background = gfx::Color::transparent();
+  ctx.setCanvasBackgroundSource(canvasBackgroundSource(view, background));
+  if (canvasColor) *canvasColor = background.isTransparent() ? gfx::Color::white() : background;
+  if (!background.isTransparent() || ctx.compositing()) {
+    // The canvas is infinite; the viewport (in viewport space, unscrolled) is all of it that can be visible. For the compositor
+    // it is filled in the scrolling contents over the whole document (white where it is transparent: the same pixels over the
+    // white base), one item that does not change as the interest rect moves.
+    gfx::Rect canvas(0, 0, view.viewportSize().width.toFloat(), view.viewportSize().height.toFloat());
+    if (!options.cullRect.isEmpty()) canvas = canvas.unionRect(options.cullRect);
+    PropertyTreeState state;
+    if (ctx.compositing()) {
+      canvas = options.canvasRect;
+      if (const BoxPaintProperties* p = trees.propertiesFor(view)) state = p->contents;
+      if (background.isTransparent()) background = gfx::Color::white();
+    }
+    auto fillCanvas = [&builder, &ctx, canvas, background, state] {
+      ctx.setState(state);
+      builder.fillRect(canvas, gfx::Paint::solid(background));
+    };
+    // The root element's effect group, if any, wraps the fill (see paintLayerInGroup).
+    const layout::LayoutObject* rootObject = view.document().documentElement() ? view.document().documentElement()->layoutObject() : nullptr;
+    const BoxPaintProperties* rootProps = rootObject ? trees.propertiesFor(*rootObject) : nullptr;
+    if (rootProps && rootProps->ownEffect && layers.layerOwnedBy(*rootObject)) ctx.setPendingCanvasBackground(fillCanvas);
+    else fillCanvas();
+  }
+  paintLayer(layers.root(), ctx);
+}
+
 RefPtr<const DisplayList> paintDocument(const layout::LayoutView& view, const PaintLayerTree& layers,
                                         const PropertyTrees& trees, const PaintOptions& options) {
   DisplayListBuilder builder(&trees, options.cullRect);
@@ -99,23 +147,7 @@ RefPtr<const DisplayList> paintDocument(const layout::LayoutView& view, const Pa
     group.isolate = true;
     builder.beginLayer(std::move(group));
   }
-  gfx::Color background = gfx::Color::transparent();
-  ctx.setCanvasBackgroundSource(canvasBackgroundSource(view, background));
-  if (!background.isTransparent()) {
-    // The canvas is infinite; the viewport (in viewport space, unscrolled) is all of it that can be visible.
-    gfx::Rect canvas(0, 0, view.viewportSize().width.toFloat(), view.viewportSize().height.toFloat());
-    if (!options.cullRect.isEmpty()) canvas = canvas.unionRect(options.cullRect);
-    auto fillCanvas = [&builder, &ctx, canvas, background] {
-      ctx.setState(PropertyTreeState{});
-      builder.fillRect(canvas, gfx::Paint::solid(background));
-    };
-    // The root element's effect group, if any, wraps the fill (see paintLayerInGroup).
-    const layout::LayoutObject* rootObject = view.document().documentElement() ? view.document().documentElement()->layoutObject() : nullptr;
-    const BoxPaintProperties* rootProps = rootObject ? trees.propertiesFor(*rootObject) : nullptr;
-    if (rootProps && rootProps->ownEffect && layers.layerOwnedBy(*rootObject)) ctx.setPendingCanvasBackground(fillCanvas);
-    else fillCanvas();
-  }
-  paintLayer(layers.root(), ctx);
+  paintDocumentContents(view, layers, trees, ctx, nullptr);
   if (isolateRoot) builder.endLayer();
   return builder.finish();
 }

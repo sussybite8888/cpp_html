@@ -20,6 +20,7 @@
 
 #include "base/exception_state.h"
 #include "browser/focus/focus_controller.h"
+#include "browser/rendering.h"
 #include "browser/frame.h"
 #include "browser/page.h"
 #include "browser/scroll/scroll_manager.h"
@@ -664,6 +665,21 @@ void EventHandler::updateHoverAfterLayout() {
   fakeMoveQueued_ = true;  // runs from the next rendering update (FocusController's step-3 hook)
 }
 
+void EventHandler::updateHoverAfterScroll() {
+  if (!hasMousePosition_ || !mouseInside_ || frame_.isDetached()) return;
+  constexpr double kFakeMouseMoveAfterScroll = 0.1;
+  EventLoop& loop = frame_.eventLoop();
+  if (hoverAfterScrollTimer_) loop.cancelTimer(hoverAfterScrollTimer_);
+  std::weak_ptr<bool> alive = alive_;
+  hoverAfterScrollTimer_ = loop.postDelayedTask(TaskSource::UserInteraction, kFakeMouseMoveAfterScroll, [this, alive] {
+    if (alive.expired()) return;
+    hoverAfterScrollTimer_ = 0;
+    if (frame_.isDetached()) return;
+    updateHoverAfterLayout();
+    frame_.page().renderingScheduler().scheduleFrame();
+  });
+}
+
 void EventHandler::runPendingHoverUpdate() {
   if (!fakeMoveQueued_) return;
   fakeMoveQueued_ = false;
@@ -691,7 +707,11 @@ void EventHandler::runPendingHoverUpdate() {
 
 // --- wheel ---------------------------------------------------------------------------------------------------------
 
-bool EventHandler::handleWheel(const PlatformWheelEvent& input) {
+void EventHandler::dispatchCompositorWheel(const PlatformWheelEvent& input) { handleWheelInternal(input, true); }
+
+bool EventHandler::handleWheel(const PlatformWheelEvent& input) { return handleWheelInternal(input, false); }
+
+bool EventHandler::handleWheelInternal(const PlatformWheelEvent& input, bool scrolledByCompositor) {
   RefPtr<dom::Document> doc = frame_.document();
   if (!doc || frame_.isDetached() || frame_.page().isTornDown()) return false;
   if (!std::isfinite(input.deltaX) || !std::isfinite(input.deltaY) || !std::isfinite(input.position.x) ||
@@ -705,7 +725,7 @@ bool EventHandler::handleWheel(const PlatformWheelEvent& input) {
   if (child) {
     PlatformWheelEvent inner = input;
     inner.position = childPosition;
-    return child->eventHandler().handleWheel(inner);
+    return child->eventHandler().handleWheelInternal(inner, scrolledByCompositor);
   }
   if (!target) return false;
   // UI Events §4.4: deltas in pixels (Chrome reports DOM_DELTA_PIXEL; a notch is 40 px here, ScrollManager's line).
@@ -749,6 +769,10 @@ bool EventHandler::handleWheel(const PlatformWheelEvent& input) {
     return at.dispatchEvent(*event);
   };
   ScrollManager& scroller = frame_.page().scrollManager();
+  if (scrolledByCompositor) {
+    dispatchWheel(*target, false);
+    return false;
+  }
   if (blocking(*target)) {
     if (!dispatchWheel(*target, true)) return true;
     if (alive.expired() || frame_.isDetached()) return true;

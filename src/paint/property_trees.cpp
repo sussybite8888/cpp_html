@@ -74,15 +74,23 @@ void PropertyTrees::recomputeToRoot() {
   }
 }
 
-bool PropertyTrees::updateScrollOffsets() {
-  bool changed = false;
+int PropertyTrees::updateScrollOffsets() {
+  int changed = 0;
   for (TransformNode& t : transforms_) {
     if (t.scrollNode && t.scrollNode < scrolls_.size()) {
       ScrollNode& scroll = scrolls_[t.scrollNode];
       if (!scroll.area || scroll.area->scrollOffset() == scroll.offset) continue;
       scroll.offset = scroll.area->scrollOffset();
       t.matrix = gfx::Transform::translation(-scroll.offset.x, -scroll.offset.y);
-      changed = true;
+      changed |= kScrollMoved;
+    } else if (t.anchorScrollBox) {
+      // A scroll updates the snapshot (ScrollManager: layout::updateAnchorScrollOffsets); the translation follows it.
+      const layout::AnchorScrollData* data = t.anchorScrollBox->anchorScrollData();
+      const layout::PhysicalOffset by = data ? data->accumulatedScrollOffset : layout::PhysicalOffset();
+      const gfx::Transform m = gfx::Transform::translation(-by.left.toDouble(), -by.top.toDouble());
+      if (m.columnMajor() == t.matrix.columnMajor()) continue;
+      t.matrix = m;
+      changed |= kAnchorMoved;
     } else if (t.sticky) {
       // CSS Position 3 §3.4: the stick offset follows the scroll offset of the sticky box's scroll container.
       const layout::LayoutBox* container = t.sticky->scrollContainer;
@@ -91,7 +99,7 @@ bool PropertyTrees::updateScrollOffsets() {
       const gfx::Transform m = gfx::Transform::translation(stick.left.toDouble(), stick.top.toDouble());
       if (m.columnMajor() == t.matrix.columnMajor()) continue;
       t.matrix = m;
-      changed = true;
+      changed |= kScrollMoved;
     }
   }
   if (changed) recomputeToRoot();
@@ -266,8 +274,10 @@ class Builder {
   // CSS Anchor Positioning 1 scroll compensation: an anchored box follows the snapshotted scroll of the scrollers around its anchor.
   void addAnchorScrollTranslation(const layout::LayoutBox& box, BoxPaintProperties& props) {
     const layout::AnchorScrollData* data = box.anchorScrollData();
-    if (!data || (data->accumulatedScrollOffset.left == layout::LayoutUnit() && data->accumulatedScrollOffset.top == layout::LayoutUnit())) return;
+    if (!data) return;
+    // A node even at offset 0, so a scroll can move it in place (updateScrollOffsets).
     props.ownSticky = props.local.transform = addTranslation(props.local.transform, {-data->accumulatedScrollOffset.left, -data->accumulatedScrollOffset.top});
+    trees_.mutableTransform(props.ownSticky).anchorScrollBox = &box;
   }
 
   // CSS Transforms 1 §6 / 2 §6: the box's transform about its transform-origin, in its border-box space. As Blink's

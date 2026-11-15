@@ -96,6 +96,11 @@ class ScrollManager {
   // The default action of an arrow, Page Up/Down, Home, End or Space key: scrolls the scroll container of `focused` (the
   // viewport without focus) and chains like the wheel.
   bool scrollForKey(Frame&, dom::Element* focused, KeyScroll key);
+  // The compositor scrolled the frame's viewport by `delta` (docs/design/compositor.md §5): a user scroll applied at the start
+  // of the rendering update, so `scroll` fires in this update's scroll steps. A running animation of the viewport stops (the
+  // user took over). Unlike the other scrolls it does not mark the painted content stale: the compositor's layers already
+  // show it. True when the offset changed.
+  bool scrollFromCompositor(Frame&, gfx::Point delta);
 
   // --- rendering lifecycle --------------------------------------------------------------------------------------------
   // §8.4 step 5: advances the animations of `document`, applies pending anchoring and re-snapping, then fires the pending

@@ -198,6 +198,41 @@ void DisplayListBuilder::ensureState() {
   if (!transform.isIdentity()) push(TransformItem{transform});
 }
 
+RefPtr<const DisplayList> DisplayListBuilder::takeList() {
+  list_->bounds_ = scopes_.front().ink;
+  RefPtr<const DisplayList> out = list_;
+  list_ = makeRef<DisplayList>();
+  scopes_.front().ink = gfx::Rect();
+  scopes_.front().drawCount = 0;
+  clearApplied();
+  return out;
+}
+
+void DisplayListBuilder::cutSegment() {
+  if (!segmenter_) return;
+  const uint32_t key = override_ ? *override_ : segmenter_(requested_);
+  if (scopes_.size() > 1) {
+    if (segmentKey_ && key != *segmentKey_) mixed_ = true;
+    return;
+  }
+  // A painter's save block keeps one state, so it never needs a cut inside.
+  if (localSaveDepth_ > 0 || (segmentKey_ && key == *segmentKey_)) return;
+  if (segmentKey_ && !list_->items_.empty()) {
+    closeStateSave();
+    segments_.push_back({takeList(), *segmentKey_});
+  }
+  segmentKey_ = key;
+}
+
+std::vector<DisplayListBuilder::Segment> DisplayListBuilder::finishSegments() {
+  RefPtr<const DisplayList> last = finish();
+  if (segmentKey_ && !last->items().empty()) segments_.push_back({last, *segmentKey_});
+  std::vector<Segment> out = std::move(segments_);
+  segments_.clear();
+  segmentKey_.reset();
+  return out;
+}
+
 void DisplayListBuilder::pushDraw(DisplayItem item) {
   std::optional<gfx::Rect> local = drawItemBounds(item);
   gfx::Rect inPlane;
@@ -209,6 +244,7 @@ void DisplayListBuilder::pushDraw(DisplayItem item) {
       if (inPlane.isEmpty()) return;   // culled: entirely outside the conservative clip
     }
   }
+  cutSegment();
   ensureState();
   push(std::move(item));
   Scope& scope = scopes_.back();
@@ -217,6 +253,7 @@ void DisplayListBuilder::pushDraw(DisplayItem item) {
 }
 
 void DisplayListBuilder::save() {
+  cutSegment();
   ensureState();
   ++localSaveDepth_;
   localStack_.push_back(localTransform_);
@@ -244,6 +281,7 @@ void DisplayListBuilder::clipOutRoundedRect(const gfx::RoundedRect& r) { ensureS
 
 void DisplayListBuilder::beginLayer(LayerParams params, LayerPlacement placement) {
   while (localSaveDepth_ > 0) restore();
+  cutSegment();
   closeStateSave();
   const Scope& parent = scopes_.back();
   Scope scope;
@@ -387,12 +425,7 @@ RefPtr<const DisplayList> DisplayListBuilder::finish() {
   while (localSaveDepth_ > 0) restore();
   while (scopes_.size() > 1) endLayer();
   closeStateSave();
-  list_->bounds_ = scopes_.front().ink;
-  RefPtr<const DisplayList> out = list_;
-  list_ = makeRef<DisplayList>();
-  scopes_.front().ink = gfx::Rect();
-  scopes_.front().drawCount = 0;
-  clearApplied();
+  RefPtr<const DisplayList> out = takeList();
   requested_ = applied_;
   return out;
 }

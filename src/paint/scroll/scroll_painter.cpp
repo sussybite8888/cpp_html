@@ -9,6 +9,7 @@
 #include "layout/layout_object.h"
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"
+#include "paint/compositing.h"
 #include "paint/painters.h"
 #include "paint/property_trees.h"
 #include "style/computed_style.h"
@@ -19,13 +20,16 @@ namespace {
 
 constexpr float kThumbWidth = 7, kThinThumbWidth = 5, kEdgeInset = 2, kMinThumbLength = 18;
 
+// The thumb's length along a track of `track` px: the visible share of the content (at least kMinThumbLength).
+float thumbLength(float track, float visible, float content) { return std::clamp(track * visible / content, std::min(kMinThumbLength, track), track); }
+
 // One thumb along `length` of the scrollport: its size is the visible share of the content, its place the scrolled share.
 void paintThumb(DisplayListBuilder& builder, gfx::Rect port, bool vertical, float visible, float content, float offset, float minOffset, float width,
                 gfx::Color color) {
   if (!(content > visible + 0.5f) || !(visible > 0)) return;
   float track = (vertical ? port.height : port.width) - 2 * kEdgeInset;
   if (track <= 0) return;
-  float length = std::clamp(track * visible / content, std::min(kMinThumbLength, track), track);
+  float length = thumbLength(track, visible, content);
   float position = (offset - minOffset) / (content - visible) * (track - length);
   position = std::clamp(position, 0.0f, track - length);
   gfx::RoundedRect thumb;
@@ -80,6 +84,24 @@ void ScrollPainter::paintOverlay(const layout::PhysicalBoxFragment& f, layout::P
     paintThumb(ctx.builder(), port, true, visible.height.toFloat(), overflow.height().toFloat(), scroll.y, minimum.y, width, color);
   if (shows(overflowStyle.overflowX()))
     paintThumb(ctx.builder(), port, false, visible.width.toFloat(), overflow.width().toFloat(), scroll.x, minimum.x, width, color);
+}
+
+// What the compositor needs to move the viewport's vertical thumb along its track (compositing.h): the same geometry as
+// paintThumb, for the viewport's scrollport.
+std::optional<ViewportThumb> viewportThumb(const layout::LayoutView& view) {
+  const layout::ScrollableArea* area = view.scrollableArea();
+  if (!area) return std::nullopt;
+  const float visible = area->visibleSize().height.toFloat(), content = area->scrollableOverflowRect().height().toFloat();
+  const float track = view.viewportSize().height.toFloat() - 2 * kEdgeInset;
+  if (!(content > visible + 0.5f) || !(visible > 0) || track <= 0) return std::nullopt;
+  ViewportThumb t;
+  t.trackLength = track;
+  t.thumbLength = thumbLength(track, visible, content);
+  t.visible = visible;
+  t.content = content;
+  t.minOffset = area->minimumScrollOffset().y;
+  t.offset = area->scrollOffset().y;
+  return t;
 }
 
 }  // namespace web::paint

@@ -93,10 +93,16 @@ class EventHandler {
   // Each returns whether the page consumed the event (a listener cancelled it or a default action ran).
   bool handleMouse(const PlatformMouseEvent&);
   bool handleWheel(const PlatformWheelEvent&);
+  // A wheel the compositor already scrolled by (docs/design/compositor.md §5): the event is dispatched as not cancelable,
+  // as Chrome sends a wheel to the main thread when every listener on its path is passive, and nothing scrolls here.
+  void dispatchCompositorWheel(const PlatformWheelEvent&);
   bool handleKey(const PlatformKeyEvent&);
   bool handleComposition(const PlatformCompositionEvent&);
   // Hover after layout or scrolling moved content under a still mouse (Blink's fake mouse move): boundary events and
   // the hover chain only, from a task (never inside the lifecycle).
+  // Content scrolled under a still mouse: Blink moves the hover state with a fake mouse move once scrolling pauses (100 ms
+  // after the last scroll), not on every scroll frame, so a scroll restyles and repaints nothing by itself.
+  void updateHoverAfterScroll();
   void updateHoverAfterLayout();
   // Addition: the hover update updateHoverAfterLayout asked for, run by the next rendering update (§8.4 step 3).
   void runPendingHoverUpdate();
@@ -117,6 +123,7 @@ class EventHandler {
   static constexpr int kMousePointerId = 1;
 
  private:
+  bool handleWheelInternal(const PlatformWheelEvent&, bool scrolledByCompositor);
   // Mouse
   bool dispatchMouseInFrame(const PlatformMouseEvent&, RefPtr<dom::Element> target);
   void leaveFrame(const PlatformMouseEvent&);
@@ -162,6 +169,7 @@ class EventHandler {
   RefPtr<dom::Element> pendingCapture_, capture_;  // Pointer Events 3: the pending and the active capture target override
   RefPtr<dom::Element> spaceActivationTarget_;     // keydown Space set :active on it; keyup clicks it
   bool fakeMoveQueued_ = false;
+  uint64_t hoverAfterScrollTimer_ = 0;  // the deferred hover update (an EventLoop TimerId) , re-armed by each scroll
   bool composing_ = false;
   bool suppressKeypress_ = false;  // the keydown default handled the key (no keypress follows)
   String lastCursor_;

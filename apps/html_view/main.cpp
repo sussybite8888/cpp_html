@@ -3,7 +3,7 @@
 //   html_view [url|path] [--width N] [--height N] [--no-js] [--color-scheme light|dark|system] [--user-agent UA]
 //             [--log-level error|warn|info] [--smoke [url|path] [--smoke-png out.png] [--verbose]]
 //             [--bench url|path|generated:long|generated:busy [--bench-json out.json] [--bench-scenarios list]
-//              [--bench-repeat N] [--bench-expect-idle] [--bench-paced] [--verbose]]
+//              [--bench-repeat N] [--bench-expect-idle] [--bench-paced] [--bench-warmup] [--verbose]]
 //
 // Without an argument it opens about:blank with the address field focused. Keys: Cmd+L focus the address field (Enter
 // loads it, a bare host gets https://, Esc cancels), Cmd+[ / Cmd+] or Alt+Left / Alt+Right back and forward, Cmd+R reload,
@@ -12,6 +12,8 @@
 // not blank, without one it loads, clicks, types, scrolls and navigates through built-in pages. Exit codes: 0 ok, 1 a
 // failure, 2 usage. `--bench` measures frame times on the same offscreen surface (browser/interactive/bench.h): load, idle,
 // hover, scroll, jump and resize, at --width x --height points (1280x800 by default) and a device scale factor of 2.
+// The window and --bench run on two threads (docs/design/compositor.md): this one is the UI thread (SDL, the compositor),
+// the page runs on an engine thread with a 64 MB stack. --smoke drives the window on one thread.
 #include <pthread.h>
 #include <unistd.h>
 
@@ -26,6 +28,7 @@
 #include "browser/interactive/bench.h"
 #include "browser/interactive/interactive_window.h"
 #include "browser/interactive/smoke.h"
+#include "browser/interactive/threaded_window.h"
 
 #if CPP_HTML_ENABLE_JS
 #include "js/bootstrap/bootstrap.h"
@@ -46,12 +49,13 @@ const char kUsage[] =
     "                 [--user-agent UA] [--log-level error|warn|info]\n"
     "                 [--smoke [url|path] [--smoke-png out.png] [--verbose]]\n"
     "                 [--bench url|path|generated:long|generated:busy [--bench-json out.json]\n"
-    "                  [--bench-scenarios load,idle,hover,scroll,jump,resize] [--bench-repeat N] [--bench-expect-idle] [--bench-paced]\n"
+    "                  [--bench-scenarios load,idle,hover,scroll,jump,warm,resize] [--bench-repeat N] [--bench-expect-idle] [--bench-paced]\n"
+    "                  [--bench-warmup]\n"
     "                  [--verbose]]\n";
 
 struct Options {
   std::string url, userAgent, smokePng;
-  bool bench = false, benchExpectIdle = false, benchPaced = false;
+  bool bench = false, benchExpectIdle = false, benchPaced = false, benchWarmup = false;
   std::string benchJson, benchScenarios;
   int benchRepeat = 1;
   int width = 1280, height = 800;
@@ -102,6 +106,7 @@ Options parseArgs(int argc, char** argv) {
     else if (a == "--bench-repeat") o.benchRepeat = std::max(1, std::atoi(need(i, "--bench-repeat")));
     else if (a == "--bench-expect-idle") o.benchExpectIdle = true;
     else if (a == "--bench-paced") o.benchPaced = true;
+    else if (a == "--bench-warmup") o.benchWarmup = true;
     else if (a == "--verbose") o.verbose = true;
     else if (a == "--sdl-dummy") o.dummyDriver = true;  // the real SDL path on SDL's dummy video driver (tests, no display)
     else if (a == "--exit-after-frames") o.exitAfterFrames = std::atoi(need(i, "--exit-after-frames"));
@@ -113,7 +118,7 @@ Options parseArgs(int argc, char** argv) {
   if (!o.smoke && !o.smokePng.empty()) throw UsageError{"--smoke-png belongs to --smoke"};
   if (!o.smoke && !o.bench && o.verbose) throw UsageError{"--verbose belongs to --smoke or --bench"};
   if (o.smoke && o.bench) throw UsageError{"--smoke and --bench are separate runs"};
-  if (!o.bench && (!o.benchJson.empty() || !o.benchScenarios.empty() || o.benchExpectIdle || o.benchPaced))
+  if (!o.bench && (!o.benchJson.empty() || !o.benchScenarios.empty() || o.benchExpectIdle || o.benchPaced || o.benchWarmup))
     throw UsageError{"the --bench-* options belong to --bench"};
   return o;
 }
@@ -194,10 +199,9 @@ int run(int argc, char** argv) {
   options.colorScheme = dark ? web::css::MediaEnvironment::ColorScheme::Dark : web::css::MediaEnvironment::ColorScheme::Light;
 
   if (o.scheme == "system" && !options.smoke) options.appearanceProbe = systemPrefersDark;
-  web::browser::InteractiveWindow window(options);
   if (o.bench) {
-    // The interactive window on an in-memory surface at 2x (a Retina display), driven through its own event loop.
-    window.attachPresenter(web::browser::createOffscreenPresenter(web::gfx::IntSize(o.width, o.height), 2.0f));
+    // The window's two threads on an in-memory surface at 2x (a Retina display), driven through the UI loop.
+    web::browser::ThreadedWindow window(options, web::browser::createOffscreenPresenter(web::gfx::IntSize(o.width, o.height), 2.0f));
     web::browser::BenchOptions bench;
     bench.url = o.url;
     bench.jsonPath = o.benchJson;
@@ -205,11 +209,13 @@ int run(int argc, char** argv) {
     bench.repeat = o.benchRepeat;
     bench.expectIdle = o.benchExpectIdle;
     bench.paced = o.benchPaced;
+    bench.warmup = o.benchWarmup;
     bench.verbose = o.verbose;
     return web::browser::runBench(window, bench);
   }
   if (o.smoke) {
     // The scripted check runs on an in-memory surface at 2x, as a Retina display: no window, no display needed.
+    web::browser::InteractiveWindow window(options);
     window.attachPresenter(web::browser::createOffscreenPresenter(web::gfx::IntSize(o.width > 1280 ? 1280 : o.width, o.height > 800 ? 800 : o.height), 2.0f));
     web::browser::SmokeOptions smoke;
     smoke.url = o.url;
@@ -218,20 +224,32 @@ int run(int argc, char** argv) {
     return web::browser::runSmoke(window, smoke);
   }
   std::string error;
-  if (!window.createWindow(&error)) {
+  web::browser::SdlPresenterOptions sdl;
+  sdl.title = options.title;
+  sdl.width = options.windowWidth;
+  sdl.height = options.windowHeight;
+  sdl.dummyDriver = options.dummyVideoDriver;
+  std::unique_ptr<web::browser::Presenter> presenter = web::browser::createSdlPresenter(sdl, &error);
+  if (!presenter) {
     std::fprintf(stderr, "html_view: %s\n", error.c_str());
     return 1;
   }
-  if (!window.open(o.url, &error)) {
+  web::browser::ThreadedWindow window(options, std::move(presenter));
+  bool opened = false;
+  window.runOnEngine([&](web::browser::InteractiveWindow& w) { opened = w.open(o.url, &error); });
+  if (!opened) {
     std::fprintf(stderr, "html_view: %s\n", error.c_str());
     return 1;
   }
   if (o.exitAfterFrames > 0) {
-    window.pumpUntil([&] { return window.stats().frames >= static_cast<uint64_t>(o.exitAfterFrames) && window.page().isLoadComplete(); }, 30);
-    window.renderNow();
-    std::fprintf(stderr, "html_view: %llu frames, %llu presents, dsf %.1f\n", static_cast<unsigned long long>(window.stats().frames),
-                 static_cast<unsigned long long>(window.stats().presents), static_cast<double>(window.deviceScaleFactor()));
-    return window.stats().presents > 0 ? 0 : 1;
+    window.runLoop([&] {
+      const web::browser::ThreadedWindow::EngineStatus st = window.engineStatus();
+      return st.frames >= static_cast<uint64_t>(o.exitAfterFrames) && st.loadComplete && window.idle();
+    }, 30);
+    const web::browser::ThreadedWindow::EngineStatus st = window.engineStatus();
+    std::fprintf(stderr, "html_view: %llu frames, %llu commits, dsf %.1f\n", static_cast<unsigned long long>(st.frames),
+                 static_cast<unsigned long long>(st.commits), static_cast<double>(st.deviceScaleFactor));
+    return st.commits > 0 ? 0 : 1;
   }
   return window.run();
 }

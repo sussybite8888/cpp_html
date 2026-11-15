@@ -29,6 +29,10 @@ enum class PaintPhase : uint8_t { BlockBackground, Float, Foreground, Outline, S
 
 struct PaintOptions {
   gfx::Rect cullRect;          // root (viewport) space CSS px; empty = paint everything
+  // Paint for the compositor (paint/compositing.h): the viewport's scroll translation is at zero, content that scrolls with
+  // the viewport is culled to this document-space rect instead of cullRect, and the canvas covers `canvasRect` (the whole
+  // scrollable document). Empty: ordinary paint.
+  gfx::Rect interestRect, canvasRect;
   bool paintSelection = true;
   bool paintCaret = true;
   bool paintFocusRings = true;
@@ -64,6 +68,11 @@ class PaintContext {
   void beginNoCull();
   void endNoCull();
   const layout::LayoutView& view() const { return view_; }
+  bool compositing() const { return !options_.interestRect.isEmpty(); }
+  // Something painted depends on the viewport's scroll offset in a way a composited layer cannot follow
+  // (background-attachment: fixed, Chrome's main-thread scrolling reason kHasBackgroundAttachmentFixedObjects).
+  void noteScrollDependentPaint() { scrollDependent_ = true; }
+  bool paintedScrollDependent() const { return scrollDependent_; }
   // CSS Backgrounds 3 §2.11.2: the box whose background was painted as the canvas background (the root element,
   // or <body> in HTML when the root's background is transparent); BoxPainter skips its background.
   const layout::LayoutObject* canvasBackgroundSource() const { return canvasBackgroundSource_; }
@@ -93,6 +102,7 @@ class PaintContext {
   gfx::Rect localCull_;
   bool localCullValid_ = false;
   int noCullDepth_ = 0;
+  bool scrollDependent_ = false;
   std::unordered_map<uint64_t, gfx::Rect> cullCache_;   // by (transform, clip): a walk alternates between few states
   const layout::LayoutObject* canvasBackgroundSource_ = nullptr;
   const layout::LayoutObject* earlyPaintedBox_ = nullptr;

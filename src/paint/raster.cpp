@@ -587,6 +587,7 @@ void rasterize(const DisplayList& list, gfx::ExtCanvas& canvas, const RasterOpti
                   static_cast<float>(area.height));
   if (!options.damage.isEmpty()) canvas.clipRect(areaF);
   if (!options.baseBackground.isTransparent()) canvas.fillRect(areaF, options.baseBackground);
+  if (options.origin.x || options.origin.y) canvas.concatTransform(gfx::AffineTransform::translation(-options.origin.x, -options.origin.y));
   canvas.concatTransform(gfx::AffineTransform::scaling(dsf, dsf));
   SurfaceBudget budget;
   budget.limit = options.surfaceBudget > 0 ? options.surfaceBudget : surfacePixelBudget(canvas.width(), canvas.height());
