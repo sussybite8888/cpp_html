@@ -190,6 +190,7 @@ struct Runner {
   uint64_t engineWheelsStart = 0;
   bool failed = false;
   uint32_t wheelIds = 0;
+  uint32_t presentedWheel = 0;   // the newest wheel event a presented frame reflects (framesMutex)
   gfx::IntSize window = off.windowSize();  // points, before the resize scenario
 
   ThreadedWindow::EngineStatus status() { return w.engineStatus(); }
@@ -331,6 +332,7 @@ struct Runner {
   // --- scenarios ----------------------------------------------------------------------------------------------------------
   void observe(const FrameTimes& t) {
     std::lock_guard<std::mutex> l(framesMutex);
+    if (t.presentedAt > 0) presentedWheel = std::max(presentedWheel, t.wheelId);
     if (current) current->frames.push_back(t);
     if (options.verbose) report(t);
   }
@@ -441,9 +443,14 @@ struct Runner {
           wheel(-0.5f * sign, x, y, first + i * kVsync);
         }
         s.paced.emplace_back(first, first + 39 * kVsync);
-        // Until the last step is drawn too (the loop stopped once it was taken: its present came only with the check, a second
-        // later, or never, and showed as the largest latency of every page).
+        // Until the last step is presented too, by the compositor or (a wheel the engine scrolls) the engine's commit: the loop
+        // stopped once it was taken, and its present came only with the check, a second later, or never, which showed as the
+        // largest latency of every page. A step that moves nothing (the end of the page) is never presented: a second at most.
         w.runLoop([&] { return off.pendingEvents() == 0 && !w.compositor().needsDraw(); }, 30.0);
+        w.runLoop([&] {
+          std::lock_guard<std::mutex> l(framesMutex);
+          return presentedWheel >= wheelIds && !w.compositor().needsDraw();
+        }, 1.0);
       } else {
         // 100 CSS px a step as two trackpad deltas (fractional SDL values are pixels at 10 px a unit, applied at once).
         for (int i = 0; i < 40; ++i, ++s.steps) {
