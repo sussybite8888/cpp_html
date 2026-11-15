@@ -54,7 +54,9 @@ std::string generatedLongPage(bool busy) {
       "a{color:#0645ad;text-decoration:none}a:hover{text-decoration:underline;color:#0b0080}"
       "h2{border-bottom:1px solid #a2a9b1;font-weight:normal}"
       "table{border-collapse:collapse}td,th{border:1px solid #c8ccd1;padding:4px 8px}"
-      "</style><main><h1>A long article</h1>";
+      // Animations that end, and one that display: none keeps from running: an idle page renders no frame after them.
+      "@keyframes in{from{opacity:.2}}h1{animation:in .1s}h2{animation:in 60ms 2 forwards}.gone{display:none;animation:in 1s infinite}"
+      "</style><main><h1>A long article</h1><div class=gone></div>";
   unsigned seed = 1;
   auto next = [&seed] { return seed = seed * 1103515245u + 12345u, (seed >> 16) & 0x7fff; };
   for (int section = 0; section < 40; ++section) {
