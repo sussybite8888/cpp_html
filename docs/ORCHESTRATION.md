@@ -509,17 +509,33 @@ known-script pages. Open change requests, not yet assigned: a ForeignRef destruc
 GC heldWrapperRefs bookkeeping (src/base/script_wrappable.cpp, src/js/gc.cpp: retarget during GC must unregister the ref,
 and releaseWrapperRefNow must always erase it).
 
-## In flight (2026-11-14): compositor-scroll
+## Part comp1 (2026-11-15): compositor scrolling
 
 The user said html_view scrolling is "still really laggy compared to even Chrome without GPU acceleration". The
-orchestrator wrote the package compositor-scroll (brief _tools/briefs/compositor-scroll.md, est 3,500). A plain opus
-agent implements it on pkg/compositor-scroll, based on view-perf. It follows Chrome's model:
-- layerization;
-- recording beyond the viewport;
-- tiled raster kept as SDL textures;
-- a compositor on the SDL main thread that scrolls without the engine thread.
-Two constraints shape it: cpp_canvas allows drawing from one thread per process, and a ThreadSanitizer check is required.
-It will be verified with wave_part.js verifyOnly.
+orchestrator wrote the package compositor-scroll (brief _tools/briefs/compositor-scroll.md, first report
+_tools/briefs/compositor-scroll-report.md). A plain opus agent implemented it; run wf_4bfd6908-bde (0.74M) ran one
+fix-first round, verified it and merged it at cdc145e (24 commits, +4273/-300).
+- Design (docs/design/compositor.md, ARCHITECTURE.md §16): the SDL main thread runs the compositor; the engine runs on
+  its own 64 MB thread and is the only cpp_canvas drawer, tile raster included. Layers for scrolling contents, fixed,
+  sticky and the scrollbar; recording of the viewport plus 4000 px; 256 px tile rows within 128 MB; overlay patches
+  make the settled frame exact; main-thread scrolling reasons are recorded and printed by the bench.
+- The fix round found that style-animations restyled finished animations on every frame (Wikipedia idle 94 frames in
+  2 s, now 0), that ExtCanvas::fillPath chose its rasteriser by visible area (GitHub 90 px exactness; now
+  RasterOptions::translationInvariant, on in html_view, off headless), and that overflow:hidden boxes were listed as
+  wheel scrollers. It added raster ahead of the scroll before each rendering update, per-rect raster invalidation, an
+  anchored display-list diff, no-change frames that paint nothing, and overlay patches deferred until the scroll pauses.
+- Numbers (fixer medians, verifier agrees): compositor scroll p95 0.6-4.6 ms on all four pages; paced vsync 99-100%
+  (GitHub 91-100%); checkerboard average under 1%; wheel-to-present max 10-24 ms (was 1.1-1.6 s); busy-page latency
+  299 -> 10 ms; repaint and cull differences 0. Post-merge Wikipedia: idle 0 frames, scroll p95 4.6 ms, checkerboard 0.
+- Gate: JS on 57/57; every run_pages metric and .actual.json identical; 8 PNGs differ by one level on 1-3 pixels
+  (css/text-deco-01 to 05, text/cjk-10, text/font-10, text/spacing-09) from position-independent raster. Check: JS off
+  misses only the known positioned floors (the sticky pages scroll by script).
+- Open, not yet assigned: gate the origin-relative rounded-rect, drawBitmap and coverage paths on translationInvariant
+  so headless is byte-identical again; PaintController-style cached display items (a real change still re-records the
+  whole interest rect); composited overflow scrollers; bench check() should report "not quiescent" and dump PNGs on a
+  failure (1 of 9 GitHub settled checks showed a 1 px / 14 px cull difference); the resize scenario should wait for the
+  new-size frame; a style fast path for animated elements (GitHub 25-31 ms per animation frame in style recalc); and
+  cpp_canvas per-thread BandPool/GlyphCache so raster can leave the engine thread.
 
 ## Machine notes (2026-11-14)
 
