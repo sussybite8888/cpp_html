@@ -15,7 +15,7 @@ Paused 2026-10-16 after wave 0 + wave 1 (`w1-gate`), at the user's request (to s
 2. **Batch merges from wave 2 on** (user decision): merge several file-disjoint packages, then run one merge gate. If a batch gate fails, bisect within the batch.
 3. **Models** (user's standing instruction): pick the right model per job, as WORKPLAN assigns (opus / sonnet / haiku only; no fable). The session model is Opus 5.5.
 4. **Git identity:** `sussybite8888 <sussybite88@gmail.com>`, set in the repo config. History was rewritten to it on 2026-10-16 (`git filter-branch`, trees unchanged). Commit hashes quoted in `docs/STATUS.md` and `_tools/wave0_results.json` predate the rewrite: map them by commit subject (`git log --oneline main`). The old objects stay reachable through the reflog for about 90 days.
-6. **No WebAssembly** (user decision, 2026-10-26): QuickJS-ng has no Wasm, and the user declined adding a Wasm package.
+6. **No WebAssembly** (user decision, 2026-10-26): QuickJS-ng has no Wasm, and the user declined adding a Wasm package. This means no JS WebAssembly API inside the engine; compiling the browser itself to wasm is wanted (user, 2026-11-15; part web1).
 5. **Chrome auto-update was NOT disabled.** That needs the user's consent. Chrome is 155.0.8059.80; re-check the version at every status update.
 
 ## Infrastructure
@@ -536,6 +536,31 @@ fix-first round, verified it and merged it at cdc145e (24 commits, +4273/-300).
   failure (1 of 9 GitHub settled checks showed a 1 px / 14 px cull difference); the resize scenario should wait for the
   new-size frame; a style fast path for animated elements (GitHub 25-31 ms per animation frame in style recalc); and
   cpp_canvas per-thread BandPool/GlyphCache so raster can leave the engine thread.
+
+## Part web1 (2026-11-15): the browser compiled to WebAssembly
+
+The user asked for "a webassembly build of the browser and it uses emscripten proxy", and clarified decision 6: "no
+wasm" means no JS WebAssembly API inside the engine; compiling the browser to wasm is wanted. The orchestrator wrote the
+package web-build (brief _tools/briefs/web-build.md, report _tools/briefs/web-build-report.md); a plain opus agent
+implemented it, and run wf_c3d160fd-45e verified it (first pass) and merged it at 1e703db.
+- html_web: Emscripten 6.0.13, cpp_canvas's Web backend on the browser main thread, networking on a pthread through
+  libcurl 8.23 + mbedTLS 3.6.7 (fetched at configure time, pinned by SHA256, not vendored) and -sPROXY_POSIX_SOCKETS.
+  tools/web/serve.py runs a COOP/COEP static server and a patched copy of websocket_to_posix_proxy: 127.0.0.1 only, a
+  192-bit per-session token, an Origin check. Fonts from the build machine are preloaded (never committed).
+  tools/web/test_web.mjs drives headless Chrome (ctest html_web_browser in emscripten configurations only).
+- Results on main: proxy refusals hold; example.com over TLS 340 ms; Wikipedia 1.5 s, scroll median 16.8 ms; GitHub and
+  apple.com render; a Google web font renders; 40 of 42 reference pages pixel-identical to native (worst 3e-5);
+  wasm 15.4 MB, data 37 MB. Native: ctest 57/57, every run_pages output byte-identical. Check: JS off misses only the
+  known positioned floors.
+- Found an Emscripten 6.0.13 bridge bug (getsockname/getpeername message length goes negative); wrapped in
+  network_thread_web.cpp.
+- Open, not yet assigned: serve.py should validate Host (DNS rebinding can read the token from the / redirect; the
+  proxy's Origin check still refuses such a page); a %00 path raises in serve.py; socket() domain/type are not
+  translated from musl to host constants before the allow-list check; html_web_browser should fail when it compares
+  0 reference pages; proxy.log grows without bound; nesting beyond about 1,000-2,000 overflows the main-thread stack
+  (cpp_canvas change request: OffscreenCanvas in the Web backend so the engine can run on a 64 MB worker); emoji,
+  sync XHR and HTTP/2 are missing; buildslot.sh's 9-minute cap does not always stop ninja. Lines: +3,096 net against
+  est 2,500.
 
 ## Machine notes (2026-11-14)
 
