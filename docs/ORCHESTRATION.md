@@ -463,11 +463,71 @@ merged them with part img2 (wf_8c13a24c-16f, verifyOnly, 0.37M tokens). All thre
   script; no svg page uses script, so the raised svg floors are not involved). css_parsing 99.80% (all 17 misses in
   css-color_functions_5). tools/loc.py: 413,432 engine + 98,024 vendored = 511,456 counted lines (--projection double counts).
 
-## In flight (2026-11-14)
+## Part intl-anim (2026-11-14): Intl and Element.animate
 
-- Part intl-anim (wf_adf77d1b-b22): the full WORKPLAN packages js-intl and style-animations, for GitHub's hero.
-- view-perf: the user reported html_view is slow. Orchestrator-defined brief _tools/briefs/view-perf.md, implemented by a
-  plain opus agent (report _tools/briefs/view-perf-report.md): html_view --bench, cached path bounds, counters only on box
-  tree changes, damage tracking for real pages, viewport-only paint, direct upload and blit scrolling. Scroll p95 528 -> 31 ms
-  on a long text page, 429 -> 81 on Wikipedia, 326 -> 149 on github.com. Part perf1 (wf_1367f7c8-183) verifies and merges it.
-  Its change requests: frame.cpp should keep the paint trees when only paint is stale and provide a HitTestTreeSource.
+The user asked for Intl and Element.animate, which github.com's hero needs. Run wf_adf77d1b-b22 (1.88M tokens)
+implemented the full WORKPLAN packages js-intl (section 6) and style-animations (section 7).
+- js-intl passed its verifier and merged at cac59fe (en-US ECMA-402 subset). With it alone, github.com's hero renders
+  as in Chrome: headline, email sign-up and Copilot button, with no "InternalError: interrupted". Change requests: Intl.Segmenter word
+  boundaries follow plain UAX #29, while Chrome uses ICU's tailoring (splits around '.', and keeps CJK dictionary words
+  together); docs/design/js.md should list the intl headers.
+- style-animations failed twice: pseudo-element animations never applied, then a teardown hang. The teardown bug was that
+  undispatched AnimationEvent/TransitionEvent ForeignRefs stayed in Runtime's heldWrapperRefs, so Runtime::shutdown looped.
+
+## Part perf1 (2026-11-14): html_view performance
+
+The user reported that html_view is slow. The orchestrator wrote the package view-perf (brief _tools/briefs/view-perf.md,
+report _tools/briefs/view-perf-report.md); a plain opus agent implemented it, and run wf_1367f7c8-183 (0.52M) verified
+and merged it.
+- What it added:
+  - `html_view --bench` (an offscreen per-phase frame benchmark, ctest html_view_bench);
+  - Path bounds cached;
+  - CounterTree::update only when the box tree changes;
+  - a damage diff for real pages: edit-script alignment, still images and opacity-0 groups ignored, a root-scroll blit;
+  - raster skips opacity-0 groups;
+  - position-independent path coverage;
+  - viewport-only paint, direct upload, blit scrolling and wheel coalescing.
+- Verifier numbers (loaded machine): generated page scroll p95 248 -> 10 ms; Wikipedia 1490 -> 207 ms; idle 0 frames.
+- The first verifier found that viewport culling dropped SVG filter output reaching in from outside the viewport. The
+  fix round added a cullDifference check to the bench; the fix itself was outside the package's paths. view-perf merged
+  at d9eb3ca, and the orchestrator landed that contract change request at 57519f4: an SVG effect group with filters is
+  not culled. Gate: build, svg/paint/browser/html_view tests 7/7, every reference page identical.
+- Check at d9eb3ca: JS on 56/56; JS off misses only the known positioned floors.
+
+## Part anim2 (2026-11-14): style-animations completed
+
+A fix-first run (wf_1063ef92-819, 0.34M) for style-animations. The orchestrator approved its style-cascade change
+requests and gave it src/style/style_resolver.*, style_engine.* and matched_properties_cache.* for those changes only:
+- the AnimationEngine is created eagerly;
+- a second recalc pass applies animations started in the same style update;
+- pseudo-element animations run;
+- the cache is bypassed while interpolations are active;
+- the teardown fix keeps undispatched events alive.
+It passed its verifier on the first try and merged at f2d74b4. Every run_pages metric is identical before and after,
+github.com's hero still renders, and idle pages produce 0 frames. Check: JS on 57/57; JS off misses only the
+known-script pages. Open change requests, not yet assigned: a ForeignRef destructor (src/dom/events/event_support.h), and
+GC heldWrapperRefs bookkeeping (src/base/script_wrappable.cpp, src/js/gc.cpp: retarget during GC must unregister the ref,
+and releaseWrapperRefNow must always erase it).
+
+## In flight (2026-11-14): compositor-scroll
+
+The user said html_view scrolling is "still really laggy compared to even Chrome without GPU acceleration". The
+orchestrator wrote the package compositor-scroll (brief _tools/briefs/compositor-scroll.md, est 3,500). A plain opus
+agent implements it on pkg/compositor-scroll, based on view-perf. It follows Chrome's model:
+- layerization;
+- recording beyond the viewport;
+- tiled raster kept as SDL textures;
+- a compositor on the SDL main thread that scrolls without the engine thread.
+Two constraints shape it: cpp_canvas allows drawing from one thread per process, and a ThreadSanitizer check is required.
+It will be verified with wave_part.js verifyOnly.
+
+## Machine notes (2026-11-14)
+
+- Memory and disk: with three agents building at once, macOS swap reached 12 GB and free disk fell to 1.2 GB twice. The
+  user's Chrome (about 7 GB) and VS Code (about 3.5 GB) dominate RAM on this 8 GB Mac. buildslot.sh now reads
+  _tools/buildslots.max (set to 1) and still pauses under 3 GB free. Merged worktrees are removed after each merge
+  (a worktree with the submodule needs `submodule deinit` and `worktree remove --force`). Chrome's code_sign_clone
+  folders are APFS clones that free almost nothing when deleted.
+- "Failed loading SDL3 library." dialogs come from sanitizer builds of html_view. Homebrew's SDL2 is sdl2-compat, which
+  dlopens SDL3 through its own rpath; ThreadSanitizer's dlopen interceptor breaks that lookup. Fix: a libSDL3.dylib
+  symlink next to the sanitizer executable.
