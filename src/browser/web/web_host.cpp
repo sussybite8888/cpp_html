@@ -355,6 +355,15 @@ bool WebHost::tick(double taskBudgetMs) {
 void WebHost::renderNow() {
   frameRequested_ = false;
   page_->renderingScheduler().runFrame();  // update the rendering; didRenderFrame paints the damage
+  // ?reference=1 runs the page with html_render's headless settings, whose rendering updates stop at pre-paint (headless
+  // rasterizes on demand): paint here as HeadlessRenderer::renderBitmap does.
+  if (page_->settings().headless) {
+    Frame& frame = page_->mainFrame();
+    if (!frame.hasLayoutView() || !surface_) return;
+    frame.invalidatePaint();
+    frame.updateLifecycle(LifecycleTarget::Paint);
+    if (frame.displayList()) paintPage(frame.displayList());
+  }
 }
 
 void WebHost::didRenderFrame(const paint::DisplayList* list) {

@@ -7,7 +7,7 @@
 // by shutting their sockets down. The browser's main thread only calls submit() and cancel(), which never wait on the
 // network: the proxy's replies arrive through the main thread's event loop.
 //
-// curl sees the proxied sockets through these shims (html_web links with --wrap=poll,recv,fcntl):
+// curl sees the proxied sockets through these shims (html_web links with --wrap=poll,recv,fcntl,getsockname,getpeername):
 //   * opensocket / sockopt callbacks: socket() and a blocking connect() through the proxy; curl is told it is connected.
 //   * fcntl: O_NONBLOCK and the other flag calls are accepted and ignored for a proxied socket.
 //   * poll: a proxied socket is always writable and readable only while read-ahead bytes are buffered. curl reads whenever
@@ -16,6 +16,7 @@
 //   * recv: one round trip fetches up to 64 KB and later reads are served from it (TLS reads a 5-byte record header,
 //     then the record).
 //   * closesocket callback: shutdown(SHUT_RDWR), which closes the socket in the proxy.
+//   * getsockname / getpeername: asked with a 256-byte address, around a length bug of Emscripten's bridge client.
 #if defined(__EMSCRIPTEN__) && defined(CPP_HTML_ENABLE_CURL)
 
 #include <curl/curl.h>
@@ -34,6 +35,7 @@
 #include <map>
 #include <unordered_map>
 
+#include "base/log.h"
 #include "base/time.h"
 #include "loader/http/network_thread.h"
 
@@ -41,6 +43,8 @@ extern "C" {
 int __real_poll(struct pollfd*, nfds_t, int);
 ssize_t __real_recv(int, void*, size_t, int);
 int __real_fcntl(int, int, ...);
+int __real_getsockname(int, struct sockaddr*, socklen_t*);
+int __real_getpeername(int, struct sockaddr*, socklen_t*);
 }
 
 namespace web::loader {
@@ -165,6 +169,32 @@ extern "C" int __wrap_fcntl(int fd, int cmd, ...) {
   return __real_fcntl(fd, cmd, arg);
 }
 
+// Emscripten's bridge client (system/lib/websocket/websocket_to_posix_socket.c, 6.0.13) sends getsockname and getpeername
+// messages of sizeof(d) + *address_len - 256 bytes: with curl's 128-byte sockaddr_storage the length wraps around, the
+// message is never sent and the calling thread waits for its reply forever. Asking with 256 bytes makes the message exact.
+namespace {
+int proxiedName(int (*call)(int, struct sockaddr*, socklen_t*), int fd, struct sockaddr* address, socklen_t* length) {
+  if (!length) { errno = EFAULT; return -1; }
+  alignas(struct sockaddr_storage) uint8_t full[256] = {};
+  socklen_t fullLength = sizeof full;
+  const int r = call(fd, reinterpret_cast<struct sockaddr*>(full), &fullLength);
+  if (r != 0) return r;
+  if (address) std::memcpy(address, full, std::min(*length, fullLength));
+  *length = fullLength;
+  return 0;
+}
+}  // namespace
+
+extern "C" int __wrap_getsockname(int fd, struct sockaddr* address, socklen_t* length) {
+  if (!web::loader::isProxied(fd)) return __real_getsockname(fd, address, length);
+  return proxiedName(__real_getsockname, fd, address, length);
+}
+
+extern "C" int __wrap_getpeername(int fd, struct sockaddr* address, socklen_t* length) {
+  if (!web::loader::isProxied(fd)) return __real_getpeername(fd, address, length);
+  return proxiedName(__real_getpeername, fd, address, length);
+}
+
 namespace web::loader {
 
 namespace {
@@ -269,11 +299,13 @@ struct Worker {
   CURL* easy = nullptr;
   std::unique_ptr<Transfer> current;
   std::string lastHost;  // its easy handle probably holds an idle connection there
+  char error[CURL_ERROR_SIZE] = {};
 };
 
 curl_socket_t openSocket(void* clientp, curlsocktype purpose, struct curl_sockaddr* a) {
   const Worker& w = *static_cast<const Worker*>(clientp);
-  if (purpose != CURLSOCKTYPE_IPCXN || a->socktype != SOCK_STREAM) return CURL_SOCKET_BAD;
+  // curl asks for SOCK_STREAM | SOCK_CLOEXEC; the proxied socket is always a plain blocking stream.
+  if (purpose != CURLSOCKTYPE_IPCXN || (a->socktype & ~(SOCK_CLOEXEC | SOCK_NONBLOCK)) != SOCK_STREAM) return CURL_SOCKET_BAD;
   const int fd = socket(a->family, SOCK_STREAM, a->protocol);
   g_roundTrips.fetch_add(2, std::memory_order_relaxed);
   if (fd < 0) return CURL_SOCKET_BAD;
@@ -356,6 +388,8 @@ struct NetworkThread::Impl {
     const NetRequest& r = t.request;
     curl_easy_setopt(e, CURLOPT_URL, r.url.c_str());
     curl_easy_setopt(e, CURLOPT_PRIVATE, &t);
+    w.error[0] = 0;
+    curl_easy_setopt(e, CURLOPT_ERRORBUFFER, w.error);
     curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, 0L);          // redirects are ours (Fetch §4.4)
     curl_easy_setopt(e, CURLOPT_HTTP_CONTENT_DECODING, 0L);    // content decoding is ours (codec)
     curl_easy_setopt(e, CURLOPT_HTTP_TRANSFER_DECODING, 1L);   // chunked framing is curl's
@@ -416,7 +450,10 @@ struct NetworkThread::Impl {
       ev.curlCode = static_cast<int>(code);
       ev.text = curl_easy_strerror(code);
     }
-    if (ev.curlCode != 0) g_failures.fetch_add(1, std::memory_order_relaxed);
+    if (ev.curlCode != 0) {
+      g_failures.fetch_add(1, std::memory_order_relaxed);
+      LOG(Warning) << "network: " << t.request.url << ": " << ev.text << (w.error[0] ? std::string(" (") + w.error + ")" : std::string());
+    }
     deliver(t, std::move(ev));
   }
 

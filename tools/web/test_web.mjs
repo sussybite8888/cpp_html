@@ -183,7 +183,7 @@ async function evaluate(page, expression, timeoutMs = 60000) {
   if (r.exceptionDetails) throw new Error(`${expression.slice(0, 80)}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
   return r.result.value;
 }
-const state = async (page) => JSON.parse((await evaluate(page, "window.Module && Module.calledRun ? Module.ccall('cpp_html_state', 'string') : '{}'")) || '{}');
+const state = async (page) => JSON.parse((await evaluate(page, "(() => { try { return window.Module && Module._cpp_html_state ? Module.ccall('cpp_html_state', 'string') : '{}'; } catch { return '{}'; } })()")) || '{}');
 
 async function openHtmlWeb(page, info, query) {
   const url = `${info.url}&${query}`;
@@ -258,6 +258,8 @@ for (const ext of ['wasm', 'js', 'data', 'html']) {
 }
 
 let server = null, chrome = null, failed = false;
+const consoleLines = [];
+let exceptions = 0;
 const pass = (name, ok, detail) => { results.checks[name] = { pass: !!ok, ...detail }; if (!ok) failed = true; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
 try {
   server = await startServer();
@@ -277,9 +279,8 @@ try {
   const page = await chrome.newPage();
   await page.send('Page.enable');
   await page.send('Runtime.enable');
-  const consoleLines = [];
   page.on('Runtime.consoleAPICalled', (e) => { if (consoleLines.length < 400) consoleLines.push(`${e.type}: ${e.args.map((a) => a.value ?? a.description).join(' ')}`); });
-  page.on('Runtime.exceptionThrown', (e) => consoleLines.push(`exception: ${e.exceptionDetails.exception?.description || e.exceptionDetails.text}`));
+  page.on('Runtime.exceptionThrown', (e) => ++exceptions && consoleLines.push(`exception: ${e.exceptionDetails.exception?.description || e.exceptionDetails.text}`));
 
   // Startup, then the reference pages in reference mode (html_render's settings: hidden scrollbars, seeded random).
   const pagesURL = `http://127.0.0.1:${info.port}/pages`;
@@ -334,13 +335,17 @@ try {
 
   // Deep nesting (the engine's native thread has a 64 MB stack; here the browser's main thread runs it).
   const deep = {};
-  for (const depth of [512, 1000, 2000, 4000]) {
+  for (const depth of [64, 128, 256, 384, 512, 1000, 2000, 4000]) {
     const markup = `<!doctype html><body><script>let e=document.body;for(let i=0;i<${depth};i++){const d=document.createElement('div');d.style.paddingLeft='1px';e.appendChild(d);e=d}e.textContent='deep ${depth}'</script>`;
+    const before = exceptions;
     await evaluate(page, `Module.ccall('cpp_html_load_html', null, ['string'], [${JSON.stringify(markup)}])`);
     const s = await settle(page, 30000).catch((e) => ({ error: String(e) }));
     const alive = await evaluate(page, "!(window.Module && Module.ABORT)").catch(() => false);
-    const text = alive ? await evaluate(page, `Module.ccall('cpp_html_eval', 'string', ['string'], ['document.body.textContent'])`).catch(() => null) : null;
-    deep[depth] = { rendered: !!(alive && s.settled && text === `deep ${depth}`), alive };
+    const innermost = 'const d = document.getElementsByTagName("div"); d.length + ":" + (d.length ? d[d.length - 1].textContent : "")';
+    const text = alive ? await evaluate(page, `Module.ccall('cpp_html_eval', 'string', ['string'], [${JSON.stringify(innermost)}])`).catch(() => null) : null;
+    // A rendering update that overflows the browser's stack throws out of the frame callback (RangeError).
+    const threw = exceptions > before;
+    deep[depth] = { rendered: !!(alive && s.settled && text === `${depth}:deep ${depth}` && !threw), alive, threw };
     if (!alive) {
       await openHtmlWeb(page, info, 'viewport=1280x720&chrome=0');  // start again after a crash
       break;
@@ -383,16 +388,18 @@ try {
       rasterMs: { median: round(quantile(frames.map((f) => f.raster), 0.5)), p95: round(quantile(frames.map((f) => f.raster), 0.95)) },
       blitMs: { median: round(quantile(frames.filter((f) => f.scrollBlit).map((f) => f.blit), 0.5)) },
     };
-    pass('wikipedia', wiki.state.title.includes('Scalable Vector Graphics') && !wiki.state.loadFailed && after.scrollY > 0 && changed > 0.05,
+    pass('wikipedia', /Scalable Vector Graphics|^SVG\b/.test(wiki.state.title) &&  // the article moved to "SVG" (a redirect)
+         !wiki.state.loadFailed && after.scrollY > 0 && changed > 0.05,
          { title: wiki.state.title, loadMs: wiki.loadMs, settledMs: wiki.settledMs, settled: wiki.settled, scrollY: after.scrollY,
            pixelsChangedByScroll: round(changed, 4), network: after.network });
   }
-  results.console = consoleLines.slice(-60);
 } catch (e) {
   failed = true;
   results.error = String(e && e.stack || e);
   console.error(results.error);
 } finally {
+  results.console = consoleLines.slice(-60);
+  if (failed) for (const l of consoleLines.slice(-30)) console.error(`  console ${l}`);
   if (chrome) await chrome.close().catch(() => {});
   if (server) {
     server.child.kill('SIGTERM');
