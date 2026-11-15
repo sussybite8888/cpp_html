@@ -887,6 +887,19 @@ TEST(Compositor, TransformsAndOpacityStayExact) {
   expectExactWhileScrolling(w, {90, 260, -125, 811});
 }
 
+TEST(Compositor, ALargePathIsExactInATileAndInTheViewport) {
+  // GitHub at scrollY 4000: a tall card's rounded border and an SVG scaled 9.65x over it were rasterized one way in a tile,
+  // which shows little of them, and another way in the full repaint of the viewport (by visible area: the exact rasteriser or
+  // cpp_canvas at float device coordinates). The settled frame was 90 px off along their edges.
+  Win w;
+  w.load("<style>body{margin:0;height:6000px}#c{position:relative;margin:1213.3px 3px 0;width:385px;height:1900px;"
+         "border:1.5px solid #3a7;border-radius:13px;overflow:hidden}#c svg{position:absolute;left:0;top:0;width:28px;height:78px;"
+         "transform-origin:0 0;transform:scale(9.6523,9.6522)}</style><div id=c><svg viewBox='0 0 28 78'>"
+         "<path d='M.5 3C10-2 20 9 27.5 2L26 77Q14 70 1 76.5Z' fill='#d95' stroke='#555' stroke-width='.4'/></svg></div>");
+  EXPECT_TRUE(w.window.compositor()->isLayered());
+  expectExactWhileScrolling(w, {1000, 117, 33, -61, 410});
+}
+
 TEST(Compositor, WhatTheCompositorCannotTakeIsPaintedFlatWithAReason) {
   {
     Win w;   // mix-blend-mode isolates the root group across every layer

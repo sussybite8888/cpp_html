@@ -302,6 +302,7 @@ void InteractiveWindow::paintPage(RefPtr<const paint::DisplayList> list) {
   }
   for (const gfx::IntRect& rect : damage.rects) {
     paint::RasterOptions raster;
+    raster.translationInvariant = true;
     raster.deviceScaleFactor = dsf_;
     raster.damage = rect;
     paint::rasterize(*list, *pageExt_, raster);
@@ -327,6 +328,7 @@ void InteractiveWindow::paintStrip() {
   RefPtr<const paint::DisplayList> list = strip_.paint(stripState_);
   stripBlinkPhase_ = strip_.animationPhase(stripState_);
   paint::RasterOptions raster;
+  raster.translationInvariant = true;
   raster.deviceScaleFactor = dsf_;
   paint::rasterize(*list, *stripExt_, raster);
   uploadStrip();
@@ -366,6 +368,7 @@ RefPtr<gfx::Bitmap> InteractiveWindow::rasterWhole(const paint::DisplayList& lis
   ::Canvas scratch = ::Canvas::createVirtual(pagePixels_.width, pagePixels_.height);
   gfx::ExtCanvas ext(scratch);
   paint::RasterOptions raster;
+  raster.translationInvariant = true;
   raster.deviceScaleFactor = dsf_;
   paint::rasterize(list, ext, raster);
   return ext.readPixels(gfx::IntRect(0, 0, pagePixels_.width, pagePixels_.height));

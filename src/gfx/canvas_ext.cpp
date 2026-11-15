@@ -49,6 +49,7 @@ int ExtCanvas::height() const { return target_->height(); }
 
 void ExtCanvas::setExactCoverage(bool on) { extra_->exact = on; }
 bool ExtCanvas::exactCoverage() const { return extra_->exact; }
+void ExtCanvas::setTranslationInvariant(bool on) { extra_->invariant = on; }
 
 void ExtCanvas::setTextContrast(float gamma) {
   extra_->textGamma = gamma > 0 ? gamma : 1;

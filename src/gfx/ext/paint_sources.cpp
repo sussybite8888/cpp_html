@@ -2,6 +2,8 @@
 // through an exact-area coverage mask (docs/design/paint.md §6, capabilities §11.2), composited with the clip.
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <limits>
 
 #include "gfx/canvas_ext.h"
 #include "gfx/ext/ext_internal.h"
@@ -210,16 +212,29 @@ void ExtCanvas::fillPath(const Path& p, const Paint& paint, FillRule rule) {
                     .intersection(impl_->state.clipBounds)
                     .intersection(IntRect(0, 0, width(), height()));
   if (vis.isEmpty()) return;
-  const int64_t area = static_cast<int64_t>(vis.width) * vis.height;
+  const Rect whole = t.mapRect(p.bounds());
+  // Translation-invariant raster chooses the rasteriser by the size of the whole shape, not of the part this canvas shows: a
+  // compositor tile and a full repaint of the viewport show different parts of one shape and must rasterize it the same way.
+  const int64_t area = extra_->invariant ? static_cast<int64_t>(std::min(9e18, static_cast<double>(whole.width) * whole.height))
+                                         : static_cast<int64_t>(vis.width) * vis.height;
   // cpp_canvas converts device coordinates to int without range checks, so geometry far outside any real surface only
   // ever goes through the exact rasteriser (which clips to `vis`), or is dropped when that is off.
-  const bool hostile = isHostileBounds(t.mapRect(p.bounds()));
+  const bool hostile = isHostileBounds(whole);
   if (extra_->exact && (!solid || area <= kExactSolidMaxArea || hostile)) {
     fillCoverage(rasterizePath(p, t, rule, vis), paint);
     return;
   }
   if (hostile) return;
   const char* ruleName = rule == FillRule::EvenOdd ? "evenodd" : "nonzero";
+  if (extra_->invariant) {
+    const ::Color white{255, 255, 255, 255};
+    fillScratchCoverage(p.bounds(), t, vis, [&](::Canvas& c) {
+      c.setFillStyle(white);
+      ::Path2D path = p.toPath2D();
+      c.fill(path, ruleName);
+    }, paint);
+    return;
+  }
   if (solid) {
     // Large solid fill: cpp_canvas's scan converter is the fastest correct choice (5 vertical sub-scanlines).
     target_->setFillStyle(toCanvasColor(paint.color));
@@ -261,6 +276,18 @@ void ExtCanvas::strokePath(const Path& p, const Paint& paint, const StrokeStyle&
     c.setLineDash(anyPositive && !solidLine ? dash : std::vector<float>{});
     c.setLineDashOffset(std::isfinite(style.dashOffset) ? style.dashOffset : 0.f);
   };
+  if (extra_->invariant) {
+    const AffineTransform& t = impl_->state.transform;
+    IntRect vis = enclosingIntRect(t.mapRect(p.strokeBounds(style))).intersection(impl_->state.clipBounds).intersection(IntRect(0, 0, width(), height()));
+    if (vis.isEmpty()) return;
+    fillScratchCoverage(p.strokeBounds(style), t, vis, [&](::Canvas& c) {
+      apply(c);
+      c.setStrokeStyle(::Color{255, 255, 255, 255});
+      ::Path2D path = p.toPath2D();
+      c.stroke(path);
+    }, paint);
+    return;
+  }
   if (solid) {
     apply(*target_);
     target_->setStrokeStyle(toCanvasColor(paint.color));
@@ -288,6 +315,45 @@ void ExtCanvas::strokePath(const Path& p, const Paint& paint, const StrokeStyle&
   m.alpha.resize(static_cast<size_t>(vis.width) * vis.height);
   for (size_t i = 0; i < m.alpha.size(); ++i) m.alpha[i] = px[i * 4 + 3];
   fillCoverage(m, paint);
+}
+
+// Cells of a fixed size on a grid anchored at the shape's own whole device pixel (its device bounds' top left, computed in
+// double): each cell is drawn by cpp_canvas with the shape relative to the cell, so what a cell gets depends only on the shape,
+// never on where it lands or how much of it `vis` shows (a compositor tile, the viewport).
+void ExtCanvas::fillScratchCoverage(const Rect& local, const AffineTransform& t, const IntRect& vis,
+                                    const std::function<void(::Canvas&)>& draw, const Paint& paint) {
+  constexpr int kCellWidth = 512, kCellHeight = 256;
+  double minX = std::numeric_limits<double>::infinity(), minY = minX;
+  for (int corner = 0; corner < 4; ++corner) {
+    const double x = (corner & 1) ? static_cast<double>(local.x) + local.width : local.x;
+    const double y = (corner & 2) ? static_cast<double>(local.y) + local.height : local.y;
+    minX = std::min(minX, t.a * x + t.c * y + t.e);
+    minY = std::min(minY, t.b * x + t.d * y + t.f);
+  }
+  if (!std::isfinite(minX) || !std::isfinite(minY)) return;
+  const int64_t ox = static_cast<int64_t>(std::floor(minX)), oy = static_cast<int64_t>(std::floor(minY));
+  const AffineTransform relative = AffineTransform::translation(static_cast<double>(-ox), static_cast<double>(-oy)) * t;
+  auto floorDiv = [](int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
+  const int64_t c0 = floorDiv(vis.x - ox, kCellWidth), c1 = floorDiv(vis.right() - 1 - ox, kCellWidth);
+  const int64_t r0 = floorDiv(vis.y - oy, kCellHeight), r1 = floorDiv(vis.bottom() - 1 - oy, kCellHeight);
+  for (int64_t row = r0; row <= r1; ++row)
+    for (int64_t col = c0; col <= c1; ++col) {
+      const IntRect cell(static_cast<int>(ox + col * kCellWidth), static_cast<int>(oy + row * kCellHeight), kCellWidth, kCellHeight);
+      const IntRect part = cell.intersection(vis);
+      if (part.isEmpty()) continue;
+      int slot = acquireScratch(kCellWidth, kCellHeight);
+      ::Canvas& scratch = scratchAt(slot);
+      applyTransform(scratch, AffineTransform::translation(static_cast<double>(-col * kCellWidth), static_cast<double>(-row * kCellHeight)) * relative);
+      draw(scratch);
+      std::vector<uint8_t> px = scratch.getImageData(part.x - cell.x, part.y - cell.y, part.width, part.height);
+      releaseScratch(slot);
+      CoverageMask m;
+      m.rect = part;
+      m.alpha.resize(static_cast<size_t>(part.width) * part.height);
+      bool any = false;
+      for (size_t i = 0; i < m.alpha.size(); ++i) any |= (m.alpha[i] = px[i * 4 + 3]) != 0;
+      if (any) fillCoverage(m, paint);
+    }
 }
 
 }  // namespace web::gfx

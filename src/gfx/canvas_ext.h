@@ -48,6 +48,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -209,6 +210,11 @@ class ExtCanvas {
   // always uses it). Off falls back to cpp_canvas's scan converter (five vertical sub-scanlines); default on.
   void setExactCoverage(bool on);
   bool exactCoverage() const;
+  // Translation invariance (the interactive window's compositor tiles): a shape moved by whole device pixels, or shown in
+  // part by a smaller canvas, rasterizes to exactly the same pixels moved. Large solid paths and strokes then go through
+  // cpp_canvas in cells anchored at the shape's own whole device pixel instead of straight to the target (float device
+  // coordinates of different magnitudes round differently). Off by default: headless output stays as it was.
+  void setTranslationInvariant(bool on);
   // The text contrast hook: glyph coverage c (0..1) becomes c^(1/gamma) before tinting. 1 is the identity (plain outline
   // coverage). Chrome's macOS text (CoreText smoothing) is heavier than the exact outline coverage: its stems are
   // thicker by about 0.004 em per side, and midtone edge coverage is lifted. kChromeTextGamma and
@@ -277,12 +283,17 @@ class ExtCanvas {
   int acquireScratch(int width, int height);
   ::Canvas& scratchAt(int slot);
   void releaseScratch(int slot);
+  // Coverage of `draw` (a cpp_canvas fill or stroke in the shape's device space, `t`), made by drawing it white into scratch
+  // canvases, over the visible part `vis` of the shape's device bounds `local` (user space), then filled with `paint`.
+  void fillScratchCoverage(const Rect& local, const AffineTransform& t, const IntRect& vis, const std::function<void(::Canvas&)>& draw,
+                           const Paint& paint);
   bool glyphsAsMasks(const std::vector<GlyphDraw>& glyphs, const Paint& paint);
 };
 
 // Shared per-canvas state beyond Impl (which also serves the layer code): options and the scratch canvas pool.
 struct ExtCanvas::Extra {
   bool exact = true;
+  bool invariant = false;
   float textGamma = 1;
   float embolden = 0;
   std::array<uint8_t, 256> contrast;

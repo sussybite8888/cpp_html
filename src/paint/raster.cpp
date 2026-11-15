@@ -581,6 +581,7 @@ gfx::LayerOptions toLayerOptions(const LayerParams& p, const gfx::AffineTransfor
 void rasterize(const DisplayList& list, gfx::ExtCanvas& canvas, const RasterOptions& options) {
   float dsf = options.deviceScaleFactor > 0 && std::isfinite(options.deviceScaleFactor) ? options.deviceScaleFactor : 1;
   canvas.setExactCoverage(options.exactCoverage);
+  canvas.setTranslationInvariant(options.translationInvariant);
   canvas.save();
   gfx::IntRect area = options.damage.isEmpty() ? gfx::IntRect(0, 0, canvas.width(), canvas.height()) : options.damage;
   gfx::Rect areaF(static_cast<float>(area.x), static_cast<float>(area.y), static_cast<float>(area.width),

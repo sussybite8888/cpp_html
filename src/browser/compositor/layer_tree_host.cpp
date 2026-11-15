@@ -245,6 +245,7 @@ void LayerTreeHost::rasterTile(Layer& l, int column, int row, Commit& c, std::op
   }
   if (!l.spec.opaque) scratchExt_->clear(gfx::Color::transparent());
   paint::RasterOptions options;
+  options.translationInvariant = true;
   options.deviceScaleFactor = dsf_;
   options.origin = gfx::IntPoint(cell.x - m, cell.y - m);
   options.baseBackground = l.spec.opaque ? gfx::Color::white() : gfx::Color::transparent();
@@ -360,6 +361,7 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
     ::Canvas canvas = ::Canvas::createVirtual(r.width, r.height);
     gfx::ExtCanvas ext(canvas);
     paint::RasterOptions options;
+    options.translationInvariant = true;
     options.deviceScaleFactor = dsf_;
     options.origin = r.origin();
     paint::rasterize(reference, ext, options);

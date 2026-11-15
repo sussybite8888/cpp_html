@@ -992,6 +992,43 @@ TEST(RasterCanvas, LargeRoundedRectRastersTheSameWhereverItLands) {
   EXPECT_EQ(differing, 0);
 }
 
+TEST(RasterCanvas, LargePathRastersTheSameInATileAsInTheViewport) {
+  // A compositor tile (256 device rows) and a full repaint of the viewport see different parts of a large path: how the path
+  // is rasterized must not depend on how much of it the canvas shows, or the settled composited frame differs from a full
+  // repaint along its edges (GitHub's cards: a large rounded border path, and an SVG scaled 19.3x over them).
+  Path card = RoundedRect{Rect(163.4f, 4304.6f, 272, 748), Size(6, 6), Size(6, 6), Size(6, 6), Size(6, 6)}.toPath();
+  card.addRoundedRect(RoundedRect{Rect(164.4f, 4305.6f, 270, 746), Size(5, 5), Size(5, 5), Size(5, 5), Size(5, 5)});
+  Path icon;
+  icon.moveTo(Point(0.5f, 3));
+  icon.cubicTo(Point(10, -2), Point(20, 9), Point(27.5f, 2));
+  icon.lineTo(Point(26, 77));
+  icon.quadTo(Point(14, 70), Point(1, 76.5f));
+  icon.close();
+  struct Case { const Path* path; AffineTransform local; FillRule rule; };
+  const Case cases[] = {{&card, AffineTransform(), FillRule::EvenOdd},
+                        {&icon, AffineTransform(9.65235, 0, 0, 9.65225, 164.031, 4301.406), FillRule::NonZero}};
+  for (const Case& c : cases) {
+    auto draw = [&](double originY, int height) {
+      ::Canvas canvas = ::Canvas::createVirtual(1040, height);
+      ExtCanvas ext(canvas);
+      ext.setTranslationInvariant(true);
+      ext.concatTransform(AffineTransform::translation(0, -originY));
+      ext.concatTransform(AffineTransform::scaling(2, 2));
+      ext.concatTransform(c.local);
+      ext.fillPath(*c.path, solid(GC(0.1f, 0.5f, 0.2f, 1)), c.rule);
+      StrokeStyle stroke;
+      stroke.width = 0.4f;
+      ext.strokePath(*c.path, solid(GC(0.6f, 0.2f, 0.1f, 0.8f)), stroke);
+      return ext.readPixels(IntRect(0, 0, 1040, height));
+    };
+    auto viewport = draw(8000, 1600), tile = draw(8448, 256);   // the tile's rows 0-255 are the viewport's rows 448-703
+    int differing = 0;
+    for (int y = 0; y < 256; ++y)
+      for (int x = 0; x < 1040; ++x) differing += px(*viewport, x, y + 448) != px(*tile, x, y);
+    EXPECT_EQ(differing, 0);
+  }
+}
+
 TEST(RasterCanvas, ScratchPoolSurvivesManyDraws) {
   ::Canvas canvas(64, 64);
   ExtCanvas ext(canvas);
@@ -2256,3 +2293,4 @@ TEST(RasterPerf, Budgets) {
     EXPECT_TRUE(kSanitized || uncached < 10 * perfScale());
   }
 }
+

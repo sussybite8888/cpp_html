@@ -21,6 +21,9 @@ struct RasterOptions {
   gfx::Color baseBackground = gfx::Color::white();  // painted under everything (transparent = none)
   bool textContrastBoost = true;
   bool exactCoverage = true;   // exact-area rasteriser for glyphs and small paths (gfx-raster-core)
+  // A shape moved by whole device px or shown in part rasterizes to the same pixels (gfx::ExtCanvas::setTranslationInvariant):
+  // the interactive window's tiles, patches and full repaints must agree exactly. Off for headless output.
+  bool translationInvariant = false;
   int64_t surfaceBudget = 0;   // device px the live effect surfaces may hold at once; 0 = surfacePixelBudget of the canvas
   int64_t* peakSurfacePixels = nullptr;   // out, when set: the most device px they held
 };
