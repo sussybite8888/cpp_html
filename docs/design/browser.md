@@ -280,6 +280,115 @@ supports the clipboard via `SDL_SetClipboardText`, and handles resize by relayou
 the page on an engine thread and composites on the UI thread (docs/design/compositor.md): the main frame is recorded for
 an interest rect around the viewport, split into layers, rasterized in tiles that are kept as textures, and the
 compositor scrolls the root by itself; a page it cannot layer is repainted in damaged rects into one texture (the
-previous display list is diffed, docs/design/compositor.md §3 lists the reasons). `apps/html_web` (emscripten) exports `cpp_html_load_html(const char*)`, drives the loop with
-`emscripten_set_main_loop`, paints into `<canvas id=canvas>` through cpp_canvas's browser backend, forwards DOM input
-events of the host page as Platform*Events, and loads fonts preloaded under `/fonts`.
+previous display list is diffed, docs/design/compositor.md §3 lists the reasons). `apps/html_web` is the same browser
+compiled to WebAssembly (§8.1).
+
+### 8.1 html_web: the browser in WebAssembly
+
+`apps/html_web` (emscripten only) is the whole engine, JavaScript included, compiled with emcc and running in a browser
+tab: it loads real http(s) sites with its own network stack, through Emscripten's WebSocket-to-POSIX socket proxy. Only
+the JS `WebAssembly` object stays unexposed inside the engine (QuickJS has none).
+
+```
+emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DCPP_HTML_BUILD_TESTS=OFF \
+      -DCPP_CANVAS_DIR=$PWD/third_party/cpp_canvas
+ninja -C build-web html_web
+python3 tools/web/serve.py build-web           # prints the URL to open (with ?url=<address> to open a page)
+node tools/web/test_web.mjs --build build-web  # headless Chrome; also ctest --test-dir build-web -R html_web_browser
+```
+
+**Threads.** cpp_canvas's browser backend draws with the page's own `CanvasRenderingContext2D`: its `EM_JS` side finds the
+`<canvas>` with `document.getElementById` and keeps its contexts on the main thread's `Module`, so it works on the page's
+main thread only, and has no OffscreenCanvas transfer for a canvas element (a contract change request). The engine
+therefore runs on the browser's main thread, driven by `emscripten_set_main_loop` at requestAnimationFrame
+(`browser::WebHost::tick`, `src/browser/web/web_host.h`): each frame sends the wheel events coalesced since the last one,
+runs engine tasks for at most 10 ms, runs a rendering update when one is due and paints its damage. The network threads
+and the worker pool are pthreads, started with the module (`-sPTHREAD_POOL_SIZE=13`: 9 network, up to 4 pool threads), so
+none waits for the main thread to return to the browser before it can run. The main thread's wasm stack is 64 MB
+(`-sSTACK_SIZE`, the engine thread's native size), but recursion is bounded earlier by V8's own stack for the main thread,
+which a page cannot raise: test_web.mjs renders 1,000 nested elements; at 2,000 a rendering update throws a RangeError
+(maximum call stack size) out of the frame callback and the module stays alive (Chrome itself renders far deeper). Memory
+grows from 256 MB up to 2 GB.
+
+**Painting.** html_view's flat damage path (`browser/interactive/damage.h`) on the `<canvas>` itself: each rendering
+update's display list is diffed with the previous one, a scroll moves the pixels already on the canvas (copied through a
+scratch OffscreenCanvas and drawn back at whole device pixels) and only the damaged device rectangles are rasterized
+again; paint covers the viewport only. With `reference=1` the page runs with html_render's headless settings, whose
+rendering updates stop at pre-paint, so WebHost paints the main frame itself after each update, as `HeadlessRenderer` does. html_view's compositor (layers, tiles, a UI thread) is not used: its presenters
+are SDL's. The canvas follows its CSS box at `devicePixelRatio`; a resize relayouts and repaints.
+
+**Input.** `apps/html_web/shell.html` forwards the host page's DOM events to exports of `apps/html_web/main.cpp`, which hand
+them to the main frame's `EventHandler` as html_view does: mouse events (the press continues outside the canvas),
+wheel events (`deltaMode` 0 as precise pixels, 1 as lines; preventDefault), and a hidden `<textarea>` that holds the
+focus for the page, so keydown/keyup carry `key`, `code`, `repeat` and `location` (a printable key without Ctrl/Meta is a
+keydown with text, Enter a keydown with "\r"), composition events reach `handleComposition`, and text that comes without
+a key (dictation, the emoji picker) is a Char event. Browser shortcuts (Cmd/Ctrl+L, R, T, W, N, Q, F5, F11, F12) stay
+the browser's. Copy and cut publish the Editor's clipboard with `navigator.clipboard.writeText`; paste takes the text of
+the host page's `paste` event (a page cannot read the clipboard on a keystroke). The cursor is the CSS cursor keyword
+(`auto` resolved by hit testing, as html_view does). Window focus and the canvas's focus map to
+`FocusController::setActive/setFocused`. The toolbar has back, forward, reload/stop and an address field (a URL, or
+host[:port][/path]: https, http for loopback); a failed navigation shows html_view's error page.
+
+**Network.** libcurl 8.23.0 and mbedTLS 3.6.7 (LTS) are not vendored: `cmake/WebDependencies.cmake` downloads the release
+archives at configure time into `CPP_HTML_WEB_DEPS_CACHE` (default `~/.cache/cpp_html/web-deps`, outside the repository),
+checks the SHA256 the projects publish, and builds them for wasm32 with the engine's flags (mbedTLS with
+`MBEDTLS_THREADING_C`; curl for http and https only, no zlib, brotli, HTTP/2, cookies, proxies or HSTS, which are the
+engine's or absent). mbedTLS was chosen over OpenSSL and wolfSSL for its plain CMake cross-build, small size, TLS 1.3 and
+long-term support line. html_web links `-pthread -sPROXY_POSIX_SOCKETS=1 -lwebsocket.js`: socket(), connect(), send(),
+recv() and getaddrinfo() become messages over one WebSocket to a native proxy that makes the real connections and DNS
+lookups, so the engine's own loader (redirects, cookies, CORS, the HTTP cache, gzip/brotli decoding) runs unchanged and
+without CORS limits of the host page. The CA bundle `CPP_HTML_WEB_CA_BUNDLE` (default `/etc/ssl/cert.pem`) is preloaded
+as `/etc/ssl/cert.pem`.
+
+Each proxied socket call is a round trip that blocks until the proxy answers; the proxy has no poll() and no
+non-blocking mode, and its replies arrive through the main thread's event loop. So the main thread must never wait on the
+network (a synchronous http(s) load, sync XHR or importScripts, fails there), and `network_thread_web.cpp` replaces the
+native single curl_multi thread with a network thread that schedules (priority, 6 per host, host affinity), enforces
+timeouts and stops cancelled transfers by shutting their sockets down, plus 8 transfer threads that each run
+curl_easy_perform for one transfer at a time and keep their idle connections (HTTP/1.1 keep-alive; curl does not support
+sharing a connection cache across threads, so only DNS and TLS sessions are shared). curl sees the proxied sockets
+through shims: socket and a blocking connect in its opensocket callback (curl is told the socket is connected), fcntl
+accepted and ignored, poll reporting a proxied socket writable and readable only while bytes are buffered (curl reads
+whenever it expects bytes, and the read blocks until they come; an idle kept-alive connection polls quiet), recv with a
+64 KB read-ahead so TLS's small reads cost no round trip, and a closesocket callback that closes in the proxy (`--wrap`
+of poll, recv and fcntl at link time). curl asks for `SOCK_STREAM | SOCK_CLOEXEC`, which the callback accepts as a stream.
+getsockname and getpeername are wrapped too, around a bug of Emscripten 6.0.13's bridge client: it sends their messages as
+`sizeof(d) + *address_len - 256` bytes, which wraps for curl's 128-byte `sockaddr_storage`, so the message never leaves
+and the calling thread waits for a reply forever; the wrappers always ask with 256 bytes. The bridge URL is `ws://127.0.0.1:<port>/?token=<token>` from the page URL's
+`proxy` and `token` parameters; without them, or while the bridge is down, http(s) loads fail with an error page.
+
+**The proxy and its security.** Emscripten's stock `websocket_to_posix_proxy` listens on every interface and relays for
+any WebSocket client: any page open in the user's browser could use it as a TCP relay into the LAN. `tools/web/serve.py`
+therefore runs a patched copy that `tools/web/build_proxy.py` builds from Emscripten's sources (never edited) into
+`<build>/web-proxy`: it listens on 127.0.0.1 only; it accepts a WebSocket only when the upgrade request carries the
+session's random token (`CPP_HTML_PROXY_TOKEN`, not on the command line) and an Origin header equal to the static
+server's origin, answering anything else 403; it allows outgoing TCP only (socket for TCP over IPv4/IPv6, connect, send,
+recv, shutdown, socket options, getsockname, getpeername, getaddrinfo; bind, listen, accept, UDP and the rest are refused);
+it translates the client's (musl) socket addresses, families, flags and error numbers to and from the host's, which the
+stock proxy passes through unchanged (wrong on macOS); connects give up after 30 s. Each patch must match the stock source
+exactly once, so a changed Emscripten fails the build instead of yielding an unguarded proxy. Destinations are not
+restricted (the engine is a browser and loads localhost pages too): the token and the Origin check are what keep other
+pages and other machines out. test_web.mjs shows a wrong token, no token, a wrong or missing Origin and the machine's
+non-loopback address refused.
+
+**Serving.** `tools/web/serve.py <build>` serves `html_web.{html,js,wasm,data}` from 127.0.0.1 only, with
+`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (SharedArrayBuffer, which
+pthreads need, requires cross-origin isolation), starts the proxy on a free loopback port with a fresh token for this
+origin, prints the URL to open and stops the proxy when interrupted. It never opens a browser. Page URL parameters:
+`proxy`, `token`, `url` (open a page), `viewport=<w>x<h>` (fixed canvas size), `chrome=0` (no toolbar), `reference=1`
+(html_render's settings: hidden scrollbars, seeded randomness), `log=info`.
+
+**Fonts.** The module has no system fonts. The build machine's font files listed in `CPP_HTML_WEB_FONTS_LIST` (default
+`tools/web/fonts.txt`: Times, Helvetica, Menlo, Courier, SF (system-ui), Lucida Grande, Apple Symbols, LastResort, Arial,
+Georgia, Times New Roman, Courier New, Verdana and Hiragino Sans W3 for Japanese) are preloaded at their own paths, so
+`FontDatabase` scans them where it looks natively, and a directory `CPP_HTML_WEB_FONTS_DIR` under `/fonts`. Apple Color
+Emoji (189 MB) is left out, so emoji show as missing glyphs. The generated `html_web.data` therefore contains the build
+machine's fonts: it is for that machine only and must never be committed or redistributed. Web fonts load over the
+network as usual.
+
+**Testing.** `tools/web/test_web.mjs` builds nothing: it starts serve.py, drives Chrome with `--headless=new` over CDP and
+reads back canvas pixels and the engine's state through the exports `cpp_html_state`, `cpp_html_eval` and
+`cpp_html_frames`. It checks the proxy refusals, text on hello.html, scripts on tests/pages/js pages, nested pages,
+https://example.com and the Wikipedia article on SVG with wheel scrolling, and reports pixel differences of a sample of
+reference pages from the native html_render PNGs, sizes, load times and scroll frame times. It is the ctest
+`html_web_browser`, registered only in an emscripten configuration.

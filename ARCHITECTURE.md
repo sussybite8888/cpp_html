@@ -178,7 +178,7 @@ A package that needs a change to a file it does not own records the request in i
 | Option | Default | Effect |
 |---|---|---|
 | `CPP_HTML_ENABLE_JS` | ON | builds quickjs, js (full), bindings; OFF builds js no-JS variant, no bindings |
-| `CPP_HTML_ENABLE_CURL` | ON when libcurl is found (never on emscripten) | http(s) through libcurl |
+| `CPP_HTML_ENABLE_CURL` | ON when libcurl is found; ON on emscripten (curl and mbedTLS fetched and built for wasm, `cmake/WebDependencies.cmake`) | http(s) through libcurl |
 | `CPP_HTML_BUILD_TESTS` | ON | unit tests, conformance runners, page corpus test |
 | `CPP_HTML_BUILD_APPS` | ON | html_render, html_compare, html_view (native) or html_web (emscripten) |
 | `CPP_HTML_DEBUG_INFO` | OFF | `-g` (off by default for disk and RAM) |
@@ -186,7 +186,9 @@ A package that needs a change to a file it does not own records the request in i
 
 Canonical commands: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 && ninja -C build -j2 && ctest --test-dir build -j2 --no-tests=error --output-on-failure`. `ninja -C build loc` prints
-the line budget. Emscripten: `emcmake cmake -S . -B build-web -G Ninja && ninja -C build-web -j2 html_web`. Every
+the line budget. Emscripten: `emcmake cmake -S . -B build-web -G Ninja -DCPP_HTML_BUILD_TESTS=OFF && ninja -C build-web
+html_web`, served by `python3 tools/web/serve.py build-web` (docs/design/browser.md §8.1; html_web options:
+`CPP_HTML_WEB_DEPS_CACHE`, `CPP_HTML_WEB_CA_BUNDLE`, `CPP_HTML_WEB_FONTS_LIST`, `CPP_HTML_WEB_FONTS_DIR`). Every
 `ctest -R` regex in the work plan is anchored (`-R '^dom_unit$'`) and always run with `--no-tests=error`, so a
 missing test registration fails instead of passing vacuously.
 
@@ -1384,11 +1386,14 @@ native grayscale AA is 10-14% lighter than Chrome's macOS text (capabilities §5
   viewport, split into composited layers (scrolling contents, fixed, sticky, the scrollbar), rasterized in kept tiles and
   composed with `SDL_RenderCopy`; the compositor scrolls the root itself unless a main-thread scrolling reason applies, and
   pages it cannot layer fall back to damage-rect repaint of one texture.
-- **Emscripten**: `apps/html_web` runs the same engine in WebAssembly, painting through cpp_canvas's browser backend
-  into the page's `<canvas>`; `emscripten_set_main_loop` drives the EventLoop and rendering at the browser's rAF; no
-  libcurl (only `data:`, `blob:`, `about:` and HTML passed through `cpp_html_load_html`); fonts are preloaded into the
-  virtual filesystem at build time from the build machine (`CPP_HTML_WEB_FONTS`, default Helvetica, Times, Courier,
-  Menlo, Apple Color Emoji; not checked in) and `FontDatabase` scans `/fonts`.
+- **Emscripten**: `apps/html_web` runs the same engine, JavaScript included, in WebAssembly (docs/design/browser.md
+  §8.1): `browser::WebHost` on the page's main thread, driven by `emscripten_set_main_loop` at the browser's rAF, paints
+  html_view's damage path into the page's `<canvas>` through cpp_canvas's browser backend and takes the host page's DOM
+  input through the EventHandler. http(s) goes through libcurl and mbedTLS built for wasm and Emscripten's
+  WebSocket-to-POSIX socket proxy (`-sPROXY_POSIX_SOCKETS`), with transfer pthreads on blocking sockets
+  (`loader/http/network_thread_web.cpp`); `tools/web/serve.py` serves it cross-origin isolated and runs a patched,
+  loopback-only, token- and Origin-checked copy of the proxy. Fonts of the build machine (`tools/web/fonts.txt`) are
+  preloaded at their own paths into the virtual file system (the generated `.data` is not redistributable).
 
 ---
 
