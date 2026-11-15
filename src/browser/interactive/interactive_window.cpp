@@ -506,17 +506,20 @@ compositor::ScrollHitRegions InteractiveWindow::scrollHitRegions() {
     const paint::BoxPaintProperties* p = o ? trees.propertiesFor(*o) : nullptr;
     if (!area.isEmpty()) r.blocking.push_back(place(area, !p || scrollsWithRoot(p->local.transform)));
   }
-  // Scrollers inside the page (the compositor scrolls the root only) that can move.
+  // Scrollers inside the page (the compositor scrolls the root only) that the user can move: overflow hidden and clip take
+  // no wheel (CSS Overflow 3 §3.1), so a wheel over them chains on (GitHub's cards are overflow: hidden with room to move: 74
+  // of 80 wheels of a paced scroll went to the engine and waited behind its 40 ms frames).
   for (size_t t = 1; t < trees.transformCount(); ++t) {
     const paint::TransformNode& node = trees.transform(static_cast<uint32_t>(t));
     if (!node.scrollNode || t == paint::PropertyTrees::kViewportScrollTranslation) continue;
     const paint::ScrollNode& s = trees.scroll(node.scrollNode);
     if (!s.area) continue;
     const gfx::Point lo = s.area->minimumScrollOffset(), hi = s.area->maximumScrollOffset();
-    if (lo.x >= hi.x && lo.y >= hi.y) continue;
+    const bool x = lo.x < hi.x && scroll::userScrollable(*s.area, true), y = lo.y < hi.y && scroll::userScrollable(*s.area, false);
+    if (!x && !y) continue;
     const gfx::Rect port = trees.transformToAncestor(node.parent, 0).mapRect(s.containerRect);
-    if (lo.x < hi.x) r.scrollersX.push_back(place(port, scrollsWithRoot(node.parent)));
-    if (lo.y < hi.y) r.scrollersY.push_back(place(port, scrollsWithRoot(node.parent)));
+    if (x) r.scrollersX.push_back(place(port, scrollsWithRoot(node.parent)));
+    if (y) r.scrollersY.push_back(place(port, scrollsWithRoot(node.parent)));
   }
   if (const style::ComputedStyle* rs = scroll::scrollerStyle(frame.layoutView().viewportScroller()))
     r.rootSnaps = rs->scrollSnapType().axis != style::ScrollSnapType::Axis::None;

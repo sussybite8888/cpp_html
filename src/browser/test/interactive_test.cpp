@@ -887,6 +887,16 @@ TEST(Compositor, AWheelAlongAnAxisAScrollerCannotMoveInIsTheCompositors) {
   EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
 }
 
+TEST(Compositor, AWheelOverAnOverflowHiddenBoxIsTheCompositors) {
+  Win w;   // overflow: hidden scrolls from script only (CSS Overflow 3 §3.1): a wheel over it scrolls the root
+  w.load("<style>body{margin:0;height:4000px}#h{overflow:hidden;width:300px;height:120px;margin:60px 20px}"
+         "#h div{height:500px;background:#8cf}</style><div id=h><div>a</div></div>");
+  const uint64_t toEngine = w.window.compositor()->mainThreadWheels();
+  wheelAndSettle(w, 150, 100, static_cast<int>(AddressStrip::kHeight) + 60 + 50);
+  EXPECT_EQ(scrollTop(w), 150);
+  EXPECT_EQ(w.window.compositor()->mainThreadWheels(), toEngine);
+}
+
 TEST(Compositor, ARootThatSnapsScrollsOnTheEngine) {
   Win w;
   w.load("<style>html{scroll-snap-type:y mandatory}body{margin:0}section{height:700px;scroll-snap-align:start;border-bottom:1px solid}</style>"
