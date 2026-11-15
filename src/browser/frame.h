@@ -96,8 +96,13 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   bool reveal();                // true the first time (§8.4 step 2)
   bool takeViewportResized();   // true once after the viewport size changed (§8.4 step 4)
   bool takeEnvironmentChanged();  // true once after the viewport or device scale factor changed (image sources, §8.4 step 4)
-  // Anything painted changed outside style and layout (a scroll, a repaint request): the next Paint repaints.
+  // Anything painted changed outside style and layout (an image, a caret, a repaint request): the next Paint repaints. The
+  // property trees stay ("only paint is stale"): they are rebuilt only when style or layout changed, and a scroll updates
+  // their offsets in place.
   void invalidatePaint();
+  // paint::HitTestTreeSource (installed by Page): this frame's PaintLayerTree and PropertyTrees at PrePaint with current scroll
+  // offsets, so hit tests do not build their own. False while the frame is inside its lifecycle or cannot reach PrePaint.
+  bool treesForHitTest(const paint::PaintLayerTree*& layers, const paint::PropertyTrees*& trees);
   // Full-page capture: the next Paint covers this rectangle (root space CSS px) instead of the viewport; empty = no capture.
   void setCaptureRect(const gfx::Rect& rect) { captureRect_ = rect; }
   // Where this child frame's document origin lies in its parent's document (the owner's content box); (0, 0) without one.
@@ -184,6 +189,7 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   std::unique_ptr<Editor> editor_;
   std::unique_ptr<paint::PaintLayerTree> layers_;
   std::unique_ptr<paint::PropertyTrees> trees_;
+  bool prePaintValid_ = false;  // layers_ and trees_ match style and layout (scroll offsets are synced in place)
   RefPtr<const paint::DisplayList> displayList_;
   DocumentLifecycle lifecycle_ = DocumentLifecycle::Inactive;
   bool layoutTreeBuilt_ = false, sheetsNeedUpdate_ = true, inLifecycle_ = false, detached_ = false;

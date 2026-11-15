@@ -29,6 +29,7 @@
 #include "loader/fetcher.h"
 #include "loader/resource_loader.h"
 #include "paint/display_list.h"
+#include "paint/hit_test/hit_test.h"
 #include "style/animation/animation_engine.h"
 #include "style/style_engine.h"
 #include "base/log.h"
@@ -116,9 +117,26 @@ void reselectImageSources(dom::Document& doc) {
 
 }  // namespace
 
+namespace {
+
+// Hit tests over a frame's document use the trees its pre-paint built (view-perf: rebuilding them per hit test was 28% of a
+// Wikipedia scroll). The document's host is its Frame.
+class FrameTreeSource final : public paint::HitTestTreeSource {
+ public:
+  bool treesFor(const layout::LayoutView& view, const paint::PaintLayerTree*& layers, const paint::PropertyTrees*& trees) override {
+    auto* frame = dynamic_cast<Frame*>(view.document().host());
+    if (!frame || !frame->hasLayoutView() || &frame->layoutView() != &view) return false;
+    return frame->treesForHitTest(layers, trees);
+  }
+};
+
+}  // namespace
+
 Page::Page(const PageSettings& settings, PageClient* client)
     : settings_(settings), client_(client), id_(g_nextPageId++) {
   initializeEngine();
+  static FrameTreeSource treeSource;
+  paint::setHitTestTreeSource(&treeSource);
   loop_ = std::make_unique<EventLoop>();
   EventLoop::setCurrent(loop_.get());
   if (settings_.virtualTime) loop_->setVirtualTime(true);
@@ -429,7 +447,8 @@ void Page::updateRendering(double frameTimeMs) {
     return;
   }
   // A frame only runs when something changed, and not every change passes through Frame::scheduleRenderingUpdate (a
-  // layout box's scroll offset, a decoded image): an interactive frame always repaints; the client diffs for damage.
+  // decoded image): an interactive frame repaints (with the property trees of the last pre-paint unless style or layout
+  // changed; scroll offsets are updated in place); the client diffs for damage.
   mainFrame_->invalidatePaint();
   mainFrame_->updateLifecycle(LifecycleTarget::PrePaint);
   lap(times.prePaint);

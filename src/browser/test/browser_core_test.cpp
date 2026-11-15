@@ -43,7 +43,9 @@
 #include "js/runtime.h"
 #include "js/script/script_host.h"
 #include "layout/layout_view.h"
+#include "layout/scroll/scrollable_area.h"
 #include "paint/display_list.h"
+#include "paint/hit_test/hit_test.h"
 #include "webapi/crypto/crypto.h"
 
 #if CPP_HTML_HAVE_BINDINGS
@@ -425,12 +427,31 @@ TEST(Frame, LifecycleAdvancesOnlyToTheTargetAndStaysClean) {
   frame.updateLifecycle(LifecycleTarget::Paint);
   EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PaintClean);
   EXPECT_TRUE(frame.displayList().get() != list.get());
-  // invalidatePaint keeps layout and repaints.
+  // invalidatePaint keeps layout and the property trees ("only paint is stale") and repaints.
   list = frame.displayList();
   frame.invalidatePaint();
-  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::LayoutClean);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PrePaintClean);
   frame.updateLifecycle(LifecycleTarget::Paint);
   EXPECT_TRUE(frame.displayList().get() != list.get());
+}
+
+// A scroll needs no new property trees: pre-paint and hit tests take the offsets in place, sticky boxes included.
+TEST(Frame, ScrollOffsetsReachThePropertyTreesInPlace) {
+  Page page(PageSettings(), nullptr);
+  page.loadHTML("<!doctype html><body style='margin:0'><div id=s style='position:sticky;top:0;height:20px'></div>"
+                "<div id=a style='height:600px'></div><div id=b style='height:600px'></div><div style='height:2000px'></div>",
+                blankURL());
+  Frame& frame = page.mainFrame();
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  dom::Document& doc = *frame.document();
+  EXPECT_EQ(paint::elementFromPoint(doc, 10, 300), doc.getElementById(AtomicString("a")));
+  frame.layoutView().viewportScroller().setScrollOffset(gfx::Point(0, 700), layout::ScrollType::Programmatic);
+  // Nothing invalidated the lifecycle: the hit test brings the frame's trees to the new offset itself.
+  EXPECT_EQ(paint::elementFromPoint(doc, 10, 300), doc.getElementById(AtomicString("b")));
+  EXPECT_EQ(paint::elementFromPoint(doc, 10, 10), doc.getElementById(AtomicString("s")));   // stuck at the top
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PrePaintClean);   // the painted list is stale, the trees are not
+  frame.updateLifecycle(LifecycleTarget::Paint);
+  EXPECT_TRUE(frame.lifecycleState() == DocumentLifecycle::PaintClean);
 }
 
 // The layout tree stage alone sees DOM-only changes (layout-tree's request): an appended element gets its box.

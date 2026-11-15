@@ -65,6 +65,45 @@ const BoxPaintProperties* PropertyTrees::propertiesFor(const layout::LayoutObjec
   return it == properties_.end() ? nullptr : &it->second;
 }
 
+// Nodes are added parents first, so one pass in id order recomputes every accumulated matrix.
+void PropertyTrees::recomputeToRoot() {
+  for (size_t i = 1; i < transforms_.size(); ++i) {
+    const uint32_t parent = transforms_[i].parent < i ? transforms_[i].parent : 0;
+    toRoot_[i] = toRoot_[parent] * transforms_[i].matrix;
+    rootAffine_[i] = rootAffine_[parent] && transforms_[i].matrix.isAffine();
+  }
+}
+
+bool PropertyTrees::updateScrollOffsets() {
+  bool changed = false;
+  for (TransformNode& t : transforms_) {
+    if (t.scrollNode && t.scrollNode < scrolls_.size()) {
+      ScrollNode& scroll = scrolls_[t.scrollNode];
+      if (!scroll.area || scroll.area->scrollOffset() == scroll.offset) continue;
+      scroll.offset = scroll.area->scrollOffset();
+      t.matrix = gfx::Transform::translation(-scroll.offset.x, -scroll.offset.y);
+      changed = true;
+    } else if (t.sticky) {
+      // CSS Position 3 §3.4: the stick offset follows the scroll offset of the sticky box's scroll container.
+      const layout::LayoutBox* container = t.sticky->scrollContainer;
+      const gfx::Point offset = container && container->scrollableArea() ? container->scrollableArea()->scrollOffset() : gfx::Point();
+      const layout::PhysicalOffset stick = t.sticky->computeOffset(offset);
+      const gfx::Transform m = gfx::Transform::translation(stick.left.toDouble(), stick.top.toDouble());
+      if (m.columnMajor() == t.matrix.columnMajor()) continue;
+      t.matrix = m;
+      changed = true;
+    }
+  }
+  if (changed) recomputeToRoot();
+  return changed;
+}
+
+void PropertyTrees::setViewportScrollTranslation(gfx::Point offset) {
+  if (transforms_.size() <= kViewportScrollTranslation) return;
+  transforms_[kViewportScrollTranslation].matrix = gfx::Transform::translation(-offset.x, -offset.y);
+  recomputeToRoot();
+}
+
 gfx::Transform PropertyTrees::transformToAncestor(uint32_t node, uint32_t ancestor) const {
   if (ancestor == 0) return toRoot_[node < toRoot_.size() ? node : 0];
   gfx::Transform result;
@@ -217,8 +256,11 @@ class Builder {
     const layout::LayoutBox* sc = data->constraints.scrollContainer;
     gfx::Point scroll = sc && sc->scrollableArea() ? sc->scrollableArea()->scrollOffset() : gfx::Point();
     layout::PhysicalOffset offset = data->constraints.computeOffset(scroll);
-    if (offset.left == layout::LayoutUnit() && offset.top == layout::LayoutUnit()) return;
+    // A node even at offset 0, so a scroll can move it in place and the compositor can tell sticky content apart.
     props.ownSticky = props.local.transform = addTranslation(props.local.transform, offset);
+    TransformNode& node = trees_.mutableTransform(props.ownSticky);
+    node.sticky = &data->constraints;
+    node.stickyToViewport = sc && sc->isView();
   }
 
   // CSS Anchor Positioning 1 scroll compensation: an anchored box follows the snapshotted scroll of the scrollers around its anchor.

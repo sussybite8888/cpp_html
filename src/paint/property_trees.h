@@ -25,6 +25,7 @@ class LayoutBox;
 class LayoutObject;
 class LayoutView;
 class ScrollableArea;
+struct StickyConstraints;
 }  // namespace web::layout
 
 namespace web::paint {
@@ -43,6 +44,10 @@ struct TransformNode {
   bool backfaceHidden = false;
   uint32_t scrollNode = 0;                  // non-zero for scroll translations
   gfx::Point spaceOrigin;                   // document CSS px (untransformed, unscrolled)
+  // A sticky translation (CSS Position 3 §3.4): layout's constraints for the box (alive while its layout is), so a scroll
+  // updates the offset in place (PropertyTrees::updateScrollOffsets); there is one for every sticky box, even at offset 0.
+  const layout::StickyConstraints* sticky = nullptr;
+  bool stickyToViewport = false;            // its scroll container is the viewport: the compositor moves it (compositor.md §3)
 };
 struct ClipNode {
   uint32_t parent = 0;
@@ -113,6 +118,7 @@ class PropertyTrees {
   // Building (PaintPropertyTreeBuilder).
   void clear();
   uint32_t addTransform(TransformNode);
+  TransformNode& mutableTransform(uint32_t id) { return transforms_[id < transforms_.size() ? id : 0]; }   // before its children are added
   uint32_t addClip(ClipNode);
   uint32_t addEffect(EffectNode);
   uint32_t addScroll(ScrollNode);
@@ -122,6 +128,13 @@ class PropertyTrees {
   // kViewportScrollTranslation = the viewport's scroll translation, under which document content paints.
   static constexpr uint32_t kViewportScrollTranslation = 1;
 
+  // Brings every scroll translation and sticky translation up to date with the scroll offsets of the ScrollableAreas, in
+  // place: a scroll needs no rebuild (Blink updates only the scroll translation node). True when anything moved.
+  bool updateScrollOffsets();
+  // Paint for the compositor records the scrolling contents with the viewport scrolled to `offset` (zero: document space);
+  // hit testing and geometry need the real offset back afterwards (Frame does both).
+  void setViewportScrollTranslation(gfx::Point offset);
+
  private:
   std::vector<TransformNode> transforms_;
   std::vector<gfx::Transform> toRoot_;      // each node's accumulated matrix, for O(1) mapping to the root
@@ -130,6 +143,7 @@ class PropertyTrees {
   std::vector<EffectNode> effects_;
   std::vector<ScrollNode> scrolls_;
   std::unordered_map<const layout::LayoutObject*, BoxPaintProperties> properties_;
+  void recomputeToRoot();
 };
 
 inline constexpr float kInfiniteExtent = 1.0e7f;

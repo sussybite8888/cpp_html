@@ -91,6 +91,7 @@ void Frame::installDocument(RefPtr<dom::Document> doc) {
   layoutView_->setViewportSize(gfx::LayoutSize(gfx::LayoutUnit(size.width), gfx::LayoutUnit(size.height)));
   layers_ = std::make_unique<paint::PaintLayerTree>();
   trees_ = std::make_unique<paint::PropertyTrees>();
+  prePaintValid_ = false;
   displayList_ = nullptr;
   layoutTreeBuilt_ = false;
   sheetsNeedUpdate_ = true;
@@ -137,6 +138,7 @@ void Frame::teardownDocument() {
   page_.scriptHost().documentDetached(*doc);
   doc->notifyContextDestroyed();  // cancels the document's tasks and timers
   if (window_) window_->detachFromFrame();
+  prePaintValid_ = false;  // the trees point into the layout objects going away
   layoutView_.reset();   // before the StyleEngine: it unregisters its style hooks
   styleEngine_.reset();  // clears the document's RenderingHost and SelectorEngine
   displayList_ = nullptr;
@@ -192,6 +194,7 @@ void Frame::runStyle() {
     sheetsNeedUpdate_ = false;
   }
   if (styleEngine_->needsStyleRecalc()) styleEngine_->recalcStyle();
+  prePaintValid_ = false;  // transforms, effects, clips and stacking come from style
   lifecycle_ = DocumentLifecycle::StyleClean;
 }
 
@@ -210,6 +213,8 @@ void Frame::runLayoutTree() {
   }
   bool unchanged = !first && changes.empty() && before > DocumentLifecycle::LayoutTreeClean && !layoutView_->needsLayout() &&
                    !layoutView_->childNeedsLayout();
+  // DOM-only changes show up as boxes that need layout once the builder has picked them up.
+  if (first || !changes.empty() || layoutView_->needsLayout() || layoutView_->childNeedsLayout()) prePaintValid_ = false;
   lifecycle_ = unchanged ? before : DocumentLifecycle::LayoutTreeClean;
 }
 
@@ -220,7 +225,10 @@ void Frame::runLayout() {
   lifecycle_ = DocumentLifecycle::InLayout;
   // browser.md §7: scroll anchoring picks its anchors before the layout and adjusts after it; snap containers re-snap.
   page_.scrollManager().willLayout(*this);
+  const layout::PhysicalBoxFragment* rootBefore = layoutView_->rootFragment();
+  const bool dirty = layoutView_->needsLayout() || layoutView_->childNeedsLayout();
   layoutView_->layout();
+  if (dirty || layoutView_->rootFragment() != rootBefore) prePaintValid_ = false;
   document_->setNeedsLayout(false);
   updateChildFrameSizes();
   lifecycle_ = DocumentLifecycle::LayoutClean;
@@ -255,14 +263,31 @@ void Frame::updateChildFrameSizes() {
   }
 }
 
+// Pre-paint rebuilds the PaintLayerTree and the property trees only when style or layout changed since the last one; otherwise
+// it brings their scroll and sticky offsets up to date in place (Blink's PaintPropertyTreeBuilder updates the scroll
+// translation alone on a scroll), and a moved offset makes the painted list stale.
 void Frame::runPrePaint(LifecycleTarget target) {
   // Nested frames update before their parent pre-paints and paints.
   for (const auto& child : children_) child->updateLifecycle(target);
-  if (lifecycle_ >= DocumentLifecycle::PrePaintClean) return;
+  if (prePaintValid_) {
+    if (trees_->updateScrollOffsets() && lifecycle_ > DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
+    if (lifecycle_ < DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
+    return;
+  }
   lifecycle_ = DocumentLifecycle::InPrePaint;
   layers_->update(*layoutView_);
   paint::PaintPropertyTreeBuilder().update(*layoutView_, *layers_, *trees_);
+  prePaintValid_ = true;
   lifecycle_ = DocumentLifecycle::PrePaintClean;
+}
+
+bool Frame::treesForHitTest(const paint::PaintLayerTree*& layers, const paint::PropertyTrees*& trees) {
+  if (inLifecycle_ || detached_ || !document_ || !layoutView_) return false;
+  updateLifecycle(LifecycleTarget::PrePaint);
+  if (!prePaintValid_ || lifecycle_ < DocumentLifecycle::PrePaintClean) return false;
+  layers = layers_.get();
+  trees = trees_.get();
+  return true;
 }
 
 void Frame::runPaint() {
@@ -328,7 +353,7 @@ gfx::Point Frame::ownerContentOrigin() const {
 }
 
 void Frame::invalidatePaint() {
-  if (lifecycle_ > DocumentLifecycle::LayoutClean) lifecycle_ = DocumentLifecycle::LayoutClean;
+  if (lifecycle_ > DocumentLifecycle::PrePaintClean) lifecycle_ = DocumentLifecycle::PrePaintClean;
   if (eventHandler_) eventHandler_->updateHoverAfterLayout();  // a scroll moved content under the mouse
   for (const auto& child : children_) child->invalidatePaint();
 }
