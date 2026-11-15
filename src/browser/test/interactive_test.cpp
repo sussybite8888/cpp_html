@@ -246,6 +246,24 @@ TEST(Damage, AnItemThatComesOrGoesDoesNotShiftTheOthers) {
   EXPECT_TRUE(area(d.rects) < 2 * 110 * 10);
 }
 
+TEST(Damage, ARecordingOfALargerAreaDamagesOnlyWhatItAdds) {
+  // A larger interest rect records 900 more rows below and 300 above the 600 it had, and one row in the middle changed: far
+  // more edits than one edit script takes. The rows recorded both times are not damaged (they kept their tiles).
+  auto list = [](int first, int last, int changed) {
+    DisplayListBuilder b;
+    for (int i = first; i < last; ++i)
+      b.fillRect(gfx::Rect(10, static_cast<float>(i * 20), 100, 15), solid(0.2f, i == changed ? 0.9f : 0.3f, static_cast<float>(i % 7) / 7));
+    return b.finish();
+  };
+  DisplayListDamage damage;
+  damage.changedRects(list(300, 900, -1));
+  const std::vector<gfx::Rect> changed = damage.changedRects(list(0, 1800, 500));
+  gfx::Rect inside;
+  for (const gfx::Rect& r : changed)
+    if (r.intersects(gfx::Rect(0, 300 * 20, 200, 600 * 20))) inside = inside.isEmpty() ? r : inside.unionRect(r);
+  EXPECT_TRUE(inside == gfx::Rect(10, 500 * 20, 100, 15));
+}
+
 TEST(Damage, NothingInsideAGroupAtOpacityZeroDamages) {
   auto list = [](float shade, float opacity) {
     DisplayListBuilder b;

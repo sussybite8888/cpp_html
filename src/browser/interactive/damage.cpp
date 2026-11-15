@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 #include <tuple>
+#include <unordered_map>
 #include <numeric>
 #include <type_traits>
 #include <variant>
@@ -469,22 +470,78 @@ void DisplayListDamage::diff(const Walk& before, const Walk& after, std::vector<
   };
   // The items between are aligned (an item that came or went no longer shifts the ones after it against their
   // neighbours: a hover underline added here and removed there damages those two places, not everything between them).
-  std::vector<uint8_t> removed, inserted;
-  if (shortestEditScript(ao, bo, [&](size_t i, size_t j) { return same(a[p + i], b[p + j]); }, kMaxEdits, removed, inserted)) {
-    for (size_t k = 0; k < ao; ++k)
-      if (removed[k]) add(before, p + k);
-    for (size_t k = 0; k < bo; ++k)
-      if (inserted[k]) add(after, p + k);
-  } else if (ao == bo) {
-    for (size_t k = 0; k < ao; ++k)
-      if (!same(a[p + k], b[p + k])) {
-        add(before, p + k);
-        add(after, p + k);
-      }
-  } else {
-    for (size_t k = 0; k < ao; ++k) add(before, p + k);
-    for (size_t k = 0; k < bo; ++k) add(after, p + k);
+  // [a0, a1) of the old list against [b0, b1) of the new one; false when the edit script is too long.
+  auto align = [&](size_t a0, size_t a1, size_t b0, size_t b1) {
+    std::vector<uint8_t> removed, inserted;
+    if (!shortestEditScript(a1 - a0, b1 - b0, [&](size_t i, size_t j) { return same(a[a0 + i], b[b0 + j]); }, kMaxEdits, removed, inserted))
+      return false;
+    for (size_t k = 0; k < a1 - a0; ++k)
+      if (removed[k]) add(before, a0 + k);
+    for (size_t k = 0; k < b1 - b0; ++k)
+      if (inserted[k]) add(after, b0 + k);
+    return true;
+  };
+  auto whole = [&](size_t a0, size_t a1, size_t b0, size_t b1) {
+    if (a1 - a0 == b1 - b0) {
+      for (size_t k = 0; k < a1 - a0; ++k)
+        if (!same(a[a0 + k], b[b0 + k])) add(before, a0 + k), add(after, b0 + k);
+      return;
+    }
+    for (size_t k = a0; k < a1; ++k) add(before, k);
+    for (size_t k = b0; k < b1; ++k) add(after, k);
+  };
+  if (align(p, n - s, p, m - s)) return;
+  // Too many edits for one script: a recording of a larger interest rect brings hundreds of items in at its edges (GitHub,
+  // 826 -> 1542 items), and damaging everything between dropped every tile of the page. The entries found exactly once on
+  // each side and equal are anchors (patience diff), their longest run in order splits the middle, and each gap is aligned
+  // on its own (or damaged whole when it is still too long).
+  std::vector<std::pair<size_t, size_t>> anchors = uniqueAnchors(a, p, n - s, b, p, m - s);
+  size_t a0 = p, b0 = p;
+  anchors.emplace_back(n - s, m - s);
+  for (const auto& [ai, bi] : anchors) {
+    if ((ai > a0 || bi > b0) && !align(a0, ai, b0, bi)) whole(a0, ai, b0, bi);
+    a0 = ai + 1, b0 = bi + 1;
   }
+}
+
+// Patience-diff anchors between a[a0, a1) and b[b0, b1): entries whose key occurs once on each side and that are equal, the
+// longest subsequence of them increasing on both sides, in order.
+std::vector<std::pair<size_t, size_t>> DisplayListDamage::uniqueAnchors(const std::vector<Entry>& a, size_t a0, size_t a1,
+                                                                         const std::vector<Entry>& b, size_t b0, size_t b1) const {
+  auto key = [](const Entry& e) {
+    uint64_t h = e.isDraw ? 0x9e3779b97f4a7c15ull : 0x7f4a7c159e3779b9ull;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
+    auto bits = [](float f) { uint32_t u; std::memcpy(&u, &f, 4); return static_cast<uint64_t>(u); };
+    mix(bits(e.bounds.x)), mix(bits(e.bounds.y)), mix(bits(e.bounds.width)), mix(bits(e.bounds.height));
+    if (!(e.isDraw && e.bounds.isEmpty())) mix(e.item->index());
+    return h;
+  };
+  std::unordered_map<uint64_t, std::pair<int64_t, int64_t>> seen;   // key -> position in a (or -2: twice), in b
+  for (size_t i = a0; i < a1; ++i) {
+    auto [it, fresh] = seen.try_emplace(key(a[i]), static_cast<int64_t>(i), -1);
+    if (!fresh) it->second.first = -2;
+  }
+  for (size_t j = b0; j < b1; ++j) {
+    auto it = seen.find(key(b[j]));
+    if (it != seen.end()) it->second.second = it->second.second == -1 ? static_cast<int64_t>(j) : -2;
+  }
+  std::vector<std::pair<size_t, size_t>> pairs;
+  for (const auto& [k, pos] : seen)
+    if (pos.first >= 0 && pos.second >= 0 && sameEntry(a[static_cast<size_t>(pos.first)], b[static_cast<size_t>(pos.second)]))
+      pairs.emplace_back(static_cast<size_t>(pos.first), static_cast<size_t>(pos.second));
+  std::sort(pairs.begin(), pairs.end());
+  // Longest increasing subsequence of the b positions (patience sorting with back links).
+  std::vector<size_t> tails, back(pairs.size());
+  for (size_t i = 0; i < pairs.size(); ++i) {
+    auto it = std::lower_bound(tails.begin(), tails.end(), pairs[i].second, [&](size_t t, size_t v) { return pairs[t].second < v; });
+    back[i] = it == tails.begin() ? SIZE_MAX : *(it - 1);
+    if (it == tails.end()) tails.push_back(i);
+    else *it = i;
+  }
+  std::vector<std::pair<size_t, size_t>> out;
+  for (size_t i = tails.empty() ? SIZE_MAX : tails.back(); i != SIZE_MAX; i = back[i]) out.push_back(pairs[i]);
+  std::reverse(out.begin(), out.end());
+  return out;
 }
 
 void DisplayListDamage::reset() {

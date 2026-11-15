@@ -77,6 +77,8 @@ class DisplayListDamage {
   };
   Walk walk(const paint::DisplayList&, gfx::Rect viewport, const Override* override_) const;
   void diff(const Walk& before, const Walk& after, std::vector<gfx::Rect>& out) const;
+  std::vector<std::pair<size_t, size_t>> uniqueAnchors(const std::vector<Entry>& a, size_t a0, size_t a1, const std::vector<Entry>& b,
+                                                       size_t b0, size_t b1) const;
   std::optional<DamageResult> tryScrollBlit(const paint::DisplayList& next, const Walk& before, const Walk& after, gfx::Rect viewport, float dsf);
   std::optional<DamageResult> tryRootScrollBlit(const Walk& before, const Walk& after, gfx::Rect viewport, float dsf, gfx::Point delta, int dx,
                                                 int dy) const;
