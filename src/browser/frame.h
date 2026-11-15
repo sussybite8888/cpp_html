@@ -153,6 +153,11 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   bool isTopLevel() const override { return parent_ == nullptr; }
   bool hasFocus() const override;
   void scheduleRenderingUpdate() override;
+  // A rendering opportunity for requestAnimationFrame callbacks: asking for one changes nothing that is painted.
+  void scheduleAnimationFrame();
+  // Page::updateRendering around "update animations" (steps 7 and 11): the rendering updates animations ask for then are
+  // restyles, and a restyle that changes nothing paints nothing (paint invalidation comes from the style changes).
+  void setUpdatingAnimations(bool on) { updatingAnimations_ = on; }
   void updateStyleAndLayout() override;
   void navigate(const url::URL&, const String& target, bool replace) override;
   String userAgent() const override;
@@ -218,6 +223,7 @@ class Frame final : public dom::DocumentHost, public html::FrameOwnerHost, publi
   std::unique_ptr<paint::PropertyTrees> trees_;
   bool prePaintValid_ = false;  // layers_ and trees_ match style and layout (scroll offsets are synced in place)
   bool paintInvalidated_ = true;  // something besides scroll offsets changed since the last full paint
+  bool updatingAnimations_ = false;
   bool paintComposited(paint::PaintOptions&);
   void chooseInterestRect();
   std::optional<CompositingPolicy> compositing_;

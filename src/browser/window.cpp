@@ -180,7 +180,7 @@ void Window::clearInterval(int id) { document_->timers().clearInterval(id); }
 unsigned Window::requestAnimationFrame(RefPtr<FrameRequestCallback> callback) {
   if (!frame_ || !callback) return 0;
   unsigned handle = animationFrames_.add(std::move(callback));
-  frame_->scheduleRenderingUpdate();
+  frame_->scheduleAnimationFrame();
   return handle;
 }
 void Window::cancelAnimationFrame(unsigned handle) { animationFrames_.cancel(handle); }

@@ -194,12 +194,15 @@ bool Frame::styleIsDirty() const {
 void Frame::runStyle() {
   if (!styleIsDirty()) return;
   lifecycle_ = DocumentLifecycle::InStyleRecalc;
-  if (sheetsNeedUpdate_ || document_->styleSheetsDirty()) {
+  const bool sheets = sheetsNeedUpdate_ || document_->styleSheetsDirty();
+  if (sheets) {
     styleEngine_->updateActiveStyleSheets();
     sheetsNeedUpdate_ = false;
   }
   if (styleEngine_->needsStyleRecalc()) styleEngine_->recalcStyle();
-  prePaintValid_ = false;  // transforms, effects, clips and stacking come from style
+  // Transforms, effects, clips and stacking come from style: the trees are rebuilt when a style changed (runLayoutTree takes
+  // the recalc's changes; a recalc that changed nothing, an animation holding its value, leaves them and the paint as they are).
+  if (sheets) prePaintValid_ = false;
   lifecycle_ = DocumentLifecycle::StyleClean;
 }
 
@@ -546,8 +549,16 @@ bool Frame::hasFocus() const { return page_.settings().headless || page_.focusCo
 
 void Frame::scheduleRenderingUpdate() {
   if (detached_ || page_.isTornDown()) return;
-  paintInvalidated_ = true;   // what asked for the update may change what is painted (a canvas, an image)
+  // What asked for the update may change what is painted (a canvas, an image), except a restyle by an animation (its
+  // listeners are script, which may draw).
+  if (!updatingAnimations_ || styleEngine_->animations().dispatchingEvents()) paintInvalidated_ = true;
   ++pageChanges_;
+  if (lifecycle_ != DocumentLifecycle::Inactive) lifecycle_ = DocumentLifecycle::VisualUpdatePending;
+  page_.renderingScheduler().scheduleFrame();
+}
+
+void Frame::scheduleAnimationFrame() {
+  if (detached_ || page_.isTornDown()) return;
   if (lifecycle_ != DocumentLifecycle::Inactive) lifecycle_ = DocumentLifecycle::VisualUpdatePending;
   page_.renderingScheduler().scheduleFrame();
 }

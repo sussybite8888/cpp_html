@@ -29,6 +29,8 @@ class AnimationEngine {
                             const ComputedStyle& afterChange);
   const ActiveInterpolations* interpolationsFor(dom::Element&, dom::Element::PseudoId, CascadeOrigin) const;
   bool hasRunningAnimations() const;
+  // Inside "update animations and send events", the animation events' listeners (script) are running.
+  bool dispatchingEvents() const { return dispatching_; }
   std::optional<double> nextServiceTime() const;
   // --freeze-animations: scales the DocumentTimeline's time (0 freezes); not visible as animation.playbackRate.
   void setTimelineTimeScale(double scale) { timeScale_ = scale; }

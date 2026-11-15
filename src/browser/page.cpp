@@ -379,7 +379,11 @@ void Page::updateRendering(double frameTimeMs) {
   forEach([&](Frame&, dom::Document& doc, double) { scroll_->runScrollSteps(doc); });
   forEach([](Frame& frame, dom::Document&, double) { frame.window().evaluateMediaQueriesAndReportChanges(); });
   // 7. Update animations and send events.
-  forEach([](Frame& frame, dom::Document&, double docTime) { frame.styleEngine().animations().updateAnimations(docTime); });
+  forEach([](Frame& frame, dom::Document&, double docTime) {
+    frame.setUpdatingAnimations(true);
+    frame.styleEngine().animations().updateAnimations(docTime);
+    frame.setUpdatingAnimations(false);
+  });
   // 8. Fullscreen steps: nothing can enter fullscreen (webapi-device-stubs rejects requests).
   // 9. Animation frame callbacks.
   forEach([](Frame& frame, dom::Document&, double docTime) { frame.window().runAnimationFrameCallbacks(docTime); });
@@ -393,10 +397,11 @@ void Page::updateRendering(double frameTimeMs) {
   });
   // 11. Scroll-timeline snapshot; re-run animations and layout once when it changed.
   forEach([](Frame& frame, dom::Document&, double docTime) {
-    if (frame.styleEngine().animations().snapshotScrollTimelines()) {
-      frame.styleEngine().animations().updateAnimations(docTime);
-      frame.updateStyleAndLayout();
-    }
+    frame.setUpdatingAnimations(true);
+    const bool changed = frame.styleEngine().animations().snapshotScrollTimelines();
+    if (changed) frame.styleEngine().animations().updateAnimations(docTime);
+    frame.setUpdatingAnimations(false);
+    if (changed) frame.updateStyleAndLayout();
   });
   // 12. Pending view transition operations.
   if (vt.performPendingOperations)

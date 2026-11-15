@@ -23,6 +23,9 @@
 #include "layout/layout_view.h"
 #include "layout/scroll/scrollable_area.h"
 #include "paint/display_list.h"
+#if CPP_HTML_HAVE_BINDINGS
+#include "bindings/bindings.h"
+#endif
 
 using namespace web;
 using namespace web::browser;
@@ -858,6 +861,31 @@ TEST(Compositor, FixedStickyAndScrollbarAreLayersOfTheirOwn) {
   EXPECT_TRUE(std::count(kinds.begin(), kinds.end(), compositor::LayerKind::Fixed) >= 1);
   EXPECT_TRUE(std::count(kinds.begin(), kinds.end(), compositor::LayerKind::Scrollbar) == 1);
   expectExactWhileScrolling(w, {150, 700, 655, -400, 1200});
+}
+
+TEST(Compositor, FramesThatChangeNothingPaintNothing) {
+  // A requestAnimationFrame loop that changes nothing and an animation that holds its value render frames, not paints (many
+  // pages keep such a loop running); a loop that changes a style paints every frame.
+#if CPP_HTML_HAVE_BINDINGS
+  initializeEngine();
+  web::bindings::initialize();
+#else
+  return;
+#endif
+  for (const bool draw : {false, true}) {
+    Win w;
+    w.load(std::string("<style>@keyframes hold{from,to{opacity:.5}}#h{animation:hold 1s infinite;height:40px;background:#48c}</style>"
+                       "<div id=h></div><p id=c>c</p><script>var n=0;function f(){n++;") +
+           (draw ? "document.getElementById('c').style.color=n%2?'red':'blue';" : "") +
+           "requestAnimationFrame(f)}requestAnimationFrame(f)</script>");
+    w.window.pumpUntil([] { return false; }, 0.15);
+    const uint64_t frames = w.window.stats().frames, paints = w.window.page().mainFrame().paintCount();
+    w.window.pumpUntil([] { return false; }, 0.3);
+    EXPECT_TRUE(w.window.stats().frames >= frames + 5);
+    if (draw) EXPECT_TRUE(w.window.page().mainFrame().paintCount() >= paints + 5);
+    else EXPECT_EQ(w.window.page().mainFrame().paintCount(), paints);
+    EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
+  }
 }
 
 TEST(Compositor, PatchesOverStickyLayersWaitForTheScrollToPause) {
