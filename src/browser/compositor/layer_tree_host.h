@@ -59,6 +59,9 @@ class LayerTreeHost {
   // Raster-ahead: the next missing tile within the interest rect and the budget, nearest the viewport first; an eviction
   // may come with it. False when nothing is left to do.
   bool rasterAhead(Commit&);
+  // The same for the tiles the compositor shows or is about to (cc's NOW and SOON bins: within a viewport ahead of the scroll,
+  // half a viewport behind): the engine rasterizes them before it services an animation frame. False when none is missing.
+  bool rasterSoon(Commit&);
   bool hasPendingRaster();
 
   // Counters for html_view --bench: tiles rasterized and their device px since the last call.
@@ -74,7 +77,7 @@ class LayerTreeHost {
   struct Layer;
   void rasterTile(Layer&, int column, int row, Commit&, std::optional<gfx::IntRect> part = std::nullopt);
   void evictFor(Commit&, const Layer& keep);
-  bool nextAhead(Layer*& layer, int& column, int& row);
+  bool nextAhead(Layer*& layer, int& column, int& row, double* priority = nullptr);
   double priority(const Layer&, int column, int row) const;
   gfx::IntRect visibleIn(const Layer&, gfx::Point scroll) const;   // the viewport in the layer's device space
   gfx::IntRect tileRect(int column, int row) const;

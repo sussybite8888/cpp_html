@@ -81,6 +81,7 @@ class InteractiveWindow final : public PageClient {
   void compositorScrolled(const compositor::ScrollSync&, const SDL_MouseWheelEvent*);
   // Raster-ahead (compositor.md §4): one more tile of the interest rect when there is one to do; false when none.
   bool rasterAhead();
+  void rasterSoon();
   void noteWakeTask() { ++wakeTasks_; }   // a task posted only to wake the loop for the UI thread's messages
   // html_view --bench: no rendering update and no raster-ahead while held, so what the UI thread shows stays the last commit
   // while it is compared with a full repaint (an animating page would commit again in between).

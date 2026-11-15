@@ -638,6 +638,7 @@ void InteractiveWindow::step() {
     requestFrame();
   }
   if (frameRequested_ && now >= nextFrameTime_ && !held_) {
+    rasterSoon();
     renderNow();
   } else {
     refreshChrome();
@@ -1150,6 +1151,24 @@ bool InteractiveWindow::rasterAhead() {
   if (link_) link_->commit(std::move(c));
   else compositor_->apply(std::move(c));
   return true;
+}
+
+// Smoothness first (cc's TileManager): tiles the compositor shows or is about to are rasterized before a rendering update, for up
+// to 8 ms, and go to it at once. An animating page renders a frame every vsync, which left raster-ahead (idle time only) none.
+void InteractiveWindow::rasterSoon() {
+  if (!layeredShown_ || !page_ || page_->isTornDown()) return;
+  host_.setPriorityOffset(compositor_ ? compositor_->scrollOffset() : compositorOffset_);
+  compositor::Commit c;
+  const double start = monotonicNow();
+  while (monotonicNow() - start < 0.008 && host_.rasterSoon(c)) {
+  }
+  const compositor::LayerTreeHost::Counters counters = host_.takeCounters();
+  stats_.aheadTiles += counters.tiles;
+  stats_.rasterPixels += counters.pixels;
+  if (c.tiles.empty()) return;
+  c.frame = 0;
+  if (link_) link_->commit(std::move(c));
+  else compositor_->apply(std::move(c));
 }
 
 void InteractiveWindow::flushComposition() {

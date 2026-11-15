@@ -395,7 +395,7 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
   lastPatchScroll_ = scroll;
 }
 
-bool LayerTreeHost::nextAhead(Layer*& layer, int& column, int& row) {
+bool LayerTreeHost::nextAhead(Layer*& layer, int& column, int& row, double* priorityOut) {
   layer = nullptr;
   double best = 0;
   const int64_t tileBytes = static_cast<int64_t>(tile_.width) * tile_.height * 4;
@@ -410,6 +410,7 @@ bool LayerTreeHost::nextAhead(Layer*& layer, int& column, int& row) {
       }
   }
   if (!layer) return false;
+  if (priorityOut) *priorityOut = best;
   if (bytes_ + tileBytes <= kTileBudgetBytes) return true;
   // Full: only a tile nearer than the farthest one held is worth an eviction.
   for (auto& l : layers_)
@@ -430,6 +431,17 @@ bool LayerTreeHost::rasterAhead(Commit& c) {
   int column, row;
   c.tileSize = tile_;
   if (!nextAhead(layer, column, row)) return false;
+  evictFor(c, *layer);
+  rasterTile(*layer, column, row, c);
+  return true;
+}
+
+bool LayerTreeHost::rasterSoon(Commit& c) {
+  Layer* layer;
+  int column, row;
+  double p = 0;
+  c.tileSize = tile_;
+  if (!nextAhead(layer, column, row, &p) || p > viewport_.height / 2.0) return false;
   evictFor(c, *layer);
   rasterTile(*layer, column, row, c);
   return true;
