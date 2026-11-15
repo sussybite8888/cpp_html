@@ -563,6 +563,13 @@ void InteractiveWindow::drawCompositor(bool alone) {
   if (!compositor_) return;
   const compositor::Compositor::FrameStats drawn = compositor_->draw(nowSeconds());
   ++stats_.presents;
+  // A wheel-notch animation steps in every draw, the one that ends a frame too: its steps go to the engine as they are drawn
+  // (taken only by the loop's own draws, the last step of an animation that ended in a frame's draw never reached the engine,
+  // which stayed 2 px short of the compositor).
+  if (std::optional<compositor::ScrollSync> sync = compositor_->takeScrollSync()) {
+    syncs_.push_back(*sync);
+    requestFrame();
+  }
   if (alone) {
     FrameTimes t;
     t.compositorFrame = true;
@@ -656,10 +663,6 @@ void InteractiveWindow::step() {
     if (compositor_ && compositor_->needsDraw() && now >= nextFrameTime_) {
       nextFrameTime_ = now + kFrameInterval;
       drawCompositor(true);
-      if (std::optional<compositor::ScrollSync> sync = compositor_->takeScrollSync()) {
-        syncs_.push_back(*sync);
-        requestFrame();
-      }
     }
   }
   if (cursorDirty_) updateCursor();
