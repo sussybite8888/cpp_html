@@ -50,7 +50,12 @@ class LayerTreeHost {
   void setPriorityOffset(gfx::Point scroll) { priorityOffset_ = scroll; }
   // Fills the commit: layer specs, the tiles every layer needs at the priority offset (and every tile of the layers that
   // move with nothing), the evictions, and the patches at `scroll`. The paint's reference list draws the patches.
-  void commit(Commit&, gfx::Point scroll, const paint::DisplayList& reference);
+  // `scrollOnly`: nothing but scrolls changed the page since the last commit (what changed above the bottom layer, the scrollbar
+  // thumb and the sticky offsets, follows from the scroll).
+  void commit(Commit&, gfx::Point scroll, const paint::DisplayList& reference, bool scrollOnly = false);
+  // The last commit left the patches over the layers that do not read their backdrop for later: the root was scrolling.
+  // The next commit at an unchanged offset makes them.
+  bool patchesPartial() const { return patchesPartial_; }
   // Raster-ahead: the next missing tile within the interest rect and the budget, nearest the viewport first; an eviction
   // may come with it. False when nothing is left to do.
   bool rasterAhead(Commit&);
@@ -83,8 +88,8 @@ class LayerTreeHost {
   int64_t bytes_ = 0;
   std::unique_ptr<::Canvas> scratch_;
   std::unique_ptr<gfx::ExtCanvas> scratchExt_;
-  gfx::Point lastPatchScroll_;
-  bool patchesStale_ = true;
+  gfx::Point lastPatchScroll_, lastCommitScroll_;
+  bool patchesStale_ = true, patchesPartial_ = false;
   std::vector<gfx::IntRect> bottomChanges_;   // what changed in the bottom layer since the last commit (its device px)
   Counters counters_;
 };

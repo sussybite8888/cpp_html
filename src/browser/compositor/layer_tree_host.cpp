@@ -60,6 +60,7 @@ void LayerTreeHost::reset(float deviceScaleFactor, gfx::IntSize viewportPixels) 
   scratch_.reset();
   scratchExt_.reset();
   patchesStale_ = true;
+  patchesPartial_ = false;
   bottomChanges_.clear();
 }
 
@@ -266,7 +267,7 @@ void LayerTreeHost::rasterTile(Layer& l, int column, int row, Commit& c, std::op
   counters_.ms += (monotonicNow() - start) * 1000.0;
 }
 
-void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayList& reference) {
+void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayList& reference, bool scrollOnly) {
   c.layered = true;
   c.tileSize = tile_;
   c.layers = specs_;
@@ -335,6 +336,13 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
         }
   }
   mergeRects(region, 8);
+  // While the root scrolls the patches over the other layers wait (they only make the frame exact, which a frame of a moving
+  // page is not anyway: Wikipedia repainted its sticky header and sidebars at every offset, 12 ms an engine frame); the layers
+  // that read their backdrop show nothing but their patches and are repainted at every offset.
+  const bool scrolling = scroll != lastCommitScroll_;
+  lastCommitScroll_ = scroll;
+  const bool partial = scrolling && (scrollOnly || !patchesStale_);
+  if (partial) region.clear();
   for (const gfx::IntRect& w : whole) {
     std::vector<gfx::IntRect> outside;
     for (const gfx::IntRect& r : region)
@@ -344,7 +352,7 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
   region.insert(region.end(), whole.begin(), whole.end());
   // Kept while nothing they show changed: a hover in the bottom layer away from the overlays leaves them as they are (with
   // the reach of the overlays' backdrop filters around each change).
-  bool keep = !patchesStale_ && scroll == lastPatchScroll_;
+  bool keep = !patchesStale_ && !patchesPartial_ && scroll == lastPatchScroll_;
   if (keep && !bottomChanges_.empty() && !layers_.empty()) {
     int reach = 0;
     for (size_t i = 1; i < layers_.size(); ++i) reach = std::max(reach, layers_[i]->margin);
@@ -370,6 +378,8 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
     p.rgba.assign(canvas.pixelData(), canvas.pixelData() + static_cast<size_t>(r.width) * r.height * 4);
     c.patches.push_back(std::move(p));
   }
+  c.patchesPartial = partial;
+  patchesPartial_ = partial;
   patchesStale_ = false;
   lastPatchScroll_ = scroll;
 }

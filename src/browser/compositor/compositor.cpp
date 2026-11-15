@@ -124,7 +124,7 @@ void Compositor::apply(Commit&& c) {
   };
   if (c.layered) {
     if (page_) presenter_.destroyTexture(page_->id), page_.reset();
-    if (!c.keepPatches) replace(patches_, c.patches);
+    if (!c.keepPatches) replace(patches_, c.patches), patchesPartial_ = c.patchesPartial;
     // Layers gone from the list take their tiles with them.
     for (auto it = tiles_.begin(); it != tiles_.end();) {
       const bool live = std::any_of(c.layers.begin(), c.layers.end(), [&](const LayerSpec& l) { return l.id == std::get<0>(it->first); });
@@ -135,6 +135,7 @@ void Compositor::apply(Commit&& c) {
     for (auto& [key, t] : tiles_) release(t.id, t.size);
     tiles_.clear();
     replace(patches_, c.patches);
+    patchesPartial_ = false;
     if (page_ && page_->size != c.viewportPixels) presenter_.destroyTexture(page_->id), page_.reset();
     if (!page_) page_ = Texture{presenter_.createTexture(c.viewportPixels), c.viewportPixels};
     for (const Pixels& p : c.flat) upload(page_->id, p, p.rect.origin());
@@ -253,7 +254,7 @@ Compositor::FrameStats Compositor::draw(double nowSeconds) {
   if (!commit_.layered) {
     if (page_) presenter_.drawTexture(page_->id, gfx::IntRect(gfx::IntPoint(), page_->size), pageArea.origin(), page, false);
   } else {
-    stats.settled = isSettled() && !patches_.empty();
+    stats.settled = isSettled() && !patches_.empty() && !patchesPartial_;
     const gfx::IntSize tile = commit_.tileSize;
     for (size_t i = 0; i < commit_.layers.size(); ++i) {
       const LayerSpec& layer = commit_.layers[i];

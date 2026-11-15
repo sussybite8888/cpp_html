@@ -784,6 +784,7 @@ void wheelAndSettle(Win& w, float pixels, int x = 200, int y = 180) {
   e.wheel.mouseY = y;
   w.window.handleEvent(e);
   w.window.renderNow();
+  w.window.renderNow();   // the frame after the scroll pauses: the patches over the overlay layers (compositor.md §3)
 }
 
 int scrollTop(Win& w) { return static_cast<int>(w.window.page().mainFrame().layoutView().viewportScroller().scrollOffset().y); }
@@ -839,6 +840,24 @@ TEST(Compositor, FixedStickyAndScrollbarAreLayersOfTheirOwn) {
   EXPECT_TRUE(std::count(kinds.begin(), kinds.end(), compositor::LayerKind::Fixed) >= 1);
   EXPECT_TRUE(std::count(kinds.begin(), kinds.end(), compositor::LayerKind::Scrollbar) == 1);
   expectExactWhileScrolling(w, {150, 700, 655, -400, 1200});
+}
+
+TEST(Compositor, PatchesOverStickyLayersWaitForTheScrollToPause) {
+  Win w;
+  w.load("<style>body{margin:0}h2{position:sticky;top:0;background:#fd8;margin:0;height:30px}section{height:900px}</style>"
+         "<section><h2>one</h2></section><section><h2>two</h2></section>");
+  SDL_Event e{};
+  e.type = SDL_MOUSEWHEEL;
+  e.wheel.preciseY = -12.025f;
+  e.wheel.mouseX = 200;
+  e.wheel.mouseY = 180;
+  w.window.handleEvent(e);
+  w.window.renderNow();   // the engine's frame at the new offset: the sticky heading is drawn from its layer
+  EXPECT_TRUE(w.window.compositor()->lastCommit().patchesPartial);
+  EXPECT_TRUE(w.window.frameRequested());   // the frame that makes the patches is due once the scroll pauses
+  w.window.renderNow();
+  EXPECT_TRUE(!w.window.compositor()->lastCommit().patchesPartial);
+  EXPECT_EQ(w.window.fullRepaintDifference(), 0u);
 }
 
 TEST(Compositor, AScrollerInsideWithStickyItemsStaysExact) {

@@ -141,7 +141,7 @@ class InteractiveWindow final : public PageClient {
     std::string flatReason;
   };
   void setFrameObserver(std::function<void(const FrameTimes&)> observer) { frameObserver_ = std::move(observer); }
-  bool frameRequested() const { return frameRequested_; }
+  bool frameRequested() const { return frameRequested_ || patchDeadline_ > 0; }   // or the patches wait for the scroll to pause
   const std::string& cursorKeyword() const { return cursorKeyword_; }
 
   // PageClient
@@ -239,6 +239,9 @@ class InteractiveWindow final : public PageClient {
   bool quit_ = false, frameRequested_ = false, stripDirty_ = true, chromeDirty_ = true, presentNeeded_ = false, relayoutNeeded_ = false;
   bool inLiveResize_ = false;
   double nextFrameTime_ = 0;
+  double patchDeadline_ = 0;
+  bool scrollOnlyFrame_ = false;   // the rendering update in progress follows nothing but scrolls...
+  uint64_t changesBeforeFrame_ = 0;   // ...and the page's changes before it (Frame::pageChanges)   // a frame then makes the patches a scroll left for later (LayerTreeHost::patchesPartial)
   // chrome
   StripState stripState_;
   bool stripStateKnown_ = false;

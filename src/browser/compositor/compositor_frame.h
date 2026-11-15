@@ -115,6 +115,9 @@ struct Commit {
   // those layers while the compositor's offset equals scroll.offset, so a settled frame is exactly a full repaint.
   std::vector<Pixels> patches;
   bool keepPatches = false;          // the compositor's patches are still those of this commit
+  // While the root scrolls, only the layers that read their backdrop are repainted (they show nothing else); the patches over
+  // the other layers wait until the scroll pauses, and the frame is drawn from the layers until then.
+  bool patchesPartial = false;
   std::vector<Pixels> flat;          // flat: the parts of the page texture that changed (viewport device px)
   std::optional<Pixels> strip;       // the address strip, when it changed
   bool resized = false;              // sizes changed: every texture is rebuilt

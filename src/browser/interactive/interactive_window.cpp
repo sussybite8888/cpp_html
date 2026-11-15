@@ -44,6 +44,9 @@ namespace web::browser {
 namespace {
 
 constexpr double kFrameInterval = 1.0 / 60.0;
+// How long the root must stay still before the patches over the overlay layers are made (a 60 Hz trackpad scroll sends a step
+// every 16.7 ms; the engine's fake mouse move after a scroll waits 100 ms).
+constexpr double kPatchDelay = 0.05;
 constexpr double kTaskBudget = 0.006;  // seconds of engine tasks per loop turn before input and painting get their share
 // Blink's CullRectUpdater: scrolling contents are recorded for the viewport expanded by kPixelDistanceToExpand in every
 // direction; they are recorded again once the viewport comes within this much of the recorded rect's edge (compositor.md §3).
@@ -265,7 +268,8 @@ void InteractiveWindow::paintPage(RefPtr<const paint::DisplayList> list) {
       hostLists_ = std::move(lists);
       frameTimes_.damage += millisSince(mark);
       host_.setPriorityOffset(compositor_ ? compositor_->scrollOffset() : compositorOffset_);
-      host_.commit(pending_, scroll, *list);
+      host_.commit(pending_, scroll, *list, scrollOnlyFrame_ && frame.pageChanges() == changesBeforeFrame_);
+      patchDeadline_ = host_.patchesPartial() ? nowSeconds() + kPatchDelay : 0;
       pending_.background = composited->background;
       const compositor::LayerTreeHost::Counters c = host_.takeCounters();
       frameTimes_.raster += c.ms;
@@ -586,6 +590,8 @@ void InteractiveWindow::renderNow() {
   const bool onlyScrolled = onlyScrolled_;
   onlyScrolled_ = true;
   const uint64_t paintsBefore = page_->mainFrame().paintCount(), changesBefore = page_->mainFrame().pageChanges();
+  scrollOnlyFrame_ = onlyScrolled;
+  changesBeforeFrame_ = changesBefore;
   applyScrollSyncs();
   if (page_->mainFrame().hasLayoutView()) compositorOffset_ = page_->mainFrame().layoutView().viewportScroller().scrollOffset();
   page_->renderingScheduler().runFrame();
@@ -624,6 +630,10 @@ void InteractiveWindow::step() {
   wakeTasks_ = 0;
   // A decoded image, a finished fetch: not everything that changes what is painted asks for a rendering update itself.
   if (ran && (networkBefore || !page_->isNetworkIdle())) requestFrame();
+  if (patchDeadline_ > 0 && now >= patchDeadline_ && !held_) {
+    patchDeadline_ = 0;
+    requestFrame();
+  }
   if (frameRequested_ && now >= nextFrameTime_ && !held_) {
     renderNow();
   } else {
@@ -693,6 +703,7 @@ bool InteractiveWindow::runLoop(const std::function<bool()>& done, double second
       if (!page_->isNetworkIdle()) timeout = std::min(timeout, 0.004);
       if (strip_.animates(stripState_)) timeout = std::min(timeout, 0.033);
     }
+    if (patchDeadline_ > 0) timeout = std::min(timeout, std::max(0.0, patchDeadline_ - nowSeconds()));
     timeout = std::min(timeout, std::max(0.0, deadline - nowSeconds()));
     // Raster-ahead (compositor.md §4): idle time goes to the interest rect's tiles, nearest the viewport first, one per turn.
     if (timeout > 0.001 && !held_ && rasterAhead()) timeout = 0;

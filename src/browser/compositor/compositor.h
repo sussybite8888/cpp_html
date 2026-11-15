@@ -78,6 +78,7 @@ class Compositor {
   Commit commit_;   // layers, regions and scroll state of the newest commit (its pixels are moved into textures)
   std::map<std::tuple<uint32_t, int32_t, int32_t>, Texture> tiles_;
   std::vector<std::pair<Texture, gfx::IntRect>> patches_, flat_;
+  bool patchesPartial_ = false;   // patches_ cover the backdrop-reading layers only (Commit::patchesPartial)
   std::optional<Texture> page_, strip_;
   std::multimap<std::pair<int, int>, uint32_t> free_;   // textures to reuse, by size
   gfx::Point offset_;                // the root scroller's offset as shown (CSS px)
