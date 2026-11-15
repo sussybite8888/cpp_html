@@ -37,7 +37,9 @@ struct LayerTreeHost::Layer {
   LayerSpec spec;
   RefPtr<const paint::DisplayList> list;
   std::set<std::pair<int, int>> tiles;   // (row, column) the compositor holds
-  std::map<std::pair<int, int>, gfx::IntRect> dirty;   // held tiles whose content changed there (device px, layer space)
+  // Held tiles whose content changed there (device px, layer space): a few rectangles, not their bounds (GitHub animates two
+  // small marks at the far ends of one row, and their bounds were the row's whole width, rasterized again every frame).
+  std::map<std::pair<int, int>, std::vector<gfx::IntRect>> dirty;
   DisplayListDamage damage;              // the previous list, for invalidation
   // Where a layer above the bottom one draws, per tile (device px, the union within the tile): its only tiles.
   std::map<std::pair<int, int>, gfx::IntRect> ink;
@@ -169,8 +171,14 @@ bool LayerTreeHost::update(const paint::CompositedPaint& p, const paint::Propert
       for (const gfx::IntRect& r : changed) {
         const gfx::IntRect part = r.intersection(cell);
         if (part.isEmpty()) continue;
-        gfx::IntRect& d = layer->dirty[*it];
-        d = d.isEmpty() ? part : d.unionRect(part);
+        std::vector<gfx::IntRect>& d = layer->dirty[*it];
+        if (d.size() < 32) {
+          d.push_back(part);
+        } else {   // many: their bounds (mergeRects is quadratic)
+          for (const gfx::IntRect& r : d) d[0] = d[0].unionRect(r);
+          d.resize(1);
+          d[0] = d[0].unionRect(part);
+        }
       }
       ++it;
     }
@@ -283,12 +291,15 @@ void LayerTreeHost::commit(Commit& c, gfx::Point scroll, const paint::DisplayLis
     // Changed tiles: the changed part again (cc's partial raster), or, far from the viewport with much changed, dropped.
     for (auto it = l->dirty.begin(); it != l->dirty.end();) {
       const auto [row, column] = it->first;
-      const gfx::IntRect part = it->second;
+      std::vector<gfx::IntRect> parts = std::move(it->second);
       ++it;
+      mergeRects(parts, 4);
+      int64_t area = 0;
+      for (const gfx::IntRect& part : parts) area += static_cast<int64_t>(part.width) * part.height;
       const gfx::IntRect cell = tileRect(column, row);
       const bool visible = std::any_of(needs.begin(), needs.end(), [&](const gfx::IntRect& n) { return cell.intersects(n); });
-      if (visible || static_cast<int64_t>(part.width) * part.height * 4 < static_cast<int64_t>(cell.width) * cell.height) {
-        rasterTile(*l, column, row, c, part);
+      if (visible || area * 4 < static_cast<int64_t>(cell.width) * cell.height) {
+        for (const gfx::IntRect& part : parts) rasterTile(*l, column, row, c, part);
       } else {
         c.tiles.push_back({{l->spec.id, column, row}, {}});
         l->tiles.erase({row, column});
