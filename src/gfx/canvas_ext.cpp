@@ -357,29 +357,37 @@ void ExtCanvas::fillRoundedRect(const RoundedRect& r, const Paint& paint) {
   const AffineTransform& t = impl_->state.transform;
   if (paint.kind == Paint::Kind::Solid && extra_->exact && t.b == 0 && t.c == 0 && t.a > 0 && t.d > 0 && std::isfinite(t.a) && std::isfinite(t.d) &&
       std::isfinite(r.rect.x) && std::isfinite(r.rect.y) && std::isfinite(r.rect.width) && std::isfinite(r.rect.height)) {
+    // The shape in device space relative to its own whole-pixel origin, computed in double: a whole-pixel translation then
+    // changes only the origin, so the shape rasterizes to the same coverage wherever it lands (a compositor tile and a full
+    // repaint put it at different device positions; float coordinates of different magnitudes round differently).
     RoundedRect dev = r;
     dev.constrainRadii();
-    dev.rect = t.mapRect(dev.rect);
+    const double ax = t.a * static_cast<double>(dev.rect.x) + t.e, ay = t.d * static_cast<double>(dev.rect.y) + t.f;
+    const int ox = static_cast<int>(std::floor(ax)), oy = static_cast<int>(std::floor(ay));
+    dev.rect = Rect(static_cast<float>(ax - ox), static_cast<float>(ay - oy), static_cast<float>(t.a * dev.rect.width), static_cast<float>(t.d * dev.rect.height));
     for (Size* s : {&dev.topLeft, &dev.topRight, &dev.bottomRight, &dev.bottomLeft}) {
       s->width = static_cast<float>(s->width * t.a);
       s->height = static_cast<float>(s->height * t.d);
     }
-    IntRect full = enclosingIntRect(dev.rect);
+    IntRect full = enclosingIntRect(dev.rect).moved(IntPoint(ox, oy));
     IntRect visible = full.intersection(impl_->state.clipBounds).intersection(IntRect(0, 0, width(), height()));
     if (visible.isEmpty()) return;
     if (static_cast<int64_t>(visible.width) * visible.height > kExactSolidMaxArea) {
       const float left = std::max(dev.topLeft.width, dev.bottomLeft.width), right = std::max(dev.topRight.width, dev.bottomRight.width);
       const float top = std::max(dev.topLeft.height, dev.topRight.height), bottom = std::max(dev.bottomLeft.height, dev.bottomRight.height);
-      const int x0 = static_cast<int>(std::ceil(dev.rect.x + left)), x1 = static_cast<int>(std::floor(dev.rect.right() - right));
-      const int y0 = static_cast<int>(std::ceil(dev.rect.y + top)), y1 = static_cast<int>(std::floor(dev.rect.bottom() - bottom));
+      const int x0 = ox + static_cast<int>(std::ceil(dev.rect.x + left)), x1 = ox + static_cast<int>(std::floor(dev.rect.right() - right));
+      const int y0 = oy + static_cast<int>(std::ceil(dev.rect.y + top)), y1 = oy + static_cast<int>(std::floor(dev.rect.bottom() - bottom));
       if (x1 > x0 && y1 > y0) {
         fillDeviceRect(Rect(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(x1 - x0), static_cast<float>(y1 - y0)), paint);
-        const std::vector<std::vector<Point>> polygons = dev.toPath().flatten(0.1f);
+        const std::vector<std::vector<Point>> polygons = dev.toPath().flatten(0.1f);   // relative to (ox, oy)
         const IntRect bands[4] = {IntRect::fromEdges(full.x, full.y, full.right(), y0), IntRect::fromEdges(full.x, y1, full.right(), full.bottom()),
                                   IntRect::fromEdges(full.x, y0, x0, y1), IntRect::fromEdges(x1, y0, full.right(), y1)};
         for (const IntRect& band : bands) {
           IntRect area = band.intersection(visible);
-          if (!area.isEmpty()) fillCoverage(rasterizeCoverage(polygons, FillRule::NonZero, area), paint);
+          if (area.isEmpty()) continue;
+          CoverageMask mask = rasterizeCoverage(polygons, FillRule::NonZero, area.moved(IntPoint(-ox, -oy)));
+          mask.rect.move(ox, oy);
+          fillCoverage(mask, paint);
         }
         return;
       }

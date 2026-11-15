@@ -973,6 +973,25 @@ TEST(RasterCanvas, LargeRoundedRectIsExactAtItsCurves) {
   EXPECT_EQ(px(*g2, 500, 2)[3], 255);      // straight top edge
 }
 
+TEST(RasterCanvas, LargeRoundedRectRastersTheSameWhereverItLands) {
+  // A compositor tile draws the page translated by its whole-pixel origin, a full repaint does not: the same shape far
+  // down the page must cover exactly the same pixels in both.
+  auto draw = [](double originY) {
+    ::Canvas canvas = ::Canvas::createVirtual(1040, 560);
+    ExtCanvas ext(canvas);
+    ext.concatTransform(AffineTransform::translation(0, -originY));
+    ext.concatTransform(AffineTransform::scaling(2, 2));
+    ext.fillRoundedRect(RoundedRect{Rect(3.3f, 4002.8f, 500, 200), Size(23.3f, 23.3f), Size(23.3f, 23.3f), Size(7.7f, 7.7f), Size(7.7f, 7.7f)},
+                        solid(GC(0, 0, 0, 0.5f)));
+    return ext.readPixels(IntRect(0, 0, 1040, 560));
+  };
+  auto viewport = draw(8000), tile = draw(7883);   // the shape 117 device pixels lower in the tile
+  int differing = 0;
+  for (int y = 0; y < 440; ++y)
+    for (int x = 0; x < 1040; ++x) differing += px(*viewport, x, y)[3] != px(*tile, x, y + 117)[3];
+  EXPECT_EQ(differing, 0);
+}
+
 TEST(RasterCanvas, ScratchPoolSurvivesManyDraws) {
   ::Canvas canvas(64, 64);
   ExtCanvas ext(canvas);
