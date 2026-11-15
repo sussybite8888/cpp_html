@@ -2,29 +2,171 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>cpp_html web</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cpp_html</title>
 <style>
-  body { margin: 0; background: #202124; color: #e8eaed; font: 13px system-ui, sans-serif; }
-  #bar { display: flex; gap: 8px; padding: 8px; }
-  #bar textarea { flex: 1; height: 80px; font: 12px monospace; }
-  #canvas { display: block; background: #fff; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; font: 13px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; gap: 6px; align-items: center; padding: 6px 8px; background: #f1f3f4; border-bottom: 1px solid #dadce0; }
+  #bar button { width: 30px; height: 28px; border: 0; border-radius: 14px; background: transparent; font-size: 16px; color: #3c4043; }
+  #bar button:hover:enabled { background: #e2e4e7; }
+  #bar button:disabled { color: #bdc1c6; }
+  #address { flex: 1; height: 28px; padding: 0 12px; border: 1px solid transparent; border-radius: 14px; background: #fff;
+             font: inherit; font-size: 14px; outline: none; }
+  #address:focus { border-color: #1a73e8; }
+  #status { min-width: 1.2em; text-align: center; color: #5f6368; }
+  #view { position: relative; flex: 1; min-height: 0; }
+  #canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  #kbd { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none;
+         pointer-events: none; }
 </style>
 </head>
 <body>
 <div id="bar">
-  <textarea id="src">&lt;!doctype html&gt;&lt;h1 style="color:#1a73e8"&gt;cpp_html&lt;/h1&gt;&lt;p&gt;Rendered by the engine running in WebAssembly.&lt;/p&gt;</textarea>
-  <button id="go">Render</button>
+  <button id="back" title="Back" disabled>&#x2190;</button>
+  <button id="forward" title="Forward" disabled>&#x2192;</button>
+  <button id="reload" title="Reload">&#x21bb;</button>
+  <input id="address" spellcheck="false" autocomplete="off" placeholder="Address">
+  <span id="status" title="Network"></span>
 </div>
-<canvas id="canvas" width="1024" height="640"></canvas>
+<div id="view">
+  <canvas id="canvas" tabindex="-1"></canvas>
+  <textarea id="kbd" aria-label="page input" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+</div>
 <script>
-  var Module = {
-    canvas: document.getElementById('canvas'),
-    onRuntimeInitialized: function () {
-      document.getElementById('go').onclick = function () {
-        Module.ccall('cpp_html_load_html', null, ['string'], [document.getElementById('src').value]);
-      };
-    }
+(() => {
+  // html_web's page (apps/html_web/main.cpp, docs/design/browser.md section 8). The engine paints into #canvas; this script
+  // forwards the DOM input to it and shows what it reports. Page URL: ?proxy=<port>&token=<token> (tools/web/serve.py),
+  // ?url=<address> opens a page, ?viewport=<w>x<h> fixes the canvas size, ?reference=1 renders as html_render does.
+  const params = new URLSearchParams(location.search);
+  const canvas = document.getElementById('canvas'), kbd = document.getElementById('kbd'), view = document.getElementById('view');
+  const address = document.getElementById('address'), status = document.getElementById('status');
+  const buttons = {back: document.getElementById('back'), forward: document.getElementById('forward'), reload: document.getElementById('reload')};
+  const fixed = /^(\d+)x(\d+)$/.exec(params.get('viewport') || '');
+  if (fixed) {
+    canvas.style.width = fixed[1] + 'px';
+    canvas.style.height = fixed[2] + 'px';
+    view.style.flex = 'none';
+  }
+  if (params.get('chrome') === '0') document.getElementById('bar').style.display = 'none';
+  let ready = false, pressed = 0, composing = false, editingAddress = false;
+  const call = (name, ret, types, args) => (ready ? Module.ccall(name, ret, types, args) : undefined);
+  const mods = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+  const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const mouse = (type, e, button = 0, clicks = 0) => call('cpp_html_mouse', null,
+    ['number', 'number', 'number', 'number', 'number', 'number', 'number'], [type, ...at(e), button, e.buttons, clicks, mods(e)]);
+
+  window.Module = {
+    canvas,
+    print: (text) => console.log(text),
+    printErr: (text) => console.warn(text),
+    htmlWebChrome(url, title, back, forward, loading) {
+      if (!editingAddress) address.value = url;
+      document.title = title || url || 'cpp_html';
+      buttons.back.disabled = !back;
+      buttons.forward.disabled = !forward;
+      buttons.reload.textContent = loading ? '✕' : '↻';
+      buttons.reload.title = loading ? 'Stop' : 'Reload';
+    },
+    htmlWebCursor(cursor) { canvas.style.cursor = cursor; },
+    htmlWebClipboard(text) { if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {}); },
+    htmlWebBridge(state) {
+      status.textContent = ['○', '…', '●', '✕'][state] || '';
+      status.title = ['No network (open through tools/web/serve.py)', 'Connecting to the socket proxy',
+                      'Network through the socket proxy', 'The socket proxy closed'][state] || '';
+    },
+    onRuntimeInitialized() { ready = true; },
   };
+
+  // The canvas follows its box at the device's pixel ratio.
+  const resize = () => call('cpp_html_resize', null, ['number', 'number', 'number'],
+                            [canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1]);
+  if (!fixed) new ResizeObserver(resize).observe(canvas);
+  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', resize);
+
+  // Mouse: the press goes on outside the canvas until the buttons are up.
+  canvas.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    kbd.focus({preventScroll: true});
+    pressed |= 1 << e.button;
+    mouse(1, e, e.button, Math.max(1, e.detail));
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (!(pressed & (1 << e.button))) return;
+    pressed &= ~(1 << e.button);
+    mouse(2, e, e.button, Math.max(1, e.detail));
+  });
+  window.addEventListener('mousemove', (e) => { if (pressed || e.target === canvas) mouse(0, e); });
+  canvas.addEventListener('mouseleave', (e) => { if (!pressed) mouse(4, e); });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const scale = e.deltaMode === 2 ? canvas.clientHeight : 1;  // pages as pixels; lines stay lines
+    call('cpp_html_wheel', null, ['number', 'number', 'number', 'number', 'number', 'number', 'number'],
+         [...at(e), e.deltaX * scale, e.deltaY * scale, e.deltaMode === 1 ? 0 : 1, e.buttons, mods(e)]);
+  }, {passive: false});
+
+  // Keyboard and text: a hidden textarea holds the focus for the page, so input methods and paste work.
+  const browserKey = (e) => {
+    const primary = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+    if (primary && 'lrtwnq'.includes(k) && k.length === 1) return true;   // the browser's own: tabs, reload, location
+    return e.key === 'F5' || e.key === 'F11' || e.key === 'F12' || (primary && e.altKey && k === 'i');
+  };
+  kbd.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'l') { e.preventDefault(); address.focus(); address.select(); return; }
+    if (browserKey(e)) return;
+    const ime = e.isComposing || e.keyCode === 229;
+    call('cpp_html_key', 'number', ['number', 'string', 'string', 'number', 'number', 'number', 'number'],
+         [1, e.key, e.code, e.repeat ? 1 : 0, mods(e), e.location, ime ? 1 : 0]);
+    const clipboardKey = (e.metaKey || e.ctrlKey) && 'cxv'.includes(e.key.toLowerCase()) && e.key.length === 1;
+    if (!ime && !clipboardKey) e.preventDefault();  // copy, cut and paste events still come
+  });
+  kbd.addEventListener('keyup', (e) => {
+    if (browserKey(e)) return;
+    call('cpp_html_key', 'number', ['number', 'string', 'string', 'number', 'number', 'number', 'number'],
+         [0, e.key, e.code, 0, mods(e), e.location, e.isComposing ? 1 : 0]);
+  });
+  kbd.addEventListener('compositionstart', (e) => { composing = true; call('cpp_html_composition', null, ['number', 'string'], [0, e.data || '']); });
+  kbd.addEventListener('compositionupdate', (e) => call('cpp_html_composition', null, ['number', 'string'], [1, e.data || '']));
+  kbd.addEventListener('compositionend', (e) => {
+    call('cpp_html_composition', null, ['number', 'string'], [2, e.data || '']);
+    setTimeout(() => { composing = false; kbd.value = ''; });
+  });
+  kbd.addEventListener('input', (e) => {
+    // Text no key brought (dictation, the emoji picker); keys are sent as keys and compositions as compositions.
+    if (!composing && !e.isComposing && e.data && e.inputType === 'insertText') call('cpp_html_text', null, ['string'], [e.data]);
+    if (!composing) kbd.value = '';
+  });
+  kbd.addEventListener('paste', (e) => {
+    e.preventDefault();
+    call('cpp_html_paste', null, ['string'], [e.clipboardData.getData('text/plain')]);
+  });
+  kbd.addEventListener('copy', (e) => e.preventDefault());
+  kbd.addEventListener('cut', (e) => e.preventDefault());
+  kbd.addEventListener('focus', () => call('cpp_html_focus', null, ['number'], [1]));
+  kbd.addEventListener('blur', () => call('cpp_html_focus', null, ['number'], [0]));
+  window.addEventListener('focus', () => call('cpp_html_active', null, ['number'], [1]));
+  window.addEventListener('blur', () => call('cpp_html_active', null, ['number'], [0]));
+
+  // The toolbar.
+  address.addEventListener('focus', () => { editingAddress = true; });
+  address.addEventListener('blur', () => { editingAddress = false; });
+  address.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      call('cpp_html_navigate', null, ['string'], [address.value]);
+      kbd.focus({preventScroll: true});
+    } else if (e.key === 'Escape') {
+      kbd.focus({preventScroll: true});
+    }
+  });
+  buttons.back.addEventListener('click', () => { call('cpp_html_command', null, ['number'], [0]); kbd.focus(); });
+  buttons.forward.addEventListener('click', () => { call('cpp_html_command', null, ['number'], [1]); kbd.focus(); });
+  buttons.reload.addEventListener('click', () => {
+    call('cpp_html_command', null, ['number'], [buttons.reload.title === 'Stop' ? 3 : 2]);
+    kbd.focus();
+  });
+})();
 </script>
 {{{ SCRIPT }}}
 </body>

@@ -229,6 +229,11 @@ void FontDatabase::ensureScanned() {
     addDirectoryImpl(dir);
   std::string home = homeDirectory();
   if (!home.empty()) addDirectoryImpl(home + "/Library/Fonts");
+#ifdef __EMSCRIPTEN__
+  // html_web: the font files preloaded into the virtual file system keep their macOS paths (scanned above); a directory
+  // given with CPP_HTML_WEB_FONTS_DIR is preloaded under /fonts.
+  addDirectoryImpl("/fonts");
+#endif
   finishScan();
   scanMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
