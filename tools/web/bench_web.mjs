@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// bench_web.mjs: load times of html_web in headless Chrome (the web build's counterpart of tools/bench_load.py).
+//
+//   node tools/web/bench_web.mjs --build build-web [--runs 3] [--json out.json] URL...
+//
+// Starts tools/web/serve.py (static server and the patched socket proxy), opens html_web once with --headless=new (never
+// a visible window), then navigates to each URL --runs times (a fresh navigation each time, the HTTP cache as the engine
+// keeps it) and reports per URL the medians of: load (the load event), settled (load event, network idle and no frame
+// pending for 400 ms), transfers, socket round trips (recv calls through the proxy) and the bytes received. Live sites:
+// run it when the network is quiet, and compare medians. Run it under the machine's memory cap:
+//   _tools/memcap.sh -m 1500 node tools/web/bench_web.mjs --build build-web https://github.com/
+
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launchChrome } from '../chrome/cdp.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '..', '..');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const opts = { build: null, runs: 3, json: null, urls: [] };
+for (let i = 2; i < process.argv.length; ++i) {
+  const a = process.argv[i];
+  if (a === '--build') opts.build = resolve(process.argv[++i]);
+  else if (a === '--runs') opts.runs = Number(process.argv[++i]);
+  else if (a === '--json') opts.json = resolve(process.argv[++i]);
+  else if (a.startsWith('--')) { console.error(`bench_web: unknown option ${a}`); process.exit(2); }
+  else opts.urls.push(a);
+}
+if (!opts.build || !opts.urls.length) {
+  console.error('usage: bench_web.mjs --build <emscripten build dir> [--runs N] [--json out.json] URL...');
+  process.exit(2);
+}
+
+function startServer() {
+  return new Promise((res, rej) => {
+    const child = spawn('python3', [join(HERE, 'serve.py'), opts.build, '--port', '0', '--pages', join(ROOT, 'tests', 'pages'), '--json'],
+                        { stdio: ['ignore', 'pipe', 'inherit'] });
+    let text = '';
+    const timer = setTimeout(() => rej(new Error('serve.py did not start within 60 s')), 60000);
+    child.on('exit', (code) => { clearTimeout(timer); rej(new Error(`serve.py exited (${code})`)); });
+    child.stdout.on('data', (d) => {
+      text += d.toString();
+      const line = text.split('\n').find((l) => l.startsWith('{'));
+      if (line) { clearTimeout(timer); res({ child, info: JSON.parse(line) }); }
+    });
+  });
+}
+
+async function evaluate(page, expression, timeoutMs = 60000) {
+  const r = await page.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
+  if (r.exceptionDetails) throw new Error(`${expression.slice(0, 80)}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+  return r.result.value;
+}
+const state = async (page) => JSON.parse((await evaluate(page, "(() => { try { return window.Module && Module._cpp_html_state ? Module.ccall('cpp_html_state', 'string') : '{}'; } catch { return '{}'; } })()")) || '{}');
+
+async function navigateAndTime(page, address, timeoutMs = 120000) {
+  const before = (await state(page)).network || {};
+  const t0 = Date.now();
+  await evaluate(page, `Module.ccall('cpp_html_navigate', null, ['string'], [${JSON.stringify(address)}])`);
+  let loadMs = null, s = {}, quietSince = 0;
+  for (;;) {
+    s = await state(page);
+    if (loadMs === null && s.loadComplete && s.url && s.url !== 'about:blank') loadMs = Date.now() - t0;
+    const quiet = loadMs !== null && s.networkIdle && !s.frameRequested && s.network.pending === 0 && s.network.active === 0;
+    if (quiet) { quietSince ||= Date.now(); if (Date.now() - quietSince >= 400) break; } else quietSince = 0;
+    if (Date.now() - t0 > timeoutMs || (loadMs !== null && Date.now() - t0 - loadMs > 30000)) break;  // pages that animate
+    await sleep(25);
+  }
+  const n = s.network || {};
+  return { loadMs, settledMs: quietSince ? quietSince - t0 : null, transfers: (n.transfers ?? 0) - (before.transfers ?? 0),
+           roundTrips: (n.recvRoundTrips ?? 0) - (before.recvRoundTrips ?? 0), bytes: (n.bytes ?? 0) - (before.bytes ?? 0),
+           title: s.title };
+}
+
+const median = (xs) => { const v = xs.filter((x) => x !== null && x !== undefined).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+
+let server = null, chrome = null;
+const consoleLines = [];
+const results = {};
+try {
+  server = await startServer();
+  chrome = await launchChrome({ width: 1280, height: 860, dpr: 1, extraArgs: ['--enable-features=SharedArrayBuffer'] });
+  const page = await chrome.newPage();
+  await page.send('Page.enable');
+  await page.send('Runtime.enable');
+  page.on('Runtime.consoleAPICalled', (e) => consoleLines.push(`${e.type}: ${e.args.map((a) => a.value ?? a.description).join(' ')}`));
+  page.on('Runtime.exceptionThrown', (e) => consoleLines.push(`exception: ${e.exceptionDetails.exception?.description || e.exceptionDetails.text}`));
+  await page.send('Page.navigate', { url: `${server.info.url}&viewport=1280x720&chrome=0` });
+  for (const t0 = Date.now(); (await state(page).catch(() => ({}))).bridge !== 'open';) {
+    if (Date.now() - t0 > 60000) throw new Error(`html_web did not start within 60 s: ${JSON.stringify(await state(page).catch((e) => String(e)))}`);
+    await sleep(50);
+  }
+  for (const url of opts.urls) {
+    const runs = [];
+    for (let i = 0; i < opts.runs; ++i) runs.push(await navigateAndTime(page, url));
+    const m = (k) => median(runs.map((r) => r[k]));
+    results[url] = { loadMs: m('loadMs'), settledMs: m('settledMs'), transfers: m('transfers'), roundTrips: m('roundTrips'),
+                     bytes: m('bytes'), runs };
+    console.log(`${url}  load ${m('loadMs')} ms  settled ${m('settledMs')} ms  transfers ${m('transfers')}  round trips ${m('roundTrips')}  ` +
+                `bytes ${m('bytes')}  (${runs.map((r) => r.loadMs).join(', ')})`);
+  }
+} catch (e) {
+  console.error(`bench_web: ${e && e.stack || e}`);
+  for (const l of consoleLines.slice(-20)) console.error(`  console ${l}`);
+  process.exitCode = 1;
+} finally {
+  if (chrome) await chrome.close().catch(() => {});
+  if (server) {
+    server.child.kill('SIGTERM');
+    await new Promise((r) => { if (server.child.exitCode !== null) r(); else { server.child.once('exit', r); setTimeout(r, 8000); } });
+  }
+  if (opts.json) writeFileSync(opts.json, JSON.stringify(results, null, 2));
+}

@@ -29,6 +29,7 @@
 #include "browser/engine.h"
 #include "browser/web/web_host.h"
 #include "loader/http/network_thread.h"
+#include "web_bridge.h"
 
 #if CPP_HTML_ENABLE_JS && __has_include("bindings/bindings.h")
 #include "bindings/bindings.h"
@@ -102,17 +103,10 @@ void setBridge(NetworkThread::Bridge state) {
   html_web_bridge(static_cast<int>(state));
 }
 
-bool bridgeOpened(int, const EmscriptenWebSocketOpenEvent*, void*) {
-  setBridge(NetworkThread::Bridge::Open);
-  return true;
-}
-bool bridgeClosed(int, const EmscriptenWebSocketCloseEvent*, void*) {
-  setBridge(NetworkThread::Bridge::Closed);
-  return true;
-}
-bool bridgeFailed(int, const EmscriptenWebSocketErrorEvent*, void*) {
-  setBridge(NetworkThread::Bridge::Closed);
-  return true;
+// The bridge's WebSocket lives on its own thread (web_bridge.cpp); its open, close and error events come here.
+void bridgeStateChanged(int state) {
+  setBridge(state == static_cast<int>(NetworkThread::Bridge::Open) ? NetworkThread::Bridge::Open
+                                                                     : NetworkThread::Bridge::Closed);
 }
 
 bool allOf(const std::string& s, const char* allowed) {
@@ -130,14 +124,9 @@ void startBridge() {
   }
   setBridge(NetworkThread::Bridge::Connecting);
   const std::string url = "ws://127.0.0.1:" + port + "/?token=" + token;
+  html_web::setBridgeStateCallback(bridgeStateChanged);
   const EMSCRIPTEN_WEBSOCKET_T socket = emscripten_init_websocket_to_posix_socket_bridge(url.c_str());
-  if (socket <= 0) {
-    setBridge(NetworkThread::Bridge::Closed);
-    return;
-  }
-  emscripten_websocket_set_onopen_callback(socket, nullptr, bridgeOpened);
-  emscripten_websocket_set_onclose_callback(socket, nullptr, bridgeClosed);
-  emscripten_websocket_set_onerror_callback(socket, nullptr, bridgeFailed);
+  if (socket <= 0) setBridge(NetworkThread::Bridge::Closed);
 }
 
 void frame() {
@@ -219,6 +208,7 @@ EMSCRIPTEN_KEEPALIVE const char* cpp_html_state() {
   web::JsonValue o = state ? *state : web::JsonValue::object();
   static const char* const kBridge[] = {"none", "connecting", "open", "closed"};
   o.set("bridge", kBridge[static_cast<int>(g_bridge)]);
+  if (std::optional<web::JsonValue> thread = web::JsonValue::parse(html_web::bridgeThreadState())) o.set("bridgeThread", *thread);
   const NetworkThread::WebStats n = NetworkThread::webStats();
   web::JsonValue net = web::JsonValue::object();
   net.set("workers", n.workers);

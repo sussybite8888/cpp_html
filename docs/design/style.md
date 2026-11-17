@@ -701,3 +701,38 @@ isTryTacticsStyle)`. Field schema keys: converters `integerOrAuto`, `value`; key
 (`-webkit-box` does not), `overflow: clip` stays clip beside a scrolling axis, `lh` and `rlh` read the parent's (root's)
 computed line-height inside font-size and line-height declarations, a flow-relative shorthand written with `var()` is
 mapped to physical longhands after substitution, `attr(ns|name)` is invalid and `attr(x string)` is the string form.
+
+## As built (perf-load): load performance
+
+Measured with `tools/bench_load.py` (record/replay of real sites, `html_render --perf-stats`, `style::PerfStats`) and
+guarded by CTest `perf_load_counts` (tests/perf: counts of restyled elements, rule set builds and pseudo-element styles,
+never timings).
+
+- **Rule index.** Pseudo-element rules are also indexed by their subject compound's id, class, attribute name or tag
+  (`RuleSet::pseudoElementIndex`), UA shadow pseudo-element rules by the pseudo-elements their subject names
+  (`shadowPseudoRulesFor`), and rules whose subject has `:root` (and no better key) have their own bucket, consulted
+  only for the document element. Outside quirks mode (`RuleSet::setExactIdsAndClasses`), `:is()`/`:where()` with one
+  one-compound argument (nesting's `&:hover` under `.a` is `:is(.a):hover`) are indexed under the argument's key, and
+  `RuleData::descendantHashes` hold ids and classes too. The resolver asks the pass's ancestor filter
+  (`selectorFilterForPass`) before running the checker on a rule; the order rules are considered in never matters
+  (`sortAndTransferMatchedRules` orders them).
+- **::before / ::after.** `StyleResolver::resolveGeneratedContentStyle`: when none of the matched declaration blocks
+  declares `content` (or `all`), nothing animates the pseudo-element and it had no style, `content` computes to `normal`
+  (no box), so the cascade is skipped. Chrome gets the same from its per-element "has pseudo style" bits.
+- **Style sheet changes.** `StyleEngine::updateScopeRules` keeps a tree scope's `ScopeRules` (rule set, layer map, the
+  sheets and versions it was built from, the media epoch) while nothing changed, indexes sheets appended without
+  `@layer` in place (`RuleSet::appendSheet`), shares one rule set between shadow trees with the same active sheets
+  (`ruleCache_`, weak), and otherwise rebuilds. When sheets were only added (anywhere in the list, old ones unchanged),
+  `SheetInvalidation` records what the new rules can match (Blink's StyleSheetInvalidationAnalysis): the subject's id,
+  class, attribute or tag key, the subtree of an id or class further left (`.menu > :first-child`; the parent's subtree
+  across a sibling combinator), the root for `:root`, the elements animating a new `@keyframes` name; universal subjects,
+  shadow-crossing rules and name-defining at-rules restyle the scope (the document, or a shadow host's flat subtree).
+  `@font-face` and `@property` changes invalidate through FontFaceSet and `rebuildRegistrations`.
+- **Recalc.** Equal custom property maps keep the old map's nodes (`adoptCustomProperties`; map equality compares the
+  treaps node by node, so shared subtrees are equal at once). The matched properties cache serves the root element (its
+  cache parent is the initial style) and elements with presentational hints (each element keeps one hints block while
+  its hints stay the same). A web font load (`FontFaceSet::invalidate(family)`, `scheduleFontRefresh`) gives the
+  elements naming the family and their descendants the new font generation and a fresh FontList by copying their styles
+  (`refreshFonts`), unless a value read the primary font's metrics (internal field `usesFontMetrics`: ex, ch, ic, cap, lh
+  and their root forms), `font-size-adjust` is set or an animation runs; a restyle that changes only the font generation
+  passes the refresh, not a forced restyle, to its children.

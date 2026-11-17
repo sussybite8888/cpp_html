@@ -5,7 +5,8 @@
 // (kWorkers pthreads, each keeping its easy handle and so its idle connections), and the network thread proper only
 // schedules (priority, 6 per host, host affinity for connection reuse), enforces timeouts and stops cancelled transfers
 // by shutting their sockets down. The browser's main thread only calls submit() and cancel(), which never wait on the
-// network: the proxy's replies arrive through the main thread's event loop.
+// network. The bridge's WebSocket lives on a thread of its own (apps/html_web/web_bridge.cpp), so the proxy's replies
+// do not wait for the main thread's tasks and frames either.
 //
 // curl sees the proxied sockets through these shims (html_web links with --wrap=poll,recv,fcntl,getsockname,getpeername):
 //   * opensocket / sockopt callbacks: socket() and a blocking connect() through the proxy; curl is told it is connected.

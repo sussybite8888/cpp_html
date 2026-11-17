@@ -341,7 +341,12 @@ without CORS limits of the host page. The CA bundle `CPP_HTML_WEB_CA_BUNDLE` (de
 as `/etc/ssl/cert.pem`.
 
 Each proxied socket call is a round trip that blocks until the proxy answers; the proxy has no poll() and no
-non-blocking mode, and its replies arrive through the main thread's event loop. So the main thread must never wait on the
+non-blocking mode. Emscripten's bridge client keeps its WebSocket on the main thread (libwebsocket.js proxies every
+call there), so sends and replies waited for the engine's tasks and frames; html_web links the client with `--wrap` for
+its three WebSocket calls and `apps/html_web/web_bridge.cpp` keeps the WebSocket in a 14th pthread that does nothing
+else (sends are proxied to it, replies arrive in its event loop and wake the transfer thread; github.com loads about 10%
+faster, perf-load). HTTP/2 is not built: the transfer threads cannot share one connection, so nghttp2 would only add
+framing (a multiplexing design needs curl_multi over non-blocking proxied sockets). So the main thread must never wait on the
 network (a synchronous http(s) load, sync XHR or importScripts, fails there), and `network_thread_web.cpp` replaces the
 native single curl_multi thread with a network thread that schedules (priority, 6 per host, host affinity), enforces
 timeouts and stops cancelled transfers by shutting their sockets down, plus 8 transfer threads that each run
