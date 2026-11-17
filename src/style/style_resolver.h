@@ -258,6 +258,10 @@ class ElementRuleCollector {
   };
   void considerList(const std::vector<RuleData>*, const RuleSet&, CascadeOrigin, uint16_t treeContextOrder,
                     const dom::TreeScope* sheetScope);
+  void considerIndices(const std::vector<uint32_t>*, const std::vector<RuleData>&, const RuleSet&, CascadeOrigin,
+                       uint16_t treeContextOrder, const dom::TreeScope* sheetScope);
+  void considerRule(const RuleData&, const RuleSet&, CascadeOrigin, uint16_t treeContextOrder,
+                    const dom::TreeScope* sheetScope);
   bool matchRule(const RuleData&, const RuleSet&, MatchContext&, uint16_t& scopeDistance);
   bool containerConditionsHold(const RuleData&, const RuleSet&);
   MatchContext baseContext(const dom::TreeScope* sheetScope);
@@ -292,6 +296,13 @@ class StyleResolver {
                                                           const ComputedStyle& originatingStyle,
                                                           const StyleRecalcContext&, bool requireRules,
                                                           bool ignoreUserAgentRules = false);
+  // ::before / ::after during the recalc walk (requireRules): also null when none of the matched declaration blocks
+  // declares `content` (or `all`) and nothing animates the pseudo-element, since `content` then computes to `normal`,
+  // which generates no box for them (CSS Content 3 §2), so the style would be dropped. `hadStyle`: the pseudo-element
+  // has a style now, which always resolves (its animations and the change need the new style).
+  std::shared_ptr<const ComputedStyle> resolveGeneratedContentStyle(dom::Element&, const dom::PseudoKey&,
+                                                                    const ComputedStyle& elementStyle,
+                                                                    const StyleRecalcContext&, bool hadStyle);
   std::shared_ptr<const ComputedStyle> styleForPage(int pageIndex, const AtomicString& pageName);
   std::shared_ptr<const ComputedStyle> styleForKeyframe(dom::Element&, const ComputedStyle& base,
                                                         const css::CSSPropertyValueSet& keyframe);

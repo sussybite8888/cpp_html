@@ -176,6 +176,10 @@ void ComputedStyleBuilder::setCustomProperty(const AtomicString& name, RefPtr<co
   mutableGenericData().customProperties.set(name, std::move(value), inherited);
 }
 
+void ComputedStyleBuilder::adoptCustomProperties(const CustomPropertyMap& equal) {
+  if (!customProperties().sameObject(equal)) mutableGenericData().customProperties = equal;
+}
+
 void ComputedStyleBuilder::setFontDescription(const fonts::FontDescription& d) {
   if (fontDescription() == d) return;
   FontData& f = mutableFontData();

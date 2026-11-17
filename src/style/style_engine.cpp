@@ -18,6 +18,7 @@
 #include "style/computed/computed_value.h"
 #include "style/fonts/font_face_set.h"
 #include "style/matched_properties_cache.h"
+#include "style/perf_stats.h"
 #include "style/presentational_hints.h"
 #include "style/style_sheet_collection.h"
 #include "style/ua_stylesheets.h"
@@ -104,6 +105,7 @@ StyleEngine& StyleEngine::from(dom::Document& document) {
 // Media Queries 5 §2: a changed environment re-evaluates @media (RuleSets are rebuilt) and restyles everything when
 // any rule or sheet depended on it, or a style used viewport units.
 void StyleEngine::setMediaEnvironment(const css::MediaEnvironment& env) {
+  ++mediaEpoch_;  // every rule set evaluated its @media against the old environment
   media_ = env;
   sheetsDirty_ = true;
   if (dom::Element* root = document_.documentElement()) root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
@@ -135,10 +137,14 @@ void StyleEngine::collectTreeScopes(std::vector<dom::TreeScope*>& out) {
 }
 
 void StyleEngine::updateActiveStyleSheets() {
+  PerfStats& stats = perfStats();
+  PerfTimer timer(stats.sheetUpdateMs);
+  ++stats.sheetUpdates;
   resolver_->scopeActivations().clear();  // its keys name the StyleScopes of the rule sets rebuilt here
   std::vector<dom::TreeScope*> scopes;
   collectTreeScopes(scopes);
   std::unordered_map<const dom::TreeScope*, std::unique_ptr<ScopedStyle>> next;
+  std::vector<std::pair<dom::TreeScope*, SheetInvalidation>> invalidations;
   css::MediaQueryResultFlags flags;
   auto merge = [&flags](const css::MediaQueryResultFlags& f) {
     flags.viewport |= f.viewport;
@@ -154,23 +160,20 @@ void StyleEngine::updateActiveStyleSheets() {
       data->collection = std::make_unique<StyleSheetCollection>(*scope);
     }
     data->collection->update(media_);
-    // CSS Cascade 5 §6.4: one layer order per tree scope, shared by all of its sheets.
-    data->layers = CascadeLayerMap();
-    if (data->collection->activeSheets().empty()) {
-      data->rules = nullptr;
-    } else {
-      auto rules = std::make_unique<RuleSet>();
-      uint16_t order = 0;
-      for (const auto& sheet : data->collection->activeSheets()) rules->addSheet(*sheet, media_, data->layers, order++);
-      rules->finalize(data->layers);
-      merge(rules->mediaFlags());
-      data->rules = std::move(rules);
-    }
+    SheetInvalidation invalidation;
+    updateScopeRules(*data, invalidation);
+    if (data->rules) merge(data->rules->rules.mediaFlags());
     merge(data->collection->mediaFlags());
+    if (!invalidation.empty()) invalidations.push_back({scope, std::move(invalidation)});
     next[scope] = std::move(data);
   }
   scopes_ = std::move(next);
-  // User sheets: one RuleSet with its own layer order (Cascade 5 §6.4: layers are per origin).
+  for (auto it = ruleCache_.begin(); it != ruleCache_.end();) {
+    if (it->second.expired()) it = ruleCache_.erase(it);
+    else ++it;
+  }
+  // User sheets: one RuleSet with its own layer order (Cascade 5 §6.4: layers are per origin). addUserStyleSheet
+  // restyles the document itself.
   userRules_ = nullptr;
   if (!userSheets_.empty()) {
     auto rules = std::make_unique<RuleSet>();
@@ -194,8 +197,196 @@ void StyleEngine::updateActiveStyleSheets() {
   resolver_->cache().clear();
   sheetsDirty_ = false;
   document_.setStyleSheetsDirty(false);
-  // CSS Cascade 5: a changed sheet set restyles the whole tree (ARCHITECTURE.md §8.2 granularity).
-  if (dom::Element* root = document_.documentElement()) root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+  for (auto& [scope, invalidation] : invalidations) invalidateForSheetChange(*scope, invalidation);
+}
+
+namespace {
+
+std::vector<uint64_t> versionsOf(const std::vector<RefPtr<css::CSSStyleSheet>>& sheets) {
+  std::vector<uint64_t> versions;
+  versions.reserve(sheets.size());
+  for (const auto& sheet : sheets) versions.push_back(sheet->version());
+  return versions;
+}
+
+}  // namespace
+
+// One tree scope's rule set after its collection was updated (style.md §3): kept while its active sheets (and their
+// versions) and the media environment are those it was built from; sheets added after the others are indexed into
+// it in place; any other change builds a new one. Shadow trees with the same active sheets (one adopted sheet in
+// every instance of a component) share one rule set. `invalidation` gets what the change can restyle: the new rules'
+// subjects when sheets were only added (anywhere in the list), else everything in the scope.
+void StyleEngine::updateScopeRules(ScopedStyle& data, SheetInvalidation& invalidation) {
+  PerfStats& stats = perfStats();
+  const auto& active = data.collection->activeSheets();
+  std::shared_ptr<ScopeRules> old = data.rules;
+  if (active.empty()) {
+    if (old) invalidation.everything = true;
+    data.rules = nullptr;
+    return;
+  }
+  const std::vector<uint64_t> versions = versionsOf(active);
+  if (old && old->mediaEpoch == mediaEpoch_ && old->sheets == active && old->versions == versions) return;
+  // Which active sheets are new: the old ones must all still be there, in order and unchanged.
+  std::vector<bool> isNew(active.size(), true);
+  bool added = old && old->mediaEpoch == mediaEpoch_;
+  size_t prefix = 0;
+  if (added) {
+    size_t j = 0;
+    for (size_t i = 0; i < active.size() && j < old->sheets.size(); ++i) {
+      if (active[i] == old->sheets[j] && versions[i] == old->versions[j]) {
+        isNew[i] = false;
+        if (prefix == i) ++prefix;
+        ++j;
+      }
+    }
+    added = j == old->sheets.size();
+  }
+  if (!added) invalidation.everything = true;
+  SheetInvalidation* record = added ? &invalidation : nullptr;
+  // In place: the new sheets all follow the old ones and declare no layer, and nobody else uses the set.
+  bool append = added && prefix == old->sheets.size() && !old->shared && old.use_count() == 2;
+  for (size_t i = prefix; append && i < active.size(); ++i) append = !RuleSet::declaresLayers(*active[i]);
+  if (append) {
+    const size_t before = old->rules.ruleDataCount();
+    for (size_t i = prefix; i < active.size(); ++i) old->rules.appendSheet(*active[i], media_, old->layers, record);
+    old->sheets = active;
+    old->versions = versions;
+    ++stats.ruleSetAppends;
+    stats.rulesIndexed += old->rules.ruleDataCount() - before;
+    return;
+  }
+  const bool shareable = data.scope != &document_;
+  std::vector<std::pair<const void*, uint64_t>> key;
+  if (shareable) {
+    key.reserve(active.size() + 1);
+    key.push_back({nullptr, mediaEpoch_});
+    for (size_t i = 0; i < active.size(); ++i) key.push_back({active[i].get(), versions[i]});
+    if (auto it = ruleCache_.find(key); it != ruleCache_.end()) {
+      if (std::shared_ptr<ScopeRules> shared = it->second.lock()) {
+        data.rules = std::move(shared);
+        invalidation.everything = true;  // what changed is not recorded for a shared set
+        return;
+      }
+    }
+  }
+  auto rules = std::make_shared<ScopeRules>();
+  ++stats.ruleSetBuilds;
+  // CSS Cascade 5 §6.4: one layer order per tree scope, shared by all of its sheets.
+  uint16_t order = 0;
+  for (size_t i = 0; i < active.size(); ++i) {
+    rules->rules.addSheet(*active[i], media_, rules->layers, order++, isNew[i] ? record : nullptr);
+  }
+  rules->rules.finalize(rules->layers);
+  stats.rulesIndexed += rules->rules.ruleDataCount();
+  rules->sheets = active;
+  rules->versions = versions;
+  rules->mediaEpoch = mediaEpoch_;
+  if (shareable) {
+    rules->shared = true;
+    ruleCache_[key] = rules;
+  }
+  data.rules = std::move(rules);
+}
+
+// Marks what a sheet change restyles in one tree scope (Blink's StyleSheetInvalidationAnalysis): its whole tree (the
+// document's, or the shadow host's flat subtree, which holds the host, its shadow tree and its slotted children), or
+// the elements carrying a key of the new rules (their style changes; inheritance reaches their descendants through
+// the recalc). The walk includes nested shadow trees: marking more than needed only costs time.
+void StyleEngine::invalidateForSheetChange(dom::TreeScope& scope, const SheetInvalidation& invalidation) {
+  const bool isDocument = &scope == &document_;
+  if (invalidation.everything || (invalidation.root && !isDocument)) {
+    if (isDocument) {
+      if (dom::Element* root = document_.documentElement()) {
+        root->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+        ++perfStats().sheetUpdateFullRestyles;
+      }
+    } else if (dom::Element* host = static_cast<dom::ShadowRoot&>(scope.rootNode()).hostElement()) {
+      host->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+    }
+    return;
+  }
+  if (invalidation.root) {
+    if (dom::Element* root = document_.documentElement()) root->setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+  }
+  if (!invalidation.keyframes.empty()) {
+    // Keyframes names are tree-scoped references (CSS Scoping 1 §3.5): looked up from the referencing scope outwards,
+    // so a scope's @keyframes reach its own tree, the trees nested in it and, through :host rules, the host.
+    dom::Node* top = &scope.rootNode();
+    if (!isDocument) top = static_cast<dom::ShadowRoot&>(scope.rootNode()).hostElement();
+    auto animates = [&](const ComputedStyle* style) {
+      if (!style) return false;
+      for (const AnimationList::Name& n : style->animationName()) {
+        if (!n.none && invalidation.keyframes.count(n.name)) return true;
+      }
+      return false;
+    };
+    for (dom::Node* n = top; n; n = dom::ShadowIncludingTraversal::next(*n, top)) {
+      if (!n->isElementNode()) continue;
+      auto& e = static_cast<dom::Element&>(*n);
+      bool hit = animates(e.computedStyle().get());
+      for (dom::PseudoId id : {dom::PseudoId::Before, dom::PseudoId::After, dom::PseudoId::Marker, dom::PseudoId::Backdrop}) {
+        hit = hit || animates(e.pseudoElementStyle(dom::PseudoKey(id)).get());
+      }
+      if (hit) e.setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+    }
+  }
+  // Ids and classes outside the subject compound compare ASCII case-insensitively in quirks mode (Selectors 4 §6.6).
+  const bool quirks = document_.inQuirksMode();
+  auto folded = [quirks](const std::unordered_set<AtomicString>& keys) {
+    if (!quirks) return keys;
+    std::unordered_set<AtomicString> out;
+    for (const AtomicString& k : keys) out.insert(k.toLowerASCII());
+    return out;
+  };
+  const std::unordered_set<AtomicString> subtreeIds = folded(invalidation.subtreeIds),
+                                         subtreeClasses = folded(invalidation.subtreeClasses),
+                                         parentIds = folded(invalidation.parentSubtreeIds),
+                                         parentClasses = folded(invalidation.parentSubtreeClasses);
+  auto carries = [quirks](const dom::Element& e, const std::unordered_set<AtomicString>& ids,
+                          const std::unordered_set<AtomicString>& classes) {
+    if (!ids.empty() && e.hasID() && ids.count(quirks ? e.idAttribute().toLowerASCII() : e.idAttribute())) return true;
+    if (!classes.empty() && e.hasClass()) {
+      for (const AtomicString& c : e.classNames()) {
+        if (classes.count(quirks ? c.toLowerASCII() : c)) return true;
+      }
+    }
+    return false;
+  };
+  const bool anyKeys = !invalidation.ids.empty() || !invalidation.classes.empty() || !invalidation.attributes.empty() ||
+                       !invalidation.tags.empty() || !subtreeIds.empty() || !subtreeClasses.empty() ||
+                       !parentIds.empty() || !parentClasses.empty();
+  if (!anyKeys) return;
+  dom::Node& top = scope.rootNode();
+  for (dom::Node* n = dom::ShadowIncludingTraversal::next(top, &top); n; n = dom::ShadowIncludingTraversal::next(*n, &top)) {
+    if (!n->isElementNode()) continue;
+    auto& e = static_cast<dom::Element&>(*n);
+    if (carries(e, subtreeIds, subtreeClasses)) e.setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+    if (carries(e, parentIds, parentClasses)) {
+      if (dom::Element* parent = e.parentElement()) parent->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+      else if (dom::ContainerNode* p = e.parentNode(); p && p->isShadowRoot())
+        static_cast<dom::ShadowRoot*>(p)->hostElement()->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
+    }
+    bool hit = !invalidation.tags.empty() && invalidation.tags.count(e.localName().toLowerASCII());
+    if (!hit && e.hasID() && !invalidation.ids.empty()) hit = invalidation.ids.count(e.idAttribute());
+    if (!hit && e.hasClass() && !invalidation.classes.empty()) {
+      for (const AtomicString& c : e.classNames()) {
+        if (invalidation.classes.count(c)) {
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (!hit && e.hasAttributes() && !invalidation.attributes.empty()) {
+      for (const dom::Attribute& a : e.attributes()) {
+        if (invalidation.attributes.count(a.name.localName().toLowerASCII())) {
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (hit) e.setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+  }
 }
 
 bool StyleEngine::needsStyleRecalc() const { return sheetsDirty_ || document_.needsStyleRecalc(); }
@@ -209,7 +400,7 @@ const RuleSet& StyleEngine::authorRules() const {
 
 const RuleSet* StyleEngine::authorRules(const dom::TreeScope& scope) const {
   auto it = scopes_.find(&scope);
-  return it == scopes_.end() || !it->second ? nullptr : it->second->rules.get();
+  return it == scopes_.end() || !it->second || !it->second->rules ? nullptr : &it->second->rules->rules;
 }
 
 const ComputedStyle& StyleEngine::initialStyle() const { return *initialStyle_; }
@@ -384,6 +575,9 @@ const css::CSSFunctionRule* StyleEngine::functionRule(const AtomicString& name, 
 void StyleEngine::recalcStyle() {
   if (inRecalc_) return;
   inRecalc_ = true;
+  PerfStats& stats = perfStats();
+  const uint64_t restyledBefore = stats.elementsRestyled;
+  const double start = perfNowMs(), sheetMsBefore = stats.sheetUpdateMs;
   if (gInvalidationHandler) gInvalidationHandler->beforeRecalc(*this);
   if (sheetsDirty_ || document_.styleSheetsDirty()) updateActiveStyleSheets();
   // CSS Animations 1 §3 / CSS Transitions 1 §3: an animation or transition started by this style change applies in
@@ -398,6 +592,14 @@ void StyleEngine::recalcStyle() {
     document_.setChildNeedsStyleRecalc(false);
     if (pass || !animations_ || !animations_->applyDeferredRestyles()) break;
   }
+  ++stats.recalcs;
+  if (!stats.inRenderingUpdate) {
+    const uint64_t restyled = stats.elementsRestyled - restyledBefore;
+    ++stats.forcedRecalcs;
+    stats.forcedElementsRestyled += restyled;
+    if (restyled > stats.maxRestyledPerForced) stats.maxRestyledPerForced = restyled;
+  }
+  stats.recalcMs += perfNowMs() - start - (stats.sheetUpdateMs - sheetMsBefore);  // sheet updates counted apart
   inRecalc_ = false;
 }
 
@@ -428,6 +630,15 @@ void StyleEngine::recalcElement(dom::Element& rootElement, const ComputedStyle* 
       StyleRecalcContext ctx;
       ctx.oldStyle = old.get();
       std::shared_ptr<const ComputedStyle> style = resolver_->resolveStyle(element, ctx, frame.parent, frame.layoutParent);
+      ++perfStats().elementsRestyled;
+      // Equal custom properties keep the old map's nodes, so the descendants' maps (built on this one) stay the
+      // objects they were and comparing them is O(1) (pages declare thousands of variables on :root).
+      if (old && !old->customProperties().sameObject(style->customProperties()) &&
+          old->customProperties() == style->customProperties()) {
+        ComputedStyleBuilder builder(*style);
+        builder.adoptCustomProperties(old->customProperties());
+        style = builder.build();
+      }
       StyleRecalcChange record;
       record.element = &element;
       record.diff = old ? old->diff(*style) : StyleDifference{true};
@@ -491,7 +702,8 @@ void StyleEngine::updatePseudoStyles(dom::Element& element, const ComputedStyle&
     std::shared_ptr<const ComputedStyle> pseudo;
     const dom::PseudoKey key(id);
     if (id == dom::PseudoId::Before || id == dom::PseudoId::After) {
-      pseudo = resolver_->resolvePseudoStyle(element, key, style, style, ctx, true);
+      const bool hadStyle = element.pseudoElementStyle(key) != nullptr;
+      pseudo = resolver_->resolveGeneratedContentStyle(element, key, style, ctx, hadStyle);
       if (pseudo && !generatesBox(*pseudo)) pseudo = nullptr;
     } else if (id == dom::PseudoId::Marker) {
       if (style.display() == EDisplay::ListItem) {
@@ -821,7 +1033,37 @@ const css::CSSPropertyValueSet* StyleEngine::inlineStyle(const dom::Element& ele
   return set.size() ? &set : nullptr;
 }
 
+namespace {
+
+bool sameDeclarations(const css::CSSPropertyValueSet& a, const css::CSSPropertyValueSet& b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    const css::CSSPropertyValue& x = a.at(i);
+    const css::CSSPropertyValue& y = b.at(i);
+    if (x.id != y.id || x.important != y.important || x.implicit != y.implicit || !(x.customName == y.customName))
+      return false;
+    if (x.value != y.value && (!x.value || !y.value || !x.value->equals(*y.value))) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+// The element keeps one hints block while its hints stay the same, so its matched declarations (and the matched
+// properties cache key) do not change from one restyle to the next.
 RefPtr<css::CSSPropertyValueSet> StyleEngine::presentationalHints(const dom::Element& element) {
+  RefPtr<css::CSSPropertyValueSet> hints = collectHints(element);
+  if (!hints) {
+    hintsMemo_.erase(&element);
+    return hints;
+  }
+  RefPtr<css::CSSPropertyValueSet>& memo = hintsMemo_[&element];
+  if (memo && sameDeclarations(*memo, *hints)) return memo;
+  memo = hints;
+  return hints;
+}
+
+RefPtr<css::CSSPropertyValueSet> StyleEngine::collectHints(const dom::Element& element) {
   RefPtr<css::CSSPropertyValueSet> hints = collectPresentationalHints(element);
   // HTML §15.3.3 / §3.2.6.2 and Blink's MapLanguageAttributeToLocale: the lang attribute is the element's -webkit-locale, which
   // reaches FontDescription::locale (locl shaping, CJK fallback). An empty value is "auto" (no language).
@@ -873,7 +1115,10 @@ void StyleEngine::invalidateForSelectorChange(dom::Element& element) {
 }
 
 void StyleEngine::nodeWillBeDestroyed(dom::Node& node) {
-  if (node.isElementNode()) containerSizes_.erase(static_cast<const dom::Element*>(&node));
+  if (node.isElementNode()) {
+    containerSizes_.erase(static_cast<const dom::Element*>(&node));
+    hintsMemo_.erase(static_cast<const dom::Element*>(&node));
+  }
 }
 
 void StyleEngine::nodeWillBeRemoved(dom::Node& child) {

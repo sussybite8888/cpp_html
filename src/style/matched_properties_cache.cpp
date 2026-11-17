@@ -1,6 +1,7 @@
 // MatchedPropertiesCache (docs/design/style.md §4, Blink core/css/resolver/matched_properties_cache.cc). Owned by
 // style-cascade.
 #include "style/matched_properties_cache.h"
+#include "style/perf_stats.h"
 
 #include "style/style_resolver.h"
 
@@ -39,11 +40,13 @@ std::shared_ptr<const ComputedStyle> MatchedPropertiesCache::find(const Key& key
     for (const Entry& e : it->second) {
       if (e.key == key && e.parent->inheritedDataShared(parent)) {
         ++hits_;
+        ++perfStats().mpcHits;
         return e.style;
       }
     }
   }
   ++misses_;
+  ++perfStats().mpcMisses;
   return nullptr;
 }
 

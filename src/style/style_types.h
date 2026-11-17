@@ -243,6 +243,7 @@ class CustomPropertyMap {
   void removeNonInherited();
   bool hasNonInherited() const;
   bool operator==(const CustomPropertyMap& other) const;
+  bool sameObject(const CustomPropertyMap& other) const { return root_ == other.root_; }
 
   struct Node;  // style_types.cpp
 

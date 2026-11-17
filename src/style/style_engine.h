@@ -3,6 +3,7 @@
 // the recalc walk. Created by w0-style; owned by style-cascade.
 #pragma once
 
+#include <map>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -153,11 +154,19 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   void queryAll(const Compiled&, dom::ContainerNode&, std::vector<dom::Element*>&, bool firstOnly) override;
 
  private:
+  // One tree scope's active sheets indexed (updateScopeRules), with what it was built from.
+  struct ScopeRules {
+    RuleSet rules;
+    CascadeLayerMap layers;  // CSS Cascade 5 §6.4: one layer order per tree scope
+    std::vector<RefPtr<css::CSSStyleSheet>> sheets;
+    std::vector<uint64_t> versions;
+    uint64_t mediaEpoch = 0;
+    bool shared = false;  // in ruleCache_: never changed in place
+  };
   struct ScopedStyle {
     dom::TreeScope* scope = nullptr;
     std::unique_ptr<StyleSheetCollection> collection;
-    std::unique_ptr<RuleSet> rules;  // null when the scope has no active sheets
-    CascadeLayerMap layers;
+    std::shared_ptr<ScopeRules> rules;  // null when the scope has no active sheets
   };
   struct RecalcFlags {
     bool force = false;     // restyle this element and its descendants
@@ -166,6 +175,8 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   ScopedStyle& scopedStyle(dom::TreeScope&);
   void collectTreeScopes(std::vector<dom::TreeScope*>&);
   void rebuildRegistrations();
+  void updateScopeRules(ScopedStyle&, SheetInvalidation&);
+  void invalidateForSheetChange(dom::TreeScope&, const SheetInvalidation&);
   void recalcElement(dom::Element&, const ComputedStyle* parent, const ComputedStyle* layoutParent, RecalcFlags);
   void updatePseudoStyles(dom::Element&, const ComputedStyle&, StyleRecalcChange&);
   void clearSubtreeStyles(dom::Element&);
@@ -179,12 +190,16 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   std::shared_ptr<const ComputedStyle> parentStyleForPseudo(dom::Element&, const dom::PseudoKey&,
                                                             const std::shared_ptr<const ComputedStyle>& elementStyle);
   std::shared_ptr<const ComputedStyle> firstLetterStyle(dom::Element&);
+  RefPtr<css::CSSPropertyValueSet> collectHints(const dom::Element&);
 
   dom::Document& document_;
   css::MediaEnvironment media_;
   std::unique_ptr<StyleResolver> resolver_;
   std::unique_ptr<RuleSet> emptyRules_;
   std::unordered_map<const dom::TreeScope*, std::unique_ptr<ScopedStyle>> scopes_;
+  // Rule sets of shadow trees by their (media epoch, active sheets and versions): instances of one component share.
+  std::map<std::vector<std::pair<const void*, uint64_t>>, std::weak_ptr<ScopeRules>> ruleCache_;
+  uint64_t mediaEpoch_ = 1;
   std::vector<RefPtr<css::CSSStyleSheet>> userSheets_;
   std::unique_ptr<RuleSet> userRules_;
   std::unordered_map<AtomicString, PropertyRegistration> registrations_;   // CSS.registerProperty
@@ -196,6 +211,7 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   ScrollTimelineSource* scrollTimelineSource_ = nullptr;
   LayoutDetachClient* layoutDetachClient_ = nullptr;
   std::unordered_map<const dom::Element*, ContainerSize> containerSizes_;
+  std::unordered_map<const dom::Element*, RefPtr<css::CSSPropertyValueSet>> hintsMemo_;  // presentationalHints()
   css::MediaQueryResultFlags mediaFlags_;
   bool sheetsDirty_ = true;
   bool inRecalc_ = false;

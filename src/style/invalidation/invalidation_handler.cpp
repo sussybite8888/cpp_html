@@ -6,12 +6,16 @@
 // The features of every sheet are looked up together (Blink's global RuleFeatureSet): the UA sheets' as they are, the
 // user and author sheets of every tree scope merged per document. A rule of one tree scope can only over-invalidate in
 // another, and rules can legitimately reach across (:host(), ::part(), ::slotted(), :host-context()).
+#include <unordered_set>
+
 #include "dom/character_data.h"
 #include "dom/document.h"
 #include "dom/node_traversal.h"
 #include "dom/shadow_root.h"
 #include "html/elements/forms/html_form_element.h"
 #include "html/forms/listed_element.h"
+#include <unordered_set>
+
 #include "style/invalidation/rule_features.h"
 #include "style/invalidation/style_invalidator.h"
 #include "style/rule_set.h"
@@ -60,9 +64,11 @@ DocumentState& stateFor(StyleEngine& engine) {
     state->authors.clear();
     if (const RuleSet* user = engine.userRules()) mergeAuthorFeatures(state->authors, *user);
     if (const RuleSet* rules = engine.authorRules(document)) mergeAuthorFeatures(state->authors, *rules);
+    std::unordered_set<const RuleSet*> merged;  // shadow trees of one component share their rule set
     for (dom::Node* n = dom::ShadowIncludingTraversal::next(document, &document); n; n = dom::ShadowIncludingTraversal::next(*n, &document)) {
       if (!n->isShadowRoot()) continue;
-      if (const RuleSet* rules = engine.authorRules(*static_cast<dom::ShadowRoot*>(n))) mergeAuthorFeatures(state->authors, *rules);
+      const RuleSet* rules = engine.authorRules(*static_cast<dom::ShadowRoot*>(n));
+      if (rules && merged.insert(rules).second) mergeAuthorFeatures(state->authors, *rules);
     }
     state->epoch = RuleFeatureSet::epoch();  // after addScopeSelectors, which moves it
   }

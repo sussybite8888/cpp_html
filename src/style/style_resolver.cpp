@@ -13,6 +13,7 @@
 #include "style/computed/computed_value.h"
 #include "style/fonts/font_face_set.h"
 #include "style/matched_properties_cache.h"
+#include "style/perf_stats.h"
 #include "style/rule_set.h"
 #include "style/style_engine.h"
 
@@ -582,22 +583,66 @@ bool ElementRuleCollector::matchRule(const RuleData& r, const RuleSet& set, Matc
   return SelectorChecker::match(view, element_, ctx);
 }
 
+void ElementRuleCollector::considerRule(const RuleData& r, const RuleSet& set, CascadeOrigin origin,
+                                        uint16_t treeContextOrder, const dom::TreeScope* sheetScope) {
+  if (r.startingStyle && !includeStartingStyle_) return;
+  MatchContext ctx = baseContext(sheetScope);
+  uint16_t distance = CascadePriority::kUnscoped;
+  if (matchRule(r, set, ctx, distance)) matched_.push_back({&r, origin, treeContextOrder, distance, sheetScope});
+}
+
 void ElementRuleCollector::considerList(const std::vector<RuleData>* list, const RuleSet& set, CascadeOrigin origin,
                                         uint16_t treeContextOrder, const dom::TreeScope* sheetScope) {
   if (!list) return;
-  for (const RuleData& r : *list) {
-    if (r.startingStyle && !includeStartingStyle_) continue;
-    MatchContext ctx = baseContext(sheetScope);
-    uint16_t distance = CascadePriority::kUnscoped;
-    if (matchRule(r, set, ctx, distance)) matched_.push_back({&r, origin, treeContextOrder, distance, sheetScope});
-  }
+  for (const RuleData& r : *list) considerRule(r, set, origin, treeContextOrder, sheetScope);
+}
+
+void ElementRuleCollector::considerIndices(const std::vector<uint32_t>* indices, const std::vector<RuleData>& rules,
+                                           const RuleSet& set, CascadeOrigin origin, uint16_t treeContextOrder,
+                                           const dom::TreeScope* sheetScope) {
+  if (!indices) return;
+  for (uint32_t i : *indices) considerRule(rules[i], set, origin, treeContextOrder, sheetScope);
 }
 
 void ElementRuleCollector::collectMatchingRules(const RuleSet& rules, CascadeOrigin origin, uint16_t treeContextOrder,
                                                 const dom::TreeScope* sheetScope) {
   if (!pseudo_.isNone()) {
+    // The pseudo-element's rules under the originating element's id, classes, attribute names and tag (the order
+    // rules are considered in does not matter: sortAndTransferMatchedRules orders them).
     css::PseudoElement p = cssPseudoElementFor(pseudo_.id);
-    if (p != css::PseudoElement::Unknown) considerList(rules.pseudoElementRules(p), rules, origin, treeContextOrder, sheetScope);
+    if (p == css::PseudoElement::Unknown) return;
+    const std::vector<RuleData>* all = rules.pseudoElementRules(p);
+    const RuleSet::PseudoIndex* index = rules.pseudoElementIndex(p);
+    if (!all || !index) return;
+    auto find = [](const std::unordered_map<AtomicString, std::vector<uint32_t>>& map, const AtomicString& key) {
+      auto it = map.find(key);
+      return it == map.end() ? nullptr : &it->second;
+    };
+    if (!index->id.empty() && element_.hasID()) {
+      considerIndices(find(index->id, element_.idAttribute()), *all, rules, origin, treeContextOrder, sheetScope);
+    }
+    if (!index->cls.empty() && element_.hasClass()) {
+      const auto& classes = element_.classNames();
+      for (size_t i = 0; i < classes.size(); ++i) {
+        if (std::find(classes.begin(), classes.begin() + i, classes[i]) == classes.begin() + i) {
+          considerIndices(find(index->cls, classes[i]), *all, rules, origin, treeContextOrder, sheetScope);
+        }
+      }
+    }
+    if (!index->attr.empty() && element_.hasAttributes()) {
+      std::vector<AtomicString> seen;
+      for (const dom::Attribute& a : element_.attributes()) {
+        AtomicString name = a.name.localName().toLowerASCII();
+        if (std::find(seen.begin(), seen.end(), name) != seen.end()) continue;
+        seen.push_back(name);
+        considerIndices(find(index->attr, name), *all, rules, origin, treeContextOrder, sheetScope);
+      }
+    }
+    if (!index->tag.empty()) {
+      considerIndices(find(index->tag, element_.localName().toLowerASCII()), *all, rules, origin, treeContextOrder,
+                      sheetScope);
+    }
+    considerIndices(&index->universal, *all, rules, origin, treeContextOrder, sheetScope);
     return;
   }
   if (element_.hasID()) considerList(rules.idRules(element_.idAttribute()), rules, origin, treeContextOrder, sheetScope);
@@ -639,6 +684,15 @@ void ElementRuleCollector::collectPartRules(const RuleSet& rules, const dom::Tre
 
 void ElementRuleCollector::collectShadowPseudoRules(const RuleSet& rules, const dom::TreeScope& hostScope,
                                                     uint16_t treeContextOrder, CascadeOrigin origin) {
+  if (!pseudo_.isNone()) {
+    // A pseudo-element style request for p matches only rules whose subject compound names ::p.
+    css::PseudoElement p = cssPseudoElementFor(pseudo_.id);
+    if (p != css::PseudoElement::Unknown) {
+      considerIndices(rules.shadowPseudoRulesFor(p), rules.shadowPseudoRules(), rules, origin, treeContextOrder,
+                      &hostScope);
+      return;
+    }
+  }
   considerList(&rules.shadowPseudoRules(), rules, origin, treeContextOrder, &hostScope);
 }
 
@@ -711,8 +765,7 @@ void StyleResolver::matchAllRules(dom::Element& element, const dom::PseudoKey& p
     if (RefPtr<css::CSSPropertyValueSet> hints = engine_.presentationalHints(element)) {
       result.addMatched(*hints, CascadeOrigin::PresentationalHint, ownContext, false, 0, CascadePriority::kUnscoped,
                         0, false, false, &scope);
-      result.keepAlive.push_back(std::move(hints));
-      result.isCacheable = false;  // a fresh block per element
+      result.keepAlive.push_back(std::move(hints));  // the same block while the element's hints stay the same
     }
   }
 
@@ -793,10 +846,13 @@ std::shared_ptr<const ComputedStyle> StyleResolver::cascadeAndBuild(StyleResolve
     interpolations[1] = animations->interpolationsFor(state.element(), state.pseudoId(), CascadeOrigin::Transition);
   }
   std::optional<MatchedPropertiesCache::Key> key;
-  if (cacheable && state.parentStyle() && !interpolations[0] && !interpolations[1])
+  // The root element inherits from the initial style (StyleResolverState), its parent for the cache.
+  const ComputedStyle* cacheParent =
+      state.parentStyle() ? state.parentStyle() : state.isRootElement() ? &engine_.initialStyle() : nullptr;
+  if (cacheable && cacheParent && !interpolations[0] && !interpolations[1])
     key = MatchedPropertiesCache::keyFor(r);
   if (key) {
-    if (std::shared_ptr<const ComputedStyle> cached = cache_->find(*key, *state.parentStyle())) {
+    if (std::shared_ptr<const ComputedStyle> cached = cache_->find(*key, *cacheParent)) {
       ComputedStyleBuilder copy(*cached);
       copy.setIsLink(state.pseudoKey().isNone() && state.element().isLink());
       copy.setInsideLink(state.isInsideLink());
@@ -815,7 +871,7 @@ std::shared_ptr<const ComputedStyle> StyleResolver::cascadeAndBuild(StyleResolve
   // sibling-index() / sibling-count() make the style depend on the element's position among its siblings.
   if (key && MatchedPropertiesCache::isCacheable(state.style().style()) &&
       !state.lengthConversion().usedSiblingFunctions()) {
-    cache_->add(*key, *state.parentStyle(), std::make_shared<const ComputedStyle>(state.style().style()), r);
+    cache_->add(*key, *cacheParent, std::make_shared<const ComputedStyle>(state.style().style()), r);
   }
   if (flags) applyFlags(state.style(), *flags);
   adjustComputedStyle(state);
@@ -830,7 +886,7 @@ std::shared_ptr<const ComputedStyle> StyleResolver::resolveStyle(dom::Element& e
   ElementStyleFlags flags;
   bool any = false;
   matchAllRules(element, dom::PseudoKey(), result, any, &flags);
-  const bool cacheable = !state.isRootElement() && !rc.tryRule && !rc.containerSize;
+  const bool cacheable = !rc.tryRule && !rc.containerSize;
   return cascadeAndBuild(state, result, &flags, cacheable);
 }
 
@@ -849,6 +905,7 @@ std::shared_ptr<const ComputedStyle> StyleResolver::resolvePseudoStyle(dom::Elem
                                                                        const StyleRecalcContext& rc,
                                                                        bool requireRules,
                                                                        bool ignoreUserAgentRules) {
+  ++perfStats().pseudoResolves;
   MatchResult result;
   bool any = false;
   matchAllRules(element, key, result, any, nullptr);
@@ -859,6 +916,39 @@ std::shared_ptr<const ComputedStyle> StyleResolver::resolvePseudoStyle(dom::Elem
   }
   if (requireRules && !any) return nullptr;
   StyleResolverState state(engine_, element, key, &parentStyle, &originatingStyle, &rc);
+  return cascadeAndBuild(state, result, nullptr, false);
+}
+
+std::shared_ptr<const ComputedStyle> StyleResolver::resolveGeneratedContentStyle(dom::Element& element,
+                                                                                 const dom::PseudoKey& key,
+                                                                                 const ComputedStyle& elementStyle,
+                                                                                 const StyleRecalcContext& rc,
+                                                                                 bool hadStyle) {
+  ++perfStats().pseudoResolves;
+  MatchResult result;
+  bool any = false;
+  matchAllRules(element, key, result, any, nullptr);
+  if (!any) return nullptr;
+  if (!hadStyle) {
+    bool content = false;
+    for (const MatchedDeclarations& d : result.declarations) {
+      if (d.properties && (d.properties->find(css::PropertyId::Content) || d.properties->find(css::PropertyId::All))) {
+        content = true;
+        break;
+      }
+    }
+    AnimationEngine* animations = engine_.animationsIfCreated();
+    if (!content && animations && !key.parent &&
+        (animations->interpolationsFor(element, key.id, CascadeOrigin::Animation) ||
+         animations->interpolationsFor(element, key.id, CascadeOrigin::Transition))) {
+      content = true;
+    }
+    if (!content) {
+      ++perfStats().pseudoSkipped;
+      return nullptr;
+    }
+  }
+  StyleResolverState state(engine_, element, key, &elementStyle, &elementStyle, &rc);
   return cascadeAndBuild(state, result, nullptr, false);
 }
 

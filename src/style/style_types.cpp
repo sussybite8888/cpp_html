@@ -467,9 +467,24 @@ void CustomPropertyMap::removeNonInherited() {
   root_ = std::move(kept);
 }
 
+namespace {
+
+// Two treaps built from the same parent map share the subtrees neither changed (path copying): compared node by node,
+// a shared subtree is equal at once. Equal maps of distinct (name, priority) keys have the same shape, so this finds
+// equality in time proportional to what differs; a false answer (or a priority tie) falls back to the in-order walk.
+bool sameTree(const MapNode* a, const MapNode* b, int depth) {
+  if (a == b) return true;
+  if (!a || !b || depth > 256 || a->size != b->size) return false;
+  if (!(a->name == b->name) || a->inherited != b->inherited || !sameValue(a->value, b->value)) return false;
+  return sameTree(a->left.get(), b->left.get(), depth + 1) && sameTree(a->right.get(), b->right.get(), depth + 1);
+}
+
+}  // namespace
+
 bool CustomPropertyMap::operator==(const CustomPropertyMap& o) const {
   if (root_ == o.root_) return true;
   if (size() != o.size()) return false;
+  if (sameTree(root_.get(), o.root_.get(), 0)) return true;
   std::vector<const Node*> a, b;
   a.reserve(size());
   b.reserve(size());

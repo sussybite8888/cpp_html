@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "base/atomic_string.h"
@@ -79,6 +80,25 @@ class CascadeLayerMap {
   std::vector<Layer> layers_{Layer{}};
 };
 
+// What the rules added to a RuleSet can restyle (Blink's StyleSheetInvalidationAnalysis): the elements whose id,
+// classes, attribute names or tag key the subject compound of a new selector (the RuleSet buckets: a rule can match
+// only an element that has its key), the root element for `:root`, else (universal subjects, shadow-crossing rules,
+// name-defining at-rules) everything in the tree scope. Sheets added through RuleSet::addSheet with a recorder.
+struct SheetInvalidation {
+  bool everything = false;
+  bool root = false;
+  std::unordered_set<AtomicString> ids, classes, attributes, tags;
+  std::unordered_set<AtomicString> keyframes;  // @keyframes names: the elements (and pseudo-elements) animating them
+  // Subjects without a key below (or after) a compound with an id or class (`.menu > :first-child`): the subtrees of
+  // the elements carrying it, or of their parents when a sibling combinator lies between.
+  std::unordered_set<AtomicString> subtreeIds, subtreeClasses, parentSubtreeIds, parentSubtreeClasses;
+  bool empty() const {
+    return !everything && !root && ids.empty() && classes.empty() && attributes.empty() && tags.empty() &&
+           keyframes.empty() && subtreeIds.empty() && subtreeClasses.empty() && parentSubtreeIds.empty() &&
+           parentSubtreeClasses.empty();
+  }
+};
+
 class RuleSet {
  public:
   RuleSet();
@@ -89,8 +109,14 @@ class RuleSet {
   // Adds one active sheet (CSS Cascade 5 §6.1 order of appearance: call in tree order). @media and @import media are
   // evaluated against `env` now; the set remembers which environment inputs they read. `layers` is the tree scope's
   // layer map, shared by all its sheets; call finalize(layers) after the last sheet.
-  void addSheet(const css::CSSStyleSheet&, const css::MediaEnvironment&, CascadeLayerMap& layers, uint16_t treeOrder);
+  void addSheet(const css::CSSStyleSheet&, const css::MediaEnvironment&, CascadeLayerMap& layers, uint16_t treeOrder,
+                SheetInvalidation* record = nullptr);
   void finalize(CascadeLayerMap& layers);
+  // Adds one more sheet after finalize(), in place: only for a sheet that declares no cascade layer
+  // (declaresLayers() false), so the layer orders already assigned stay those a rebuild would assign.
+  void appendSheet(const css::CSSStyleSheet&, const css::MediaEnvironment&, CascadeLayerMap& layers,
+                   SheetInvalidation* record);
+  static bool declaresLayers(const css::CSSStyleSheet&);
 
   // Buckets keyed by the rightmost compound (Blink's RuleSet::FindBestRuleSetAndAdd).
   const std::vector<RuleData>* idRules(const AtomicString&) const;
@@ -102,6 +128,17 @@ class RuleSet {
   // that are also element-backed pseudo styles (::placeholder, ::file-selector-button, ::details-content) appear here
   // flattened (`input::placeholder` as one compound on the originating element) as well as in shadowPseudoRules().
   const std::vector<RuleData>* pseudoElementRules(css::PseudoElement) const;
+  // The same rules indexed like the element buckets by their subject compound's most selective simple selector
+  // (`.x::before` under class x): pseudoElementRules(p)[i] for each index. A pseudo-element style looks only at the
+  // lists of the originating element's id, classes, attribute names and tag, and the universal one.
+  struct PseudoIndex {
+    std::unordered_map<AtomicString, std::vector<uint32_t>> id, cls, attr, tag;
+    std::vector<uint32_t> universal;
+  };
+  const PseudoIndex* pseudoElementIndex(css::PseudoElement) const;
+  // Indices into shadowPseudoRules() of the rules whose subject compound has the pseudo-element `p` itself (only those
+  // can match a pseudo-element style request for p, selector_checker.cpp matchPseudoElement).
+  const std::vector<uint32_t>* shadowPseudoRulesFor(css::PseudoElement p) const;
   // CSS Scoping 1 §3: :host rules (matched against the shadow host), ::slotted() rules (against slotted light
   // children), ::part() rules (against part elements of inner trees), and UA shadow pseudo-element rules (against
   // elements of UA shadow trees, ::placeholder, ::-webkit-*).
@@ -133,6 +170,7 @@ class RuleSet {
 
   const RuleFeatureSet& features() const;
   size_t ruleCount() const { return ruleCount_; }
+  size_t ruleDataCount() const { return nextPosition_; }  // indexed selectors (and named at-rules)
   bool usedViewportDependentMedia() const { return mediaFlags_.viewport || mediaFlags_.device || mediaFlags_.preferences; }
   const css::MediaQueryResultFlags& mediaFlags() const { return mediaFlags_; }
 
@@ -156,7 +194,16 @@ class RuleSet {
                                 const AtomicString&) const;
 
   std::unordered_map<AtomicString, std::vector<RuleData>> id_, class_, attr_, tag_;
-  std::unordered_map<uint8_t, std::vector<RuleData>> pseudo_;
+  struct PseudoBucket {
+    std::vector<RuleData> rules;
+    PseudoIndex index;
+  };
+  void addPseudoRule(css::PseudoElement, const RuleData&);
+  void recordSubject(const css::ComplexSelectorView&);
+  SheetInvalidation* record_ = nullptr;  // while addSheet/appendSheet run with a recorder
+  bool appending_ = false;               // appendSheet: layer orders are assigned as rules are added
+  std::unordered_map<uint8_t, PseudoBucket> pseudo_;
+  std::unordered_map<uint8_t, std::vector<uint32_t>> shadowPseudoBy_;
   std::vector<RuleData> universal_, host_, slotted_, part_, shadowPseudo_;
   std::vector<std::unique_ptr<StyleScope>> scopes_;
   std::vector<std::vector<const css::ContainerQuery*>> containers_;

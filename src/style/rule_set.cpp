@@ -371,14 +371,54 @@ RuleSet::~RuleSet() = default;
 const RuleFeatureSet& RuleSet::features() const { return *features_; }
 
 void RuleSet::addSheet(const css::CSSStyleSheet& sheet, const css::MediaEnvironment& env, CascadeLayerMap& layers,
-                       uint16_t treeOrder) {
+                       uint16_t treeOrder, SheetInvalidation* record) {
   (void)treeOrder;  // sheets are added in tree order; positions keep increasing across them (Cascade 5 §6.1)
   Context ctx;
   ctx.env = &env;
   ctx.layers = &layers;
   ctx.ownerNode = sheet.ownerNode();
+  record_ = record;
   addRules(sheet.rules(), ctx);
+  record_ = nullptr;
 }
+
+void RuleSet::appendSheet(const css::CSSStyleSheet& sheet, const css::MediaEnvironment& env, CascadeLayerMap& layers,
+                          SheetInvalidation* record) {
+  appending_ = true;
+  addSheet(sheet, env, layers, 0, record);
+  appending_ = false;
+}
+
+namespace {
+
+bool rulesDeclareLayers(const std::vector<RefPtr<css::CSSRule>>& rules, int depth) {
+  using T = css::CSSRule::Type;
+  if (depth > kMaxRuleDepth) return false;
+  for (const auto& r : rules) {
+    if (!r) continue;
+    switch (r->type()) {
+      case T::LayerBlock: case T::LayerStatement: return true;
+      case T::Import: {
+        const auto& import = static_cast<const css::CSSImportRule&>(*r);
+        if (import.layerName()) return true;
+        if (import.styleSheet() && rulesDeclareLayers(import.styleSheet()->rules(), depth + 1)) return true;
+        break;
+      }
+      case T::Media: case T::Supports: case T::Container: case T::Scope: case T::StartingStyle:
+        if (rulesDeclareLayers(static_cast<const css::CSSGroupingRule&>(*r).childRules(), depth + 1)) return true;
+        break;
+      case T::Style:
+        if (rulesDeclareLayers(static_cast<const css::CSSStyleRule&>(*r).childRules(), depth + 1)) return true;
+        break;
+      default: break;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+bool RuleSet::declaresLayers(const css::CSSStyleSheet& sheet) { return rulesDeclareLayers(sheet.rules(), 0); }
 
 void RuleSet::addRules(const std::vector<RefPtr<css::CSSRule>>& rules, const Context& ctx) {
   if (ctx.depth > kMaxRuleDepth) return;  // css caps block nesting at 256; deeper rules are not indexed
@@ -514,9 +554,11 @@ void RuleSet::addRule(const css::CSSRule& r, const Context& ctx) {
       fontFaceRules_.push_back(static_cast<const css::CSSFontFaceRule*>(&r));
       return;
     case T::Keyframes:
+      if (record_) record_->keyframes.insert(static_cast<const css::CSSKeyframesRule&>(r).name());
       addNamed(keyframes_, static_cast<const css::CSSKeyframesRule&>(r).name(), r, ctx);
       return;
     case T::CounterStyle:
+      if (record_) record_->everything = true;
       addNamed(counterStyles_, static_cast<const css::CSSCounterStyleRule&>(r).name(), r, ctx);
       return;
     case T::Property:
@@ -524,22 +566,29 @@ void RuleSet::addRule(const css::CSSRule& r, const Context& ctx) {
       addNamed(properties_, static_cast<const css::CSSPropertyRule&>(r).name(), r, ctx);
       return;
     case T::PositionTry:
+      if (record_) record_->everything = true;
       addNamed(positionTries_, static_cast<const css::CSSPositionTryRule&>(r).name(), r, ctx);
       return;
     case T::Function:
+      if (record_) record_->everything = true;
       addNamed(functions_, static_cast<const css::CSSFunctionRule&>(r).name(), r, ctx);
       return;
     case T::Page:
+      if (record_) record_->everything = true;
       pageRules_.push_back(static_cast<const css::CSSPageRule*>(&r));
       pageLayerIds_.push_back(ctx.layer);
+      if (appending_) pageLayers_.push_back(ctx.layers->orderOf(ctx.layer));
       return;
     case T::ViewTransition:
+      if (record_) record_->everything = true;
       viewTransitionRules_.push_back(static_cast<const css::CSSViewTransitionRule*>(&r));
       return;
     case T::FontFeatureValues:
+      if (record_) record_->everything = true;
       featureValues_.push_back(static_cast<const css::CSSFontFeatureValuesRule*>(&r));
       return;
     case T::FontPaletteValues:
+      if (record_) record_->everything = true;
       paletteValues_.push_back(static_cast<const css::CSSFontPaletteValuesRule*>(&r));
       return;
     default:
@@ -549,7 +598,8 @@ void RuleSet::addRule(const css::CSSRule& r, const Context& ctx) {
 
 void RuleSet::addNamed(std::unordered_map<AtomicString, std::vector<NamedRule>>& map, const AtomicString& name,
                        const css::CSSRule& rule, const Context& ctx) {
-  map[name].push_back(NamedRule{&rule, ctx.layer, 0, nextPosition_++});
+  map[name].push_back(NamedRule{&rule, ctx.layer, appending_ ? ctx.layers->orderOf(ctx.layer) : uint16_t(0),
+                                nextPosition_++});
 }
 
 const css::CSSRule* RuleSet::findNamed(const std::unordered_map<AtomicString, std::vector<NamedRule>>& map,
@@ -645,7 +695,8 @@ void RuleSet::addDeclarations(const css::CSSStyleRule* rule, const css::Selector
     css::ComplexSelectorView spec = i < specSource->size() ? specSource->at(i) : list.at(i);
     data.specificity = nestingSpecificity ? css::computeSpecificity(spec.rightmost, spec.length, nestingSpecificity)
                                           : spec.specificity;
-    data.layerOrder = static_cast<uint16_t>(ctx.layer);  // layer id until finalize()
+    // The layer id until finalize() (appendSheet: the order already, the layer map being final).
+    data.layerOrder = appending_ ? ctx.layers->orderOf(ctx.layer) : static_cast<uint16_t>(ctx.layer);
     data.scopeIndex = ctx.scope;
     data.containerIndex = ctx.container;
     if (const auto* chain = containerChain(ctx.container)) data.container = chain->back();
@@ -655,9 +706,60 @@ void RuleSet::addDeclarations(const css::CSSStyleRule* rule, const css::Selector
   }
 }
 
+// StyleSheetInvalidation: the key that must be on an element for the rule to match it (the bucket addRuleData picks).
+void RuleSet::recordSubject(const css::ComplexSelectorView& view) {
+  SubjectInfo s = analyzeSubject(view);
+  if (s.slotted || s.part || s.host || s.nestedHost || (s.pseudo && css::isShadowCrossingPseudoElement(*s.pseudo))) {
+    record_->everything = true;  // hosts, slotted and part elements, UA shadow trees: elements of other trees
+  } else if (s.id) {
+    record_->ids.insert(*s.id);
+  } else if (s.cls) {
+    record_->classes.insert(*s.cls);
+  } else if (s.attr) {
+    record_->attributes.insert(*s.attr);
+  } else if (s.tag) {
+    record_->tags.insert(*s.tag);
+  } else {
+    bool root = false;
+    for (uint32_t k = 0; k < s.compoundLength && k < view.length; ++k) {
+      const SimpleSelector& simple = view.rightmost[k];
+      root |= simple.match == SelectorMatch::PseudoClass && simple.pseudoClass == PseudoClass::Root;
+    }
+    // The nearest compound to the left with an id or class scopes the subjects: below its element for descendant and
+    // child combinators, below its parent once a sibling combinator was crossed.
+    bool siblings = false, scoped = false;
+    for (uint32_t k = s.compoundLength; !root && !scoped && k > 0 && k < view.length;) {
+      const Combinator relation = view.rightmost[k - 1].relation;
+      if (relation == Combinator::NextSibling || relation == Combinator::SubsequentSibling) siblings = true;
+      else if (relation != Combinator::Descendant && relation != Combinator::Child) break;
+      uint32_t end = k;
+      while (end < view.length && !view.rightmost[end].isLastInComplex && view.rightmost[end].relation == Combinator::SubSelector) ++end;
+      for (uint32_t i = k; i <= end && i < view.length; ++i) {
+        const SimpleSelector& simple = view.rightmost[i];
+        if (simple.match == SelectorMatch::Id) {
+          (siblings ? record_->parentSubtreeIds : record_->subtreeIds).insert(simple.value);
+          scoped = true;
+          break;
+        }
+        if (simple.match == SelectorMatch::Class) {
+          (siblings ? record_->parentSubtreeClasses : record_->subtreeClasses).insert(simple.value);
+          scoped = true;
+          break;
+        }
+      }
+      if (view.rightmost[end].isLastInComplex) break;
+      k = end + 1;
+    }
+    if (scoped) return;
+    if (root) record_->root = true;
+    else record_->everything = true;
+  }
+}
+
 void RuleSet::addRuleData(RuleData data) {
   css::ComplexSelectorView view = data.selector();
   features_->addSelector(view);
+  if (record_ && !record_->everything) recordSubject(view);
   SubjectInfo s = analyzeSubject(view);
   if (s.slotted) return slotted_.push_back(data);
   if (s.part) return part_.push_back(data);
@@ -674,7 +776,19 @@ void RuleSet::addRuleData(RuleData data) {
       RuleData flat = data;
       flat.list = ownedLists_.back().get();
       flat.selectorIndex = 0;
-      pseudo_[static_cast<uint8_t>(*backed)].push_back(flat);
+      addPseudoRule(*backed, flat);
+    }
+    // Subject-compound pseudo-elements: a pseudo-element style request for p can only match a rule naming ::p there.
+    const uint32_t index = static_cast<uint32_t>(shadowPseudo_.size() - 1);
+    uint8_t seen[8];
+    size_t seenCount = 0;
+    for (uint32_t k = 0; k < s.compoundLength && k < view.length; ++k) {
+      const SimpleSelector& simple = view.rightmost[k];
+      if (simple.match != SelectorMatch::PseudoElement) continue;
+      const uint8_t key = static_cast<uint8_t>(simple.pseudoElement);
+      if (std::find(seen, seen + seenCount, key) != seen + seenCount) continue;
+      if (seenCount < 8) seen[seenCount++] = key;
+      shadowPseudoBy_[key].push_back(index);
     }
     return;
   }
@@ -682,12 +796,25 @@ void RuleSet::addRuleData(RuleData data) {
   // `:is(:host, .x)`, `:not(:not(:host))` and `&` under `:host`: the rule can match the host as well as the ordinary
   // elements its other branches select, so it is indexed in the host bucket and in its regular one.
   if (s.nestedHost) host_.push_back(data);
-  if (s.pseudo) return pseudo_[static_cast<uint8_t>(*s.pseudo)].push_back(data);
+  if (s.pseudo) return addPseudoRule(*s.pseudo, data);
   if (s.id) return id_[*s.id].push_back(data);
   if (s.cls) return class_[*s.cls].push_back(data);
   if (s.attr) return attr_[*s.attr].push_back(data);
   if (s.tag) return tag_[*s.tag].push_back(data);
   universal_.push_back(data);
+}
+
+void RuleSet::addPseudoRule(PseudoElement pseudo, const RuleData& data) {
+  PseudoBucket& bucket = pseudo_[static_cast<uint8_t>(pseudo)];
+  const uint32_t index = static_cast<uint32_t>(bucket.rules.size());
+  bucket.rules.push_back(data);
+  // The same choice as addRuleData's for element rules (id, class, attribute, tag, universal).
+  SubjectInfo s = analyzeSubject(data.selector());
+  if (s.id) return bucket.index.id[*s.id].push_back(index);
+  if (s.cls) return bucket.index.cls[*s.cls].push_back(index);
+  if (s.attr) return bucket.index.attr[*s.attr].push_back(index);
+  if (s.tag) return bucket.index.tag[*s.tag].push_back(index);
+  bucket.index.universal.push_back(index);
 }
 
 // Turns the layer ids recorded while indexing into cascade orders (Cascade 5 §6.4.3).
@@ -700,7 +827,7 @@ void RuleSet::finalize(CascadeLayerMap& layers) {
     for (auto* map : {&id_, &class_, &attr_, &tag_}) {
       for (auto& [key, list] : *map) patch(list);
     }
-    for (auto& [key, list] : pseudo_) patch(list);
+    for (auto& [key, bucket] : pseudo_) patch(bucket.rules);
     for (auto* list : {&universal_, &host_, &slotted_, &part_, &shadowPseudo_}) patch(*list);
     for (auto* map : {&keyframes_, &counterStyles_, &positionTries_, &functions_, &properties_}) {
       for (auto& [name, list] : *map) {
@@ -726,7 +853,17 @@ const std::vector<RuleData>* RuleSet::tagRules(const AtomicString& t) const { re
 
 const std::vector<RuleData>* RuleSet::pseudoElementRules(css::PseudoElement p) const {
   auto it = pseudo_.find(static_cast<uint8_t>(p));
-  return it == pseudo_.end() ? nullptr : &it->second;
+  return it == pseudo_.end() ? nullptr : &it->second.rules;
+}
+
+const RuleSet::PseudoIndex* RuleSet::pseudoElementIndex(css::PseudoElement p) const {
+  auto it = pseudo_.find(static_cast<uint8_t>(p));
+  return it == pseudo_.end() ? nullptr : &it->second.index;
+}
+
+const std::vector<uint32_t>* RuleSet::shadowPseudoRulesFor(css::PseudoElement p) const {
+  auto it = shadowPseudoBy_.find(static_cast<uint8_t>(p));
+  return it == shadowPseudoBy_.end() ? nullptr : &it->second;
 }
 
 }  // namespace web::style
