@@ -2,13 +2,19 @@
 // test_web.mjs: html_web in headless Chrome (docs/design/browser.md section 8). Node >= 22, no npm dependencies.
 //
 //   node tools/web/test_web.mjs --build build-web [--out DIR] [--per-area 3] [--native-pages DIR] [--offline] [--keep]
+//   node tools/web/test_web.mjs --dist DIR [--https] [--access-key KEY] [--out DIR]
 //
-// Builds nothing. Starts tools/web/serve.py (the static server, with tests/pages under /pages/, and the patched socket
-// proxy), drives Chrome with --headless=new (never a visible window) over CDP (tools/chrome/cdp.mjs), and reads back canvas
-// pixels and the engine's state through html_web's exports (cpp_html_state, cpp_html_eval, cpp_html_frames).
+// Builds nothing. Starts tools/web/server.mjs (the page, tests/pages under /pages/ and the socket proxy on one port; with
+// --allow-private and all ports, since the test pages are on this machine), drives Chrome with --headless=new (never a
+// visible window) over CDP (tools/chrome/cdp.mjs), and reads back canvas pixels and the engine's state through
+// html_web's exports (cpp_html_state, cpp_html_eval, cpp_html_frames).
+// --dist DIR runs DIR/server.mjs from DIR as deployed (default egress policy, no test pages): only the proxy, example and
+// wikipedia checks. --https serves it with a self-signed certificate made for the run (Chrome gets
+// --ignore-certificate-errors); --access-key KEY sets CPP_HTML_ACCESS_KEY and logs in through the page's prompt first.
 //
 // Required checks (exit 1 when one fails):
-//   proxy      a wrong token, a wrong Origin, no token and a non-loopback address are refused; the right ones get 101
+//   proxy      a wrong token, a wrong Origin, a wrong Host, no token, no access key (when set) and a non-loopback address
+//              are refused; the right ones get 101
 //   hello      tests/pages/basic/hello.html draws text
 //   js         tests/pages/js/dom-01.html and timer-01.html run their scripts
 //   example    https://example.com loads over TLS through the proxy
@@ -22,9 +28,12 @@
 // Run it under the machine's memory cap: _tools/memcap.sh -m 1500 node tools/web/test_web.mjs --build build-web
 
 import { spawn, execFileSync } from 'node:child_process';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { connect as tlsConnect } from 'node:tls';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
-import { connect } from 'node:net';
+import { connect, isIP } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync, deflateSync, crc32 } from 'node:zlib';
@@ -35,10 +44,13 @@ const ROOT = resolve(HERE, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- options ------------------------------------------------------------------------------------------------------------
-const opts = { build: null, out: null, perArea: 3, nativePages: join(ROOT, 'tests', 'pages'), offline: false, keep: false };
+const opts = { build: null, dist: null, https: false, accessKey: null, out: null, perArea: 3, nativePages: join(ROOT, 'tests', 'pages'), offline: false, keep: false };
 for (let i = 2; i < process.argv.length; ++i) {
   const a = process.argv[i];
   if (a === '--build') opts.build = resolve(process.argv[++i]);
+  else if (a === '--dist') opts.dist = resolve(process.argv[++i]);
+  else if (a === '--https') opts.https = true;
+  else if (a === '--access-key') opts.accessKey = process.argv[++i];
   else if (a === '--out') opts.out = resolve(process.argv[++i]);
   else if (a === '--per-area') opts.perArea = Number(process.argv[++i]);
   else if (a === '--native-pages') opts.nativePages = resolve(process.argv[++i]);
@@ -46,8 +58,8 @@ for (let i = 2; i < process.argv.length; ++i) {
   else if (a === '--keep') opts.keep = true;
   else { console.error(`test_web: unknown argument ${a}`); process.exit(2); }
 }
-if (!opts.build) { console.error('usage: test_web.mjs --build <emscripten build dir> [--out DIR]'); process.exit(2); }
-opts.out ||= join(opts.build, 'test_web');
+if (!opts.build && !opts.dist) { console.error('usage: test_web.mjs --build <emscripten build dir> | --dist <dist dir> [--out DIR]'); process.exit(2); }
+opts.out ||= opts.build ? join(opts.build, 'test_web') : join(opts.dist, '..', 'test_web_dist');
 mkdirSync(opts.out, { recursive: true });
 
 // --- PNG (8-bit grey/RGB/RGBA, not interlaced) ----------------------------------------------------------------------------
@@ -122,58 +134,109 @@ function compareImages(a, b, tolerance = 24) {
 }
 
 // --- the server and the proxy -------------------------------------------------------------------------------------------
+// A self-signed certificate for 127.0.0.1 and localhost, made with openssl for this run.
+function makeCertificate() {
+  const dir = join(opts.out, 'tls');
+  mkdirSync(dir, { recursive: true });
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost',
+                           '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
+               { stdio: 'ignore' });
+  return { cert: join(dir, 'cert.pem'), key: join(dir, 'key.pem') };
+}
+
 function startServer() {
   return new Promise((res, rej) => {
-    const child = spawn('python3', [join(HERE, 'serve.py'), opts.build, '--port', '0', '--pages', join(ROOT, 'tests', 'pages'), '--json'],
-                        { stdio: ['ignore', 'pipe', 'inherit'] });
+    const script = opts.dist ? join(opts.dist, 'server.mjs') : join(HERE, 'server.mjs');
+    const args = [script, ...(opts.dist ? [] : [opts.build]), '--port', '0', '--json', '--log', 'info'];
+    if (!opts.dist) args.push('--pages', join(ROOT, 'tests', 'pages'), '--allow-private', '--allow-ports', 'all');
+    if (opts.https) { const c = makeCertificate(); args.push('--cert', c.cert, '--key', c.key); }
+    const env = { ...process.env };
+    delete env.CPP_HTML_ACCESS_KEY;
+    if (opts.accessKey) env.CPP_HTML_ACCESS_KEY = opts.accessKey;
+    const child = spawn(process.execPath, args, { cwd: opts.dist || ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const log = [];
+    child.stderr.on('data', (d) => { for (const l of d.toString().split('\n')) if (l && log.length < 400) log.push(l); });
     let text = '';
-    const timer = setTimeout(() => rej(new Error('serve.py did not start within 60 s')), 60000);
-    child.on('exit', (code) => { clearTimeout(timer); rej(new Error(`serve.py exited (${code})`)); });
+    const timer = setTimeout(() => rej(new Error('server.mjs did not start within 30 s')), 30000);
+    child.on('exit', (code) => { clearTimeout(timer); rej(new Error(`server.mjs exited (${code}): ${log.slice(-5).join(' / ')}`)); });
     child.stdout.on('data', (d) => {
       text += d.toString();
       const line = text.split('\n').find((l) => l.startsWith('{'));
-      if (line) { clearTimeout(timer); res({ child, info: JSON.parse(line) }); }
+      if (line) { clearTimeout(timer); res({ child, log, info: JSON.parse(line) }); }
     });
   });
 }
 
+// An HTTP(S) request to the server without a browser: {status, headers, body}.
+function request(path, { method = 'GET', headers = {}, body = null } = {}) {
+  const u = new URL(path, serverInfo.url);
+  return new Promise((res, rej) => {
+    const req = (u.protocol === 'https:' ? httpsRequest : httpRequest)(u, { method, headers, rejectUnauthorized: false }, (r) => {
+      const parts = [];
+      r.on('data', (d) => parts.push(d));
+      r.on('end', () => res({ status: r.statusCode, headers: r.headers, body: Buffer.concat(parts).toString() }));
+    });
+    req.on('error', rej);
+    req.setTimeout(10000, () => req.destroy(new Error('timeout')));
+    req.end(body);
+  });
+}
+
+// The page address with this session's token: the server redirects / there (after the access key, when set).
+async function pageAddress() {
+  const headers = {};
+  if (opts.accessKey) {
+    const login = await request('/__login', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                                              body: `key=${encodeURIComponent(opts.accessKey)}&next=/` });
+    if (login.status !== 303) throw new Error(`login answered ${login.status}`);
+    headers.Cookie = String(login.headers['set-cookie']).split(';')[0];
+  }
+  const r = await request('/', { headers });
+  if (r.status !== 302) throw new Error(`/ answered ${r.status}`);
+  const page = new URL(r.headers.location, serverInfo.url);
+  return { url: page.href, token: page.searchParams.get('token'), cookie: headers.Cookie || null };
+}
+
 // One raw WebSocket upgrade request; resolves with the status line, or the connection error's code.
-function upgrade(host, port, path, origin) {
+function upgrade(host, port, path, origin, { hostHeader = `${host}:${port}`, cookie = null, tls = false } = {}) {
   return new Promise((res) => {
-    const sock = connect({ host, port });
+    const sock = tls ? tlsConnect({ host, port, rejectUnauthorized: false, servername: isIP(host) ? undefined : host }) : connect({ host, port });
     let data = '';
     const done = (v) => { sock.destroy(); res(v); };
     sock.setTimeout(5000, () => done('timeout'));
     sock.on('error', (e) => done(e.code || String(e)));
-    sock.on('connect', () => {
-      sock.write(`GET ${path} HTTP/1.1\r\nHost: ${host}:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
-                 `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n` + (origin ? `Origin: ${origin}\r\n` : '') + '\r\n');
+    sock.on(tls ? 'secureConnect' : 'connect', () => {
+      sock.write(`GET ${path} HTTP/1.1\r\nHost: ${hostHeader}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+                 `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n` + (origin ? `Origin: ${origin}\r\n` : '') +
+                 (cookie ? `Cookie: ${cookie}\r\n` : '') + '\r\n');
     });
     sock.on('data', (d) => { data += d.toString('latin1'); if (data.includes('\r\n')) done(data.split('\r\n')[0]); });
     sock.on('end', () => done(data.split('\r\n')[0] || 'closed'));
   });
 }
 
-async function proxyChecks(info) {
-  const origin = `http://127.0.0.1:${info.port}`, good = `/?token=${info.token}`;
+async function proxyChecks(info, access) {
+  const tls = opts.https, origin = new URL(info.url).origin, port = info.port, good = `/?token=${access.token}`, cookie = access.cookie;
   const r = {
-    rightTokenAndOrigin: await upgrade('127.0.0.1', info.proxyPort, good, origin),
-    wrongToken: await upgrade('127.0.0.1', info.proxyPort, `/?token=${'x'.repeat(info.token.length)}`, origin),
-    noToken: await upgrade('127.0.0.1', info.proxyPort, '/', origin),
-    wrongOrigin: await upgrade('127.0.0.1', info.proxyPort, good, 'http://evil.example'),
-    noOrigin: await upgrade('127.0.0.1', info.proxyPort, good, null),
+    rightTokenAndOrigin: await upgrade('127.0.0.1', port, good, origin, { cookie, tls }),
+    wrongToken: await upgrade('127.0.0.1', port, `/?token=${'x'.repeat(access.token.length)}`, origin, { cookie, tls }),
+    noToken: await upgrade('127.0.0.1', port, '/', origin, { cookie, tls }),
+    wrongOrigin: await upgrade('127.0.0.1', port, good, 'http://evil.example', { cookie, tls }),
+    noOrigin: await upgrade('127.0.0.1', port, good, null, { cookie, tls }),
+    wrongHost: await upgrade('127.0.0.1', port, good, `${tls ? 'https' : 'http'}://rebound.example:${port}`, { hostHeader: `rebound.example:${port}`, cookie, tls }),
   };
+  if (opts.accessKey) r.noAccessKey = await upgrade('127.0.0.1', port, good, origin, { tls });
   const lan = Object.values(networkInterfaces()).flat().find((a) => a && !a.internal && a.family === 'IPv4');
   r.nonLoopbackAddress = lan ? lan.address : null;
-  r.nonLoopback = lan ? await upgrade(lan.address, info.proxyPort, good, origin) : 'no non-loopback IPv4 address on this machine';
+  r.nonLoopback = lan ? await upgrade(lan.address, port, good, origin, { tls }) : 'no non-loopback IPv4 address on this machine';
   try {
-    r.listening = execFileSync('lsof', ['-nP', `-iTCP:${info.proxyPort}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim().split('\n').slice(1)
+    r.listening = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim().split('\n').slice(1)
       .map((l) => l.split(/\s+/).slice(-2).join(' '));
   } catch { r.listening = []; }
-  const refused = (s) => s.startsWith('HTTP/1.1 403');
+  const refused = (s) => /^HTTP\/1\.1 (403|404)/.test(s);
   r.pass = r.rightTokenAndOrigin.startsWith('HTTP/1.1 101') && refused(r.wrongToken) && refused(r.noToken) && refused(r.wrongOrigin) &&
-           refused(r.noOrigin) && (!lan || /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|timeout/.test(r.nonLoopback)) &&
-           r.listening.every((l) => l.includes('127.0.0.1:'));
+           refused(r.noOrigin) && refused(r.wrongHost) && (!opts.accessKey || r.noAccessKey.startsWith('HTTP/1.1 401')) &&
+           (!lan || /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|timeout/.test(r.nonLoopback)) && r.listening.every((l) => l.includes('127.0.0.1:'));
   return r;
 }
 
@@ -186,7 +249,7 @@ async function evaluate(page, expression, timeoutMs = 60000) {
 const state = async (page) => JSON.parse((await evaluate(page, "(() => { try { return window.Module && Module._cpp_html_state ? Module.ccall('cpp_html_state', 'string') : '{}'; } catch { return '{}'; } })()")) || '{}');
 
 async function openHtmlWeb(page, info, query) {
-  const url = `${info.url}&${query}`;
+  const url = `${info.pageUrl}&${query}`;
   await page.send('Page.navigate', { url });
   const t0 = Date.now();
   for (;;) {
@@ -251,26 +314,29 @@ function samplePages() {
 
 // --- main ---------------------------------------------------------------------------------------------------------------
 const results = { checks: {}, sizes: {}, timings: {}, reference: {}, processes: {} };
-const appDir = join(opts.build, 'apps', 'html_web');
+const appDir = opts.dist || join(opts.build, 'apps', 'html_web');
 for (const ext of ['wasm', 'js', 'data', 'html']) {
-  const f = join(appDir, `html_web.${ext}`);
+  const f = join(appDir, opts.dist && ext === 'html' ? 'index.html' : `html_web.${ext}`);
   results.sizes[ext] = existsSync(f) ? statSync(f).size : null;
 }
 
-let server = null, chrome = null, failed = false;
+let server = null, chrome = null, failed = false, serverInfo = null;
 const consoleLines = [];
 let exceptions = 0;
 const pass = (name, ok, detail) => { results.checks[name] = { pass: !!ok, ...detail }; if (!ok) failed = true; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
 try {
   server = await startServer();
-  const info = server.info;
+  const info = serverInfo = server.info;
   results.processes.server = info.pid;
-  results.processes.proxy = info.proxyPid;
+  results.mode = { dist: !!opts.dist, https: opts.https, accessKey: !!opts.accessKey };
+  const access = await pageAddress();
+  info.pageUrl = access.url;
 
-  const proxy = await proxyChecks(info);
+  const proxy = await proxyChecks(info, access);
   pass('proxy', proxy.pass, proxy);
 
-  chrome = await launchChrome({ width: 1280, height: 860, dpr: 1, extraArgs: ['--enable-features=SharedArrayBuffer'] });
+  chrome = await launchChrome({ width: 1280, height: 860, dpr: 1,
+                                extraArgs: ['--enable-features=SharedArrayBuffer', ...(opts.https ? ['--ignore-certificate-errors'] : [])] });
   results.chrome = chrome.version;
   try {
     const p = await chrome.browser.send('SystemInfo.getProcessInfo');
@@ -282,6 +348,19 @@ try {
   page.on('Runtime.consoleAPICalled', (e) => { if (consoleLines.length < 400) consoleLines.push(`${e.type}: ${e.args.map((a) => a.value ?? a.description).join(' ')}`); });
   page.on('Runtime.exceptionThrown', (e) => ++exceptions && consoleLines.push(`exception: ${e.exceptionDetails.exception?.description || e.exceptionDetails.text}`));
 
+  if (opts.accessKey) {
+    // The page's prompt: the server answers / with its login form until the key was given once.
+    await page.send('Page.navigate', { url: info.url });
+    await sleep(500);
+    const asked = await evaluate(page, "!!document.querySelector('input[name=key]')");
+    await evaluate(page, `(() => { document.querySelector('input[name=key]').value = ${JSON.stringify(opts.accessKey)}; document.querySelector('form').submit(); })()`);
+    await sleep(800);
+    const s = await openHtmlWeb(page, info, 'viewport=1280x720');
+    pass('accessKey', asked && s.state.url !== undefined, { promptShown: asked });
+  }
+  if (opts.dist) {
+    results.timings.startupMs = (await openHtmlWeb(page, info, 'viewport=1280x720')).startupMs;
+  } else {
   // Startup, then the reference pages in reference mode (html_render's settings: hidden scrollbars, seeded random).
   const pagesURL = `http://127.0.0.1:${info.port}/pages`;
   const first = await openHtmlWeb(page, info, `viewport=1280x720&chrome=0&reference=1&url=${encodeURIComponent(pagesURL + '/basic/hello.html')}`);
@@ -352,6 +431,7 @@ try {
     }
   }
   pass('deep', deep[512]?.rendered, deep);
+  }
 
   if (!opts.offline) {
     // The internet, in the normal mode (scrollbars painted), from a started html_web.
@@ -399,6 +479,7 @@ try {
   console.error(results.error);
 } finally {
   results.console = consoleLines.slice(-60);
+  if (server) results.serverLog = server.log.slice(-60);
   if (failed) for (const l of consoleLines.slice(-30)) console.error(`  console ${l}`);
   if (chrome) await chrome.close().catch(() => {});
   if (server) {
@@ -407,7 +488,7 @@ try {
   }
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   await sleep(500);
-  const pids = [results.processes.server, results.processes.proxy, ...(results.processes.chrome || [])].filter(Boolean);
+  const pids = [results.processes.server, ...(results.processes.chrome || [])].filter(Boolean);
   for (const pid of pids) if (alive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
   results.processes.leftAlive = pids.filter(alive);
   writeFileSync(join(opts.out, 'test_web.json'), JSON.stringify(results, null, 2));

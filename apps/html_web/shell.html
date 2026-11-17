@@ -36,9 +36,24 @@
 <script>
 (() => {
   // html_web's page (apps/html_web/main.cpp, docs/design/browser.md section 8). The engine paints into #canvas; this script
-  // forwards the DOM input to it and shows what it reports. Page URL: ?proxy=<port>&token=<token> (tools/web/serve.py),
-  // ?url=<address> opens a page, ?viewport=<w>x<h> fixes the canvas size, ?reference=1 renders as html_render does.
+  // forwards the DOM input to it and shows what it reports. Page URL: ?proxy=<port>&token=<token> (tools/web/server.mjs
+  // redirects / to it), ?url=<address> opens a page, ?viewport=<w>x<h> fixes the canvas size, ?reference=1 renders as
+  // html_render does.
   const params = new URLSearchParams(location.search);
+
+  // The socket bridge lives on this page's own origin (tools/web/server.mjs answers WebSocket upgrades on its port), but
+  // main.cpp builds ws://127.0.0.1:<proxy>/?token=...: point that at this origin, as wss:// when the page came over
+  // https://, so the page works under any host name, behind a TLS reverse proxy and on the default ports.
+  const proxyPort = params.get('proxy');
+  if (proxyPort && /^\d{1,5}$/.test(proxyPort) && window.WebSocket) {
+    const NativeWebSocket = window.WebSocket, prefix = `ws://127.0.0.1:${proxyPort}/`;
+    window.WebSocket = class extends NativeWebSocket {
+      constructor(url, protocols) {
+        if (typeof url === 'string' && url.startsWith(prefix)) url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/${url.slice(prefix.length)}`;
+        super(url, protocols);
+      }
+    };
+  }
   const canvas = document.getElementById('canvas'), kbd = document.getElementById('kbd'), view = document.getElementById('view');
   const address = document.getElementById('address'), status = document.getElementById('status');
   const buttons = {back: document.getElementById('back'), forward: document.getElementById('forward'), reload: document.getElementById('reload')};
@@ -72,7 +87,7 @@
     htmlWebClipboard(text) { if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {}); },
     htmlWebBridge(state) {
       status.textContent = ['○', '…', '●', '✕'][state] || '';
-      status.title = ['No network (open through tools/web/serve.py)', 'Connecting to the socket proxy',
+      status.title = ['No network (open the address tools/web/server.mjs prints)', 'Connecting to the socket proxy',
                       'Network through the socket proxy', 'The socket proxy closed'][state] || '';
     },
     onRuntimeInitialized() { ready = true; },

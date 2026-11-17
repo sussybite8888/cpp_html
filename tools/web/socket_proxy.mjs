@@ -1,0 +1,573 @@
+// socket_proxy.mjs: Emscripten 6.0.13's websocket_to_posix_proxy protocol in Node (tools/web/server.mjs; the reference
+// is <emscripten>/tools/websocket_to_posix_proxy/src/websocket_to_posix_proxy.c and the bridge client
+// system/lib/websocket/websocket_to_posix_socket.c).
+//
+// The client (html_web, -sPROXY_POSIX_SOCKETS) turns each POSIX socket call into one binary WebSocket message
+// {int callId; int function; ...arguments} in its own ABI (wasm32 musl: little-endian 32-bit ints, Linux numbering of
+// families, flags, options and errno, sockaddr with a 16-bit family first) and blocks the calling pthread until a reply
+// {int callId; int ret; int errno; ...results} with that callId arrives. A reply shorter than the client expects is
+// dropped by the client and its thread waits forever, so every reply here, errors included, is at least as long as
+// the client's result struct for that call.
+//
+// Threading model, kept: the C proxy runs recv, connect and accept on a thread each (they block) and every other call
+// synchronously in the WebSocket's reader thread, in arrival order. Here every call is answered from Node's event loop:
+// the non-blocking ones at once and in arrival order, connect when the connection is made or fails, recv when bytes,
+// end of stream or an error arrive (recvs on one socket in order), getaddrinfo when the lookup ends, and send at once
+// unless more than SEND_HIGH_WATER bytes wait for the peer (then when they drained, as a blocking send would). Each
+// calling thread waits only for its own callId, so replies to calls from different threads may come in any order, as
+// with the C proxy.
+//
+// What is served (outgoing TCP only, as the patched C proxy did): socket (AF_INET/AF_INET6 x SOCK_STREAM), connect
+// (through the egress policy, egress.mjs, on the address itself), send, recv (MSG_PEEK, MSG_DONTWAIT, MSG_WAITALL),
+// shutdown (SHUT_RDWR also closes, like the C proxy patch), getsockname, getpeername, getsockopt / setsockopt (the
+// options below), getaddrinfo (the server's resolver, dns.lookup; results are not filtered: connect is). Refused with
+// EACCES: socketpair, bind, listen, accept, sendto, recvfrom, sendmsg, recvmsg, getnameinfo and anything unknown.
+// Differences from the C proxy, all deliberate: socket numbers are this session's own (from FD_BASE, the lowest free),
+// not the server's descriptors; a shutdown during a connect aborts the connect (ECONNABORTED) instead of letting it run
+// to its 30 s timeout; getsockopt's reply carries the value right after the header, where the bridge client reads it
+// (the C proxy puts an option_len field there, which the client then reads as the value).
+import { lookup } from 'node:dns';
+import { isIPv4, isIPv6, Socket } from 'node:net';
+import { formatIPv6, parseIPv6 } from './egress.mjs';
+
+export const MSG = {
+  SOCKET: 1, SOCKETPAIR: 2, SHUTDOWN: 3, BIND: 4, CONNECT: 5, LISTEN: 6, ACCEPT: 7, GETSOCKNAME: 8, GETPEERNAME: 9, SEND: 10,
+  RECV: 11, SENDTO: 12, RECVFROM: 13, SENDMSG: 14, RECVMSG: 15, GETSOCKOPT: 16, SETSOCKOPT: 17, GETADDRINFO: 18, GETNAMEINFO: 19,
+};
+
+// The client's (musl) numbering.
+export const AF = { UNSPEC: 0, INET: 2, INET6: 10 };
+export const SOCK = { STREAM: 1, DGRAM: 2, NONBLOCK: 0o4000, CLOEXEC: 0o2000000 };
+export const E = {
+  EPERM: 1, ENOENT: 2, EINTR: 4, EIO: 5, EBADF: 9, EAGAIN: 11, ENOMEM: 12, EACCES: 13, EFAULT: 14, EINVAL: 22, ENFILE: 23,
+  EMFILE: 24, EPIPE: 32, ENOTSOCK: 88, EDESTADDRREQ: 89, EMSGSIZE: 90, EPROTOTYPE: 91, ENOPROTOOPT: 92, EPROTONOSUPPORT: 93,
+  EOPNOTSUPP: 95, EAFNOSUPPORT: 97, EADDRINUSE: 98, EADDRNOTAVAIL: 99, ENETDOWN: 100, ENETUNREACH: 101, ENETRESET: 102,
+  ECONNABORTED: 103, ECONNRESET: 104, ENOBUFS: 105, EISCONN: 106, ENOTCONN: 107, ESHUTDOWN: 108, ETIMEDOUT: 110,
+  ECONNREFUSED: 111, EHOSTDOWN: 112, EHOSTUNREACH: 113, EALREADY: 114, EINPROGRESS: 115,
+};
+export const EAI = { BADFLAGS: -1, NONAME: -2, AGAIN: -3, FAIL: -4, NODATA: -5, FAMILY: -6, SOCKTYPE: -7, SERVICE: -8, MEMORY: -10, SYSTEM: -11 };
+const AI = { PASSIVE: 0x1, CANONNAME: 0x2, NUMERICHOST: 0x4, V4MAPPED: 0x8, ALL: 0x10, ADDRCONFIG: 0x20, NUMERICSERV: 0x400 };
+const MSGF = { OOB: 0x1, PEEK: 0x2, DONTWAIT: 0x40, WAITALL: 0x100, NOSIGNAL: 0x4000 };
+const SOL_SOCKET = 1, IPPROTO_TCP = 6;
+const SO = { REUSEADDR: 2, TYPE: 3, ERROR: 4, SNDBUF: 7, RCVBUF: 8, KEEPALIVE: 9, LINGER: 13, REUSEPORT: 15, RCVTIMEO: 20, SNDTIMEO: 21, ACCEPTCONN: 30, PROTOCOL: 38, DOMAIN: 39 };
+const TCP = { NODELAY: 1, MAXSEG: 2, KEEPIDLE: 4, KEEPINTVL: 5, KEEPCNT: 6 };
+
+const MAX_NODE_LEN = 2048, MAX_SERVICE_LEN = 128;
+const RESULT_HEADER = 12;           // callId, ret, errno
+const GAI_RESULT = RESULT_HEADER + MAX_NODE_LEN + 4;  // + ai_canonname[2048] + addrCount
+const MAX_RECV = 1 << 20;           // bytes one recv may return (the C proxy patch's cap)
+const READ_HIGH_WATER = 1 << 20;    // received bytes held per socket before reading from the peer pauses
+const SEND_HIGH_WATER = 1 << 20;    // bytes waiting for the peer before a send's reply waits for them to drain
+const FD_BASE = 64;                 // the first socket number (clear of the client's own file descriptors)
+const SERVICES = { http: 80, https: 443, www: 80, 'http-alt': 8080 };
+
+const NODE_ERRNO = {
+  ECONNREFUSED: E.ECONNREFUSED, ECONNRESET: E.ECONNRESET, ETIMEDOUT: E.ETIMEDOUT, EHOSTUNREACH: E.EHOSTUNREACH,
+  ENETUNREACH: E.ENETUNREACH, EPIPE: E.EPIPE, ECONNABORTED: E.ECONNABORTED, EADDRNOTAVAIL: E.EADDRNOTAVAIL, EACCES: E.EACCES,
+  EPERM: E.EPERM, ENETDOWN: E.ENETDOWN, EHOSTDOWN: E.EHOSTDOWN, EAFNOSUPPORT: E.EAFNOSUPPORT, EINVAL: E.EINVAL,
+  EADDRINUSE: E.EADDRINUSE, ENOBUFS: E.ENOBUFS, EMFILE: E.EMFILE, ENFILE: E.ENFILE, ENOTCONN: E.ENOTCONN,
+  ERR_SOCKET_CLOSED: E.EPIPE, ERR_STREAM_DESTROYED: E.EPIPE, ERR_STREAM_WRITE_AFTER_END: E.EPIPE,
+};
+export const errnoOf = (err) => NODE_ERRNO[err?.code] ?? E.EIO;
+
+// Minimum reply sizes per function (the client's result struct), for error replies.
+const MIN_REPLY = { [MSG.SOCKETPAIR]: RESULT_HEADER + 8, [MSG.ACCEPT]: RESULT_HEADER + 4, [MSG.GETSOCKNAME]: RESULT_HEADER + 4,
+  [MSG.GETPEERNAME]: RESULT_HEADER + 4, [MSG.RECVFROM]: RESULT_HEADER + 8, [MSG.GETADDRINFO]: GAI_RESULT };
+const minReply = (fn) => MIN_REPLY[fn] ?? (Object.values(MSG).includes(fn) ? RESULT_HEADER : GAI_RESULT);
+
+function reply(callId, ret, errno, size = RESULT_HEADER) {
+  const b = Buffer.alloc(Math.max(size, RESULT_HEADER));
+  b.writeInt32LE(callId | 0, 0);
+  b.writeInt32LE(ret | 0, 4);
+  b.writeInt32LE(errno | 0, 8);
+  return b;
+}
+
+// musl sockaddr_in / sockaddr_in6 from an address string and port.
+export function encodeSockaddr(address, port) {
+  if (isIPv4(address)) {
+    const b = Buffer.alloc(16);
+    b.writeUInt16LE(AF.INET, 0);
+    b.writeUInt16BE(port, 2);
+    address.split('.').forEach((o, i) => { b[4 + i] = Number(o); });
+    return b;
+  }
+  const bytes = parseIPv6(address || '::');
+  const b = Buffer.alloc(28);
+  b.writeUInt16LE(AF.INET6, 0);
+  b.writeUInt16BE(port, 2);
+  (bytes || Buffer.alloc(16)).copy(b, 8);
+  return b;
+}
+
+// {family, address, port} from a musl sockaddr, or {error: errno}.
+export function decodeSockaddr(buf) {
+  if (buf.length < 2) return { error: E.EINVAL };
+  const family = buf.readUInt16LE(0);
+  if (family === AF.INET) {
+    if (buf.length < 16) return { error: E.EINVAL };
+    return { family, port: buf.readUInt16BE(2), address: `${buf[4]}.${buf[5]}.${buf[6]}.${buf[7]}` };
+  }
+  if (family === AF.INET6) {
+    if (buf.length < 28) return { error: E.EINVAL };
+    return { family, port: buf.readUInt16BE(2), address: formatIPv6(buf.subarray(8, 24)) };
+  }
+  return { error: E.EAFNOSUPPORT };
+}
+
+const cstring = (buf, from, max) => {
+  const end = buf.indexOf(0, from);
+  return buf.toString('utf8', from, end < 0 || end > from + max ? Math.min(buf.length, from + max) : end);
+};
+
+// Shared accounting of sockets and sessions: per client address and in total.
+export class Accounting {
+  constructor({ maxSocketsPerIp = 128, maxSockets = 1024 } = {}) {
+    this.maxSocketsPerIp = maxSocketsPerIp;
+    this.maxSockets = maxSockets;
+    this.byIp = new Map();
+    this.total = 0;
+  }
+  acquire(ip) {
+    if (this.total >= this.maxSockets) return E.ENFILE;
+    const n = this.byIp.get(ip) || 0;
+    if (n >= this.maxSocketsPerIp) return E.EMFILE;
+    this.byIp.set(ip, n + 1);
+    ++this.total;
+    return 0;
+  }
+  release(ip) {
+    const n = (this.byIp.get(ip) || 0) - 1;
+    if (n > 0) this.byIp.set(ip, n); else this.byIp.delete(ip);
+    --this.total;
+  }
+}
+
+// One WebSocket's proxied sockets. `send(buffer)` writes a reply; options: policy (EgressPolicy), accounting, clientIp,
+// maxSockets (per session), maxPending (calls awaiting a reply), connectTimeoutMs, idleTimeoutMs, lookupTimeoutMs,
+// maxLookups (concurrent getaddrinfo per session), log(level, text), onViolation(reason) (the session should close).
+export class ProxySession {
+  constructor(send, opts) {
+    this.out = send;
+    this.o = {
+      maxSockets: 64, maxPending: 512, connectTimeoutMs: 30000, idleTimeoutMs: 300000, lookupTimeoutMs: 10000, maxLookups: 16,
+      log: () => {}, onViolation: () => {}, lookup, ...opts,
+    };
+    this.sockets = new Map();
+    this.pending = 0;
+    this.lookups = 0;
+    this.closed = false;
+    this.stats = { calls: 0, sockets: 0, connects: 0, blocked: 0, bytesUp: 0, bytesDown: 0 };
+  }
+
+  send(buf) { if (!this.closed) this.out(buf); }
+
+  // Calls whose reply comes later count against maxPending.
+  hold() {
+    if (++this.pending > this.o.maxPending) { this.o.onViolation('too many calls waiting for a reply'); return false; }
+    return true;
+  }
+  done() { --this.pending; }
+
+  handle(buf) {
+    if (this.closed) return;
+    if (buf.length < 8) { this.o.log('debug', `ignored a ${buf.length}-byte message`); return; }
+    ++this.stats.calls;
+    const callId = buf.readInt32LE(0), fn = buf.readInt32LE(4);
+    const need = { [MSG.SOCKET]: 20, [MSG.SHUTDOWN]: 16, [MSG.CONNECT]: 16, [MSG.GETSOCKNAME]: 16, [MSG.GETPEERNAME]: 16,
+                   [MSG.SEND]: 20, [MSG.RECV]: 20, [MSG.GETSOCKOPT]: 24, [MSG.SETSOCKOPT]: 24, [MSG.GETADDRINFO]: 2204 }[fn];
+    if (need !== undefined && buf.length < need) return this.send(reply(callId, -1, E.EINVAL, minReply(fn)));
+    switch (fn) {
+      case MSG.SOCKET: return this.socket(callId, buf);
+      case MSG.SHUTDOWN: return this.shutdown(callId, buf);
+      case MSG.CONNECT: return this.connect(callId, buf);
+      case MSG.GETSOCKNAME: return this.sockname(callId, buf, false);
+      case MSG.GETPEERNAME: return this.sockname(callId, buf, true);
+      case MSG.SEND: return this.sendCall(callId, buf);
+      case MSG.RECV: return this.recv(callId, buf);
+      case MSG.GETSOCKOPT: return this.getsockopt(callId, buf);
+      case MSG.SETSOCKOPT: return this.setsockopt(callId, buf);
+      case MSG.GETADDRINFO: return this.getaddrinfo(callId, buf);
+      default:
+        this.o.log('info', `refused socket call ${fn}`);
+        return this.send(reply(callId, -1, E.EACCES, minReply(fn)));
+    }
+  }
+
+  // --- socket, shutdown, close -----------------------------------------------------------------------------------------
+  socket(callId, buf) {
+    const domain = buf.readInt32LE(8), type = buf.readInt32LE(12), protocol = buf.readInt32LE(16);
+    // The client's musl constants, checked as such (never the server's own numbering).
+    const baseType = type & ~(SOCK.NONBLOCK | SOCK.CLOEXEC);
+    if ((domain !== AF.INET && domain !== AF.INET6) || baseType !== SOCK.STREAM || (protocol !== 0 && protocol !== IPPROTO_TCP)) {
+      this.o.log('debug', `refused socket(domain ${domain}, type ${type}, protocol ${protocol}): outgoing TCP only`);
+      return this.send(reply(callId, -1, E.EACCES));
+    }
+    if (this.sockets.size >= this.o.maxSockets) return this.send(reply(callId, -1, E.EMFILE));
+    const err = this.o.accounting ? this.o.accounting.acquire(this.o.clientIp) : 0;
+    if (err) return this.send(reply(callId, -1, err));
+    let fd = FD_BASE;
+    while (this.sockets.has(fd)) ++fd;
+    this.sockets.set(fd, {
+      fd, family: domain, state: 'new', sock: null, chunks: [], buffered: 0, eof: false, error: 0, readShut: false, writeShut: false,
+      recvQueue: [], sendWaiters: [], connectCall: null, nodelay: false, keepalive: false, keepIdleMs: 0, rcvTimeoutMs: 0, soError: 0,
+    });
+    ++this.stats.sockets;
+    this.send(reply(callId, fd, 0));
+  }
+
+  get(fd) { return this.sockets.get(fd); }
+
+  // Removes the socket from the session (its number becomes free) and lets the connection go once written out.
+  release(s, { graceful = true } = {}) {
+    if (!this.sockets.has(s.fd)) return;
+    this.sockets.delete(s.fd);
+    if (this.o.accounting) this.o.accounting.release(this.o.clientIp);
+    if (s.connectCall) { this.finishConnect(s, -1, E.ECONNABORTED); }
+    for (const r of s.recvQueue.splice(0)) { clearTimeout(r.timer); this.done(); this.send(reply(r.callId, 0, 0)); }
+    for (const w of s.sendWaiters.splice(0)) { this.done(); this.send(reply(w.callId, w.length, 0)); }
+    if (s.sock) {
+      s.sock.removeAllListeners('data');
+      s.sock.on('error', () => {});
+      if (graceful && !s.sock.destroyed) { s.sock.end(); s.sock.setTimeout(10000, () => s.sock.destroy()); s.sock.resume(); }
+      else s.sock.destroy();
+    }
+    s.state = 'closed';
+  }
+
+  shutdown(callId, buf) {
+    const s = this.get(buf.readInt32LE(8)), how = buf.readInt32LE(12);
+    if (!s) return this.send(reply(callId, -1, E.EBADF));
+    if (how < 0 || how > 2) return this.send(reply(callId, -1, E.EINVAL));
+    const connected = s.state === 'connected';
+    if (s.state === 'connecting') this.finishConnect(s, -1, E.ECONNABORTED), s.sock?.destroy();
+    if (how === 0 || how === 2) {
+      s.readShut = true;
+      s.chunks = []; s.buffered = 0;
+      if (s.sock && !s.sock.destroyed) s.sock.resume();
+      this.serveRecvs(s);
+    }
+    if ((how === 1 || how === 2) && !s.writeShut) {
+      s.writeShut = true;
+      if (connected && s.sock && !s.sock.destroyed) s.sock.end();
+    }
+    if (how === 2) this.release(s);  // SHUT_RDWR is the client's close (the C proxy patch: always)
+    this.send(reply(callId, connected ? 0 : -1, connected ? 0 : E.ENOTCONN));
+  }
+
+  close() {
+    if (this.closed) return;
+    for (const s of [...this.sockets.values()]) this.release(s, { graceful: false });
+    this.closed = true;
+  }
+
+  // --- connect -----------------------------------------------------------------------------------------------------------
+  connect(callId, buf) {
+    const s = this.get(buf.readInt32LE(8));
+    if (!s) return this.send(reply(callId, -1, E.EBADF));
+    if (s.state === 'connecting') return this.send(reply(callId, -1, E.EALREADY));
+    if (s.state !== 'new') return this.send(reply(callId, -1, s.state === 'connected' ? E.EISCONN : E.EBADF));
+    const len = Math.min(buf.readUInt32LE(12), buf.length - 16);
+    const a = decodeSockaddr(buf.subarray(16, 16 + len));
+    if (a.error) return this.send(reply(callId, -1, a.error));
+    if (a.family !== s.family) return this.send(reply(callId, -1, E.EAFNOSUPPORT));
+    const why = this.o.policy ? this.o.policy.check(a.address, a.port) : null;
+    if (why) {
+      ++this.stats.blocked;
+      this.o.log('info', `egress: refused ${a.family === AF.INET6 ? `[${a.address}]` : a.address}:${a.port}: ${why}`);
+      return this.send(reply(callId, -1, E.EACCES));
+    }
+    if (!this.hold()) return;
+    ++this.stats.connects;
+    s.state = 'connecting';
+    s.connectCall = callId;
+    s.peer = a;
+    const sock = new Socket({ allowHalfOpen: true });
+    s.sock = sock;
+    s.connectTimer = setTimeout(() => { this.finishConnect(s, -1, E.ETIMEDOUT); sock.destroy(); }, this.o.connectTimeoutMs);
+    sock.once('connect', () => {
+      if (s.state !== 'connecting') return;
+      s.state = 'connected';
+      sock.setNoDelay(s.nodelay);
+      if (s.keepalive) sock.setKeepAlive(true, s.keepIdleMs);
+      if (this.o.idleTimeoutMs > 0) sock.setTimeout(this.o.idleTimeoutMs, () => { s.error ||= E.ETIMEDOUT; s.soError ||= E.ETIMEDOUT; sock.destroy(); this.serveRecvs(s); });
+      if (s.writeShut) sock.end();
+      this.finishConnect(s, 0, 0);
+    });
+    sock.on('data', (d) => {
+      if (s.readShut) return;
+      this.stats.bytesDown += d.length;
+      s.chunks.push(d);
+      s.buffered += d.length;
+      if (s.buffered >= READ_HIGH_WATER) sock.pause();
+      this.serveRecvs(s);
+    });
+    sock.on('end', () => { s.eof = true; this.serveRecvs(s); });
+    sock.on('error', (err) => {
+      const e = errnoOf(err);
+      if (s.state === 'connecting') { this.finishConnect(s, -1, e); return; }
+      s.error ||= e;
+      s.soError ||= e;
+      this.serveRecvs(s);
+      this.failSends(s, e);
+    });
+    sock.on('close', () => { s.eof = true; this.serveRecvs(s); this.failSends(s, E.EPIPE); });
+    sock.on('drain', () => this.drainSends(s));
+    // An address literal: net never resolves it; the lookup below is never asked, and refuses if it were.
+    sock.connect({ host: a.address, port: a.port, family: a.family === AF.INET6 ? 6 : 4,
+                   lookup: (_h, _o, cb) => cb(Object.assign(new Error('no lookups here'), { code: 'EACCES' })) });
+  }
+
+  finishConnect(s, ret, errno) {
+    if (s.connectCall === null) return;
+    const callId = s.connectCall;
+    s.connectCall = null;
+    clearTimeout(s.connectTimer);
+    if (ret !== 0 && s.state === 'connecting') s.state = 'failed';
+    this.done();
+    this.send(reply(callId, ret, errno));
+  }
+
+  // --- send / recv -------------------------------------------------------------------------------------------------------
+  sendCall(callId, buf) {
+    const s = this.get(buf.readInt32LE(8));
+    const length = buf.readUInt32LE(12), flags = buf.readInt32LE(16);
+    if (!s) return this.send(reply(callId, -1, E.EBADF));
+    if (s.writeShut) return this.send(reply(callId, -1, E.EPIPE));
+    if (s.error) { const e = s.error; s.error = 0; s.soError = 0; return this.send(reply(callId, -1, e)); }
+    if (s.state !== 'connected' || !s.sock || s.sock.destroyed) return this.send(reply(callId, -1, s.state === 'connected' ? E.EPIPE : E.ENOTCONN));
+    const n = Math.min(length, buf.length - 20);
+    if (n <= 0) return this.send(reply(callId, 0, 0));
+    if ((flags & MSGF.DONTWAIT) && s.sock.writableLength >= SEND_HIGH_WATER) return this.send(reply(callId, -1, E.EAGAIN));
+    this.stats.bytesUp += n;
+    s.sock.write(buf.subarray(20, 20 + n));
+    if (s.sock.writableLength <= SEND_HIGH_WATER) return this.send(reply(callId, n, 0));
+    if (!this.hold()) return;
+    s.sendWaiters.push({ callId, length: n });
+  }
+
+  drainSends(s) {
+    if (!s.sock || s.sock.writableLength > SEND_HIGH_WATER) return;
+    for (const w of s.sendWaiters.splice(0)) { this.done(); this.send(reply(w.callId, w.length, 0)); }
+  }
+
+  failSends(s, errno) {
+    for (const w of s.sendWaiters.splice(0)) { this.done(); this.send(reply(w.callId, -1, errno)); }
+  }
+
+  recv(callId, buf) {
+    const s = this.get(buf.readInt32LE(8));
+    const length = Math.min(buf.readUInt32LE(12), MAX_RECV), flags = buf.readInt32LE(16);
+    if (!s) return this.send(reply(callId, -1, E.EBADF));
+    if (s.state === 'new' || s.state === 'connecting') return this.send(reply(callId, -1, E.ENOTCONN));
+    if (length === 0) return this.send(reply(callId, 0, 0));
+    if (!this.hold()) return;
+    const r = { callId, length, flags, timer: null };
+    s.recvQueue.push(r);
+    this.serveRecvs(s);
+    if (s.recvQueue.includes(r)) {
+      if (flags & MSGF.DONTWAIT) { s.recvQueue.splice(s.recvQueue.indexOf(r), 1); this.done(); return this.send(reply(callId, -1, E.EAGAIN)); }
+      if (s.rcvTimeoutMs > 0) {
+        r.timer = setTimeout(() => {
+          const i = s.recvQueue.indexOf(r);
+          if (i < 0) return;
+          s.recvQueue.splice(i, 1);
+          this.done();
+          this.send(reply(callId, -1, E.EAGAIN));
+        }, s.rcvTimeoutMs);
+      }
+    }
+  }
+
+  // Answers queued recvs in order while there are bytes, an end of stream or an error for them.
+  serveRecvs(s) {
+    while (s.recvQueue.length) {
+      if (this.o.writable && !this.o.writable()) return;  // the client is not reading: flush() continues
+      const r = s.recvQueue[0];
+      const ended = s.eof || s.readShut || s.state === 'closed' || s.state === 'failed';
+      if (s.buffered > 0 && !s.readShut) {
+        if ((r.flags & MSGF.WAITALL) && s.buffered < r.length && !ended && !s.error) return;
+        const n = Math.min(r.length, s.buffered);
+        const out = reply(r.callId, n, 0, RESULT_HEADER + n);
+        let at = RESULT_HEADER, left = n;
+        for (let i = 0; left > 0; ++i) {
+          const c = s.chunks[i], k = Math.min(c.length, left);
+          c.copy(out, at, 0, k);
+          at += k; left -= k;
+        }
+        if (!(r.flags & MSGF.PEEK)) this.consume(s, n);
+        this.finishRecv(s, out);
+        continue;
+      }
+      if (s.error && !s.readShut) {
+        const e = s.error;
+        s.error = 0;
+        this.finishRecv(s, reply(r.callId, -1, e));
+        continue;
+      }
+      if (ended) { this.finishRecv(s, reply(r.callId, 0, 0)); continue; }
+      return;
+    }
+  }
+
+  // Continues answering recvs after the WebSocket drained.
+  flush() {
+    for (const s of this.sockets.values()) this.serveRecvs(s);
+  }
+
+  finishRecv(s, out) {
+    const r = s.recvQueue.shift();
+    clearTimeout(r.timer);
+    this.done();
+    this.send(out);
+  }
+
+  consume(s, n) {
+    s.buffered -= n;
+    while (n > 0) {
+      const c = s.chunks[0];
+      if (c.length <= n) { s.chunks.shift(); n -= c.length; }
+      else { s.chunks[0] = c.subarray(n); n = 0; }
+    }
+    if (s.sock && s.sock.isPaused() && s.buffered < READ_HIGH_WATER / 2) s.sock.resume();
+  }
+
+  // --- names and options ------------------------------------------------------------------------------------------------
+  sockname(callId, buf, peer) {
+    const s = this.get(buf.readInt32LE(8)), want = buf.readUInt32LE(12);
+    if (!s) return this.send(reply(callId, -1, E.EBADF, RESULT_HEADER + 4));
+    let address, port;
+    if (peer) {
+      if (s.state !== 'connected' || !s.sock?.remoteAddress) return this.send(reply(callId, -1, E.ENOTCONN, RESULT_HEADER + 4));
+      address = s.sock.remoteAddress; port = s.sock.remotePort;
+    } else if (s.sock?.localAddress) {
+      address = s.sock.localAddress; port = s.sock.localPort;
+    } else {
+      address = s.family === AF.INET ? '0.0.0.0' : '::'; port = 0;
+    }
+    const sa = encodeSockaddr(address, port);
+    const copy = Math.min(sa.length, want);
+    const out = reply(callId, 0, 0, RESULT_HEADER + 4 + copy);
+    out.writeInt32LE(sa.length, RESULT_HEADER);
+    sa.copy(out, RESULT_HEADER + 4, 0, copy);
+    this.send(out);
+  }
+
+  getsockopt(callId, buf) {
+    const s = this.get(buf.readInt32LE(8));
+    const level = buf.readInt32LE(12), name = buf.readInt32LE(16), len = buf.readUInt32LE(20);
+    if (!s) return this.send(reply(callId, -1, E.EBADF));
+    if (len < 4) return this.send(reply(callId, -1, E.EINVAL));
+    let value = null;
+    if (level === SOL_SOCKET) {
+      if (name === SO.ERROR) { value = s.soError; s.soError = 0; }
+      else if (name === SO.TYPE) value = SOCK.STREAM;
+      else if (name === SO.DOMAIN) value = s.family;
+      else if (name === SO.PROTOCOL) value = IPPROTO_TCP;
+      else if (name === SO.KEEPALIVE) value = s.keepalive ? 1 : 0;
+      else if (name === SO.ACCEPTCONN) value = 0;
+      else if (name === SO.SNDBUF || name === SO.RCVBUF) value = 131072;
+    } else if (level === IPPROTO_TCP) {
+      if (name === TCP.NODELAY) value = s.nodelay ? 1 : 0;
+    }
+    if (value === null) return this.send(reply(callId, -1, E.ENOPROTOOPT));
+    // The value follows the header directly: where the bridge client reads it (see the top of this file).
+    const out = reply(callId, 0, 0, RESULT_HEADER + 4);
+    out.writeInt32LE(value, RESULT_HEADER);
+    this.send(out);
+  }
+
+  setsockopt(callId, buf) {
+    const s = this.get(buf.readInt32LE(8));
+    const level = buf.readInt32LE(12), name = buf.readInt32LE(16), len = Math.max(0, Math.min(buf.readInt32LE(20), buf.length - 24));
+    if (!s) return this.send(reply(callId, -1, E.EBADF));
+    const v = buf.subarray(24, 24 + len);
+    const int = len >= 4 ? v.readInt32LE(0) : null;
+    let ok = false;
+    if (level === SOL_SOCKET) {
+      if (name === SO.KEEPALIVE && int !== null) { s.keepalive = !!int; if (s.state === 'connected') s.sock.setKeepAlive(s.keepalive, s.keepIdleMs); ok = true; }
+      else if (name === SO.RCVTIMEO && len >= 8) {
+        // struct timeval: 64-bit time_t on wasm32 musl (16 bytes), or two 32-bit fields.
+        const sec = len >= 16 ? Number(v.readBigInt64LE(0)) : v.readInt32LE(0), usec = len >= 16 ? v.readInt32LE(8) : v.readInt32LE(4);
+        s.rcvTimeoutMs = Math.max(0, sec * 1000 + Math.floor(usec / 1000));
+        ok = true;
+      } else if ([SO.REUSEADDR, SO.REUSEPORT, SO.SNDBUF, SO.RCVBUF, SO.LINGER, SO.SNDTIMEO].includes(name)) ok = true;  // accepted, no effect
+    } else if (level === IPPROTO_TCP) {
+      if (name === TCP.NODELAY && int !== null) { s.nodelay = !!int; if (s.state === 'connected') s.sock.setNoDelay(s.nodelay); ok = true; }
+      else if (name === TCP.KEEPIDLE && int !== null) { s.keepIdleMs = Math.max(0, int) * 1000; ok = true; }
+      else if ([TCP.KEEPINTVL, TCP.KEEPCNT, TCP.MAXSEG].includes(name)) ok = true;
+    }
+    this.send(ok ? reply(callId, 0, 0) : reply(callId, -1, E.ENOPROTOOPT));
+  }
+
+  // --- getaddrinfo -------------------------------------------------------------------------------------------------------
+  getaddrinfo(callId, buf) {
+    const node = cstring(buf, 8, MAX_NODE_LEN), service = cstring(buf, 8 + MAX_NODE_LEN, MAX_SERVICE_LEN);
+    const at = 8 + MAX_NODE_LEN + MAX_SERVICE_LEN;
+    const hasHints = buf.readInt32LE(at) !== 0;
+    const flags = hasHints ? buf.readInt32LE(at + 4) : AI.V4MAPPED | AI.ADDRCONFIG;
+    const family = hasHints ? buf.readInt32LE(at + 8) : AF.UNSPEC;
+    const socktype = hasHints ? buf.readInt32LE(at + 12) : 0;
+    const protocol = hasHints ? buf.readInt32LE(at + 16) : 0;
+    const fail = (code) => this.send(reply(callId, code, 0, GAI_RESULT));
+    if (family !== AF.UNSPEC && family !== AF.INET && family !== AF.INET6) return fail(EAI.FAMILY);
+    if (socktype !== 0 && socktype !== SOCK.STREAM && socktype !== SOCK.DGRAM) return fail(EAI.SOCKTYPE);
+    // The port.
+    let port = 0;
+    if (service) {
+      if (/^\d+$/.test(service)) port = Number(service);
+      else if (flags & AI.NUMERICSERV) return fail(EAI.NONAME);
+      else if (Object.hasOwn(SERVICES, service.toLowerCase())) port = SERVICES[service.toLowerCase()];
+      else return fail(EAI.SERVICE);
+      if (port > 65535) return fail(EAI.SERVICE);
+    }
+    if (!node && !service) return fail(EAI.NONAME);
+    const answer = (addresses) => {
+      const types = socktype ? [socktype] : [SOCK.STREAM, SOCK.DGRAM];
+      const entries = [];
+      for (const a of addresses) {
+        if (family === AF.INET && a.family !== 4) continue;
+        if (family === AF.INET6 && a.family !== 6) continue;
+        const sa = encodeSockaddr(a.address, port);
+        for (const t of types) entries.push({ t, sa, proto: protocol || (t === SOCK.STREAM ? IPPROTO_TCP : 17), fam: a.family === 4 ? AF.INET : AF.INET6 });
+      }
+      if (!entries.length) return fail(EAI.NONAME);
+      const out = reply(callId, 0, 0, GAI_RESULT + entries.reduce((n, e) => n + 20 + e.sa.length, 0));
+      if (flags & AI.CANONNAME) out.write(node.slice(0, MAX_NODE_LEN - 1), RESULT_HEADER, 'utf8');
+      out.writeInt32LE(entries.length, RESULT_HEADER + MAX_NODE_LEN);
+      let o = GAI_RESULT;
+      for (const e of entries) {
+        out.writeInt32LE(flags, o); out.writeInt32LE(e.fam, o + 4); out.writeInt32LE(e.t, o + 8); out.writeInt32LE(e.proto, o + 12);
+        out.writeInt32LE(e.sa.length, o + 16);
+        e.sa.copy(out, o + 20);
+        o += 20 + e.sa.length;
+      }
+      this.send(out);
+    };
+    // No name: the loopback (or, passive, the wildcard) addresses, as getaddrinfo does.
+    if (!node) {
+      const v4 = flags & AI.PASSIVE ? '0.0.0.0' : '127.0.0.1', v6 = flags & AI.PASSIVE ? '::' : '::1';
+      return answer([{ address: v6, family: 6 }, { address: v4, family: 4 }]);
+    }
+    const literal = isIPv4(node) ? 4 : isIPv6(node.replace(/%.*$/, '')) ? 6 : 0;
+    if (literal) return answer([{ address: node.replace(/%.*$/, ''), family: literal }]);
+    if (flags & AI.NUMERICHOST) return fail(EAI.NONAME);
+    if (node.length > 253 || !/^[A-Za-z0-9._-]+$/.test(node)) return fail(EAI.NONAME);
+    if (this.lookups >= this.o.maxLookups) return fail(EAI.AGAIN);
+    if (!this.hold()) return;
+    ++this.lookups;
+    let finished = false;
+    const finish = (fn) => { if (finished) return; finished = true; clearTimeout(timer); --this.lookups; this.done(); if (!this.closed) fn(); };
+    const timer = setTimeout(() => finish(() => fail(EAI.AGAIN)), this.o.lookupTimeoutMs);
+    this.o.lookup(node, { all: true, family: family === AF.INET ? 4 : family === AF.INET6 ? 6 : 0, order: 'verbatim' }, (err, addresses) => {
+      finish(() => {
+        if (err) {
+          const code = { ENOTFOUND: EAI.NONAME, ENODATA: EAI.NONAME, EAI_AGAIN: EAI.AGAIN, ETIMEOUT: EAI.AGAIN, EAI_FAIL: EAI.FAIL,
+                         EAI_MEMORY: EAI.MEMORY, EAI_FAMILY: EAI.FAMILY, EAI_NODATA: EAI.NONAME, EAI_NONAME: EAI.NONAME }[err.code] ?? EAI.FAIL;
+          return fail(code);
+        }
+        answer(addresses);
+      });
+    });
+  }
+}
