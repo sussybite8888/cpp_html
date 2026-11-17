@@ -7,7 +7,7 @@
 // and the worker pool run on pthreads.
 //
 // Network: libcurl reaches the network through Emscripten's WebSocket-to-POSIX socket bridge and the patched native
-// proxy that tools/web/serve.py starts. The page URL names the proxy's port and the session token
+// proxy in tools/web/server.mjs. The page URL names the proxy's port and the session token
 // (?proxy=<port>&token=<token>); the token goes into the bridge URL, and the proxy refuses any connection without it.
 //
 // This file is the JavaScript side: the exports shell.html calls with the host page's DOM input, the toolbar and the
@@ -48,6 +48,14 @@ EM_JS(char*, html_web_param, (const char* name), {
   return value === null ? 0 : stringToNewUTF8(value);
 });
 // The canvas's CSS size and the device pixel ratio when the module starts (shell.html sizes it).
+// The socket bridge's origin: tools/web/server.mjs answers WebSocket upgrades on the page's own host and port, as wss://
+// when the page came over https://, so the page works under any host name and behind a TLS reverse proxy. The bridge's
+// WebSocket is created on the bridge thread (web_bridge.cpp), where the page's scripts cannot rewrite its URL, so the
+// module builds it from the page's location itself.
+EM_JS(char*, html_web_bridge_origin, (), {
+  return stringToNewUTF8((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+});
+
 EM_JS(void, html_web_canvas_size, (int* width, int* height, double* dpr), {
   const c = document.getElementById('canvas');
   HEAP32[width >> 2] = Math.max(1, c.clientWidth | 0);
@@ -128,7 +136,7 @@ bool allOf(const std::string& s, const char* allowed) {
   return !s.empty() && s.find_first_not_of(allowed) == std::string::npos;
 }
 
-// The socket bridge to the native proxy on this machine's loopback interface. Without ?proxy= and ?token= there is no
+// The socket bridge to tools/web/server.mjs on the page's own origin. Without ?proxy= and ?token= there is no
 // network: http(s) loads fail with an error page, data:, blob: and about: still work.
 void startBridge() {
   const std::string port = param("proxy"), token = param("token");
@@ -138,7 +146,9 @@ void startBridge() {
     return;
   }
   setBridge(NetworkThread::Bridge::Connecting);
-  const std::string url = "ws://127.0.0.1:" + port + "/?token=" + token;
+  char* origin = html_web_bridge_origin();
+  const std::string url = std::string(origin) + "/?token=" + token;
+  std::free(origin);
   web::browser::setSocketBridgeStateCallback(bridgeStateChanged);
   const EMSCRIPTEN_WEBSOCKET_T socket = emscripten_init_websocket_to_posix_socket_bridge(url.c_str());
   if (socket <= 0) {

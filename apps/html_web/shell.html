@@ -41,19 +41,6 @@
   // html_render does.
   const params = new URLSearchParams(location.search);
 
-  // The socket bridge lives on this page's own origin (tools/web/server.mjs answers WebSocket upgrades on its port), but
-  // main.cpp builds ws://127.0.0.1:<proxy>/?token=...: point that at this origin, as wss:// when the page came over
-  // https://, so the page works under any host name, behind a TLS reverse proxy and on the default ports.
-  const proxyPort = params.get('proxy');
-  if (proxyPort && /^\d{1,5}$/.test(proxyPort) && window.WebSocket) {
-    const NativeWebSocket = window.WebSocket, prefix = `ws://127.0.0.1:${proxyPort}/`;
-    window.WebSocket = class extends NativeWebSocket {
-      constructor(url, protocols) {
-        if (typeof url === 'string' && url.startsWith(prefix)) url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/${url.slice(prefix.length)}`;
-        super(url, protocols);
-      }
-    };
-  }
   const canvas = document.getElementById('canvas'), kbd = document.getElementById('kbd'), view = document.getElementById('view');
   const address = document.getElementById('address'), status = document.getElementById('status');
   const buttons = {back: document.getElementById('back'), forward: document.getElementById('forward'), reload: document.getElementById('reload')};
