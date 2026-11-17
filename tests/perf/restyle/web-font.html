@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- A web font declared and loaded after the first frame: once it loads, styles get its generation without the cascade where no value reads
+     the font's metrics (StyleEngine::refreshFonts), and through the cascade where one does (ex, ch, lh). -->
+<style>
+  body { font: 14px RestyleSans, sans-serif }
+  .m { margin-left: 2ex; width: 10ch; line-height: 1.5 }
+  .m span { padding-left: 1lh }
+  .plain::before { content: 'p' }
+</style>
+<div class="plain">plain <b>bold</b></div><div class="m">metrics <span>span</span></div>
+<script>
+  window.scenario = {
+    async mutate() {
+      const s = document.createElement('style');
+      s.textContent = '@font-face { font-family: RestyleSans; src: url(../../data/fonts/geist-latin.woff) }';
+      document.head.append(s);
+      document.body.offsetHeight;  // style and layout use the font: it starts loading
+      const face = [...document.fonts][0];
+      if (face) await face.loaded.catch(() => {});
+      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 20)));
+    },
+    expect() {
+      return [...document.fonts].every((f) => f.status === 'loaded') ? [] : ['the web font did not load'];
+    },
+  };
+</script>

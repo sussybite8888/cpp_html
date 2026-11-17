@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- Document adoptedStyleSheets: a sheet pushed after the first frame, then one changed with replaceSync and insertRule. -->
+<style>.a { color: rgb(255, 0, 0) }</style>
+<div class="a">a</div><div class="b">b</div><ul><li class="c">c</li></ul>
+<script>
+  const first = new CSSStyleSheet();
+  first.replaceSync('.b { color: rgb(0, 0, 255) }');
+  document.adoptedStyleSheets = [first];
+  window.scenario = {
+    mutate() {
+      const second = new CSSStyleSheet();
+      second.replaceSync('.a { color: rgb(0, 128, 0) } li::marker { color: rgb(9, 9, 9) }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, second];
+      getComputedStyle(document.body).color;
+      first.replaceSync('.c { list-style-type: square } .b::before { content: "b" }');
+      second.insertRule('div { padding-top: 3px }');
+    },
+  };
+</script>

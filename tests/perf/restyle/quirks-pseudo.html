@@ -1,0 +1,30 @@
+<!-- No doctype: quirks mode, where ids and classes match ASCII case-insensitively (Selectors 4 §6.6). -->
+<style>
+  .Foo::before { content: 'Q' }
+  #Bar::after { content: 'B' }
+  .x::before { content: 'x' }
+</style>
+<div class="foo" id="bar">x</div><span class="X Y">y</span>
+<script>
+  window.scenario = {
+    mutate() {
+      const s = document.createElement('style');
+      s.textContent = '.y::after { content: "late" } #BAR::before { color: rgb(0, 128, 0) }';
+      document.head.append(s);
+    },
+    expect() {
+      const d = document.querySelector('div'), span = document.querySelector('span');
+      const out = [];
+      const check = (e, pseudo, want) => {
+        const got = getComputedStyle(e, pseudo).content;
+        if (got !== want) out.push(e.localName + pseudo + ' content ' + got);
+      };
+      check(d, '::before', '"Q"');
+      check(d, '::after', '"B"');
+      check(span, '::before', '"x"');
+      check(span, '::after', '"late"');
+      if (getComputedStyle(d, '::before').color !== 'rgb(0, 128, 0)') out.push('div::before color');
+      return out;
+    },
+  };
+</script>

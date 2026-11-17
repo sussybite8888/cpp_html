@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- Sheets inserted before the others that declare a layer: an empty `@layer b {}` block, then an @import with a layer. -->
+<style>
+  @layer a { div { color: rgb(255, 0, 0) } p { color: rgb(255, 0, 0) } .a::after { content: 'A' } }
+  @layer b { div { color: rgb(0, 0, 255) } .a::after { content: 'BBBB' } }
+  @layer c { p { color: rgb(0, 128, 0) } }
+</style>
+<div class="a">x</div><p>p</p>
+<script>
+  window.scenario = {
+    async mutate() {
+      const s = document.createElement('style');
+      s.textContent = '@layer b {}';
+      document.head.prepend(s);
+      getComputedStyle(document.body).color;
+      const t = document.createElement('style');
+      t.textContent = '@import url("imported.css") layer(c);';
+      document.head.prepend(t);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    },
+    expect() {
+      const out = [];
+      if (getComputedStyle(document.querySelector('div')).color !== 'rgb(255, 0, 0)') out.push('div not red');
+      if (getComputedStyle(document.querySelector('p')).color !== 'rgb(255, 0, 0)') out.push('p not red');
+      return out;
+    },
+  };
+</script>

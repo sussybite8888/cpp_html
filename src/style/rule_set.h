@@ -136,7 +136,8 @@ class RuleSet {
   const std::vector<RuleData>* pseudoElementRules(css::PseudoElement) const;
   // The same rules indexed like the element buckets by their subject compound's most selective simple selector
   // (`.x::before` under class x): pseudoElementRules(p)[i] for each index. A pseudo-element style looks only at the
-  // lists of the originating element's id, classes, attribute names and tag, and the universal one.
+  // lists of the originating element's id, classes, attribute names and tag, and the universal one. Without
+  // exactIdsAndClasses() (quirks) ids and classes are no key.
   struct PseudoIndex {
     std::unordered_map<AtomicString, std::vector<uint32_t>> id, cls, attr, tag;
     std::vector<uint32_t> root, universal;

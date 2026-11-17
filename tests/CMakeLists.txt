@@ -56,4 +56,9 @@ if(CPP_HTML_ENABLE_JS AND CPP_HTML_BUILD_APPS AND NOT EMSCRIPTEN AND TARGET html
   add_test(NAME perf_load_counts
     COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/perf/check_counts.py" "$<TARGET_FILE:html_render>")
   set_tests_properties(perf_load_counts PROPERTIES LABELS "perf" TIMEOUT 300)
+  # The incremental style work must give what a full restyle gives (tests/perf/restyle: mutations after the first
+  # frame, every computed style and box compared with those after every sheet was disabled and enabled again).
+  add_test(NAME restyle_equivalence
+    COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/perf/restyle_equivalence.py" "$<TARGET_FILE:html_render>")
+  set_tests_properties(restyle_equivalence PROPERTIES LABELS "perf" TIMEOUT 300)
 endif()

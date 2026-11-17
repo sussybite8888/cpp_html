@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- `@layer b, a;` inserted first in a shadow root whose sheet declares the layers. -->
+<div id="host"></div>
+<script>
+  const root = document.getElementById('host').attachShadow({mode: 'open'});
+  root.innerHTML = '<style>@layer a { span { color: rgb(255, 0, 0) } span::before { content: "A" } }' +
+                   '@layer b { span { color: rgb(0, 0, 255) } span::before { content: "BBBB" } }</style><span>x</span>';
+  window.scenario = {
+    mutate() {
+      const s = document.createElement('style');
+      s.textContent = '@layer b, a;';
+      root.prepend(s);
+    },
+    expect() {
+      const span = root.querySelector('span');
+      return getComputedStyle(span).color === 'rgb(255, 0, 0)' ? [] : ['span ' + getComputedStyle(span).color];
+    },
+  };
+</script>

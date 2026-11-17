@@ -14,7 +14,6 @@
 #include "dom/shadow_root.h"
 #include "html/elements/forms/html_form_element.h"
 #include "html/forms/listed_element.h"
-#include <unordered_set>
 
 #include "style/invalidation/rule_features.h"
 #include "style/invalidation/style_invalidator.h"

@@ -246,6 +246,18 @@ void StyleEngine::updateScopeRules(ScopedStyle& data, SheetInvalidation& invalid
     added = j == old->sheets.size();
   }
   if (!added) invalidation.everything = true;
+  // CSS Cascade 5 §6.4.3: a layer's order is that of its first declaration, so a new sheet before an old one that
+  // declares layers (`@layer b, a;`, an empty `@layer b {}`, `@import ... layer(b)`) can reorder the old layers and
+  // change which old rules win, on elements no new key names.
+  if (added) {
+    size_t lastOld = 0;
+    for (size_t i = 0; i < active.size(); ++i) {
+      if (!isNew[i]) lastOld = i;
+    }
+    for (size_t i = 0; i < lastOld && !invalidation.everything; ++i) {
+      if (isNew[i] && RuleSet::declaresLayers(*active[i])) invalidation.everything = true;
+    }
+  }
   SheetInvalidation* record = added ? &invalidation : nullptr;
   // In place: the new sheets all follow the old ones and declare no layer, and nobody else uses the set.
   bool append = added && prefix == old->sheets.size() && !old->shared && old.use_count() == 2;
@@ -335,7 +347,7 @@ void StyleEngine::invalidateForSheetChange(dom::TreeScope& scope, const SheetInv
       if (hit) e.setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
     }
   }
-  // Ids and classes outside the subject compound compare ASCII case-insensitively in quirks mode (Selectors 4 §6.6).
+  // Ids and classes compare ASCII case-insensitively in quirks mode (Selectors 4 §6.6).
   const bool quirks = document_.inQuirksMode();
   auto folded = [quirks](const std::unordered_set<AtomicString>& keys) {
     if (!quirks) return keys;
@@ -343,7 +355,8 @@ void StyleEngine::invalidateForSheetChange(dom::TreeScope& scope, const SheetInv
     for (const AtomicString& k : keys) out.insert(k.toLowerASCII());
     return out;
   };
-  const std::unordered_set<AtomicString> subtreeIds = folded(invalidation.subtreeIds),
+  const std::unordered_set<AtomicString> ids = folded(invalidation.ids), classes = folded(invalidation.classes),
+                                         subtreeIds = folded(invalidation.subtreeIds),
                                          subtreeClasses = folded(invalidation.subtreeClasses),
                                          parentIds = folded(invalidation.parentSubtreeIds),
                                          parentClasses = folded(invalidation.parentSubtreeClasses);
@@ -372,15 +385,7 @@ void StyleEngine::invalidateForSheetChange(dom::TreeScope& scope, const SheetInv
         static_cast<dom::ShadowRoot*>(p)->hostElement()->setNeedsStyleRecalc(dom::StyleChangeType::SubtreeChange);
     }
     bool hit = !invalidation.tags.empty() && invalidation.tags.count(e.localName().toLowerASCII());
-    if (!hit && e.hasID() && !invalidation.ids.empty()) hit = invalidation.ids.count(e.idAttribute());
-    if (!hit && e.hasClass() && !invalidation.classes.empty()) {
-      for (const AtomicString& c : e.classNames()) {
-        if (invalidation.classes.count(c)) {
-          hit = true;
-          break;
-        }
-      }
-    }
+    hit = hit || carries(e, ids, classes);
     if (!hit && e.hasAttributes() && !invalidation.attributes.empty()) {
       for (const dom::Attribute& a : e.attributes()) {
         if (invalidation.attributes.count(a.name.localName().toLowerASCII())) {

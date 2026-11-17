@@ -853,10 +853,12 @@ void RuleSet::addPseudoRule(PseudoElement pseudo, const RuleData& data) {
   PseudoBucket& bucket = pseudo_[static_cast<uint8_t>(pseudo)];
   const uint32_t index = static_cast<uint32_t>(bucket.rules.size());
   bucket.rules.push_back(data);
-  // The same choice as addRuleData's for element rules (id, class, attribute, tag, universal).
+  // The same choice as addRuleData's for element rules (id, class, attribute, tag, universal), except that in quirks
+  // documents (not nestedKeys_) ids and classes match ASCII case-insensitively (Selectors 4 §6.6, as the checker
+  // compares them), so they are no key: `.Foo::before` must reach <div class=foo>.
   SubjectInfo s = analyzeSubject(data.selector(), nestedKeys_);
-  if (s.id) return bucket.index.id[*s.id].push_back(index);
-  if (s.cls) return bucket.index.cls[*s.cls].push_back(index);
+  if (s.id && nestedKeys_) return bucket.index.id[*s.id].push_back(index);
+  if (s.cls && nestedKeys_) return bucket.index.cls[*s.cls].push_back(index);
   if (s.attr) return bucket.index.attr[*s.attr].push_back(index);
   if (s.tag) return bucket.index.tag[*s.tag].push_back(index);
   if (s.root) return bucket.index.root.push_back(index);

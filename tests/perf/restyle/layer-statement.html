@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!-- A sheet inserted before the others that only reorders their cascade layers (`@layer b, a;`). -->
+<style>
+  @layer a { div { color: rgb(255, 0, 0) } .a::before { content: 'A' } }
+  @layer b { div { color: rgb(0, 0, 255) } .a::before { content: 'BBBB' } }
+</style>
+<div class="a">x</div>
+<script>
+  window.scenario = {
+    mutate() {
+      const s = document.createElement('style');
+      s.textContent = '@layer b, a;';
+      document.head.prepend(s);
+    },
+    expect() {
+      const d = document.querySelector('div');
+      const out = [];
+      if (getComputedStyle(d).color !== 'rgb(255, 0, 0)') out.push('div color ' + getComputedStyle(d).color);
+      if (getComputedStyle(d, '::before').content !== '"A"') out.push('::before ' + getComputedStyle(d, '::before').content);
+      return out;
+    },
+  };
+</script>

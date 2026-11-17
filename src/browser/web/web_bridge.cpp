@@ -8,7 +8,13 @@
 // registration and emscripten_websocket_send_binary); these keep the WebSocket in a pthread that does nothing else. A
 // send is proxied to that thread, which is idle and runs it at once; replies arrive in its event loop, where the client's
 // handler hands them to the waiting transfer thread (a futex wake). Open, close and error reach the main thread.
-#include "web_bridge.h"
+// The link options (in apps/html_web/CMakeLists.txt, with -sPTHREAD_POOL_SIZE counting the bridge thread):
+//   -Wl,--wrap=emscripten_websocket_new -Wl,--wrap=emscripten_websocket_set_onmessage_callback_on_thread
+//   -Wl,--wrap=emscripten_websocket_send_binary
+// Without them nothing here is called and the client keeps its WebSocket on the main thread (socketBridgeOnOwnThread).
+#include "browser/web/web_bridge.h"
+
+#ifdef __EMSCRIPTEN__
 
 #include <emscripten.h>
 #include <emscripten/console.h>
@@ -30,8 +36,9 @@ struct Bridge {
   std::string url;
   pthread_t thread{};
   std::atomic<bool> started{false};
-  em_websocket_message_callback_func onMessage = nullptr;
-  void* userData = nullptr;
+  // Registered on the main thread after the bridge thread started, read by it: userData is stored before onMessage.
+  std::atomic<em_websocket_message_callback_func> onMessage{nullptr};
+  std::atomic<void*> userData{nullptr};
   void (*onState)(int) = nullptr;  // html_web: on the main thread
   std::atomic<int> events[4] = {0, 0, 0, 0};  // created, opened, closed, failed
   std::atomic<uint64_t> messages{0}, sends{0};
@@ -71,9 +78,10 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE void html_web_bridge_message(uint8_t* data, uint32_t length) {
   Bridge& b = bridge();
   ++b.messages;
-  if (!b.onMessage) return;
+  em_websocket_message_callback_func onMessage = b.onMessage.load(std::memory_order_acquire);
+  if (!onMessage) return;
   EmscriptenWebSocketMessageEvent event{kBridgeSocket, data, length, false};
-  b.onMessage(0, &event, b.userData);  // libwebsocket.js passes 0 as the event type too
+  onMessage(0, &event, b.userData.load(std::memory_order_relaxed));  // libwebsocket.js passes 0 as the event type too
 }
 
 // 1 open, 2 closed, 4 failed, 1000 + code: closed with that code.
@@ -84,7 +92,7 @@ EMSCRIPTEN_KEEPALIVE void html_web_bridge_event(int event) {
   if (b.onState) emscripten_async_run_in_main_runtime_thread(EM_FUNC_SIG_VI, b.onState, state);
 }
 
-// The client's calls (-Wl,--wrap in apps/html_web/CMakeLists.txt).
+// The client's calls (the -Wl,--wrap options above).
 EMSCRIPTEN_WEBSOCKET_T __wrap_emscripten_websocket_new(EmscriptenWebSocketCreateAttributes* attributes) {
   Bridge& b = bridge();
   if (!attributes || !attributes->url || b.started.exchange(true)) return 0;  // one bridge per module
@@ -106,8 +114,8 @@ EMSCRIPTEN_RESULT __wrap_emscripten_websocket_set_onmessage_callback_on_thread(E
                                                                               em_websocket_message_callback_func callback,
                                                                               pthread_t) {
   if (socket != kBridgeSocket) return EMSCRIPTEN_RESULT_INVALID_TARGET;
-  bridge().userData = userData;
-  bridge().onMessage = callback;
+  bridge().userData.store(userData, std::memory_order_relaxed);
+  bridge().onMessage.store(callback, std::memory_order_release);
   return EMSCRIPTEN_RESULT_SUCCESS;
 }
 
@@ -130,11 +138,13 @@ EMSCRIPTEN_RESULT __wrap_emscripten_websocket_send_binary(EMSCRIPTEN_WEBSOCKET_T
 
 }  // extern "C"
 
-namespace html_web {
+namespace web::browser {
 
-void setBridgeStateCallback(void (*onState)(int)) { bridge().onState = onState; }
+void setSocketBridgeStateCallback(void (*onState)(int)) { bridge().onState = onState; }
 
-std::string bridgeThreadState() {
+bool socketBridgeOnOwnThread() { return bridge().started; }
+
+std::string socketBridgeThreadState() {
   const Bridge& b = bridge();
   return "{\"started\":" + std::to_string(b.started ? 1 : 0) + ",\"running\":" + std::to_string(b.events[0].load()) +
          ",\"opened\":" + std::to_string(b.events[1].load()) + ",\"closed\":" + std::to_string(b.events[2].load()) +
@@ -142,4 +152,6 @@ std::string bridgeThreadState() {
          ",\"sends\":" + std::to_string(b.sends.load()) + "}";
 }
 
-}  // namespace html_web
+}  // namespace web::browser
+
+#endif  // __EMSCRIPTEN__

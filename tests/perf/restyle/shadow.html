@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- :host, ::slotted and ::part rules added through inserted sheets, adoptedStyleSheets and replaceSync. -->
+<style>x-a { display: block }</style>
+<x-a id="one"><b class="s">slotted</b></x-a>
+<x-a id="two"><i>other</i></x-a>
+<script>
+  const shared = new CSSStyleSheet();
+  shared.replaceSync('span { color: rgb(1, 2, 3) }');
+  for (const host of document.querySelectorAll('x-a')) {
+    const root = host.attachShadow({mode: 'open'});
+    root.adoptedStyleSheets = [shared];
+    root.innerHTML = '<span part="label">label</span><slot></slot><em class="inner">em</em>';
+  }
+  const one = document.getElementById('one').shadowRoot;
+  window.scenario = {
+    async mutate() {
+      const s = document.createElement('style');
+      s.textContent = ':host { padding: 5px } ::slotted(.s) { color: rgb(0, 128, 0) } .inner::after { content: "!" }';
+      one.append(s);
+      getComputedStyle(document.body).color;
+      const doc = document.createElement('style');
+      doc.textContent = 'x-a::part(label) { font-weight: 700 } #two { margin-left: 7px }';
+      document.head.append(doc);
+      getComputedStyle(document.body).color;
+      shared.replaceSync('span { color: rgb(4, 5, 6) } :host(#two) { border: 2px solid }');
+      const extra = new CSSStyleSheet();
+      extra.replaceSync('em { text-decoration: underline }');
+      document.getElementById('two').shadowRoot.adoptedStyleSheets = [shared, extra];
+    },
+  };
+</script>

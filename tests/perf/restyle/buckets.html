@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<!-- The :root and :is()/:where() buckets, keyed descendant rules (the ancestor filter) and pseudo-elements whose rules
+     set no content, with sheets inserted and classes changed after the first frame. -->
+<style>
+  :root { --gap: 4px }
+  ::before, ::after { box-sizing: border-box }
+  .outer .inner { margin-top: var(--gap) }
+</style>
+<div class="outer"><p class="inner">one</p><p class="mid"><span class="inner">two</span></p></div>
+<section><p class="inner">three</p></section>
+<script>
+  window.scenario = {
+    mutate() {
+      const s = document.createElement('style');
+      s.textContent = ':root { color: rgb(1, 1, 1); --gap: 9px } :is(.mid) { padding: 3px } :where(section) > .inner { color: rgb(0, 0, 255) }' +
+                      ' .outer .mid .inner::after { content: "+" } section .inner::before { color: rgb(0, 128, 0) }';
+      document.head.append(s);
+      getComputedStyle(document.body).color;
+      document.querySelector('section').classList.add('outer');
+      document.querySelector('.mid').classList.add('inner');
+      const t = document.createElement('style');
+      t.textContent = 'section.outer .inner::before { content: "s" } :root:has(.mid) .outer { border: 1px solid }';
+      document.head.append(t);
+    },
+  };
+</script>

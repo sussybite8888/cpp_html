@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<!-- A <style> with an @import inserted after the first frame, then its imported sheet loads. -->
+<style>.imported { padding: 2px }</style>
+<div class="imported">i</div><div>plain</div>
+<script>
+  window.scenario = {
+    async mutate() {
+      const s = document.createElement('style');
+      s.textContent = '@import url("imported.css"); div { margin: 1px }';
+      document.head.append(s);
+      await new Promise((resolve) => s.addEventListener('load', resolve, {once: true}) || setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    },
+  };
+</script>

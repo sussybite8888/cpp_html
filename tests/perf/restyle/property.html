@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- @property and @font-face inserted after the first frame: a registration changes how var() values compute. -->
+<style>
+  .p { width: var(--w); color: var(--c, rgb(255, 0, 0)) }
+  .q { --w: 40px; font-family: TestFamily, sans-serif }
+</style>
+<div class="p">p</div><div class="q"><div class="p">inner</div></div>
+<script>
+  window.scenario = {
+    async mutate() {
+      const s = document.createElement('style');
+      s.textContent = '@property --w { syntax: "<length>"; inherits: false; initial-value: 25px }' +
+                      '@property --c { syntax: "<color>"; inherits: true; initial-value: rgb(0, 0, 255) }';
+      document.head.append(s);
+      getComputedStyle(document.body).color;
+      const f = document.createElement('style');
+      f.textContent = '@font-face { font-family: TestFamily; src: local(Helvetica), local(Arial) }';
+      document.head.append(f);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    },
+  };
+</script>

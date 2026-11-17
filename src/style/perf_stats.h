@@ -1,6 +1,7 @@
 // Load-performance counters (tools/bench_load.py, html_render --perf-stats): how much style, layout and paint work a
-// page load does. Process-wide and only ever touched on the engine thread; reading them changes nothing. Counters
-// are cheap enough to stay on in every build (a few increments per restyled element).
+// page load does. One set per thread (perfStats() is thread_local): an engine's counters are those of the thread it
+// runs on, read there; reading them changes nothing. Counters are cheap enough to stay on in every build (a few
+// increments per restyled element).
 #pragma once
 
 #include <cstdint>

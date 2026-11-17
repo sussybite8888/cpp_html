@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- color-scheme, @media (prefers-color-scheme), @keyframes (a paused animation) and system colors in inserted sheets. -->
+<style>
+  body { background: Canvas; color: CanvasText }
+  .k { animation: grow 1s paused }
+</style>
+<div class="k">k</div><button>button</button><input value="input">
+<script>
+  window.scenario = {
+    mutate() {
+      const m = document.createElement('meta');
+      m.name = 'color-scheme';
+      m.content = 'light dark';
+      document.head.append(m);
+      const s = document.createElement('style');
+      s.textContent = ':root { color-scheme: dark } @media (prefers-color-scheme: light) { button { color: rgb(0, 0, 255) } }' +
+                      ' @keyframes grow { from { padding-left: 11px } to { padding-left: 99px } }';
+      document.head.append(s);
+    },
+  };
+</script>

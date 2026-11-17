@@ -5,7 +5,7 @@
 namespace web::style {
 
 PerfStats& perfStats() {
-  static PerfStats stats;
+  thread_local PerfStats stats;  // one per engine thread: engines on other threads neither race nor mix in
   return stats;
 }
 
