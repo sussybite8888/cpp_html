@@ -15,7 +15,11 @@
 // end of stream or an error arrive (recvs on one socket in order), getaddrinfo when the lookup ends, and send at once
 // unless more than SEND_HIGH_WATER bytes wait for the peer (then when they drained, as a blocking send would). Each
 // calling thread waits only for its own callId, so replies to calls from different threads may come in any order, as
-// with the C proxy.
+// with the C proxy. A blocking send in the C proxy stops its session from reading further calls; here, while a send
+// waits (or more than SESSION_UNSENT_MAX bytes of the session wait for their peers), the session asks its WebSocket to
+// stop reading (the `flow(blocked)` option) and resumes it when they drained or failed. Bytes received from peers and
+// not yet recv'd are bounded per socket (READ_HIGH_WATER) and per session (SESSION_READ_MAX): past them the peers are
+// not read. Unsent bytes of all sessions together are bounded by Accounting's maxUnsent (a send past it: ENOBUFS).
 //
 // What is served (outgoing TCP only, as the patched C proxy did): socket (AF_INET/AF_INET6 x SOCK_STREAM), connect
 // (through the egress policy, egress.mjs, on the address itself), send, recv (MSG_PEEK, MSG_DONTWAIT, MSG_WAITALL),
@@ -58,6 +62,8 @@ const GAI_RESULT = RESULT_HEADER + MAX_NODE_LEN + 4;  // + ai_canonname[2048] + 
 const MAX_RECV = 1 << 20;           // bytes one recv may return (the C proxy patch's cap)
 const READ_HIGH_WATER = 1 << 20;    // received bytes held per socket before reading from the peer pauses
 const SEND_HIGH_WATER = 1 << 20;    // bytes waiting for the peer before a send's reply waits for them to drain
+const SESSION_UNSENT_MAX = 2 << 20; // bytes of a session waiting for their peers before the session stops reading calls
+const SESSION_READ_MAX = 8 << 20;   // received bytes held per session before reading from its peers pauses
 const FD_BASE = 64;                 // the first socket number (clear of the client's own file descriptors)
 const SERVICES = { http: 80, https: 443, www: 80, 'http-alt': 8080 };
 
@@ -120,14 +126,22 @@ const cstring = (buf, from, max) => {
   return buf.toString('utf8', from, end < 0 || end > from + max ? Math.min(buf.length, from + max) : end);
 };
 
-// Shared accounting of sockets and sessions: per client address and in total.
+// Shared accounting of sockets and sessions: per client address and in total; bytes sent and not yet written out.
 export class Accounting {
-  constructor({ maxSocketsPerIp = 128, maxSockets = 1024 } = {}) {
+  constructor({ maxSocketsPerIp = 128, maxSockets = 1024, maxUnsent = 64 << 20 } = {}) {
     this.maxSocketsPerIp = maxSocketsPerIp;
     this.maxSockets = maxSockets;
+    this.maxUnsent = maxUnsent;
     this.byIp = new Map();
     this.total = 0;
+    this.unsent = 0;
   }
+  reserveUnsent(n) {
+    if (this.unsent > 0 && this.unsent + n > this.maxUnsent) return false;
+    this.unsent += n;
+    return true;
+  }
+  releaseUnsent(n) { this.unsent -= n; }
   acquire(ip) {
     if (this.total >= this.maxSockets) return E.ENFILE;
     const n = this.byIp.get(ip) || 0;
@@ -145,17 +159,22 @@ export class Accounting {
 
 // One WebSocket's proxied sockets. `send(buffer)` writes a reply; options: policy (EgressPolicy), accounting, clientIp,
 // maxSockets (per session), maxPending (calls awaiting a reply), connectTimeoutMs, idleTimeoutMs, lookupTimeoutMs,
-// maxLookups (concurrent getaddrinfo per session), log(level, text), onViolation(reason) (the session should close).
+// maxLookups (concurrent getaddrinfo per session), log(level, text), onViolation(reason) (the session should close),
+// flow(blocked) (stop or resume reading this session's calls), writable() (false: the client is not reading replies).
 export class ProxySession {
   constructor(send, opts) {
     this.out = send;
     this.o = {
       maxSockets: 64, maxPending: 512, connectTimeoutMs: 30000, idleTimeoutMs: 300000, lookupTimeoutMs: 10000, maxLookups: 16,
-      log: () => {}, onViolation: () => {}, lookup, ...opts,
+      log: () => {}, onViolation: () => {}, flow: () => {}, lookup, ...opts,
     };
     this.sockets = new Map();
     this.pending = 0;
     this.lookups = 0;
+    this.unsent = 0;      // bytes of this session written to peers and not yet out
+    this.received = 0;    // bytes of this session received from peers and not yet recv'd
+    this.blocked = false; // reading calls is paused (flow)
+    this.lastCall = Date.now();
     this.closed = false;
     this.stats = { calls: 0, sockets: 0, connects: 0, blocked: 0, bytesUp: 0, bytesDown: 0 };
   }
@@ -169,10 +188,21 @@ export class ProxySession {
   }
   done() { --this.pending; }
 
+  // No sockets and no calls waiting: closing the session loses nothing but the page's network (servers evict these).
+  idleFor(now = Date.now()) { return this.sockets.size === 0 && this.pending === 0 ? now - this.lastCall : 0; }
+
+  // Stops reading calls while a send waits for its peer or too much waits to be sent, as the C proxy's blocking send.
+  updateFlow() {
+    let blocked = !this.closed && this.unsent > SESSION_UNSENT_MAX;
+    if (!this.closed && !blocked) for (const s of this.sockets.values()) if (s.sendWaiters.length) { blocked = true; break; }
+    if (blocked !== this.blocked) { this.blocked = blocked; this.o.flow(blocked); }
+  }
+
   handle(buf) {
     if (this.closed) return;
     if (buf.length < 8) { this.o.log('debug', `ignored a ${buf.length}-byte message`); return; }
     ++this.stats.calls;
+    this.lastCall = Date.now();
     const callId = buf.readInt32LE(0), fn = buf.readInt32LE(4);
     const need = { [MSG.SOCKET]: 20, [MSG.SHUTDOWN]: 16, [MSG.CONNECT]: 16, [MSG.GETSOCKNAME]: 16, [MSG.GETPEERNAME]: 16,
                    [MSG.SEND]: 20, [MSG.RECV]: 20, [MSG.GETSOCKOPT]: 24, [MSG.SETSOCKOPT]: 24, [MSG.GETADDRINFO]: 2204 }[fn];
@@ -209,7 +239,7 @@ export class ProxySession {
     let fd = FD_BASE;
     while (this.sockets.has(fd)) ++fd;
     this.sockets.set(fd, {
-      fd, family: domain, state: 'new', sock: null, chunks: [], buffered: 0, eof: false, error: 0, readShut: false, writeShut: false,
+      fd, family: domain, state: 'new', sock: null, chunks: [], buffered: 0, unsent: 0, eof: false, error: 0, readShut: false, writeShut: false,
       recvQueue: [], sendWaiters: [], connectCall: null, nodelay: false, keepalive: false, keepIdleMs: 0, rcvTimeoutMs: 0, soError: 0,
     });
     ++this.stats.sockets;
@@ -226,6 +256,8 @@ export class ProxySession {
     if (s.connectCall) { this.finishConnect(s, -1, E.ECONNABORTED); }
     for (const r of s.recvQueue.splice(0)) { clearTimeout(r.timer); this.done(); this.send(reply(r.callId, 0, 0)); }
     for (const w of s.sendWaiters.splice(0)) { this.done(); this.send(reply(w.callId, w.length, 0)); }
+    this.dropReceived(s);
+    this.settleUnsent(s);
     if (s.sock) {
       s.sock.removeAllListeners('data');
       s.sock.on('error', () => {});
@@ -233,6 +265,22 @@ export class ProxySession {
       else s.sock.destroy();
     }
     s.state = 'closed';
+    this.updateFlow();
+    this.resumePeers();
+  }
+
+  // The connection is gone (or leaves the session): its unsent bytes no longer count, whatever write callbacks follow.
+  settleUnsent(s) {
+    this.unsent -= s.unsent;
+    this.o.accounting?.releaseUnsent(s.unsent);
+    s.unsent = 0;
+    s.settled = true;
+  }
+
+  dropReceived(s) {
+    this.received -= s.buffered;
+    s.chunks = [];
+    s.buffered = 0;
   }
 
   shutdown(callId, buf) {
@@ -243,8 +291,9 @@ export class ProxySession {
     if (s.state === 'connecting') this.finishConnect(s, -1, E.ECONNABORTED), s.sock?.destroy();
     if (how === 0 || how === 2) {
       s.readShut = true;
-      s.chunks = []; s.buffered = 0;
+      this.dropReceived(s);
       if (s.sock && !s.sock.destroyed) s.sock.resume();
+      this.resumePeers();
       this.serveRecvs(s);
     }
     if ((how === 1 || how === 2) && !s.writeShut) {
@@ -257,8 +306,8 @@ export class ProxySession {
 
   close() {
     if (this.closed) return;
-    for (const s of [...this.sockets.values()]) this.release(s, { graceful: false });
     this.closed = true;
+    for (const s of [...this.sockets.values()]) this.release(s, { graceful: false });
   }
 
   // --- connect -----------------------------------------------------------------------------------------------------------
@@ -299,7 +348,7 @@ export class ProxySession {
       this.stats.bytesDown += d.length;
       s.chunks.push(d);
       s.buffered += d.length;
-      if (s.buffered >= READ_HIGH_WATER) sock.pause();
+      this.received += d.length;
       this.serveRecvs(s);
     });
     sock.on('end', () => { s.eof = true; this.serveRecvs(s); });
@@ -311,7 +360,7 @@ export class ProxySession {
       this.serveRecvs(s);
       this.failSends(s, e);
     });
-    sock.on('close', () => { s.eof = true; this.serveRecvs(s); this.failSends(s, E.EPIPE); });
+    sock.on('close', () => { s.eof = true; this.settleUnsent(s); this.serveRecvs(s); this.failSends(s, E.EPIPE); });
     sock.on('drain', () => this.drainSends(s));
     // An address literal: net never resolves it; the lookup below is never asked, and refuses if it were.
     sock.connect({ host: a.address, port: a.port, family: a.family === AF.INET6 ? 6 : 4,
@@ -339,20 +388,35 @@ export class ProxySession {
     const n = Math.min(length, buf.length - 20);
     if (n <= 0) return this.send(reply(callId, 0, 0));
     if ((flags & MSGF.DONTWAIT) && s.sock.writableLength >= SEND_HIGH_WATER) return this.send(reply(callId, -1, E.EAGAIN));
+    if (this.o.accounting && !this.o.accounting.reserveUnsent(n)) return this.send(reply(callId, -1, E.ENOBUFS));
     this.stats.bytesUp += n;
-    s.sock.write(buf.subarray(20, 20 + n));
-    if (s.sock.writableLength <= SEND_HIGH_WATER) return this.send(reply(callId, n, 0));
+    s.unsent += n;
+    this.unsent += n;
+    s.sock.write(buf.subarray(20, 20 + n), () => this.wrote(s, n));
+    if (s.sock.writableLength <= SEND_HIGH_WATER) { this.send(reply(callId, n, 0)); return this.updateFlow(); }
     if (!this.hold()) return;
     s.sendWaiters.push({ callId, length: n });
+    this.updateFlow();
+  }
+
+  // A send's bytes went out (or failed): no longer counted as waiting.
+  wrote(s, n) {
+    if (s.settled) return;  // settleUnsent() already took its unsent bytes off
+    s.unsent -= n;
+    this.unsent -= n;
+    this.o.accounting?.releaseUnsent(n);
+    this.updateFlow();
   }
 
   drainSends(s) {
     if (!s.sock || s.sock.writableLength > SEND_HIGH_WATER) return;
     for (const w of s.sendWaiters.splice(0)) { this.done(); this.send(reply(w.callId, w.length, 0)); }
+    this.updateFlow();
   }
 
   failSends(s, errno) {
     for (const w of s.sendWaiters.splice(0)) { this.done(); this.send(reply(w.callId, -1, errno)); }
+    this.updateFlow();
   }
 
   recv(callId, buf) {
@@ -381,6 +445,21 @@ export class ProxySession {
 
   // Answers queued recvs in order while there are bytes, an end of stream or an error for them.
   serveRecvs(s) {
+    this.serveQueue(s);
+    this.adjustPeer(s);
+  }
+
+  // Reads from the peer while the socket holds less than READ_HIGH_WATER and the session less than SESSION_READ_MAX, or
+  // while a recv waits for the socket and the client reads replies (so a blocking recv is never starved by other sockets).
+  adjustPeer(s) {
+    const sock = s.sock;
+    if (!sock || sock.destroyed || s.readShut || s.state === 'closed') return;
+    const wanted = s.recvQueue.length > 0 && (!this.o.writable || this.o.writable());
+    if (s.buffered >= READ_HIGH_WATER || (!wanted && this.received >= SESSION_READ_MAX)) { if (!sock.isPaused()) sock.pause(); }
+    else if (sock.isPaused() && s.buffered < READ_HIGH_WATER / 2 && (wanted || this.received < SESSION_READ_MAX / 2)) sock.resume();
+  }
+
+  serveQueue(s) {
     while (s.recvQueue.length) {
       if (this.o.writable && !this.o.writable()) return;  // the client is not reading: flush() continues
       const r = s.recvQueue[0];
@@ -413,6 +492,7 @@ export class ProxySession {
   // Continues answering recvs after the WebSocket drained.
   flush() {
     for (const s of this.sockets.values()) this.serveRecvs(s);
+    this.resumePeers();
   }
 
   finishRecv(s, out) {
@@ -424,12 +504,19 @@ export class ProxySession {
 
   consume(s, n) {
     s.buffered -= n;
+    this.received -= n;
     while (n > 0) {
       const c = s.chunks[0];
       if (c.length <= n) { s.chunks.shift(); n -= c.length; }
       else { s.chunks[0] = c.subarray(n); n = 0; }
     }
-    if (s.sock && s.sock.isPaused() && s.buffered < READ_HIGH_WATER / 2) s.sock.resume();
+    this.resumePeers();
+  }
+
+  // Reads again from peers paused by the per-socket or per-session limit, once under them.
+  resumePeers() {
+    if (this.closed) return;
+    for (const s of this.sockets.values()) this.adjustPeer(s);
   }
 
   // --- names and options ------------------------------------------------------------------------------------------------

@@ -40,22 +40,25 @@ The socket proxy makes TCP connections from your server for whoever uses the pag
   * Host names: requests must name this server: localhost, an IP address, or a name given with --allowed-host. This
     stops DNS rebinding.
   * Every WebSocket must carry this run's random token (the page gets it from the / redirect) and come from a page of
-    this server (Origin).
+    this server (Origin: the same scheme, host and port).
   * Egress filter, always on: connections only to ports 80 and 443 (--allow-ports 80,443,8080 or all to change), and
     never to loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7), link-local (169.254/16 with the cloud metadata
     address 169.254.169.254, fe80::/10), CGNAT (100.64/10), multicast, unspecified, reserved or documentation
     addresses, nor IPv4-mapped, NAT64 or 6to4 forms of them, unless --allow-private is given. The check is made on
     the address actually connected to, after the page's DNS lookup, so DNS rebinding cannot get around it.
-  * Limits: 64 sockets per page session, 128 per client address, 1024 in all; 8 sessions per client address, 64 in
-    all; 4 MB per message; connections idle for 300 s are closed; connects give up after 30 s (all can be changed:
-    --help).
+  * Limits: 32 connections at once per client address (IPv6: per /64); 64 sockets per page session, 128 per client
+    address, 1024 in all; 8 sessions per client address, 64 in all (at a limit, a session idle for 60 s makes room);
+    4 MB per message; connections idle for 300 s are closed; connects give up after 30 s (all can be changed:
+    --help). Clients or sites that stop reading are paused, not buffered without end.
 
 Behind a reverse proxy
 ----------------------
 Keep server.mjs on 127.0.0.1 and let the proxy terminate TLS. Pass the WebSocket upgrade through, keep the Host header
 (with its port), keep the Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy headers server.mjs sends, and
-start server.mjs with --trust-proxy (client addresses from X-Forwarded-For, the scheme from X-Forwarded-Proto) and the
-public name:
+start server.mjs with --trust-proxy (client addresses from X-Forwarded-For, the scheme from X-Forwarded-Proto), an
+access key (or --public) and the public name. Without --trust-proxy and an access key, server.mjs refuses requests a
+proxy forwards (403; the log says why). With --trust-proxy, server.mjs sees only the proxy's connections, so limit
+connections per client in the proxy (nginx: limit_conn below):
 
     CPP_HTML_ACCESS_KEY=... node server.mjs --port 8000 --trust-proxy --allowed-host browser.example.com
 
@@ -67,6 +70,7 @@ nginx:
       ssl_certificate     /etc/letsencrypt/live/browser.example.com/fullchain.pem;
       ssl_certificate_key /etc/letsencrypt/live/browser.example.com/privkey.pem;
       client_max_body_size 16k;
+      limit_conn perip 32;                                  # http { limit_conn_zone $binary_remote_addr zone=perip:10m; }
       location / {
         proxy_pass http://127.0.0.1:8000;
         proxy_http_version 1.1;

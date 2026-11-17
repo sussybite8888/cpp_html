@@ -55,5 +55,5 @@ The server is safe by default; on a server keep these in mind (the dist README h
 - Host names other than localhost and IP addresses must be named with `--allowed-host` (this stops DNS rebinding).
 - The egress filter is always on: ports 80/443 (`--allow-ports`), never loopback, private, link-local (cloud metadata),
   CGNAT, multicast or reserved addresses (`--allow-private` lifts that), checked on the address actually connected to.
-- Limits on sockets (64 per page, 128 per client, 1024 in all), sessions, message size (4 MB) and idle time (300 s) are
-  flags too.
+- Limits on connections (32 per client address), sockets (64 per page, 128 per client, 1024 in all), sessions, message
+  size (4 MB) and idle time (300 s) are flags too. `--trust-proxy` needs an access key or `--public`.

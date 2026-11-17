@@ -20,7 +20,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGzip, constants as zlibConstants } from 'node:zlib';
-import { EgressPolicy } from './egress.mjs';
+import { EgressPolicy, formatIPv6, parseIPv6 } from './egress.mjs';
 import { Accounting, ProxySession } from './socket_proxy.mjs';
 import { WebSocketConnection, acceptKey, checkUpgradeHeaders } from './websocket.mjs';
 
@@ -40,12 +40,14 @@ DIR is a dist folder (default: the folder of server.mjs) or an emscripten build 
                          literals are always accepted; any other name (for example behind a reverse proxy) must be named
   --cert FILE --key FILE serve HTTPS (and the WebSocket as wss on the same port)
   --trust-proxy          behind a reverse proxy on this machine: take the client address from X-Forwarded-For and the
-                         scheme from X-Forwarded-Proto (only from loopback peers)
+                         scheme from X-Forwarded-Proto (only from loopback peers). Needs an access key or --public
   --allow-ports LIST     ports the proxy may connect to (default 80,443; e.g. 80,443,8080 or 8000-8100 or all)
   --allow-private        let the proxy connect to loopback, private, link-local and other non-public addresses
   --max-sockets-per-session N (64)  --max-sockets-per-ip N (128)  --max-sockets N (1024)
   --max-sessions-per-ip N (8)       --max-sessions N (64)           --max-message BYTES (4194304)
+  --max-connections-per-ip N (32)   (HTTP and WebSocket connections at once; IPv6 clients count per /64)
   --idle-timeout SECONDS (300)      --connect-timeout SECONDS (30)
+  --session-evict-idle SECONDS (60) at a session limit, a session with no sockets and no calls this long makes room
   --pages DIR            also serve DIR under /pages/ (tests)
   --json                 print one JSON line {url, port, pid} when listening
   --log LEVEL            quiet, info (default) or debug
@@ -62,16 +64,25 @@ const TYPES = {
 };
 const APP_FILES = ['html_web.js', 'html_web.wasm', 'html_web.data'];
 const COOKIE = 'cpp_html_access';
-const WS_HIGH_WATER = 8 << 20;  // bytes queued to a WebSocket before its session stops reading calls and answering recvs
+const WS_HIGH_WATER = 4 << 20;  // bytes queued to a WebSocket before its session stops answering recvs
 
 // --- configuration ------------------------------------------------------------------------------------------------------
 const isLoopbackHost = (h) => h === 'localhost' || h === '::1' || h === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(h);
+
+// The key a client address is counted under: IPv4 (also IPv4-mapped) as is, IPv6 by its /64 (one host usually has one).
+export function clientKey(ip) {
+  const a = String(ip || '').replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+  if (isIP(a) !== 6) return a;
+  const b = parseIPv6(a);
+  return b ? `${formatIPv6(b).split(':').slice(0, 4).join(':')}::/64` : a;
+}
 
 export function parseArgs(argv, env = process.env) {
   const cfg = {
     dir: null, host: '127.0.0.1', port: 8000, accessKey: env.CPP_HTML_ACCESS_KEY || null, public: false, allowedHosts: [],
     cert: null, key: null, trustProxy: false, allowPorts: '80,443', allowPrivate: false, maxSocketsPerSession: 64,
-    maxSocketsPerIp: 128, maxSockets: 1024, maxSessionsPerIp: 8, maxSessions: 64, maxMessage: 4 << 20, idleTimeout: 300,
+    maxSocketsPerIp: 128, maxSockets: 1024, maxSessionsPerIp: 8, maxSessions: 64, maxConnectionsPerIp: 32, maxMessage: 4 << 20, idleTimeout: 300,
+    sessionEvictIdle: 60,
     connectTimeout: 30, pages: null, json: false, log: 'info', precompress: null, help: false,
   };
   const num = (name, v) => { const n = Number(v); if (!Number.isFinite(n) || n < 0) throw new Error(`${name} wants a number`); return n; };
@@ -96,7 +107,9 @@ export function parseArgs(argv, env = process.env) {
       case '--max-sessions-per-ip': cfg.maxSessionsPerIp = num(a, value()); break;
       case '--max-sessions': cfg.maxSessions = num(a, value()); break;
       case '--max-message': cfg.maxMessage = num(a, value()); break;
+      case '--max-connections-per-ip': cfg.maxConnectionsPerIp = num(a, value()); break;
       case '--idle-timeout': cfg.idleTimeout = num(a, value()); break;
+      case '--session-evict-idle': cfg.sessionEvictIdle = num(a, value()); break;
       case '--connect-timeout': cfg.connectTimeout = num(a, value()); break;
       case '--pages': cfg.pages = value(); break;
       case '--json': cfg.json = true; break;
@@ -123,6 +136,9 @@ export function checkConfig(cfg) {
   }
   if (!exposed && namedHosts.length && !cfg.accessKey && !cfg.public) {
     errors.push(`--allowed-host ${namedHosts.join(',')} serves other machines (a reverse proxy): give an access key or --public`);
+  }
+  if (cfg.trustProxy && !cfg.accessKey && !cfg.public) {
+    errors.push('--trust-proxy serves other machines through a reverse proxy: give an access key or --public');
   }
   if (!!cfg.cert !== !!cfg.key) errors.push('--cert and --key go together');
   if (!['quiet', 'info', 'debug'].includes(cfg.log)) errors.push('--log is quiet, info or debug');
@@ -209,20 +225,29 @@ export async function startServer(cfg, { log: logSink } = {}) {
   const accessCookie = cfg.accessKey ? createHmac('sha256', cfg.accessKey).update('cpp_html access v1').digest('base64url') : null;
   const tls = !!cfg.cert;
   const allowedNames = new Set(['localhost', '127.0.0.1', '[::1]', ...cfg.allowedHosts.map((h) => (isIP(h) === 6 ? `[${h}]` : h))]);
-  const sessions = new Set(), sessionsByIp = new Map(), loginFailures = new Map();
+  const sessions = new Set(), sessionsByIp = new Map(), loginFailures = new Map(), connectionsByIp = new Map(), refusalLogged = new Set();
   let port = cfg.port;
 
   const hostOk = (h) => !!h && (allowedNames.has(h.hostname) || isIP(h.hostname.replace(/^\[|\]$/g, '')) !== 0 ||
                                  h.hostname.endsWith('.localhost'));
+  const loopbackPeer = (sock) => isLoopbackHost(String(sock.remoteAddress || '').replace(/^::ffff:/, ''));
+  const fromProxy = (req) => cfg.trustProxy && loopbackPeer(req.socket);
+  // The client's address (counted by clientKey) and whether the browser's request was https.
   const clientIp = (req) => {
     const peer = req.socket.remoteAddress || '';
-    if (cfg.trustProxy && isLoopbackHost(peer.replace(/^::ffff:/, ''))) {
+    if (fromProxy(req)) {
       const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
-      if (fwd.length && isIP(fwd[fwd.length - 1])) return fwd[fwd.length - 1];
+      if (fwd.length && isIP(fwd[fwd.length - 1])) return clientKey(fwd[fwd.length - 1]);
     }
-    return peer;
+    return clientKey(peer);
   };
-  const secureRequest = (req) => tls || (cfg.trustProxy && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
+  const secureRequest = (req) => tls || (fromProxy(req) && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
+  // A reverse proxy in front of a server started without --trust-proxy and without an access key: every client would
+  // look like this machine, the Host check would see the proxy's rewritten Host, and the relay would be public.
+  const unconfiguredProxy = (req) => !cfg.trustProxy && !cfg.accessKey && !cfg.public && loopbackPeer(req.socket) &&
+    (req.headers['x-forwarded-for'] !== undefined || req.headers['x-real-ip'] !== undefined || req.headers.forwarded !== undefined);
+  const proxyRefusal = 'refused a request forwarded by a reverse proxy: start server.mjs with --trust-proxy and an access key ' +
+                       '(README.txt, "Behind a reverse proxy")';
   const hasAccess = (req) => !accessCookie || sameSecret(parseCookies(req.headers.cookie)[COOKIE], accessCookie);
 
   function send(res, status, body = '', headers = {}) {
@@ -281,8 +306,9 @@ export async function startServer(cfg, { log: logSink } = {}) {
     if (!sameSecret(form.get('key') || '', cfg.accessKey)) {
       const e = f && f.until > now ? f : { count: 0, until: now + 600000 };
       ++e.count;
-      loginFailures.set(ip, e);
-      if (loginFailures.size > 10000) loginFailures.clear();
+      loginFailures.delete(ip);
+      loginFailures.set(ip, e);  // the newest last: the oldest go first when the map is full
+      for (const k of loginFailures.keys()) { if (loginFailures.size <= 10000) break; loginFailures.delete(k); }
       log('info', `access key refused from ${ip}`);
       return send(res, 403, loginPage(next, 'That is not the access key.'), { 'Content-Type': 'text/html; charset=utf-8',
                   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" });
@@ -295,6 +321,7 @@ export async function startServer(cfg, { log: logSink } = {}) {
 
   async function onRequest(req, res) {
     const ip = clientIp(req);
+    if (unconfiguredProxy(req)) { log('info', proxyRefusal); return send(res, 403, 'this server is not configured for a reverse proxy\n'); }
     const host = parseHostHeader(req.headers.host);
     if (!hostOk(host)) { log('info', `refused a request from ${ip}: Host not served`); return send(res, 403, 'this server does not answer to that host name\n'); }
     if (typeof req.url !== 'string' || !req.url.startsWith('/') || req.url.startsWith('//')) return send(res, 400, 'bad request\n');
@@ -337,6 +364,7 @@ export async function startServer(cfg, { log: logSink } = {}) {
       socket.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
       setTimeout(() => socket.destroy(), 1000).unref();
     };
+    if (unconfiguredProxy(req)) { log('info', proxyRefusal); return deny('403 Forbidden', 'unconfigured reverse proxy'); }
     const host = parseHostHeader(req.headers.host);
     if (!hostOk(host)) return deny('403 Forbidden', 'Host not served');
     const url = typeof req.url === 'string' ? req.url : '';
@@ -344,16 +372,20 @@ export async function startServer(cfg, { log: logSink } = {}) {
     if ((q < 0 ? url : url.slice(0, q)) !== '/') return deny('404 Not Found', 'not the bridge path');
     const params = new URLSearchParams(q < 0 ? '' : url.slice(q + 1));
     if (!sameSecret(params.get('token') || '', token)) return deny('403 Forbidden', 'wrong or missing token');
+    // The Origin must be this server as the browser sees it: scheme, host and port (defaults filled in) all equal.
     let origin = null;
     try { origin = new URL(String(req.headers.origin)); } catch {}
     const bare = (h) => h.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
-    if (!origin || !['http:', 'https:'].includes(origin.protocol) || bare(origin.hostname) !== bare(host.hostname) ||
-        (origin.port && host.port && Number(origin.port) !== host.port)) {
+    const scheme = secureRequest(req) ? 'https:' : 'http:', defaultPort = scheme === 'https:' ? 443 : 80;
+    if (!origin || origin.protocol !== scheme || bare(origin.hostname) !== bare(host.hostname) ||
+        Number(origin.port || defaultPort) !== (host.port ?? defaultPort)) {
       return deny('403 Forbidden', 'Origin is not this server');
     }
     if (!hasAccess(req)) return deny('401 Unauthorized', 'no access key');
     const upgrade = checkUpgradeHeaders(req);
     if (upgrade.error) return deny('400 Bad Request', upgrade.error);
+    if (sessions.size >= cfg.maxSessions) evictIdle(null);
+    if ((sessionsByIp.get(ip) || 0) >= cfg.maxSessionsPerIp) evictIdle(ip);
     if (sessions.size >= cfg.maxSessions) return deny('503 Service Unavailable', 'too many sessions');
     if ((sessionsByIp.get(ip) || 0) >= cfg.maxSessionsPerIp) return deny('429 Too Many Requests', 'too many sessions from this address');
 
@@ -366,19 +398,22 @@ export async function startServer(cfg, { log: logSink } = {}) {
     const session = new ProxySession((b) => ws.send(b), {
       policy, accounting, clientIp: ip, maxSockets: cfg.maxSocketsPerSession, idleTimeoutMs: cfg.idleTimeout * 1000,
       connectTimeoutMs: cfg.connectTimeout * 1000, log, writable: () => ws.bufferedAmount < WS_HIGH_WATER,
+      flow: (blocked) => (blocked ? ws.pause('send') : ws.resume('send')),
       onViolation: (why) => { log('info', `closing the session of ${ip}: ${why}`); ws.close(1008, why); },
     });
+    session.ws = ws;
+    session.ip = ip;
     sessions.add(session);
     log('info', `session from ${ip} opened (${sessions.size} open)`);
     ws.on('message', (data, binary) => {
       if (!binary) { session.o.onViolation('text message'); return; }
       session.handle(data);
-      if (ws.bufferedAmount >= WS_HIGH_WATER) socket.pause();
     });
-    socket.on('drain', () => { socket.resume(); session.flush(); });
+    socket.on('drain', () => session.flush());
     ws.on('protocolError', (why) => log('info', `WebSocket of ${ip}: ${why}`));
     ws.on('error', (e) => log('debug', `WebSocket of ${ip}: ${e.code || e.message}`));
-    ws.on('close', (code) => {
+    session.end = (code) => {
+      if (!sessions.has(session)) return;
       session.close();
       sessions.delete(session);
       const n = (sessionsByIp.get(ip) || 1) - 1;
@@ -386,19 +421,59 @@ export async function startServer(cfg, { log: logSink } = {}) {
       const s = session.stats;
       log('info', `session from ${ip} closed (${code}) after ${Math.round((Date.now() - started) / 1000)} s: ${s.calls} calls, ` +
                   `${s.connects} connections, ${s.blocked} refused by the egress filter, ${s.bytesUp} bytes up, ${s.bytesDown} down`);
-    });
+    };
+    ws.on('close', (code) => session.end(code));
+  }
+
+  // At a session limit, the session of `ip` (or any) longest idle (no sockets, no calls for a minute) makes room.
+  function evictIdle(ip) {
+    let oldest = null, longest = Math.max(1, cfg.sessionEvictIdle * 1000);
+    const now = Date.now();
+    for (const s of sessions) {
+      const idle = s.idleFor(now);
+      if (!s.ws.closing && (ip === null || s.ip === ip) && idle >= longest) { oldest = s; longest = idle; }
+    }
+    if (!oldest) return;
+    log('info', `closing an idle session of ${oldest.ip} to make room for a new one`);
+    oldest.ws.close(1001, 'idle session closed for a new one');
+    oldest.end(1001);  // its place is freed now; the closing handshake finishes on its own
+  }
+
+  // Connections at once per client address (a reverse proxy's own connections are not counted: it is the only peer).
+  function admit(sock) {
+    if (cfg.trustProxy && loopbackPeer(sock)) return true;
+    const key = clientKey(sock.remoteAddress);
+    const n = (connectionsByIp.get(key) || 0) + 1;
+    if (n > cfg.maxConnectionsPerIp) {
+      if (!refusalLogged.has(key)) {  // once a minute per address
+        log('info', `refused connections from ${key}: more than ${cfg.maxConnectionsPerIp} at once`);
+        refusalLogged.add(key);
+        setTimeout(() => refusalLogged.delete(key), 60000).unref();
+      }
+      return false;
+    }
+    connectionsByIp.set(key, n);
+    sock.once('close', () => { const m = (connectionsByIp.get(key) || 1) - 1; if (m > 0) connectionsByIp.set(key, m); else connectionsByIp.delete(key); });
+    return true;
   }
 
   const handler = (req, res) => onRequest(req, res).catch((e) => { log('info', `request failed: ${e.message}`); if (!res.headersSent) send(res, 500, 'error\n'); else res.destroy(); });
-  const server = tls ? createHttpsServer({ cert: readFileSync(cfg.cert), key: readFileSync(cfg.key), minVersion: 'TLSv1.2' }, handler)
-                     : createHttpServer(handler);
-  server.headersTimeout = 10000;
-  server.requestTimeout = 30000;
+  // connectionsCheckingInterval: headersTimeout and requestTimeout are only checked this often (Node's default is 30 s).
+  const httpOptions = { headersTimeout: 10000, requestTimeout: 15000, connectionsCheckingInterval: 1000 };
+  const server = tls ? createHttpsServer({ ...httpOptions, cert: readFileSync(cfg.cert), key: readFileSync(cfg.key), minVersion: 'TLSv1.2' }, handler)
+                     : createHttpServer(httpOptions, handler);
   server.keepAliveTimeout = 5000;
   server.maxHeadersCount = 64;
   server.maxConnections = 1024;
+  server.on('connection', (sock) => { if (!admit(sock)) { sock.on('error', () => {}); sock.destroy(); } });
   server.on('upgrade', onUpgrade);
-  server.on('clientError', (err, socket) => { if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); else socket.destroy(); });
+  // A bad or timed-out request: answer and close; a client that does not read the answer is cut off a second later.
+  server.on('clientError', (err, socket) => {
+    if (socket.writable) {
+      socket.end(`HTTP/1.1 ${err.code === 'ERR_HTTP_REQUEST_TIMEOUT' ? '408 Request Timeout' : '400 Bad Request'}\r\nConnection: close\r\n\r\n`);
+      setTimeout(() => socket.destroy(), 1000).unref();
+    } else socket.destroy();
+  });
   await new Promise((res, rej) => { server.once('error', rej); server.listen(cfg.port, cfg.host, () => { server.off('error', rej); res(); }); });
   port = server.address().port;
   const shownHost = isIP(cfg.host) === 6 ? `[${cfg.host}]` : cfg.host === '0.0.0.0' || cfg.host === '::' ? 'localhost' : cfg.host;
@@ -408,6 +483,7 @@ export async function startServer(cfg, { log: logSink } = {}) {
     server, port, url, app, policy,
     sessionCount: () => sessions.size,
     tokenForTests: () => token,
+    internalsForTests: () => ({ accounting, sessions }),
     close: () => new Promise((r) => {
       for (const s of sessions) s.close();
       server.close(() => r());

@@ -546,7 +546,7 @@ implemented it, and run wf_c3d160fd-45e verified it (first pass) and merged it a
 - html_web: Emscripten 6.0.13, cpp_canvas's Web backend on the browser main thread, networking on a pthread through
   libcurl 8.23 + mbedTLS 3.6.7 (fetched at configure time, pinned by SHA256, not vendored) and -sPROXY_POSIX_SOCKETS.
   tools/web/serve.py runs a COOP/COEP static server and a patched copy of websocket_to_posix_proxy: 127.0.0.1 only, a
-  192-bit per-session token, an Origin check. Fonts from the build machine are preloaded (never committed).
+  192-bit per-session token, an Origin check (part dist1 replaced both with the Node server tools/web/server.mjs). Fonts from the build machine are preloaded (never committed).
   tools/web/test_web.mjs drives headless Chrome (ctest html_web_browser in emscripten configurations only).
 - Results on main: proxy refusals hold; example.com over TLS 340 ms; Wikipedia 1.5 s, scroll median 16.8 ms; GitHub and
   apple.com render; a Google web font renders; 40 of 42 reference pages pixel-identical to native (worst 3e-5);
@@ -554,7 +554,7 @@ implemented it, and run wf_c3d160fd-45e verified it (first pass) and merged it a
   known positioned floors.
 - Found an Emscripten 6.0.13 bridge bug (getsockname/getpeername message length goes negative); wrapped in
   network_thread_web.cpp.
-- Open, not yet assigned: serve.py should validate Host (DNS rebinding can read the token from the / redirect; the
+- Open, not yet assigned (part dist1's server.mjs settles the first three): serve.py should validate Host (DNS rebinding can read the token from the / redirect; the
   proxy's Origin check still refuses such a page); a %00 path raises in serve.py; socket() domain/type are not
   translated from musl to host constants before the allow-list check; html_web_browser should fail when it compares
   0 reference pages; proxy.log grows without bound; nesting beyond about 1,000-2,000 overflows the main-thread stack

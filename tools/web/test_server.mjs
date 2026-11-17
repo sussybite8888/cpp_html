@@ -10,7 +10,9 @@
 // checks; the startup policy for non-loopback addresses; the proxy calls (socket with musl constants, connect, send, recv
 // with MSG_PEEK/DONTWAIT, shutdown waking a blocked recv, getsockname/getpeername, socket options, getaddrinfo, refused
 // calls); the egress filter (every blocked range, a name resolving to 127.0.0.1, blocked ports); limits (sockets per
-// session, sessions per address, oversize messages, idle timeout); HTTPS with a self-signed certificate (openssl).
+// session, sessions per address, oversize messages, idle timeout, idle-session eviction, connections per address);
+// backpressure (sends to a peer that never reads, pings from a client that never reads, fragment floods); HTTPS with a
+// self-signed certificate (openssl).
 // Exit status 0 when every check passes. Run it under the machine's memory cap (_tools/memcap.sh).
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect as tlsConnect } from 'node:tls';
 import { blockedReason, EgressPolicy, parsePorts } from './egress.mjs';
-import { checkConfig, parseArgs, startServer } from './server.mjs';
+import { checkConfig, clientKey, parseArgs, startServer } from './server.mjs';
 import { AF, E, EAI, MSG, SOCK, decodeSockaddr, encodeSockaddr } from './socket_proxy.mjs';
 import { decodeServerFrames, encodeClientFrame } from './websocket.mjs';
 
@@ -223,6 +225,10 @@ function testConfigPolicy() {
   check('config: a short access key is refused', run(['--access-key', 'short']).errors.length > 0);
   check('config: a reverse-proxy name without a key is refused', run(['--allowed-host', 'browser.example.com']).errors.length > 0);
   check('config: --cert without --key', run(['--cert', 'x.pem']).errors.length > 0);
+  check('config: --trust-proxy without a key is refused', run(['--trust-proxy']).errors.some((e) => /trust-proxy/.test(e)));
+  check('config: --trust-proxy with a key', run(['--trust-proxy'], { CPP_HTML_ACCESS_KEY: 'k'.repeat(24) }).errors.length === 0);
+  check('clientKey: IPv6 by /64, IPv4-mapped as IPv4', clientKey('2001:db8:1:2:aaaa::1') === clientKey('2001:db8:1:2:bbbb::2') &&
+        clientKey('2001:db8:1:2::1') !== clientKey('2001:db8:1:3::1') && clientKey('::ffff:192.0.2.7') === '192.0.2.7');
   check('config: non-loopback without TLS gets the secure-context note', run(['--host', '0.0.0.0', '--public']).warnings.some((w) => /secure context/.test(w)));
 }
 
@@ -266,6 +272,10 @@ async function testStatic(srv) {
   check('Host: localhost is served', (await http(srv, '/html_web.js', { headers: { Host: `localhost:${srv.port}` } })).status === 200);
   check('Host: an IP literal is served', (await http(srv, '/html_web.js', { headers: { Host: `[::1]:${srv.port}` } })).status === 200);
   check('no Host is refused', (await http(srv, '/html_web.js', { raw: true, headers: { Host: '' } })).status >= 400);
+  // A reverse proxy in front of a server not started for one (no --trust-proxy, no access key).
+  for (const h of ['X-Forwarded-For', 'X-Real-IP', 'Forwarded']) {
+    check(`a forwarded request (${h}) without --trust-proxy is refused`, (await http(srv, '/', { headers: { [h]: '203.0.113.9' } })).status === 403);
+  }
 }
 
 async function testWebSocketAuth(srv) {
@@ -279,6 +289,8 @@ async function testWebSocketAuth(srv) {
     'Origin of another port': { origin: `http://127.0.0.1:${srv.port + 1}` }, 'null Origin': { origin: 'null' }, 'no Origin': { origin: null },
     'wrong Host': { host: `rebound.example:${srv.port}`, origin: `http://rebound.example:${srv.port}` },
     'Origin host differs from Host': { origin: `http://localhost:${srv.port}` },
+    'Origin without a port (port 80)': { origin: 'http://127.0.0.1' }, 'Origin https on this port': { origin: `https://127.0.0.1:${srv.port}` },
+    'forwarded WebSocket without --trust-proxy': { extraHeaders: 'X-Forwarded-For: 203.0.113.9\r\n' },
   };
   for (const [name, o] of Object.entries(cases)) {
     const c = await ws(srv, o);
@@ -342,6 +354,8 @@ async function testFraming(srv) {
   await expectClose('an oversize frame header', [encodeClientFrame(0x2, Buffer.alloc(0), { lengthOverride: 1 << 30 }).subarray(0, 14)], 1009);
   await expectClose('a 2^63 length', [Buffer.from([0x82, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 2, 3, 4])], 1009);
   await expectClose('an oversize fragmented message', [encodeClientFrame(0x2, Buffer.alloc(40000), { fin: false }), encodeClientFrame(0x0, Buffer.alloc(40000))], 1009);
+  const empty = encodeClientFrame(0x0, Buffer.alloc(0), { fin: false });
+  await expectClose('a flood of empty continuation frames', [encodeClientFrame(0x2, Buffer.alloc(0), { fin: false }), Buffer.concat(Array(2000).fill(empty))], 1009);
   await expectClose('a bad close code', [encodeClientFrame(0x8, Buffer.from([0x03, 0xed]))], 1002);
 }
 
@@ -482,7 +496,16 @@ async function testLimits(srv, echo) {
   const d = await ws(srv);
   const e = await ws(srv);
   check('sessions per address: the third is refused', d.status === 101 && e.status === 429, [d.status, e.status]);
-  d.sock.destroy(); e.sock?.destroy();
+  e.sock?.destroy();
+  // At the limit, a session idle for longer than --session-evict-idle (1 s here) makes room; one with sockets does not.
+  await sleep(1200);
+  const f2 = await ws(srv);
+  let dc;
+  do { dc = await d.nextFrame(1000); } while (dc && dc.opcode !== 0x8);
+  check('an idle session makes room for a new one (closed with 1001)', f2.status === 101 && dc && dc.payload.readUInt16BE(0) === 1001, [f2.status, dc && dc.opcode]);
+  check('the session with sockets is kept', srv.sessionCount() === 2 && !c.closed, srv.sessionCount());
+  d.sock.destroy(); f2.sock?.destroy();
+  await sleep(100);
   // Idle timeout (1 s here): a connected socket whose peer stays silent.
   echo.silent = true;
   const fd = again.ret;
@@ -518,6 +541,83 @@ async function testLimits(srv, echo) {
   check('too many waiting calls close the session (1008)', f && f.payload.readUInt16BE(0) === 1008, f && f.opcode);
   echo.silent = false;
   h.sock.destroy();
+}
+
+// The server's own buffers stay bounded when the peer or the client does not read.
+async function testBackpressure(srv) {
+  const { accounting, sessions } = srv.internalsForTests();
+  const sessionOf = (n) => [...sessions][n];
+  // A peer that accepts and never reads.
+  const sink = createTcpServer((c) => { c.pause(); c.on('error', () => {}); sink.conns.add(c); });
+  sink.conns = new Set();
+  await new Promise((r) => sink.listen(0, '127.0.0.1', r));
+  const c = await ws(srv);
+  const fd = (await P.socket(c)).ret;
+  await P.connect(c, fd, '127.0.0.1', sink.address().port);
+  const chunk = Buffer.alloc(60000, 0x61);
+  let answered = 0;
+  for (let i = 0; i < 400; ++i) {  // 24 MB of sends, as fast as the client can write them
+    call(c, MSG.SEND, [fd, chunk.length, 0], chunk, 30000).then((r) => { if (r) ++answered; });
+  }
+  await sleep(1500);
+  const s = sessionOf(0);
+  check('send to a peer that never reads: unsent bytes stay bounded', accounting.unsent < (4 << 20), accounting.unsent);
+  check('send to a peer that never reads: the session stops reading calls', s && s.blocked && s.ws.holds.has('send') && answered < 200, [s?.blocked, answered]);
+  for (const k of sink.conns) k.destroy();  // the peer goes away: the waiting sends fail, the session reads again
+  const after = await P.socket(c, AF.INET, SOCK.STREAM, 0);
+  check('the session reads calls again once the peer is gone', after && after.ret >= 64, after);
+  check('the unsent bytes are released', accounting.unsent === 0, accounting.unsent);
+  c.sock.destroy();
+  sink.close();
+  await sleep(100);
+
+  // A client that sends pings and never reads the pongs.
+  const p = await ws(srv);
+  p.sock.pause();
+  const ping = encodeClientFrame(0x9, Buffer.alloc(125, 1));
+  const batch = Buffer.concat(Array(1000).fill(ping));
+  for (let i = 0; i < 160; ++i) p.sock.write(batch);  // 21 MB of pings, 20 MB of pongs if all answered
+  await sleep(1500);
+  const ps = [...sessions].find((x) => x.ws.socket.remotePort === p.sock.localPort);
+  check('pings from a client that never reads: the pongs waiting stay bounded', ps && ps.ws.bufferedAmount < (3 << 19), ps && ps.ws.bufferedAmount);
+  check('pings from a client that never reads: the client stops being read', ps && ps.ws.holds.has('write'), ps && [...ps.ws.holds]);
+  p.sock.resume();
+  const r = await P.socket(p, AF.INET, SOCK.STREAM, 0, 20000);
+  check('the client reads again: the session goes on', r && r.ret >= 64, r);
+  p.sock.destroy();
+  await sleep(100);
+}
+
+// Connections at once per client address (4 here): more are dropped, other addresses are still served.
+async function testConnectionLimit(srv) {
+  const held = [];
+  for (let i = 0; i < 4; ++i) {
+    const k = connect({ host: '127.0.0.1', port: srv.port });
+    await new Promise((r) => k.on('connect', r));
+    k.write('GET /html_web.js HTTP/1.1\r\nHo');  // never finished
+    k.on('error', () => {});
+    k.on('data', () => {});
+    held.push(k);
+  }
+  await sleep(100);
+  const extra = await http(srv, '/html_web.js', { raw: true });
+  check('connections per address: one more is dropped', extra.status === 0 || Number.isNaN(extra.status), extra.status);
+  let v6 = null;
+  try {
+    v6 = await new Promise((res) => {
+      const req = httpRequest({ host: '::1', port: srv.port, path: '/html_web.js', headers: { Host: `[::1]:${srv.port}` } }, (r) => { r.resume(); res(r.statusCode); });
+      req.on('error', () => res(null));
+      req.end();
+    });
+  } catch {}
+  if (v6 !== null) check('connections per address: another address is served', v6 === 200, v6);
+  else console.log('note: no IPv6 loopback; the other-address check was skipped');
+  const t0 = Date.now();
+  await new Promise((r) => held[0].on('close', r));
+  check('a request whose headers never finish is closed promptly (headersTimeout)', Date.now() - t0 < 13000, Date.now() - t0);
+  for (const k of held) k.destroy();
+  await sleep(100);
+  check('connections per address: served again once they close', (await http(srv, '/html_web.js')).status === 200);
 }
 
 async function testAccessKey(srv) {
@@ -560,9 +660,16 @@ async function main() {
     const strict = await start([]);
     servers.push(strict);
     await testEgressLive(strict);
-    const small = await start(['--allow-private', '--allow-ports', 'all', '--max-sockets-per-session', '4', '--max-sessions-per-ip', '2', '--idle-timeout', '1']);
+    const small = await start(['--allow-private', '--allow-ports', 'all', '--max-sockets-per-session', '4', '--max-sessions-per-ip', '2', '--idle-timeout', '1',
+                               '--session-evict-idle', '1']);
     servers.push(small);
     await testLimits(small, echo);
+    const flow = await start(['--allow-private', '--allow-ports', 'all']);
+    servers.push(flow);
+    await testBackpressure(flow);
+    const conns = await start(['--host', '::', '--max-connections-per-ip', '4']).catch(() => start(['--max-connections-per-ip', '4']));
+    servers.push(conns);
+    await testConnectionLimit(conns);
     const keyed = await start([], { accessKey: 'correct horse battery staple' });
     servers.push(keyed);
     await testAccessKey(keyed);
@@ -584,7 +691,7 @@ async function main() {
       check('https: proxy calls over wss', so && so.ret >= 64);
       w.sock?.destroy();
       const ow = await ws(secure, { origin: `http://127.0.0.1:${secure.port}` });
-      check('https: an http:// Origin of the same host and port still names this server', ow.status === 101 || ow.status === 403);
+      check('https: an http:// Origin of the same host and port is refused', ow.status === 403, ow.status);
       ow.sock?.destroy();
     } else {
       console.log('note: openssl not found; HTTPS not tested');

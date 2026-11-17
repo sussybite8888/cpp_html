@@ -371,7 +371,9 @@ with an error page.
 runs without `npm install`) serves the page and its files and, on WebSocket upgrades on the same port, is the proxy.
 `websocket.mjs` is the part of RFC 6455 it needs (handshake, masking required, fragmentation with control frames between
 fragments, ping/pong and a 30 s keep-alive ping, the closing handshake, a per-message size limit checked on frame headers
-before any payload is buffered, UTF-8 checks; protocol errors close with 1002, oversize messages with 1009).
+before any payload is buffered and at most 1,024 fragments per message, UTF-8 checks; protocol errors close with 1002,
+oversize messages with 1009). Frames are read only while less than 1 MB waits to go to the client, so a client that
+sends pings or calls without reading the answers stops being read.
 `socket_proxy.mjs` implements Emscripten 6.0.13's `websocket_to_posix_proxy` protocol, read from its sources
 (`tools/websocket_to_posix_proxy/src` and the client `system/lib/websocket/websocket_to_posix_socket.c`): one binary
 message `{callId, function, arguments}` per call in the client's ABI (wasm32 musl: little-endian ints, Linux numbering
@@ -391,8 +393,11 @@ thread. Node answers from its event loop instead, with the same per-thread seman
 its own callId): non-blocking calls at once in arrival order; connect when the connection is made, refused or times out
 (30 s); recv when bytes, the end of the stream or an error arrive, recvs on one socket in order, so a blocked recv never
 holds up other calls; getaddrinfo when the lookup ends (10 s, at most 16 at once per session); send at once unless more
-than 1 MB waits for the peer, then when it drained, as a blocking send. Received bytes are held per socket up to 1 MB,
-then reading from the peer pauses. Deliberate differences from the C proxy: socket numbers are the session's own (the
+than 1 MB waits for the peer, then when it drained, as a blocking send. As the C proxy's blocking send stops its session's
+reader thread, a waiting send (or more than 2 MB of the session waiting for its peers) pauses reading the session's
+WebSocket until the bytes drained or the connection failed; unsent bytes of all sessions together are capped at 64 MB
+(ENOBUFS beyond). Received bytes are held up to 1 MB per socket and 8 MB per session, then reading from those peers
+pauses, except for a socket a recv waits on while the client reads its replies. Deliberate differences from the C proxy: socket numbers are the session's own (the
 lowest free from 64), not the server's descriptors; a shutdown during a connect aborts it (ECONNABORTED), so cancelled
 transfers stop at once; getsockopt's value follows the reply header, where the bridge client reads it (the C proxy puts an
 `option_len` field there, which the client then reads as the value).
@@ -406,7 +411,8 @@ server.mjs is safe by default, locally and deployed:
 - Host names: every request and upgrade must name localhost, an IP literal or an `--allowed-host` name, so a DNS
   rebinding page (its own name, resolving to this server) gets 403 and cannot read the token.
 - The WebSocket needs this run's random 192-bit token (`?token=`, compared in constant time; the page gets it from the
-  `/` redirect) and an Origin whose host and port are the request's Host; anything else gets 403. The token is never
+  `/` redirect) and an Origin equal to this server as the browser sees it: scheme (https over TLS or a trusted
+  X-Forwarded-Proto), host and port (defaults filled in) of the request; anything else gets 403. The token is never
   logged (the printed address is `/`, which redirects to the page with it), and `Referrer-Policy: no-referrer` keeps it
   out of Referer headers.
 - With an access key, every file and the WebSocket need the cookie a small login page sets once (HttpOnly, SameSite=Strict,
@@ -421,18 +427,25 @@ server.mjs is safe by default, locally and deployed:
   fc00::/7, fe80::/10, fec0::/10, ff00::/8, 100::/64, 64:ff9b:1::/48), 2001::/32 (Teredo), 2001:10::/28, 2001:20::/28,
   2001:db8::/32, 3fff::/20; and the IPv4 inside ::ffff:0:0/96, ::ffff:0:0:0/96, ::/96, 64:ff9b::/96 and 2002::/16 is
   judged as IPv4. `--allow-private` lifts the address part (test_web.mjs uses it for its loopback test pages).
-- Limits: 64 sockets per session, 128 per client address, 1024 in all (EMFILE/ENFILE beyond); 8 sessions per address, 64
-  in all; 4 MB per message; 512 calls waiting for replies per session (more closes the session with 1008); a connection
-  idle for 300 s is closed (ETIMEDOUT to its waiting recv); 30 s connect timeout; once 8 MB of replies wait for a client
-  that does not read, its session stops reading calls and answering recvs until the WebSocket drains. HTTP headers must
-  arrive within 10 s, whole requests within 30 s.
+- Limits, per client address (IPv4, or an IPv6 /64): 32 connections at once (more are dropped before any parsing), 128
+  sockets, 8 sessions; per session 64 sockets, 512 calls waiting for replies (more closes the session with 1008); in all
+  1024 sockets and 64 sessions. At a session limit, a session with no sockets and no calls for 60 s
+  (`--session-evict-idle`) is closed (1001) to make room; otherwise idle sessions stay, because html_web cannot reopen
+  its bridge. 4 MB per message; a connection idle for 300 s is closed (ETIMEDOUT to its waiting recv); 30 s connect
+  timeout; once 4 MB of replies wait for a client that does not read, its session stops answering recvs, and past 1 MB
+  stops reading calls, until the WebSocket drains. HTTP headers must arrive within 10 s and whole requests within 15 s
+  (checked every second); a client that does not read the error answer is cut off a second later. Ten wrong access keys
+  lock an address out for ten minutes (the oldest of more than 10,000 such records are dropped first).
 - Static files: a fixed list (`/`, `/html_web.html` or `/index.html`, `/html_web.{js,wasm,data}`, and `/pages/` with
   `--pages` for tests); `/pages/` paths are decoded one segment at a time and refused when a segment is empty, `.`, `..`,
   hidden or holds `/`, `\`, NUL or `:`, and the real path must stay inside the directory. Responses carry COOP same-origin,
   COEP require-corp, CORP same-origin, nosniff and no-referrer; `.gz` copies are served to browsers that accept gzip.
 - HTTPS: SharedArrayBuffer needs a secure context, which on anything but localhost means HTTPS: `--cert`/`--key` serve
   HTTPS and the WebSocket as wss on the same port; behind a TLS reverse proxy, `--trust-proxy` takes the client address and
-  scheme from X-Forwarded-For/-Proto (from loopback peers only). The dist README has nginx and Caddy examples.
+  scheme from X-Forwarded-For/-Proto (from loopback peers only) and needs an access key or `--public`. A server started
+  without `--trust-proxy` and without an access key refuses (403, with a log line) requests from loopback peers that carry
+  X-Forwarded-For, X-Real-IP or Forwarded, so a reverse proxy put in front of it by mistake does not become a public relay.
+  The dist README has nginx and Caddy examples.
 
 Threat model. Assets: the server's network position (its LAN, loopback services, cloud metadata) and its bandwidth and
 resources. Adversaries: (1) other web pages in the user's browser (cross-site WebSocket use: stopped by the token and the
@@ -440,7 +453,9 @@ Origin check; DNS rebinding: the Host check); (2) other machines reaching the po
 asked, and then the access key); (3) users of the page itself, who may be anyone with `--public` (the egress filter keeps
 them to ports 80/443 of public addresses; they still get a relay from the server's address to the public web, which is the
 point of the service and what `--public`'s warning says; limits keep one client from exhausting sockets, memory or
-descriptors); (4) hostile servers the page connects to (bytes are relayed, never parsed; read buffers are bounded).
+descriptors, and buffers stay bounded when a client or a peer stops reading); (4) hostile servers the page connects to
+(bytes are relayed, never parsed; read buffers are bounded). Behind `--trust-proxy` the connection limit is the reverse
+proxy's job (all its connections come from loopback).
 Not covered: TLS is html_web's own, end to end, so the server sees destinations but not https contents; there is no
 per-user accounting or rate limiting of bandwidth; local users of the server machine can reach the loopback port (the
 token keeps their browser pages out, not their own programs).
@@ -481,8 +496,9 @@ usual.
 in-process with a raw HTTP client and a WebSocket client that speaks the bridge protocol as html_web does: framing errors
 and limits, path traversal (plain, encoded, double-encoded, backslash, NUL, hidden files), Host, token, Origin and access
 key checks, the startup policy, every proxy call against a local echo server, every refused address range on a live
-connect (and a name resolving to 127.0.0.1), blocked ports, socket and session limits, waiting-call limits, the idle
-timeout, a client reset, HTTPS with a self-signed certificate, and that the token and key never reach the log.
+connect (and a name resolving to 127.0.0.1), blocked ports, socket, session and connection limits, waiting-call limits,
+the idle timeout, idle-session eviction, sends to a peer that never reads, pings from a client that never reads, a flood
+of empty fragments, forwarded requests without `--trust-proxy`, a client reset, HTTPS with a self-signed certificate, and that the token and key never reach the log.
 `tools/web/test_web.mjs` builds nothing: it starts server.mjs, drives Chrome with `--headless=new` over CDP and
 reads back canvas pixels and the engine's state through the exports `cpp_html_state`, `cpp_html_eval` and
 `cpp_html_frames`. It checks the proxy refusals, text on hello.html, scripts on tests/pages/js pages, nested pages,

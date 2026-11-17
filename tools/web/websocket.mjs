@@ -4,7 +4,10 @@
 // messages with control frames between the fragments, ping/pong (answered, and sent as a keep-alive), the closing
 // handshake, and a limit on the size of one message (frame lengths are checked before anything is buffered). No
 // extensions (permessage-deflate is never negotiated, so RSV bits must be 0) and no subprotocol selection. Text messages
-// must be valid UTF-8. Protocol errors close with 1002, oversize messages with 1009, invalid UTF-8 with 1007.
+// must be valid UTF-8. Protocol errors close with 1002, oversize messages (or more than maxFragments fragments) with
+// 1009, invalid UTF-8 with 1007. Backpressure: frames are read only while less than writeHighWater bytes wait to go to
+// the peer (a client that sends pings or calls but does not read its answers stops being read), and while no other
+// hold (pause(reason)) is in place; the pong timeout does not run while only such other holds are in place.
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
@@ -63,12 +66,18 @@ function unmask(payload, mask) {
 }
 
 // One accepted WebSocket on `socket` (after the 101 response). Events: 'message' (Buffer, isBinary), 'close' (code,
-// reason) once when the connection is gone, 'error'. Options: maxMessage (bytes), pingIntervalMs, pongTimeoutMs.
+// reason) once when the connection is gone, 'error'. Options: maxMessage (bytes), maxFragments, writeHighWater (bytes),
+// pingIntervalMs, pongTimeoutMs.
 export class WebSocketConnection extends EventEmitter {
-  constructor(socket, head, { maxMessage = 4 << 20, pingIntervalMs = 30000, pongTimeoutMs = 60000, closeTimeoutMs = 5000 } = {}) {
+  constructor(socket, head, { maxMessage = 4 << 20, maxFragments = 1024, writeHighWater = 1 << 20, pingIntervalMs = 30000,
+                              pongTimeoutMs = 60000, closeTimeoutMs = 5000 } = {}) {
     super();
     this.socket = socket;
     this.maxMessage = maxMessage;
+    this.maxFragments = maxFragments;
+    this.writeHighWater = writeHighWater;
+    this.holds = new Set();      // reasons reading is paused ('write': the peer is not reading what is sent to it)
+    this.parsing = false;
     this.closeTimeoutMs = closeTimeoutMs;
     this.queue = new ChunkQueue();
     this.fragments = null;       // {opcode, parts, length} of a fragmented message in progress
@@ -82,9 +91,11 @@ export class WebSocketConnection extends EventEmitter {
     socket.on('error', (e) => { if (this.listenerCount('error')) this.emit('error', e); });  // then 'close' follows
     socket.on('close', () => this.finish());
     socket.on('end', () => { if (!this.closing) this.close(1006); socket.end(); });
+    socket.on('drain', () => this.resume('write'));
     if (pingIntervalMs > 0) {
       this.pinger = setInterval(() => {
-        if (Date.now() - this.lastSeen > pongTimeoutMs) { this.closeCode = 1006; socket.destroy(); return; }
+        const exempt = this.holds.size > 0 && !this.holds.has('write');  // paused for the server's own reasons
+        if (!exempt && Date.now() - this.lastSeen > pongTimeoutMs) { this.closeCode = 1006; socket.destroy(); return; }
         this.sendFrame(0x9, Buffer.alloc(0));
       }, pingIntervalMs);
       this.pinger.unref?.();
@@ -93,6 +104,20 @@ export class WebSocketConnection extends EventEmitter {
   }
 
   get bufferedAmount() { return this.socket.writableLength; }
+
+  // Stops reading frames until every reason given is resumed.
+  pause(reason) {
+    if (this.closed) return;
+    this.holds.add(reason);
+    this.socket.pause();
+  }
+
+  resume(reason) {
+    if (!this.holds.delete(reason) || this.holds.size || this.closed) return;
+    this.lastSeen = Date.now();
+    this.socket.resume();
+    if (!this.parsing) this.parse();
+  }
 
   send(data) {
     if (this.closing || this.closed) return false;
@@ -149,7 +174,17 @@ export class WebSocketConnection extends EventEmitter {
     this.lastSeen = Date.now();
     if (this.closed) return;
     this.queue.push(data);
-    while (!this.closed && this.queue.length >= 2) {
+    this.parse();
+  }
+
+  parse() {
+    this.parsing = true;
+    try { this.parseFrames(); } finally { this.parsing = false; }
+  }
+
+  parseFrames() {
+    while (!this.closed && !this.holds.size && this.queue.length >= 2) {
+      if (this.socket.writableLength > this.writeHighWater) { this.pause('write'); return; }
       const h = this.queue.peek(2);
       const fin = (h[0] & 0x80) !== 0, rsv = h[0] & 0x70, opcode = h[0] & 0x0f, masked = (h[1] & 0x80) !== 0;
       let len = h[1] & 0x7f, headerLen = 2;
@@ -179,6 +214,7 @@ export class WebSocketConnection extends EventEmitter {
       if (control) { this.onControl(opcode, payload); continue; }
       if (opcode === 0x0) {
         if (!this.fragments) return this.fail(1002, 'continuation without a message');
+        if (this.fragments.parts.length >= this.maxFragments) return this.fail(1009, 'too many fragments');
         this.fragments.parts.push(payload);
         this.fragments.length += payload.length;
       } else {
