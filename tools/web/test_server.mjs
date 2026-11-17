@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { connect as tlsConnect } from 'node:tls';
 import { blockedReason, EgressPolicy, parsePorts } from './egress.mjs';
 import { checkConfig, clientKey, parseArgs, startServer } from './server.mjs';
-import { AF, E, EAI, MSG, SOCK, decodeSockaddr, encodeSockaddr } from './socket_proxy.mjs';
+import { AF, E, EAI, MSG, ProxySession, SOCK, decodeSockaddr, encodeSockaddr } from './socket_proxy.mjs';
 import { decodeServerFrames, encodeClientFrame } from './websocket.mjs';
 
 const verbose = process.argv.includes('--verbose');
@@ -58,6 +58,7 @@ const base = (extra = []) => {
 async function start(extra, env) {
   const cfg = base(extra);
   if (env?.accessKey) cfg.accessKey = env.accessKey;
+  if (env?.lingerMs) cfg.lingerMs = env.lingerMs;  // no option: the 10 s default, shortened for the test
   return startServer(cfg, { log: (t) => { if (quietLog.length < 2000) quietLog.push(t); if (verbose) console.log(`  server: ${t}`); } });
 }
 
@@ -211,6 +212,26 @@ async function testEgressUnits() {
   let threw = false;
   try { parsePorts('80,abc'); } catch { threw = true; }
   check('egress rejects a bad port list', threw);
+}
+
+// SO_RCVTIMEO past setTimeout's range (about 24.8 days) means no timeout, not an immediate one.
+function testRcvTimeout() {
+  const replies = [];
+  const ps = new ProxySession((b) => replies.push(b), {});
+  const msg = (fn, ints, tail = Buffer.alloc(0)) => {
+    const h = Buffer.alloc(8 + ints.length * 4);
+    h.writeInt32LE(1, 0); h.writeInt32LE(fn, 4);
+    ints.forEach((v, i) => h.writeInt32LE(v, 8 + i * 4));
+    return Buffer.concat([h, tail]);
+  };
+  ps.handle(msg(MSG.SOCKET, [AF.INET, SOCK.STREAM, 0]));
+  const fd = replies[0].readInt32LE(4);
+  const tv = (sec, usec) => { const b = Buffer.alloc(16); b.writeBigInt64LE(BigInt(sec), 0); b.writeInt32LE(usec, 8); return b; };
+  ps.handle(msg(MSG.SETSOCKOPT, [fd, 1, 20, 16], tv(5, 250000)));
+  const normal = ps.get(fd).rcvTimeoutMs;
+  ps.handle(msg(MSG.SETSOCKOPT, [fd, 1, 20, 16], tv(1e9, 0)));
+  check('SO_RCVTIMEO: 5.25 s, and a huge value means none', normal === 5250 && ps.get(fd).rcvTimeoutMs === 0, [normal, ps.get(fd).rcvTimeoutMs]);
+  ps.close();
 }
 
 function testConfigPolicy() {
@@ -588,6 +609,71 @@ async function testBackpressure(srv) {
   await sleep(100);
 }
 
+// Closed sockets: the connection goes (a peer that drips data and ignores the FIN cannot keep it), or lingers while its
+// unsent bytes go out, counted in every limit, for at most lingerMs (1.5 s here). Limits: 4 per session, 8 per address.
+async function testRelease(srv) {
+  const { accounting } = srv.internalsForTests();
+  const live = new Set();
+  const drip = createTcpServer({ allowHalfOpen: true }, (c) => {
+    live.add(c);
+    if (drip.noRead) c.pause();
+    const t = setInterval(() => c.write(Buffer.alloc(1024, 0x62)), 50);
+    c.on('error', () => {});
+    c.on('close', () => { clearInterval(t); live.delete(c); });
+  });
+  await new Promise((r) => drip.listen(0, '127.0.0.1', r));
+  const port = drip.address().port;
+  const c = await ws(srv);
+  let opened = 0;
+  for (let i = 0; i < 40; ++i) {
+    const fd = (await P.socket(c)).ret;
+    if (fd < 0) break;
+    if ((await P.connect(c, fd, '127.0.0.1', port)).ret === 0) ++opened;
+    await P.shutdown(c, fd, 2);
+  }
+  await sleep(500);
+  check('closing a socket closes its connection (peer drips, ignores FIN)', opened === 40 && live.size === 0 && accounting.total === 0, [opened, live.size, accounting.total]);
+  // A peer that never reads: each socket sends until about 512 KB wait in the server, then closes; they linger, counted.
+  drip.noRead = true;
+  const chunk = Buffer.alloc(128 << 10, 0x61);
+  const fill = async (cl, fd) => {
+    const base = accounting.unsent;
+    for (let k = 0; k < 256 && accounting.unsent - base < (512 << 10); ++k) await call(cl, MSG.SEND, [fd, chunk.length, 0], chunk, 1000);
+  };
+  let refused = null, max = 0;
+  const d = await ws(srv);
+  const clients = [c, d];
+  for (let i = 0; i < 12 && refused === null; ++i) {
+    const cl = clients[i % 2];
+    const s = await P.socket(cl);
+    if (s.ret < 0) { refused = s.errno; break; }
+    await P.connect(cl, s.ret, '127.0.0.1', port);
+    await fill(cl, s.ret);
+    await P.shutdown(cl, s.ret, 2);
+    await sleep(50);
+    max = Math.max(max, live.size);
+  }
+  check('lingering sockets count in the limits (EMFILE at the cap)', (refused === E.EMFILE || refused === E.ENFILE) && max <= 8, [refused, max]);
+  check('lingering sockets: total and unsent are counted', accounting.total === live.size && accounting.total > 0 && accounting.unsent > 0, [accounting.total, live.size, accounting.unsent]);
+  await sleep(2200);
+  check('lingering sockets are destroyed after lingerMs, whatever the peer does', live.size === 0 && accounting.total === 0 && accounting.unsent === 0, [live.size, accounting.total, accounting.unsent]);
+  // Closing a session ends its lingering sockets at once.
+  const e = await ws(srv);
+  const s = (await P.socket(e)).ret;
+  await P.connect(e, s, '127.0.0.1', port);
+  await fill(e, s);
+  await P.shutdown(e, s, 2);
+  await sleep(50);
+  const lingered = live.size;
+  e.sock.destroy();
+  await sleep(300);
+  check('closing the session ends its lingering sockets', lingered === 1 && live.size === 0 && accounting.total === 0 && accounting.unsent === 0, [lingered, live.size, accounting.total, accounting.unsent]);
+  for (const x of clients) x.sock.destroy();
+  for (const k of live) k.destroy();
+  drip.close();
+  await sleep(100);
+}
+
 // Connections at once per client address (4 here): more are dropped, other addresses are still served.
 async function testConnectionLimit(srv) {
   const held = [];
@@ -650,6 +736,7 @@ async function main() {
   const servers = [];
   try {
     testConfigPolicy();
+    testRcvTimeout();
     await testEgressUnits();
     const plain = await start(['--pages', pagesDir, '--allow-private', '--allow-ports', 'all', '--max-message', '65536']);
     servers.push(plain);
@@ -667,6 +754,9 @@ async function main() {
     const flow = await start(['--allow-private', '--allow-ports', 'all']);
     servers.push(flow);
     await testBackpressure(flow);
+    const rel = await start(['--allow-private', '--allow-ports', 'all', '--max-sockets-per-session', '4', '--max-sockets-per-ip', '8'], { lingerMs: 1500 });
+    servers.push(rel);
+    await testRelease(rel);
     const conns = await start(['--host', '::', '--max-connections-per-ip', '4']).catch(() => start(['--max-connections-per-ip', '4']));
     servers.push(conns);
     await testConnectionLimit(conns);

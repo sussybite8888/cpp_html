@@ -397,7 +397,7 @@ export async function startServer(cfg, { log: logSink } = {}) {
     const started = Date.now();
     const session = new ProxySession((b) => ws.send(b), {
       policy, accounting, clientIp: ip, maxSockets: cfg.maxSocketsPerSession, idleTimeoutMs: cfg.idleTimeout * 1000,
-      connectTimeoutMs: cfg.connectTimeout * 1000, log, writable: () => ws.bufferedAmount < WS_HIGH_WATER,
+      connectTimeoutMs: cfg.connectTimeout * 1000, lingerMs: cfg.lingerMs, log, writable: () => ws.bufferedAmount < WS_HIGH_WATER,
       flow: (blocked) => (blocked ? ws.pause('send') : ws.resume('send')),
       onViolation: (why) => { log('info', `closing the session of ${ip}: ${why}`); ws.close(1008, why); },
     });

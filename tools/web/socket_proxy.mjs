@@ -64,6 +64,7 @@ const READ_HIGH_WATER = 1 << 20;    // received bytes held per socket before rea
 const SEND_HIGH_WATER = 1 << 20;    // bytes waiting for the peer before a send's reply waits for them to drain
 const SESSION_UNSENT_MAX = 2 << 20; // bytes of a session waiting for their peers before the session stops reading calls
 const SESSION_READ_MAX = 8 << 20;   // received bytes held per session before reading from its peers pauses
+const LINGER_MS = 10000;            // a closed socket's unsent bytes get this long (absolute) to go out, then it is destroyed
 const FD_BASE = 64;                 // the first socket number (clear of the client's own file descriptors)
 const SERVICES = { http: 80, https: 443, www: 80, 'http-alt': 8080 };
 
@@ -158,7 +159,7 @@ export class Accounting {
 }
 
 // One WebSocket's proxied sockets. `send(buffer)` writes a reply; options: policy (EgressPolicy), accounting, clientIp,
-// maxSockets (per session), maxPending (calls awaiting a reply), connectTimeoutMs, idleTimeoutMs, lookupTimeoutMs,
+// maxSockets (per session), maxPending (calls awaiting a reply), connectTimeoutMs, idleTimeoutMs, lingerMs, lookupTimeoutMs,
 // maxLookups (concurrent getaddrinfo per session), log(level, text), onViolation(reason) (the session should close),
 // flow(blocked) (stop or resume reading this session's calls), writable() (false: the client is not reading replies).
 export class ProxySession {
@@ -169,6 +170,7 @@ export class ProxySession {
       log: () => {}, onViolation: () => {}, flow: () => {}, lookup, ...opts,
     };
     this.sockets = new Map();
+    this.lingering = new Set(); // closed by the client, unsent bytes still going out: counted in every limit until gone
     this.pending = 0;
     this.lookups = 0;
     this.unsent = 0;      // bytes of this session written to peers and not yet out
@@ -233,7 +235,7 @@ export class ProxySession {
       this.o.log('debug', `refused socket(domain ${domain}, type ${type}, protocol ${protocol}): outgoing TCP only`);
       return this.send(reply(callId, -1, E.EACCES));
     }
-    if (this.sockets.size >= this.o.maxSockets) return this.send(reply(callId, -1, E.EMFILE));
+    if (this.sockets.size + this.lingering.size >= this.o.maxSockets) return this.send(reply(callId, -1, E.EMFILE));
     const err = this.o.accounting ? this.o.accounting.acquire(this.o.clientIp) : 0;
     if (err) return this.send(reply(callId, -1, err));
     let fd = FD_BASE;
@@ -248,30 +250,53 @@ export class ProxySession {
 
   get(fd) { return this.sockets.get(fd); }
 
-  // Removes the socket from the session (its number becomes free) and lets the connection go once written out.
+  // Removes the socket from the session (its number becomes free) and closes the connection, as the C proxy's close(fd).
+  // A graceful release of a connection with unsent bytes lingers until they are written out (then destroyed, nothing more
+  // is read from the peer) or LINGER_MS pass, whatever the peer does; until its 'close' it stays counted in the session's,
+  // the address's and the total socket limits and in the total unsent bytes (no longer in the session's flow control).
   release(s, { graceful = true } = {}) {
     if (!this.sockets.has(s.fd)) return;
     this.sockets.delete(s.fd);
-    if (this.o.accounting) this.o.accounting.release(this.o.clientIp);
     if (s.connectCall) { this.finishConnect(s, -1, E.ECONNABORTED); }
     for (const r of s.recvQueue.splice(0)) { clearTimeout(r.timer); this.done(); this.send(reply(r.callId, 0, 0)); }
     for (const w of s.sendWaiters.splice(0)) { this.done(); this.send(reply(w.callId, w.length, 0)); }
     this.dropReceived(s);
-    this.settleUnsent(s);
-    if (s.sock) {
-      s.sock.removeAllListeners('data');
-      s.sock.on('error', () => {});
-      if (graceful && !s.sock.destroyed) { s.sock.end(); s.sock.setTimeout(10000, () => s.sock.destroy()); s.sock.resume(); }
-      else s.sock.destroy();
-    }
     s.state = 'closed';
-    this.updateFlow();
-    this.resumePeers();
+    let freed = false;
+    const free = () => {
+      if (freed) return;
+      freed = true;
+      this.lingering.delete(s);
+      this.settleUnsent(s);
+      this.o.accounting?.release(this.o.clientIp);
+      this.updateFlow();
+      this.resumePeers();
+    };
+    const sock = s.sock;
+    if (sock) {
+      sock.removeAllListeners('data');
+      sock.on('error', () => {});
+    }
+    if (sock && !sock.destroyed && graceful && !this.closed && s.unsent > 0 && !sock.writableFinished) {
+      this.lingering.add(s);
+      this.unsent -= s.unsent;  // the session's calls no longer wait for these bytes (the total still counts them)
+      s.detached = true;
+      sock.pause();
+      const timer = setTimeout(() => sock.destroy(), this.o.lingerMs ?? LINGER_MS);
+      timer.unref?.();
+      sock.once('close', () => { clearTimeout(timer); free(); });
+      sock.once('finish', () => sock.destroy());
+      sock.end();
+      this.updateFlow();
+      return;
+    }
+    sock?.destroy();
+    free();
   }
 
   // The connection is gone (or leaves the session): its unsent bytes no longer count, whatever write callbacks follow.
   settleUnsent(s) {
-    this.unsent -= s.unsent;
+    if (!s.detached) this.unsent -= s.unsent;
     this.o.accounting?.releaseUnsent(s.unsent);
     s.unsent = 0;
     s.settled = true;
@@ -308,6 +333,7 @@ export class ProxySession {
     if (this.closed) return;
     this.closed = true;
     for (const s of [...this.sockets.values()]) this.release(s, { graceful: false });
+    for (const s of this.lingering) s.sock.destroy();  // their 'close' frees them
   }
 
   // --- connect -----------------------------------------------------------------------------------------------------------
@@ -403,7 +429,7 @@ export class ProxySession {
   wrote(s, n) {
     if (s.settled) return;  // settleUnsent() already took its unsent bytes off
     s.unsent -= n;
-    this.unsent -= n;
+    if (!s.detached) this.unsent -= n;
     this.o.accounting?.releaseUnsent(n);
     this.updateFlow();
   }
@@ -576,7 +602,8 @@ export class ProxySession {
       else if (name === SO.RCVTIMEO && len >= 8) {
         // struct timeval: 64-bit time_t on wasm32 musl (16 bytes), or two 32-bit fields.
         const sec = len >= 16 ? Number(v.readBigInt64LE(0)) : v.readInt32LE(0), usec = len >= 16 ? v.readInt32LE(8) : v.readInt32LE(4);
-        s.rcvTimeoutMs = Math.max(0, sec * 1000 + Math.floor(usec / 1000));
+        const ms = sec * 1000 + Math.floor(usec / 1000);
+        s.rcvTimeoutMs = ms > 0 && ms <= 0x7fffffff ? ms : 0;  // past setTimeout's range (24.8 days): no timeout
         ok = true;
       } else if ([SO.REUSEADDR, SO.REUSEPORT, SO.SNDBUF, SO.RCVBUF, SO.LINGER, SO.SNDTIMEO].includes(name)) ok = true;  // accepted, no effect
     } else if (level === IPPROTO_TCP) {

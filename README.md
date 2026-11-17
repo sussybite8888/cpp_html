@@ -46,6 +46,10 @@ ssh host 'cd html_web && CPP_HTML_ACCESS_KEY=... node server.mjs --host 0.0.0.0 
 
 `build-web/dist` holds the page (`index.html`), `html_web.{js,wasm,data}` with `.gz` copies, `server.mjs` and its modules,
 a `README.txt` and `licenses/`. html_web_dist refuses the system font set (those fonts must not be redistributed).
+Everything is built on the development machine; the server builds nothing. `dist` is copied as is and holds no native
+binaries: plain `.mjs` files that use only Node's built-in modules, and the prebuilt `html_web.{js,wasm,data}` (with
+`.gz` copies). It needs no build step, no `npm install` and no download on the server, and runs unchanged on Linux
+(x64 and arm64) and macOS with Node 20 or later.
 The server is safe by default; on a server keep these in mind (the dist README has the details and nginx/Caddy examples):
 - Any address but loopback needs an access key (`CPP_HTML_ACCESS_KEY`, `--access-key-file`; the page asks for it once)
   or an explicit `--public` (anyone may then use it; it prints a warning).

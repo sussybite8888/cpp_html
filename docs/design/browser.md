@@ -380,7 +380,9 @@ message `{callId, function, arguments}` per call in the client's ABI (wasm32 mus
 of families, flags, socket options and errno, a 16-bit family at the front of sockaddr), one reply `{callId, ret, errno,
 results}`. Served: socket (AF_INET/AF_INET6 stream only, judged on the client's musl constants before anything else;
 `SOCK_CLOEXEC`/`SOCK_NONBLOCK` accepted and ignored), connect, send, recv (MSG_PEEK, MSG_DONTWAIT, MSG_WAITALL; at most
-1 MB per reply), shutdown (SHUT_RDWR is the client's close: the socket number becomes free), getsockname, getpeername,
+1 MB per reply), shutdown (SHUT_RDWR is the client's close: the socket number becomes free and the connection is closed, as the C
+proxy's close(fd); one with unsent bytes lingers until they are out or 10 s pass, whatever the peer does, still counted
+in every socket limit and the total unsent bytes), getsockname, getpeername,
 getsockopt (SO_ERROR, SO_TYPE, SO_DOMAIN, SO_PROTOCOL, SO_KEEPALIVE, SO_SNDBUF/RCVBUF, TCP_NODELAY), setsockopt
 (SO_KEEPALIVE, TCP_NODELAY, TCP_KEEPIDLE, SO_RCVTIMEO honoured; SO_REUSEADDR, buffers, linger, timeouts and keep-alive
 tuning accepted without effect) and getaddrinfo (the server's resolver, `dns.lookup`, with the musl hint flags, numeric

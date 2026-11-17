@@ -26,6 +26,10 @@
 // internet checks. Results: <out>/test_web.json.
 //
 // Run it under the machine's memory cap: _tools/memcap.sh -m 1500 node tools/web/test_web.mjs --build build-web
+// Peak footprint of the run's process tree (Node, server, Chrome; measured as memcap.sh does, 2026-11-16): about 1.25 GB
+// for --build and plain --dist, 1.35-1.4 GB for --dist --https, mostly html_web's wasm heap on Wikipedia. Chrome runs
+// with one renderer process and no back-forward cache to keep it there; when the 1500 MB cap still trips on a machine
+// under memory pressure, rerun with -m 1700 rather than dropping the Wikipedia check.
 
 import { spawn, execFileSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
@@ -336,7 +340,10 @@ try {
   pass('proxy', proxy.pass, proxy);
 
   chrome = await launchChrome({ width: 1280, height: 860, dpr: 1,
-                                extraArgs: ['--enable-features=SharedArrayBuffer', ...(opts.https ? ['--ignore-certificate-errors'] : [])] });
+                                extraArgs: ['--enable-features=SharedArrayBuffer', ...(opts.https ? ['--ignore-certificate-errors'] : []),
+                                            // fewer processes and no cached pages: the run's peak stays clear of the 1500 MB cap
+                                            '--renderer-process-limit=1', '--disable-site-isolation-trials',
+                                            '--disable-features=Translate,MediaRouter,BackForwardCache', '--js-flags=--max-old-space-size=256'] });
   results.chrome = chrome.version;
   try {
     const p = await chrome.browser.send('SystemInfo.getProcessInfo');

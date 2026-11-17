@@ -2,6 +2,10 @@ html_web: the cpp_html browser engine compiled to WebAssembly, with its server
 ==============================================================================
 
 This folder is all a server needs. It runs with Node.js 20 or later and nothing else (no npm install):
+everything was built beforehand on the development machine and the folder is copied as is. It holds no native
+binaries, only plain .mjs files that use Node's built-in modules and the prebuilt html_web.{js,wasm,data} (with .gz
+copies), so it needs no build step, no npm install and no download here, and runs unchanged on Linux (x64 and arm64)
+and macOS.
 
     node server.mjs                      # http://127.0.0.1:8000/ on this machine only
     node server.mjs --help               # every option
