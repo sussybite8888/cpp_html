@@ -393,7 +393,9 @@ void StyleEngine::invalidateForSheetChange(dom::TreeScope& scope, const SheetInv
   }
 }
 
-bool StyleEngine::needsStyleRecalc() const { return sheetsDirty_ || document_.needsStyleRecalc(); }
+bool StyleEngine::needsStyleRecalc() const {
+  return sheetsDirty_ || document_.needsStyleRecalc() || !fontRefresh_.empty();
+}
 
 const RuleSet& StyleEngine::userAgentRules() const { return uaRuleSet(document_.inQuirksMode()); }
 
@@ -590,8 +592,11 @@ void StyleEngine::recalcStyle() {
   for (int pass = 0; pass < 2; ++pass) {
     if (dom::Element* root = document_.documentElement()) {
       ScopeActivationSession session(resolver_->scopeActivations());  // @scope roots shared along the walk
-      recalcElement(*root, nullptr, nullptr, RecalcFlags{});
+      RecalcFlags flags;
+      flags.visitAll = !fontRefresh_.empty();  // scheduleFontRefresh marks no dirty bits
+      recalcElement(*root, nullptr, nullptr, flags);
     }
+    fontRefresh_.clear();
     document_.clearNeedsStyleRecalc();
     document_.setChildNeedsStyleRecalc(false);
     if (pass || !animations_ || !animations_->applyDeferredRestyles()) break;
@@ -624,10 +629,19 @@ void StyleEngine::recalcElement(dom::Element& rootElement, const ComputedStyle* 
     stack.pop_back();
     dom::Element& element = *frame.element;
     const RecalcFlags flags = frame.flags;
-    const bool dirty = flags.force || element.needsStyleRecalc() || !element.computedStyle();
+    bool dirty = flags.force || element.needsStyleRecalc() || !element.computedStyle();
     if (!dirty && !element.childNeedsStyleRecalc() && !flags.visitAll) continue;
-    RecalcFlags childFlags{flags.force, false};
+    RecalcFlags childFlags{flags.force, false, false};
     bool nonInheritedChanged = false;
+    if (!dirty && (flags.fonts || (!fontRefresh_.empty() && fontRefresh_.count(&element)))) {
+      // A web font load: the style only needs the new font generation, unless a value read the font's metrics.
+      if (canRefreshFonts(element)) {
+        refreshFonts(element);
+        childFlags.fonts = true;
+      } else {
+        dirty = true;
+      }
+    }
     if (dirty) {
       const dom::StyleChangeType change = element.styleChangeType();
       std::shared_ptr<const ComputedStyle> old = element.computedStyle();
@@ -655,6 +669,17 @@ void StyleEngine::recalcElement(dom::Element& rootElement, const ComputedStyle* 
       // that inherited a non-inherited property explicitly follows non-inherited changes too.
       childFlags.force = flags.force || change == dom::StyleChangeType::SubtreeChange ||
                          change == dom::StyleChangeType::Reattach || !old || !old->inheritedEqual(*style);
+      // A web font load changed only the font generation: the descendants need it, not the cascade (refreshFonts).
+      if (childFlags.force && !flags.force && change != dom::StyleChangeType::SubtreeChange &&
+          change != dom::StyleChangeType::Reattach && old &&
+          old->fontGeneration() != style->fontGeneration()) {
+        ComputedStyleBuilder sameGeneration(*style);
+        sameGeneration.refreshFonts(old->fontGeneration());
+        if (old->inheritedEqual(*sameGeneration.build())) {
+          childFlags.force = false;
+          childFlags.fonts = true;
+        }
+      }
       // The root's font is every rem unit's base (CSS Values 4 §6.1.1).
       if (old && document_.documentElement() == &element && !(old->fontDescription() == style->fontDescription())) {
         childFlags.force = true;
@@ -741,6 +766,56 @@ void StyleEngine::updatePseudoStyles(dom::Element& element, const ComputedStyle&
       element.setPseudoElementStyle(key, std::move(letter));
     }
   }
+}
+
+void StyleEngine::scheduleFontRefresh(dom::Element& element) {
+  fontRefresh_.insert(&element);
+  document_.setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);  // makes the next rendering update run recalc
+}
+
+// The style of `element` and its pseudo-elements stays what the cascade gives once the fonts changed, except for the
+// font generation (and the FontList it caches): nothing read the primary font's metrics (ex, ch, ic, cap, lh, and
+// font-size-adjust, which scales by them), and no animation or transition runs on the element.
+bool StyleEngine::canRefreshFonts(const dom::Element& element) const {
+  auto independent = [](const ComputedStyle* style) {
+    return !style || (!style->usesFontMetrics() && !style->fontSizeAdjustSpec().get());
+  };
+  const ComputedStyle* style = element.computedStyle().get();
+  if (!style || !independent(style) || element.animationData()) return false;
+  for (dom::PseudoId id : {dom::PseudoId::Before, dom::PseudoId::After, dom::PseudoId::Marker, dom::PseudoId::Backdrop,
+                           dom::PseudoId::FirstLetter}) {
+    if (!independent(element.pseudoElementStyle(dom::PseudoKey(id)).get())) return false;
+  }
+  return true;
+}
+
+// What resolving the style again would give (the change is a layout difference: text is shaped again).
+void StyleEngine::refreshFonts(dom::Element& element) {
+  const uint32_t generation = fontFaceSet().generation();
+  std::shared_ptr<const ComputedStyle> old = element.computedStyle();
+  if (old->fontGeneration() == generation) return;
+  auto refreshed = [generation](const ComputedStyle& style) {
+    ComputedStyleBuilder builder(style);
+    builder.refreshFonts(generation);
+    return builder.build();
+  };
+  std::shared_ptr<const ComputedStyle> style = refreshed(*old);
+  StyleRecalcChange record;
+  record.element = &element;
+  record.diff = old->diff(*style);
+  record.reattach = record.diff.reattach || element.needsReattachLayoutTree();
+  element.setComputedStyle(style);
+  for (dom::PseudoId id : {dom::PseudoId::Before, dom::PseudoId::After, dom::PseudoId::Marker, dom::PseudoId::Backdrop,
+                           dom::PseudoId::FirstLetter}) {
+    const dom::PseudoKey key(id);
+    const std::shared_ptr<const ComputedStyle>& pseudo = element.pseudoElementStyle(key);
+    if (!pseudo) continue;
+    std::shared_ptr<const ComputedStyle> next = refreshed(*pseudo);
+    record.diff.merge(pseudo->diff(*next));
+    element.setPseudoElementStyle(key, std::move(next));
+  }
+  ++perfStats().fontRefreshes;
+  if (!record.diff.isEmpty() || record.reattach) recalcChanges_.push_back(record);
 }
 
 void StyleEngine::clearSubtreeStyles(dom::Element& element) {
@@ -1122,6 +1197,7 @@ void StyleEngine::nodeWillBeDestroyed(dom::Node& node) {
   if (node.isElementNode()) {
     containerSizes_.erase(static_cast<const dom::Element*>(&node));
     hintsMemo_.erase(static_cast<const dom::Element*>(&node));
+    fontRefresh_.erase(static_cast<const dom::Element*>(&node));
   }
 }
 

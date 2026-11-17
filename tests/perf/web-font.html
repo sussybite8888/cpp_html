@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- perf-load synthetic page: a web font used by the whole page finishes loading after the first style and layout.
+     The elements get the font's new generation without the cascade (StyleEngine::refreshFonts), and text is shaped
+     again (tests/perf/check_counts.py). -->
+<title>web font</title>
+<style>
+  @font-face { font-family: PerfLoadSans; src: url(../data/fonts/geist-latin.woff) }
+  body { font: 14px PerfLoadSans, sans-serif }
+  .row { padding: 1px }
+  .row span { margin-left: 4px }
+</style>
+<div id="list"></div>
+<script>
+  const list = document.getElementById('list');
+  for (let i = 0; i < 1000; i++) {
+    const d = document.createElement('div');
+    d.className = 'row';
+    d.innerHTML = 'row <span>' + i + '</span>';
+    list.appendChild(d);
+  }
+  document.title = 'web font ' + document.body.offsetHeight;
+</script>

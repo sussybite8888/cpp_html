@@ -562,6 +562,8 @@ void FontFaceSet::scheduleReadyCheck() {
 // is cleared (it holds styles with their lists); and the elements whose font-family list names `family` (every element
 // when it is empty) are restyled. StyleResolverState records the generation in ComputedStyle::fontGeneration, so the
 // recalculated style differs from the old one by a layout change and the layout tree reshapes the text (no reattach).
+// For a family, StyleEngine::scheduleFontRefresh gives those elements and their descendants the new generation
+// without the cascade where no value depends on the font's metrics.
 void FontFaceSet::invalidate(const String& family) {
   generation_ = ++gGeneration;
   fonts::FontCache::instance().setWebFontGeneration(generation_);
@@ -585,7 +587,8 @@ void FontFaceSet::invalidate(const String& family) {
       if (auto style = element->computedStyle()) {
         for (const String& name : style->fontDescription().families)
           if (fonts::FontDatabase::foldName(name) == wanted) {
-            element->setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
+            if (document_->renderingHost()) StyleEngine::from(*document_).scheduleFontRefresh(*element);
+            else element->setNeedsStyleRecalc(dom::StyleChangeType::LocalChange);
             break;
           }
       }

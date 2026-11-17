@@ -285,6 +285,7 @@ void StyleResolverState::recordUnitFlags() {
   builder_.setHasViewportUnits(builder_.hasViewportUnits() || conversion_.usedViewportUnits());
   builder_.setHasRemUnits(builder_.hasRemUnits() || conversion_.usedRemUnits());
   builder_.setHasContainerUnits(builder_.hasContainerUnits() || conversion_.usedContainerUnits());
+  builder_.setUsesFontMetrics(builder_.usesFontMetrics() || conversion_.usedFontMetrics());
 }
 
 // --- ScopeActivationCache (CSS Cascade 6 §2.1, Blink's StyleScopeFrame) -----------------------------------------

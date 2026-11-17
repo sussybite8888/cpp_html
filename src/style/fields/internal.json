@@ -19,6 +19,7 @@
     {"name": "hasViewportUnits", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "hasRemUnits", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "hasContainerUnits", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
+    {"name": "usesFontMetrics", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "isLink", "type": "bool", "initial": "false", "internal": true, "diff": "none"},
     {"name": "insideLink", "type": "bool", "initial": "false", "internal": true, "diff": "none"}
   ]

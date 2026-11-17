@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "css/conditional/media_query.h"
@@ -115,6 +116,9 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   // CSS Mixins 1 §2.1: custom function names are tree-scoped (the declaration's scope, then outer scopes).
   const css::CSSFunctionRule* functionRule(const AtomicString& name, const dom::TreeScope*) const;
   void setLayoutDetachClient(LayoutDetachClient* client) { layoutDetachClient_ = client; }
+  // A web font load changed the fonts of `element` (FontFaceSet::invalidate): its style and its descendants' get the
+  // new font generation at the next recalc, without the cascade where no value depends on font metrics.
+  void scheduleFontRefresh(dom::Element&);
 
   // Rule sets the resolver matches: the UA sheets (per process), the document's author sheets, and each shadow
   // tree's (null when the scope has no active rules). There are no user style sheets in this engine.
@@ -171,6 +175,7 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   struct RecalcFlags {
     bool force = false;     // restyle this element and its descendants
     bool visitAll = false;  // descend into every flat-tree child (slotted dirt hides behind the host)
+    bool fonts = false;     // a web font load: refresh the font generation of this element and its descendants
   };
   ScopedStyle& scopedStyle(dom::TreeScope&);
   void collectTreeScopes(std::vector<dom::TreeScope*>&);
@@ -180,6 +185,8 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   void recalcElement(dom::Element&, const ComputedStyle* parent, const ComputedStyle* layoutParent, RecalcFlags);
   void updatePseudoStyles(dom::Element&, const ComputedStyle&, StyleRecalcChange&);
   void clearSubtreeStyles(dom::Element&);
+  bool canRefreshFonts(const dom::Element&) const;
+  void refreshFonts(dom::Element&);
   void markSheetsDirtyIfStyleElement(const dom::Node&);
   void invalidateForSelectorChange(dom::Element&);
   std::shared_ptr<const ComputedStyle> highlightStyle(dom::Element&, const dom::PseudoKey&,
@@ -212,6 +219,7 @@ class StyleEngine final : public dom::RenderingHost, public dom::SelectorEngine 
   LayoutDetachClient* layoutDetachClient_ = nullptr;
   std::unordered_map<const dom::Element*, ContainerSize> containerSizes_;
   std::unordered_map<const dom::Element*, RefPtr<css::CSSPropertyValueSet>> hintsMemo_;  // presentationalHints()
+  std::unordered_set<const dom::Element*> fontRefresh_;  // scheduleFontRefresh
   css::MediaQueryResultFlags mediaFlags_;
   bool sheetsDirty_ = true;
   bool inRecalc_ = false;

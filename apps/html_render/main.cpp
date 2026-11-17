@@ -205,6 +205,7 @@ std::string perfStatsJson(const web::style::PerfStats& before, double wallMs, do
   count("pseudoResolves", s.pseudoResolves - before.pseudoResolves);
   count("pseudoSkipped", s.pseudoSkipped - before.pseudoSkipped);
   count("pseudoStylesBuilt", s.pseudoStylesBuilt - before.pseudoStylesBuilt);
+  count("fontRefreshes", s.fontRefreshes - before.fontRefreshes);
   count("mpcHits", s.mpcHits - before.mpcHits);
   count("rulesConsidered", s.rulesConsidered - before.rulesConsidered);
   count("rulesMatched", s.rulesMatched - before.rulesMatched);

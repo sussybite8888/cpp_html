@@ -20,6 +20,7 @@ void fontUnitsFromMetrics(const fonts::ScaledMetrics& m, float em, float& ex, fl
 }
 
 void CSSToLengthConversionData::resolveMetrics(bool root) const {
+  usedMetrics_ = true;
   bool& done = root ? metricsRootResolved_ : metricsResolved_;
   if (done) return;
   done = true;

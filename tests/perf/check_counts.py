@@ -42,6 +42,11 @@ EXPECTATIONS = {
         ("pseudo-element styles built <= markers + 100", lambda s: (s["pseudoStylesBuilt"], 3100)),
         ("pseudo-element styles skipped without a cascade", lambda s: (5000, s["pseudoSkipped"])),
     ],
+    # 1000 rows in a web font that loads after the first layout: refreshed without a second cascade.
+    "web-font.html": [
+        ("styles refreshed for the font load", lambda s: (1900, s["fontRefreshes"])),
+        ("elements restyled: the first style only", lambda s: (s["elementsRestyled"], 2100)),
+    ],
     # 200 shadow roots sharing one adopted sheet, then 20 get a <style> of their own one by one.
     "shadow-styles.html": [
         ("rule sets built: shared one + one per own <style> + document", lambda s: (s["ruleSetBuilds"], 25)),

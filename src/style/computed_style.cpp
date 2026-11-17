@@ -180,6 +180,12 @@ void ComputedStyleBuilder::adoptCustomProperties(const CustomPropertyMap& equal)
   if (!customProperties().sameObject(equal)) mutableGenericData().customProperties = equal;
 }
 
+void ComputedStyleBuilder::refreshFonts(uint32_t fontGeneration) {
+  FontData& f = mutableFontData();
+  f.fontGeneration = fontGeneration;
+  f.fontListCache = nullptr;
+}
+
 void ComputedStyleBuilder::setFontDescription(const fonts::FontDescription& d) {
   if (fontDescription() == d) return;
   FontData& f = mutableFontData();

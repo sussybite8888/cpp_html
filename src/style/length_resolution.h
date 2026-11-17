@@ -55,8 +55,10 @@ class CSSToLengthConversionData final : public css::CalcResolver {
   bool usedContainerUnits() const { return usedContainer_; }
   bool usedFontRelativeUnits() const { return usedFont_; }
   bool usedLineHeightUnits() const { return usedLh_; }
+  // Some value read the primary font's metrics (ex, ch, ic, cap, lh and their root forms): a web font load changes it.
+  bool usedFontMetrics() const { return usedMetrics_; }
   bool usedSiblingFunctions() const { return siblingsResolved_; }  // the style depends on the element's position
-  void resetFlags() const { usedViewport_ = usedRem_ = usedContainer_ = usedFont_ = usedLh_ = false; }
+  void resetFlags() const { usedViewport_ = usedRem_ = usedContainer_ = usedFont_ = usedLh_ = usedMetrics_ = false; }
 
  private:
   void resolveMetrics(bool root) const;
@@ -77,6 +79,7 @@ class CSSToLengthConversionData final : public css::CalcResolver {
   MetricsProvider metrics_;
   mutable bool metricsResolved_ = false, metricsRootResolved_ = false;
   mutable bool usedViewport_ = false, usedRem_ = false, usedContainer_ = false, usedFont_ = false, usedLh_ = false;
+  mutable bool usedMetrics_ = false;
 };
 
 // The ex/ch/ic/cap bases of a font (CSS Values 4 §6.1.1): x-height, the advance of "0" (0.5em when the font has no

@@ -50,6 +50,8 @@ class ComputedStyleBuilder final : public ComputedStyleBuilderBase {
   void setCustomProperty(const AtomicString& name, RefPtr<const css::CSSValue>, bool inherited);  // null removes
   // Replaces the map by `equal`, a map with the same entries (shares its nodes: later comparisons are O(1)).
   void adoptCustomProperties(const CustomPropertyMap& equal);
+  // A web font load (FontFaceSet generation): the new generation and no cached FontList (fetched again on use).
+  void refreshFonts(uint32_t fontGeneration);
   void setFontDescription(const fonts::FontDescription& d);  // also drops the cached FontList
   const ComputedStyle& style() const;
   std::shared_ptr<const ComputedStyle> build();

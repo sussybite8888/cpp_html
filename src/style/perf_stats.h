@@ -17,6 +17,7 @@ struct PerfStats {
   uint64_t pseudoResolves = 0;      // pseudo-element styles resolved (::before, ::after, ::marker, ...)
   uint64_t pseudoSkipped = 0;       // ::before/::after whose matched rules cannot generate content (no cascade run)
   uint64_t pseudoStylesBuilt = 0;   // pseudo-element styles the cascade built
+  uint64_t fontRefreshes = 0;       // styles given a web font load's generation without the cascade
   uint64_t mpcHits = 0, mpcMisses = 0;  // matched properties cache lookups
   // Rules the selector checker ran on (after the bucket and the ancestor filter), and those that matched.
   uint64_t rulesConsidered = 0, rulesMatched = 0;
