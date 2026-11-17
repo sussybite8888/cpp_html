@@ -562,6 +562,47 @@ implemented it, and run wf_c3d160fd-45e verified it (first pass) and merged it a
   sync XHR and HTTP/2 are missing; buildslot.sh's 9-minute cap does not always stop ninja. Lines: +3,096 net against
   est 2,500.
 
+## Part perf2 (2026-11-16): faster page loads
+
+The user reported "Websites load really slowly on both web and native". The orchestrator profiled github.com and
+reddit.com (style recalc dominated: pseudo-element styles resolved for every element, and the whole rule index rebuilt
+for each added sheet) and wrote package perf-load (brief _tools/briefs/perf-load.md, report
+_tools/briefs/perf-load-report.md). A plain opus agent implemented it; run wf_a705c670-751 rejected it once (a missed
+restyle on cascade-layer reorder, a quirks-mode pseudo-element key, an edit outside its paths), the fix 6f482a2 passed,
+and it merged at 6f482a2.
+- Pseudo-element styles only where a rule can match; the rule index grows incrementally per appended sheet, with
+  per-scope shadow rule sets; :root and :is()/:where() buckets; the ancestor bloom filter before matching.
+  tools/bench_load.py records and replays a site offline (html_render --replay-server, --perf-stats; test-only).
+  ctests perf_load_counts and restyle_equivalence (dynamic mutations compared with a from-scratch restyle).
+- github.com snapshot: style recalc 4.2 s -> 0.48 s, engine CPU 6.3 s -> 2.5 s. reddit.com: stylesheet updates
+  1.27 s -> 0.06 s. html_web github.com load 15 s -> about 4.7 s, with the socket bridge's WebSocket on its own thread
+  (link-time --wrap of three emscripten_websocket_* calls, PTHREAD_POOL_SIZE 14). run_pages byte-identical.
+- Not done: HTTP/2 for html_web; :has() invalidation is still broad; QuickJS script caching.
+
+## Part dist1 (2026-11-16): html_web served by Node, and a dist folder for servers
+
+The user asked for "a node script that runs it" and "a dist folder where it can be copied to a server and use node",
+then: "there is no way to build it on the server. Everything has to be built here and copied to server". The
+orchestrator wrote package web-dist (brief _tools/briefs/web-dist.md, report _tools/briefs/web-dist-report.md); a plain
+opus agent implemented it. Run wf_2c350266-8d9 rejected it (four unbounded-memory paths, fixed in 08fa2cc), and a second
+verifier found that sockets released by a client close kept their TCP connection; run wf_f002b617-bbc (part dist1b)
+fixed that first, verified, and merged at d3bd967.
+- tools/web/server.mjs (websocket.mjs, socket_proxy.mjs, egress.mjs): Node built-ins only. Static files with COOP/COEP,
+  Host validation, the Emscripten 6.0.13 websocket_to_posix_proxy protocol in Node, per-session token and Origin check.
+  Non-loopback binds need an access key (CPP_HTML_ACCESS_KEY, /__login) or --public. Egress: ports 80/443 only, and
+  never loopback, private, link-local/metadata, CGNAT, multicast or unspecified addresses (checked after resolution).
+  Limits per WebSocket, per client IP and in total; --cert/--key for HTTPS; --trust-proxy behind nginx or Caddy.
+  serve.py, build_proxy.py and the patched C proxy are gone.
+- CPP_HTML_WEB_FONTS=system|open; html_web_dist requires open (Liberation, DejaVu, Inter, Noto Sans JP, Noto Color
+  Emoji; licences in dist/licenses). `ninja -C build-web html_web_dist` writes a 59 MB dist (wasm 15.5 MB, 4.6 MB
+  gzipped; data 23.4 MB) with .gz copies and README.txt.
+- Integration (orchestrator, branch proto/dist, cherry-picked onto pkg/web-dist): with perf-load the bridge WebSocket
+  lives in a worker, so its URL now comes from the page's origin (main.cpp) instead of shell.html's wrapper; the bridge
+  thread's link options moved into web-dist's CMakeLists; test_web.mjs --host-name tests a non-localhost name.
+- Prototype dist (built from proto/dist 934d497, kept untracked in /Users/darren/cpp_html/dist): copied elsewhere and
+  run over HTTPS with an access key as browser.test, all checks pass; example.com 353 ms, Wikipedia 1.1 s load.
+- Open: blocked egress gives a generic connect error; Emscripten's getsockopt layout mismatch; sessionStorage.
+
 ## Machine notes (2026-11-14)
 
 - Memory and disk: with three agents building at once, macOS swap reached 12 GB and free disk fell to 1.2 GB twice. The

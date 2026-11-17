@@ -515,7 +515,7 @@ struct NetworkThread::Impl {
         NetEvent ev;
         ev.kind = NetEvent::Kind::Done;
         ev.curlCode = CURLE_COULDNT_CONNECT;
-        ev.text = b == NetworkThread::Bridge::None ? "no network: html_web was opened without its socket proxy (tools/web/serve.py)"
+        ev.text = b == NetworkThread::Bridge::None ? "no network: html_web was opened without its socket proxy (run it with node server.mjs)"
                                                    : "no network: the socket proxy is not reachable";
         g_failures.fetch_add(1, std::memory_order_relaxed);
         deliver(*t, std::move(ev));
