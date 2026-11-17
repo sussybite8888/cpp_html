@@ -40,8 +40,23 @@
 #include "webapi/observers/observers.h"
 #include "webapi/performance/resource_timing.h"
 #include "webapi/storage/storage.h"
+#include "style/perf_stats.h"
 
 namespace web::browser {
+
+namespace {
+// The lifecycle updates "update the rendering" runs itself (not those script forces), for style::PerfStats.
+class RenderingLifecycleScope {
+ public:
+  RenderingLifecycleScope() : saved_(style::perfStats().inRenderingUpdate) { style::perfStats().inRenderingUpdate = true; }
+  ~RenderingLifecycleScope() { style::perfStats().inRenderingUpdate = saved_; }
+  RenderingLifecycleScope(const RenderingLifecycleScope&) = delete;
+  RenderingLifecycleScope& operator=(const RenderingLifecycleScope&) = delete;
+
+ private:
+  bool saved_;
+};
+}  // namespace
 
 namespace {
 
@@ -328,6 +343,7 @@ void Page::updateRendering(double frameTimeMs) {
   if (tornDown_) return;
   RenderingTimes& times = renderingTimes_;
   times = RenderingTimes();
+  ++style::perfStats().renderingUpdates;
   double mark = monotonicNow();
   auto lap = [&mark](double& bucket) {
     const double now = monotonicNow();
@@ -390,6 +406,7 @@ void Page::updateRendering(double frameTimeMs) {
   // 10. Style and layout (style first on its own: the stages are incremental, so the split is only for the timing).
   lap(times.script);
   forEach([&](Frame& frame, dom::Document&, double) {
+    RenderingLifecycleScope rendering;
     frame.updateLifecycle(LifecycleTarget::Style);
     lap(times.style);
     frame.updateStyleAndLayout();
@@ -401,7 +418,10 @@ void Page::updateRendering(double frameTimeMs) {
     const bool changed = frame.styleEngine().animations().snapshotScrollTimelines();
     if (changed) frame.styleEngine().animations().updateAnimations(docTime);
     frame.setUpdatingAnimations(false);
-    if (changed) frame.updateStyleAndLayout();
+    if (changed) {
+      RenderingLifecycleScope rendering;
+      frame.updateStyleAndLayout();
+    }
   });
   // 12. Pending view transition operations.
   if (vt.performPendingOperations)
@@ -415,6 +435,7 @@ void Page::updateRendering(double frameTimeMs) {
     while (ro.hasActiveObservations() && stillShows(frame, doc)) {
       depth = ro.broadcastActiveObservations();
       if (!stillShows(frame, doc)) return;
+      RenderingLifecycleScope rendering;
       frame.updateStyleAndLayout();
       ro.gatherActiveObservationsAtDepth(depth);
     }
@@ -446,6 +467,7 @@ void Page::updateRendering(double frameTimeMs) {
   if (tornDown_) return;
   // 17. Pre-paint and paint: headless rasterizes on demand (HeadlessRenderer::renderBitmap), so frames stop at
   // pre-paint; interactive mode paints (child frames first inside updateLifecycle) and hands the list to the client.
+  RenderingLifecycleScope rendering;
   if (settings_.headless) {
     mainFrame_->updateLifecycle(LifecycleTarget::PrePaint);
     lap(times.prePaint);

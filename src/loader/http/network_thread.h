@@ -48,6 +48,10 @@ class NetworkThread {
   // Stops delivery for the transfer; no sink call happens after cancel() returns... except one that is already running.
   void cancel(uint64_t id);
   static constexpr int kMaxPerHost = 6, kMaxActive = 32;
+  // Test-only (html_render --replay-server, tools/bench_load.py): when set, every http(s) request is sent to
+  // <prefix>/<scheme>/<host[:port]><path?query> instead, a local record/replay server. Responses keep the original
+  // URL (the loader never sees the rewrite). Set before the first request; empty turns it off. Native builds only.
+  static void setTestReplayPrefix(std::string prefix);
 #ifdef __EMSCRIPTEN__
   // html_web (network_thread_web.cpp): the state of Emscripten's socket bridge, the WebSocket to the native proxy
   // (docs/design/browser.md section 8). Set on the main thread from the bridge's callbacks; transfers wait while it

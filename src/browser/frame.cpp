@@ -29,6 +29,7 @@
 #include "paint/painter.h"
 #include "paint/property_trees.h"
 #include "style/animation/animation_engine.h"
+#include "style/perf_stats.h"
 #include "style/style_engine.h"
 #include "webapi/performance/performance.h"
 
@@ -209,6 +210,7 @@ void Frame::runStyle() {
 // update() also picks up DOM-only changes (inserted and removed nodes, child lists), so it runs with an empty change
 // list too; it does nothing when nothing changed, and then later stages stay clean.
 void Frame::runLayoutTree() {
+  style::PerfTimer timer(style::perfStats().layoutTreeMs);
   std::vector<style::StyleRecalcChange> changes = styleEngine_->takeRecalcChanges();
   bool first = !layoutTreeBuilt_;
   DocumentLifecycle before = lifecycle_;
@@ -231,6 +233,8 @@ void Frame::runLayout() {
   layoutView_->setViewportSize(gfx::LayoutSize(gfx::LayoutUnit(size.width), gfx::LayoutUnit(size.height)));
   if (lifecycle_ >= DocumentLifecycle::LayoutClean && !layoutView_->needsLayout() && !layoutView_->childNeedsLayout()) return;
   lifecycle_ = DocumentLifecycle::InLayout;
+  style::PerfTimer timer(style::perfStats().layoutMs);
+  ++style::perfStats().layouts;
   // browser.md §7: scroll anchoring picks its anchors before the layout and adjusts after it; snap containers re-snap.
   page_.scrollManager().willLayout(*this);
   const layout::PhysicalBoxFragment* rootBefore = layoutView_->rootFragment();
@@ -285,6 +289,7 @@ void Frame::runPrePaint(LifecycleTarget target) {
     return;
   }
   lifecycle_ = DocumentLifecycle::InPrePaint;
+  style::PerfTimer timer(style::perfStats().prePaintMs);
   layers_->update(*layoutView_);
   paint::PaintPropertyTreeBuilder().update(*layoutView_, *layers_, *trees_);
   prePaintValid_ = true;
@@ -367,6 +372,7 @@ bool Frame::paintComposited(paint::PaintOptions& options) {
 void Frame::runPaint() {
   if (lifecycle_ >= DocumentLifecycle::PaintClean && displayList_) return;
   lifecycle_ = DocumentLifecycle::InPaint;
+  style::PerfTimer timer(style::perfStats().paintMs);
   paint::PaintOptions options;
   options.headless = page_.settings().headless;
   options.paintCaret = !page_.settings().headless;  // the caret is never painted in headless dumps (§8.5)

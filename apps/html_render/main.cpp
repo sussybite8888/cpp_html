@@ -6,10 +6,14 @@
 //               [--reduced-motion] [--style-props a,b,c] [--no-style] [--no-text] [--shadow] [--fonts] [--real-time]
 //               [--user-agent UA] [--script-test test.js] [--probe probe.js --out result.json] [--input events.json]
 //               [--deterministic] [--dump-dom] [--log-level error|warn|info]
+//   Test-only (tools/bench_load.py): [--replay-server http://127.0.0.1:PORT] sends every http(s) request to a local
+//   record/replay server; [--perf-stats out.json] writes the load's wall/CPU time and style::PerfStats.
 //
 // Exit codes: 0 ok, 1 load failure or failing script test, 2 usage (unknown or unimplemented option), 3 timeout
 // (outputs still written). The engine runs on a thread with a 64 MB stack (ARCHITECTURE.md §2.4).
 #include <pthread.h>
+#include <sys/resource.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -29,6 +33,8 @@
 #include "browser/headless.h"
 #include "generated/css/property_ids.h"
 #include "layout/layout_json.h"
+#include "loader/http/network_thread.h"
+#include "style/perf_stats.h"
 
 #if CPP_HTML_ENABLE_JS
 #include "js/bootstrap/bootstrap.h"
@@ -46,10 +52,10 @@ const char kUsage[] =
     "       [--color-scheme light|dark] [--reduced-motion] [--style-props a,b,c] [--no-style] [--no-text]\n"
     "       [--shadow] [--fonts] [--real-time] [--user-agent UA] [--script-test test.js]\n"
     "       [--probe probe.js --out result.json] [--input events.json] [--deterministic] [--dump-dom]\n"
-    "       [--log-level error|warn|info]\n";
+    "       [--log-level error|warn|info] [--replay-server URL] [--perf-stats out.json]\n";
 
 struct Options {
-  std::optional<std::string> src, png, layout, scriptTest, probe, out, input, userAgent;
+  std::optional<std::string> src, png, layout, scriptTest, probe, out, input, userAgent, replayServer, perfStats;
   int width = 1280, height = 720;
   double dpr = 1, timeout = 10, settleMs = 500;
   bool fullPage = false, noJs = false, freeze = false, dark = false, reducedMotion = false, noStyle = false;
@@ -119,6 +125,8 @@ Options parseArgs(int argc, char** argv) {
     else if (a == "--input") o.input = need(i, "--input");
     else if (a == "--deterministic") o.deterministic = true;
     else if (a == "--dump-dom") o.dumpDom = true;
+    else if (a == "--replay-server") o.replayServer = need(i, "--replay-server");
+    else if (a == "--perf-stats") o.perfStats = need(i, "--perf-stats");
     else if (a == "--log-level") {
       std::string v = need(i, "--log-level");
       if (v == "info") o.logLevel = 0;
@@ -152,6 +160,65 @@ void consoleSink(int level, const std::string& text, void* data) {
   if (level >= threshold) std::fprintf(stderr, "%s\n", text.c_str());
 }
 #endif
+
+double threadCpuMs() {
+  timespec ts{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+double processCpuMs() {
+  rusage u{};
+  getrusage(RUSAGE_SELF, &u);
+  auto ms = [](const timeval& t) { return t.tv_sec * 1000.0 + t.tv_usec / 1000.0; };
+  return ms(u.ru_utime) + ms(u.ru_stime);
+}
+
+// --perf-stats: the load's costs (the counters' change since `before`), one flat JSON object.
+std::string perfStatsJson(const web::style::PerfStats& before, double wallMs, double engineCpuMs, double processCpu,
+                          bool settled) {
+  const web::style::PerfStats& s = web::style::perfStats();
+  std::string out = "{\n";
+  auto num = [&out](const char* name, double v, bool last = false) {
+    char buf[128];
+    std::snprintf(buf, sizeof buf, "  \"%s\": %.3f%s\n", name, v, last ? "" : ",");
+    out += buf;
+  };
+  auto count = [&out](const char* name, uint64_t v) {
+    out += "  \"" + std::string(name) + "\": " + std::to_string(v) + ",\n";
+  };
+  num("wallMs", wallMs);
+  num("engineCpuMs", engineCpuMs);
+  num("processCpuMs", processCpu);
+  out += std::string("  \"settled\": ") + (settled ? "true" : "false") + ",\n";
+  num("recalcMs", s.recalcMs - before.recalcMs);
+  num("sheetUpdateMs", s.sheetUpdateMs - before.sheetUpdateMs);
+  num("layoutTreeMs", s.layoutTreeMs - before.layoutTreeMs);
+  num("layoutMs", s.layoutMs - before.layoutMs);
+  num("prePaintMs", s.prePaintMs - before.prePaintMs);
+  num("paintMs", s.paintMs - before.paintMs);
+  count("recalcs", s.recalcs - before.recalcs);
+  count("forcedRecalcs", s.forcedRecalcs - before.forcedRecalcs);
+  count("elementsRestyled", s.elementsRestyled - before.elementsRestyled);
+  count("forcedElementsRestyled", s.forcedElementsRestyled - before.forcedElementsRestyled);
+  count("maxRestyledPerForced", s.maxRestyledPerForced);
+  count("pseudoResolves", s.pseudoResolves - before.pseudoResolves);
+  count("pseudoSkipped", s.pseudoSkipped - before.pseudoSkipped);
+  count("mpcHits", s.mpcHits - before.mpcHits);
+  count("mpcMisses", s.mpcMisses - before.mpcMisses);
+  count("sheetUpdates", s.sheetUpdates - before.sheetUpdates);
+  count("ruleSetBuilds", s.ruleSetBuilds - before.ruleSetBuilds);
+  count("ruleSetAppends", s.ruleSetAppends - before.ruleSetAppends);
+  count("rulesIndexed", s.rulesIndexed - before.rulesIndexed);
+  count("sheetUpdateFullRestyles", s.sheetUpdateFullRestyles - before.sheetUpdateFullRestyles);
+  count("layouts", s.layouts - before.layouts);
+  count("renderingUpdates", s.renderingUpdates - before.renderingUpdates);
+  num("otherMs", engineCpuMs - (s.recalcMs - before.recalcMs) - (s.sheetUpdateMs - before.sheetUpdateMs) -
+                     (s.layoutTreeMs - before.layoutTreeMs) - (s.layoutMs - before.layoutMs) -
+                     (s.prePaintMs - before.prePaintMs) - (s.paintMs - before.paintMs),
+      true);
+  return out + "}\n";
+}
 
 int run(int argc, char** argv) {
   Options o;
@@ -204,6 +271,7 @@ int run(int argc, char** argv) {
     h.layoutJson.styleProperties.push_back(id);
   }
 
+  if (o.replayServer) web::loader::NetworkThread::setTestReplayPrefix(*o.replayServer);
   web::browser::HeadlessRenderer renderer(h);
 
   // --script-test: the page (default about:blank) loads first, then the file runs after its load event.
@@ -232,12 +300,22 @@ int run(int argc, char** argv) {
     }
   }
   std::string error;
+  const double wallStart = web::style::perfNowMs(), threadStart = threadCpuMs(), processStart = processCpuMs();
+  const web::style::PerfStats statsStart = web::style::perfStats();
   if (!renderer.load(src, &error)) {
     std::fprintf(stderr, "html_render: %s\n", error.c_str());
     return 1;
   }
   bool settled = renderer.waitUntilSettled();
   if (!settled && o.logLevel <= 1) std::fprintf(stderr, "html_render: warning: settle timeout\n");
+  if (o.perfStats) {
+    std::string json = perfStatsJson(statsStart, web::style::perfNowMs() - wallStart, threadCpuMs() - threadStart,
+                                      processCpuMs() - processStart, settled);
+    if (!web::writeTextFile(*o.perfStats, json)) {
+      std::fprintf(stderr, "html_render: cannot write %s\n", o.perfStats->c_str());
+      return 1;
+    }
+  }
 
   if (o.input) {
     std::optional<std::string> text = web::readTextFile(*o.input);

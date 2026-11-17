@@ -9,6 +9,15 @@
 
 namespace web::loader {
 
+namespace {
+std::string& replayPrefix() {
+  static std::string prefix;
+  return prefix;
+}
+}  // namespace
+
+void NetworkThread::setTestReplayPrefix(std::string prefix) { replayPrefix() = std::move(prefix); }
+
 // html_web (emscripten) runs its transfers on blocking sockets through the socket proxy: network_thread_web.cpp.
 #if defined(CPP_HTML_ENABLE_CURL) && !defined(__EMSCRIPTEN__)
 
@@ -85,7 +94,11 @@ struct NetworkThread::Impl {
     CURL* e = curl_easy_init();
     t.easy = e;
     const NetRequest& r = t.request;
-    curl_easy_setopt(e, CURLOPT_URL, r.url.c_str());
+    std::string url = r.url;
+    if (const std::string& prefix = replayPrefix(); !prefix.empty()) {
+      if (size_t s = url.find("://"); s != std::string::npos) url = prefix + "/" + url.substr(0, s) + "/" + url.substr(s + 3);
+    }
+    curl_easy_setopt(e, CURLOPT_URL, url.c_str());
     curl_easy_setopt(e, CURLOPT_PRIVATE, &t);
     curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, 0L);          // redirects are ours (Fetch §4.4)
     curl_easy_setopt(e, CURLOPT_HTTP_CONTENT_DECODING, 0L);    // content decoding is ours (codec)
