@@ -147,12 +147,12 @@ bool SelectorFilter::rejects(const css::ComplexSelectorView& selector, bool quir
   return rejected;
 }
 
-void SelectorFilter::collectHashes(const css::ComplexSelectorView& selector, uint32_t out[4]) {
+void SelectorFilter::collectHashes(const css::ComplexSelectorView& selector, uint32_t out[4], bool idsAndClasses) {
   uint32_t n = 0;
   out[0] = out[1] = out[2] = out[3] = 0;
   forEachAncestorSimple(selector, [&](const css::SimpleSelector& s) {
     // Ids and classes compare ASCII case-insensitively in quirks documents, so stored keys hold names only.
-    if (s.match == css::SelectorMatch::Id || s.match == css::SelectorMatch::Class) return true;
+    if (!idsAndClasses && (s.match == css::SelectorMatch::Id || s.match == css::SelectorMatch::Class)) return true;
     const uint32_t h = hashOf(s, false);
     if (h) out[n++] = h;
     return n < 4;

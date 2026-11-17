@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- perf-load synthetic page: a large DOM with few ::before/::after rules. A pseudo-element's style is only built
+     where some matched rule can give it content (tests/perf/check_counts.py). -->
+<title>pseudo few rules</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box }
+  .mark::before { content: "*"; color: rgb(0, 128, 0) }
+  .note::after { color: rgb(0, 0, 200) }
+  li { padding: 1px }
+</style>
+<ul id="list"></ul>
+<script>
+  const list = document.getElementById('list');
+  for (let i = 0; i < 3000; i++) {
+    const li = document.createElement('li');
+    li.className = i % 100 === 0 ? 'mark' : i % 10 === 0 ? 'note' : 'row';
+    li.textContent = 'row ' + i;
+    list.appendChild(li);
+  }
+  document.title = 'pseudo ' + document.body.offsetHeight;
+</script>

@@ -91,6 +91,11 @@ class SelectorChecker {
 // HTML §6.6.3 / Selectors 4 §9.4 :focus-visible. browser::FocusController::shouldMatchFocusVisible decides through
 // this hook (style does not depend on browser); without one a focused element matches, which is what Chrome does
 // when no pointer interaction preceded the focus.
+// The ancestor filter of the current style matching pass of `document` (the one SelectorChecker consults), for the
+// resolver's fast rejection of rules before matching (style.md §6). Valid until the pass ends.
+class SelectorFilter;
+SelectorFilter& selectorFilterForPass(const dom::Document&);
+
 using FocusVisiblePredicate = bool (*)(const dom::Element&);
 void setFocusVisiblePredicate(FocusVisiblePredicate);
 

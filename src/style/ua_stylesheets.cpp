@@ -52,6 +52,7 @@ const RuleSet& uaRuleSet(bool quirks) {
   RuleSet*& slot = sets[quirks ? 1 : 0];
   if (!slot) {
     slot = new RuleSet();
+    slot->setExactIdsAndClasses(!quirks);
     CascadeLayerMap layers;
     css::MediaEnvironment env;
     uint16_t order = 0;

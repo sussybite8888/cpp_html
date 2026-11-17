@@ -177,6 +177,7 @@ void StyleEngine::updateActiveStyleSheets() {
   userRules_ = nullptr;
   if (!userSheets_.empty()) {
     auto rules = std::make_unique<RuleSet>();
+    rules->setExactIdsAndClasses(!document_.inQuirksMode());
     CascadeLayerMap layers;
     uint16_t order = 0;
     for (const auto& sheet : userSheets_) {
@@ -226,10 +227,12 @@ void StyleEngine::updateScopeRules(ScopedStyle& data, SheetInvalidation& invalid
     return;
   }
   const std::vector<uint64_t> versions = versionsOf(active);
-  if (old && old->mediaEpoch == mediaEpoch_ && old->sheets == active && old->versions == versions) return;
+  const bool exact = !document_.inQuirksMode();
+  const bool sameEnvironment = old && old->mediaEpoch == mediaEpoch_ && old->rules.exactIdsAndClasses() == exact;
+  if (sameEnvironment && old->sheets == active && old->versions == versions) return;
   // Which active sheets are new: the old ones must all still be there, in order and unchanged.
   std::vector<bool> isNew(active.size(), true);
-  bool added = old && old->mediaEpoch == mediaEpoch_;
+  bool added = sameEnvironment;
   size_t prefix = 0;
   if (added) {
     size_t j = 0;
@@ -260,7 +263,7 @@ void StyleEngine::updateScopeRules(ScopedStyle& data, SheetInvalidation& invalid
   std::vector<std::pair<const void*, uint64_t>> key;
   if (shareable) {
     key.reserve(active.size() + 1);
-    key.push_back({nullptr, mediaEpoch_});
+    key.push_back({exact ? &document_ : nullptr, mediaEpoch_});
     for (size_t i = 0; i < active.size(); ++i) key.push_back({active[i].get(), versions[i]});
     if (auto it = ruleCache_.find(key); it != ruleCache_.end()) {
       if (std::shared_ptr<ScopeRules> shared = it->second.lock()) {
@@ -271,6 +274,7 @@ void StyleEngine::updateScopeRules(ScopedStyle& data, SheetInvalidation& invalid
     }
   }
   auto rules = std::make_shared<ScopeRules>();
+  rules->rules.setExactIdsAndClasses(exact);
   ++stats.ruleSetBuilds;
   // CSS Cascade 5 §6.4: one layer order per tree scope, shared by all of its sheets.
   uint16_t order = 0;

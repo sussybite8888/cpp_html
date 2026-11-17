@@ -10,6 +10,7 @@
 
 #include "css/conditional/supports.h"
 #include "style/invalidation/rule_features.h"
+#include "style/selector/selector_filter.h"
 
 namespace web::style {
 
@@ -168,6 +169,7 @@ struct SubjectInfo {
   const AtomicString* attr = nullptr;
   const AtomicString* tag = nullptr;
   std::optional<PseudoElement> pseudo;
+  bool root = false;  // :root in the subject compound: only the document element matches
   bool host = false;
   bool shadowPseudoRelation = false;  // the subject compound is joined to the rest by ShadowPseudo
   uint32_t compoundLength = 0;
@@ -198,8 +200,42 @@ bool listHasHost(const css::SelectorList& list, std::unordered_set<const css::Se
   return false;
 }
 
-SubjectInfo analyzeSubject(const css::ComplexSelectorView& v) {
+// The id, class, attribute or tag a one-compound selector requires, for `:is(.a)` / `:where(.a)` (nesting writes
+// `&:hover` under `.a` as `:is(.a):hover`): the argument must match the subject itself.
+void keysOfSingleCompound(const css::SelectorList& list, SubjectInfo& info, int depth) {
+  if (list.size() != 1 || depth > 8) return;
+  css::ComplexSelectorView v = list.at(0);
+  for (uint32_t k = 0; k < v.length; ++k) {
+    if (!v.rightmost[k].isLastInComplex && v.rightmost[k].relation != Combinator::SubSelector) return;
+  }
+  for (uint32_t k = 0; k < v.length; ++k) {
+    const SimpleSelector& s = v.rightmost[k];
+    switch (s.match) {
+      case SelectorMatch::Id: if (!info.id) info.id = &s.value; break;
+      case SelectorMatch::Class: if (!info.cls) info.cls = &s.value; break;
+      case SelectorMatch::Tag:
+        if (!info.tag && !s.lowerName.isNull() && !(s.lowerName == "*")) info.tag = &s.lowerName;
+        break;
+      case SelectorMatch::AttributeExists: case SelectorMatch::AttributeEquals: case SelectorMatch::AttributeIncludes:
+      case SelectorMatch::AttributeDashMatch: case SelectorMatch::AttributePrefix: case SelectorMatch::AttributeSuffix:
+      case SelectorMatch::AttributeSubstring:
+        if (!info.attr && !s.lowerName.isNull()) info.attr = &s.lowerName;
+        break;
+      case SelectorMatch::PseudoClass:
+        if (s.pseudoClass == PseudoClass::Root) info.root = true;
+        else if ((s.pseudoClass == PseudoClass::Is || s.pseudoClass == PseudoClass::Where) && s.argument)
+          keysOfSingleCompound(*s.argument, info, depth + 1);
+        break;
+      default: break;
+    }
+  }
+}
+
+// `nestedKeys`: also look inside :is()/:where() with one one-compound argument (not in quirks documents, whose id and
+// class selectors compare case-insensitively while bucket keys are exact).
+SubjectInfo analyzeSubject(const css::ComplexSelectorView& v, bool nestedKeys = false) {
   SubjectInfo info;
+  SubjectInfo nested;
   std::unordered_set<const css::SelectorList*> seen;
   for (uint32_t k = 0; k < v.length; ++k) {
     const SimpleSelector& s = v.rightmost[k];
@@ -215,6 +251,9 @@ SubjectInfo analyzeSubject(const css::ComplexSelectorView& v) {
         info.slotted |= s.pseudoElement == PseudoElement::Slotted;
         break;
       case SelectorMatch::PseudoClass:
+        if (s.pseudoClass == PseudoClass::Root) info.root = true;
+        if (nestedKeys && (s.pseudoClass == PseudoClass::Is || s.pseudoClass == PseudoClass::Where) && s.argument)
+          keysOfSingleCompound(*s.argument, nested, 0);
         if (s.pseudoClass == PseudoClass::Host || s.pseudoClass == PseudoClass::HostFunction ||
             s.pseudoClass == PseudoClass::HostContext) {
           info.host = true;
@@ -238,6 +277,13 @@ SubjectInfo analyzeSubject(const css::ComplexSelectorView& v) {
       break;
     }
   }
+  if (!info.id && !info.cls && !info.attr && !info.tag) {
+    info.id = nested.id;
+    info.cls = nested.cls;
+    info.attr = nested.attr;
+    info.tag = nested.tag;
+  }
+  info.root |= nested.root;
   return info;
 }
 
@@ -708,7 +754,7 @@ void RuleSet::addDeclarations(const css::CSSStyleRule* rule, const css::Selector
 
 // StyleSheetInvalidation: the key that must be on an element for the rule to match it (the bucket addRuleData picks).
 void RuleSet::recordSubject(const css::ComplexSelectorView& view) {
-  SubjectInfo s = analyzeSubject(view);
+  SubjectInfo s = analyzeSubject(view, nestedKeys_);
   if (s.slotted || s.part || s.host || s.nestedHost || (s.pseudo && css::isShadowCrossingPseudoElement(*s.pseudo))) {
     record_->everything = true;  // hosts, slotted and part elements, UA shadow trees: elements of other trees
   } else if (s.id) {
@@ -720,11 +766,7 @@ void RuleSet::recordSubject(const css::ComplexSelectorView& view) {
   } else if (s.tag) {
     record_->tags.insert(*s.tag);
   } else {
-    bool root = false;
-    for (uint32_t k = 0; k < s.compoundLength && k < view.length; ++k) {
-      const SimpleSelector& simple = view.rightmost[k];
-      root |= simple.match == SelectorMatch::PseudoClass && simple.pseudoClass == PseudoClass::Root;
-    }
+    const bool root = s.root;
     // The nearest compound to the left with an id or class scopes the subjects: below its element for descendant and
     // child combinators, below its parent once a sibling combinator was crossed.
     bool siblings = false, scoped = false;
@@ -760,7 +802,9 @@ void RuleSet::addRuleData(RuleData data) {
   css::ComplexSelectorView view = data.selector();
   features_->addSelector(view);
   if (record_ && !record_->everything) recordSubject(view);
-  SubjectInfo s = analyzeSubject(view);
+  // The ancestor filter's keys (style.md §6): ids and classes too, unless the document compares them case-insensitively.
+  SelectorFilter::collectHashes(view, data.descendantHashes, nestedKeys_);
+  SubjectInfo s = analyzeSubject(view, nestedKeys_);
   if (s.slotted) return slotted_.push_back(data);
   if (s.part) return part_.push_back(data);
   if (s.pseudo && css::isShadowCrossingPseudoElement(*s.pseudo)) {
@@ -801,6 +845,7 @@ void RuleSet::addRuleData(RuleData data) {
   if (s.cls) return class_[*s.cls].push_back(data);
   if (s.attr) return attr_[*s.attr].push_back(data);
   if (s.tag) return tag_[*s.tag].push_back(data);
+  if (s.root) return root_.push_back(data);
   universal_.push_back(data);
 }
 
@@ -809,11 +854,12 @@ void RuleSet::addPseudoRule(PseudoElement pseudo, const RuleData& data) {
   const uint32_t index = static_cast<uint32_t>(bucket.rules.size());
   bucket.rules.push_back(data);
   // The same choice as addRuleData's for element rules (id, class, attribute, tag, universal).
-  SubjectInfo s = analyzeSubject(data.selector());
+  SubjectInfo s = analyzeSubject(data.selector(), nestedKeys_);
   if (s.id) return bucket.index.id[*s.id].push_back(index);
   if (s.cls) return bucket.index.cls[*s.cls].push_back(index);
   if (s.attr) return bucket.index.attr[*s.attr].push_back(index);
   if (s.tag) return bucket.index.tag[*s.tag].push_back(index);
+  if (s.root) return bucket.index.root.push_back(index);
   bucket.index.universal.push_back(index);
 }
 
@@ -828,7 +874,7 @@ void RuleSet::finalize(CascadeLayerMap& layers) {
       for (auto& [key, list] : *map) patch(list);
     }
     for (auto& [key, bucket] : pseudo_) patch(bucket.rules);
-    for (auto* list : {&universal_, &host_, &slotted_, &part_, &shadowPseudo_}) patch(*list);
+    for (auto* list : {&universal_, &root_, &host_, &slotted_, &part_, &shadowPseudo_}) patch(*list);
     for (auto* map : {&keyframes_, &counterStyles_, &positionTries_, &functions_, &properties_}) {
       for (auto& [name, list] : *map) {
         for (NamedRule& n : list) n.order = layers.orderOf(n.layer);

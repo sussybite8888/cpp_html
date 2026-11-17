@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- perf-load synthetic page: 200 shadow roots sharing one adopted style sheet, then 20 of them get a <style> of their
+     own one by one, each followed by a style read. Shadow trees with the same sheets share one rule index, and a sheet
+     added to one shadow tree rebuilds and restyles only that tree (tests/perf/check_counts.py). -->
+<title>shadow styles</title>
+<style>x-card { display: block; margin: 2px }</style>
+<div id="host"></div>
+<script>
+  const shared = new CSSStyleSheet();
+  shared.replaceSync('.title { font-weight: bold } .body { color: rgb(40, 40, 40) } p { margin: 0 }');
+  const host = document.getElementById('host');
+  const roots = [];
+  for (let i = 0; i < 200; i++) {
+    const card = document.createElement('x-card');
+    const root = card.attachShadow({mode: 'open'});
+    root.adoptedStyleSheets = [shared];
+    root.innerHTML = '<div class="title">card ' + i + '</div><div class="body"><p>one</p><p>two</p></div>';
+    host.appendChild(card);
+    roots.push(root);
+  }
+  let total = document.body.offsetHeight;  // everything styled once
+  for (let i = 0; i < 20; i++) {
+    const s = document.createElement('style');
+    s.textContent = '.title { color: rgb(' + (i * 10) + ', 0, 0) }';
+    roots[i * 10].appendChild(s);
+    total += parseFloat(getComputedStyle(roots[i * 10].querySelector('.title')).fontWeight);
+  }
+  document.title = 'shadow styles ' + total;
+</script>

@@ -323,6 +323,12 @@ SelectorCaches::~SelectorCaches() = default;
 void SelectorCaches::clear() { data.reset(); }
 
 void SelectorChecker::beginPass() { ++gPass; }
+
+SelectorFilter& selectorFilterForPass(const dom::Document& document) {
+  SelectorCaches& caches = cachesForPass(document);
+  if (!caches.data) caches.data = std::make_unique<SelectorCaches::Data>();
+  return caches.data->filter;
+}
 void setFocusVisiblePredicate(FocusVisiblePredicate predicate) { gFocusVisible = predicate; }
 
 namespace selector_internal {

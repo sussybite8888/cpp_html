@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!-- perf-load synthetic page: script toggles classes and reads layout in a loop on a large DOM. Each forced recalc
+     after the first must restyle only the toggled element (tests/perf/check_counts.py). -->
+<title>class toggle</title>
+<style>
+  .item { padding: 1px; font: 12px sans-serif }
+  .item.on { color: rgb(200, 0, 0); padding-left: 8px }
+  .list.wide .item { margin-left: 4px }
+  .item:first-child { font-weight: bold }
+</style>
+<div id="list" class="list"></div>
+<script>
+  const list = document.getElementById('list');
+  for (let i = 0; i < 2000; i++) {
+    const d = document.createElement('div');
+    d.className = 'item';
+    d.textContent = 'item ' + i;
+    list.appendChild(d);
+  }
+  let sum = document.body.offsetHeight;  // the first style and layout: every element
+  for (let i = 0; i < 50; i++) {
+    const e = list.children[1 + i * 37];
+    e.classList.toggle('on');
+    sum += e.offsetHeight + e.offsetWidth;  // forces style and layout
+  }
+  document.title = 'class toggle ' + sum;
+</script>

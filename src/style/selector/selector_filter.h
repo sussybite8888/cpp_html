@@ -34,7 +34,8 @@ class SelectorFilter {
   bool fastReject(const RuleData&) const;
   // True when some ancestor compound of `selector` needs a feature no ancestor has (selector-side, no stored keys).
   bool rejects(const css::ComplexSelectorView& selector, bool quirksMode) const;
-  static void collectHashes(const css::ComplexSelectorView& selector, uint32_t out[4]);
+  // `idsAndClasses`: also ids and classes (documents not in quirks mode, where they compare exactly).
+  static void collectHashes(const css::ComplexSelectorView& selector, uint32_t out[4], bool idsAndClasses = false);
 
  private:
   static constexpr uint32_t kBits = 12;

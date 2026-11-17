@@ -16,7 +16,10 @@ struct PerfStats {
   uint64_t maxRestyledPerForced = 0;
   uint64_t pseudoResolves = 0;      // pseudo-element styles resolved (::before, ::after, ::marker, ...)
   uint64_t pseudoSkipped = 0;       // ::before/::after whose matched rules cannot generate content (no cascade run)
+  uint64_t pseudoStylesBuilt = 0;   // pseudo-element styles the cascade built
   uint64_t mpcHits = 0, mpcMisses = 0;  // matched properties cache lookups
+  // Rules the selector checker ran on (after the bucket and the ancestor filter), and those that matched.
+  uint64_t rulesConsidered = 0, rulesMatched = 0;
   double recalcMs = 0;
   // StyleEngine::updateActiveStyleSheets
   uint64_t sheetUpdates = 0;        // active style sheet set updates

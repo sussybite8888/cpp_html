@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- perf-load synthetic page: 100 <style> elements inserted one by one, each followed by a style read. Each sheet
+     must be added to the rule index in place (no rebuild of the whole index) and restyle only the elements its rules
+     can match (tests/perf/check_counts.py). -->
+<title>many styles</title>
+<div id="box"></div>
+<script>
+  const box = document.getElementById('box');
+  for (let i = 0; i < 300; i++) {
+    const d = document.createElement('div');
+    d.className = 'c' + (i % 100);
+    d.textContent = 'cell ' + i;
+    box.appendChild(d);
+  }
+  let total = 0;
+  getComputedStyle(box).color;  // every element styled once
+  for (let k = 0; k < 100; k++) {
+    const s = document.createElement('style');
+    s.textContent = '.c' + k + ' { color: rgb(' + k + ', 0, 0); padding-left: ' + (k % 7) + 'px }';
+    document.head.appendChild(s);
+    total += parseFloat(getComputedStyle(box.children[k]).paddingLeft);  // forces the sheet update and a recalc
+  }
+  document.title = 'many styles ' + total;
+</script>

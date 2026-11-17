@@ -111,6 +111,10 @@ class RuleSet {
   // layer map, shared by all its sheets; call finalize(layers) after the last sheet.
   void addSheet(const css::CSSStyleSheet&, const css::MediaEnvironment&, CascadeLayerMap& layers, uint16_t treeOrder,
                 SheetInvalidation* record = nullptr);
+  // For a document in no-quirks or limited-quirks mode (before the first sheet): ids and classes compare exactly, so
+  // `:is(.a)` / `:where(.a)` are indexed under their argument's key and the ancestor filter keys hold ids and classes.
+  void setExactIdsAndClasses(bool exact) { nestedKeys_ = exact; }
+  bool exactIdsAndClasses() const { return nestedKeys_; }
   void finalize(CascadeLayerMap& layers);
   // Adds one more sheet after finalize(), in place: only for a sheet that declares no cascade layer
   // (declaresLayers() false), so the layer orders already assigned stay those a rebuild would assign.
@@ -124,6 +128,8 @@ class RuleSet {
   const std::vector<RuleData>* attributeRules(const AtomicString& lowerName) const;
   const std::vector<RuleData>* tagRules(const AtomicString& lowerLocalName) const;
   const std::vector<RuleData>& universalRules() const { return universal_; }
+  // Rules whose subject compound has :root (and no better key): only the document element can match them.
+  const std::vector<RuleData>& rootRules() const { return root_; }
   // Rules whose subject compound has a pseudo-element, keyed by css::PseudoElement. Shadow-crossing pseudo-elements
   // that are also element-backed pseudo styles (::placeholder, ::file-selector-button, ::details-content) appear here
   // flattened (`input::placeholder` as one compound on the originating element) as well as in shadowPseudoRules().
@@ -133,7 +139,7 @@ class RuleSet {
   // lists of the originating element's id, classes, attribute names and tag, and the universal one.
   struct PseudoIndex {
     std::unordered_map<AtomicString, std::vector<uint32_t>> id, cls, attr, tag;
-    std::vector<uint32_t> universal;
+    std::vector<uint32_t> root, universal;
   };
   const PseudoIndex* pseudoElementIndex(css::PseudoElement) const;
   // Indices into shadowPseudoRules() of the rules whose subject compound has the pseudo-element `p` itself (only those
@@ -202,9 +208,10 @@ class RuleSet {
   void recordSubject(const css::ComplexSelectorView&);
   SheetInvalidation* record_ = nullptr;  // while addSheet/appendSheet run with a recorder
   bool appending_ = false;               // appendSheet: layer orders are assigned as rules are added
+  bool nestedKeys_ = false;              // setExactIdsAndClasses
   std::unordered_map<uint8_t, PseudoBucket> pseudo_;
   std::unordered_map<uint8_t, std::vector<uint32_t>> shadowPseudoBy_;
-  std::vector<RuleData> universal_, host_, slotted_, part_, shadowPseudo_;
+  std::vector<RuleData> universal_, root_, host_, slotted_, part_, shadowPseudo_;
   std::vector<std::unique_ptr<StyleScope>> scopes_;
   std::vector<std::vector<const css::ContainerQuery*>> containers_;
   std::vector<RefPtr<const css::SelectorList>> ownedLists_;  // expanded selector lists RuleData points into

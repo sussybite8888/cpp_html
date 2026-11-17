@@ -15,6 +15,7 @@
 #include "style/matched_properties_cache.h"
 #include "style/perf_stats.h"
 #include "style/rule_set.h"
+#include "style/selector/selector_filter.h"
 #include "style/style_engine.h"
 
 namespace web::style {
@@ -586,9 +587,21 @@ bool ElementRuleCollector::matchRule(const RuleData& r, const RuleSet& set, Matc
 void ElementRuleCollector::considerRule(const RuleData& r, const RuleSet& set, CascadeOrigin origin,
                                         uint16_t treeContextOrder, const dom::TreeScope* sheetScope) {
   if (r.startingStyle && !includeStartingStyle_) return;
+  if (r.descendantHashes[0]) {
+    // The ancestor filter rejects most rules with descendant combinators without matching anything (the checker
+    // asks the same filter after the subject compound; matching may move it, so it is aligned for each rule).
+    SelectorFilter& filter = selectorFilterForPass(element_.document());
+    filter.alignToParent(element_.parentElement());
+    if (filter.fastReject(r)) return;
+  }
   MatchContext ctx = baseContext(sheetScope);
   uint16_t distance = CascadePriority::kUnscoped;
-  if (matchRule(r, set, ctx, distance)) matched_.push_back({&r, origin, treeContextOrder, distance, sheetScope});
+  PerfStats& stats = perfStats();
+  ++stats.rulesConsidered;
+  if (matchRule(r, set, ctx, distance)) {
+    ++stats.rulesMatched;
+    matched_.push_back({&r, origin, treeContextOrder, distance, sheetScope});
+  }
 }
 
 void ElementRuleCollector::considerList(const std::vector<RuleData>* list, const RuleSet& set, CascadeOrigin origin,
@@ -642,6 +655,8 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& rules, CascadeOri
       considerIndices(find(index->tag, element_.localName().toLowerASCII()), *all, rules, origin, treeContextOrder,
                       sheetScope);
     }
+    if (!index->root.empty() && element_.document().documentElement() == &element_)
+      considerIndices(&index->root, *all, rules, origin, treeContextOrder, sheetScope);
     considerIndices(&index->universal, *all, rules, origin, treeContextOrder, sheetScope);
     return;
   }
@@ -664,6 +679,8 @@ void ElementRuleCollector::collectMatchingRules(const RuleSet& rules, CascadeOri
     }
   }
   considerList(rules.tagRules(element_.localName().toLowerASCII()), rules, origin, treeContextOrder, sheetScope);
+  if (!rules.rootRules().empty() && element_.document().documentElement() == &element_)
+    considerList(&rules.rootRules(), rules, origin, treeContextOrder, sheetScope);
   considerList(&rules.universalRules(), rules, origin, treeContextOrder, sheetScope);
 }
 
@@ -915,6 +932,7 @@ std::shared_ptr<const ComputedStyle> StyleResolver::resolvePseudoStyle(dom::Elem
     });
   }
   if (requireRules && !any) return nullptr;
+  ++perfStats().pseudoStylesBuilt;
   StyleResolverState state(engine_, element, key, &parentStyle, &originatingStyle, &rc);
   return cascadeAndBuild(state, result, nullptr, false);
 }
@@ -948,6 +966,7 @@ std::shared_ptr<const ComputedStyle> StyleResolver::resolveGeneratedContentStyle
       return nullptr;
     }
   }
+  ++perfStats().pseudoStylesBuilt;
   StyleResolverState state(engine_, element, key, &elementStyle, &elementStyle, &rc);
   return cascadeAndBuild(state, result, nullptr, false);
 }

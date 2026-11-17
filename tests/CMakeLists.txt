@@ -48,3 +48,12 @@ if(CPP_HTML_BUILD_APPS AND NOT EMSCRIPTEN AND TARGET html_render AND TARGET html
             --pages "${CMAKE_SOURCE_DIR}/tests/pages")
   set_tests_properties(reference_pages PROPERTIES LABELS "pages" TIMEOUT 1200)
 endif()
+
+# Load-performance regression (tests/perf): synthetic pages rendered with html_render --perf-stats; the check reads
+# the style engine's work counts (restyled elements per forced recalc, rule index builds per inserted sheet), never
+# timings. tools/bench_load.py measures the same pages and recorded sites.
+if(CPP_HTML_ENABLE_JS AND CPP_HTML_BUILD_APPS AND NOT EMSCRIPTEN AND TARGET html_render)
+  add_test(NAME perf_load_counts
+    COMMAND ${Python3_EXECUTABLE} -I "${CMAKE_CURRENT_SOURCE_DIR}/perf/check_counts.py" "$<TARGET_FILE:html_render>")
+  set_tests_properties(perf_load_counts PROPERTIES LABELS "perf" TIMEOUT 300)
+endif()

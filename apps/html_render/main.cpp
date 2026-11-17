@@ -204,7 +204,10 @@ std::string perfStatsJson(const web::style::PerfStats& before, double wallMs, do
   count("maxRestyledPerForced", s.maxRestyledPerForced);
   count("pseudoResolves", s.pseudoResolves - before.pseudoResolves);
   count("pseudoSkipped", s.pseudoSkipped - before.pseudoSkipped);
+  count("pseudoStylesBuilt", s.pseudoStylesBuilt - before.pseudoStylesBuilt);
   count("mpcHits", s.mpcHits - before.mpcHits);
+  count("rulesConsidered", s.rulesConsidered - before.rulesConsidered);
+  count("rulesMatched", s.rulesMatched - before.rulesMatched);
   count("mpcMisses", s.mpcMisses - before.mpcMisses);
   count("sheetUpdates", s.sheetUpdates - before.sheetUpdates);
   count("ruleSetBuilds", s.ruleSetBuilds - before.ruleSetBuilds);
