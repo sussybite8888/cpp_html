@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <map>
 #include <set>
 
 #include "base/base64.h"
@@ -188,12 +190,61 @@ const FaceRecord* FontDatabase::convertTrait(const FaceRecord* face, const FontD
   return best ? best : face;
 }
 
+#ifdef __EMSCRIPTEN__
+// html_web: a font set without the macOS families the generic families name (CPP_HTML_WEB_FONTS=open,
+// cmake/WebFonts.cmake) ships /fonts/aliases.txt, lines "<family or generic> = <installed family>" ('#' comments). A
+// family (or generic keyword) that resolves to no installed face is looked up there, first as asked, then as the macOS
+// family its generic maps to (serif -> Times -> Liberation Serif).
+namespace {
+const std::map<String, String>& webAliases() {
+  static const std::map<String, String>* aliases = [] {
+    auto* m = new std::map<String, String>();
+    if (FILE* f = std::fopen("/fonts/aliases.txt", "rb")) {
+      char line[512];
+      while (std::fgets(line, sizeof line, f)) {
+        std::string l(line);
+        if (l.empty() || l[0] == '#') continue;
+        size_t eq = l.find('=');
+        if (eq == std::string::npos) continue;
+        auto trim = [](std::string t) {
+          size_t a = t.find_first_not_of(" \t\r\n"), b = t.find_last_not_of(" \t\r\n");
+          return a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
+        };
+        std::string from = trim(l.substr(0, eq)), to = trim(l.substr(eq + 1));
+        if (!from.empty() && !to.empty()) m->emplace(String::fromUtf8(from).toLowerASCII(), String::fromUtf8(to));
+      }
+      std::fclose(f);
+    }
+    return m;
+  }();
+  return *aliases;
+}
+}  // namespace
+
+#endif
+
 std::vector<const FaceRecord*> FontDatabase::facesForFamily(const String& family, const FontDescription& desc) const {
   const_cast<FontDatabase*>(this)->ensureScanned();
   std::vector<const FaceRecord*> out;
+  // html_web: faces of the family /fonts/aliases.txt names for `family` or its generic's macOS family.
+  auto addAliasFaces = [&](const String& asked, const String& generic) {
+#ifdef __EMSCRIPTEN__
+    const auto& aliases = webAliases();
+    for (const String& name : {asked, generic}) {
+      if (name.isNull() || !out.empty()) continue;
+      auto a = aliases.find(name.toLowerASCII());
+      if (a == aliases.end()) continue;
+      auto range = byFamily_.equal_range(foldName(a->second));
+      for (auto it = range.first; it != range.second; ++it) out.push_back(&faces_[it->second]);
+    }
+#else
+    (void)asked, (void)generic;
+#endif
+  };
   String lower = family.toLowerASCII();
   if (lower == "system-ui") {
     if (const FaceRecord* f = systemUiFace(desc)) out.push_back(f);
+    else addAliasFaces(family, String());
     return out;
   }
   String generic = genericFamilyName(family, desc.locale);
@@ -205,6 +256,7 @@ std::vector<const FaceRecord*> FontDatabase::facesForFamily(const String& family
     auto ps = byPostScript_.find(key);
     if (ps != byPostScript_.end() && !faces_[ps->second].isHidden) out.push_back(convertTrait(&faces_[ps->second], desc));
   }
+  if (out.empty()) addAliasFaces(family, generic);
   std::sort(out.begin(), out.end(), [](const FaceRecord* a, const FaceRecord* b) { return a->order < b->order; });
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
