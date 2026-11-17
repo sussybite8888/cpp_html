@@ -78,7 +78,7 @@ class Snapshot:
                 m, u = k.split(" ", 1)
                 if m != method or u.split("?", 1)[0] != base:
                     continue
-                n = len(os.path.commonprefix([u, url]))
+                n = next((i for i, (x, y) in enumerate(zip(u, url)) if x != y), min(len(u), len(url)))
                 if n > best_len:
                     best, best_len = v, n
             e = best
