@@ -2,7 +2,7 @@
 // test_web.mjs: html_web in headless Chrome (docs/design/browser.md section 8). Node >= 22, no npm dependencies.
 //
 //   node tools/web/test_web.mjs --build build-web [--out DIR] [--per-area 3] [--native-pages DIR] [--offline] [--keep]
-//   node tools/web/test_web.mjs --dist DIR [--https] [--access-key KEY] [--out DIR]
+//   node tools/web/test_web.mjs --dist DIR [--https] [--access-key KEY] [--host-name NAME] [--out DIR]
 //
 // Builds nothing. Starts tools/web/server.mjs (the page, tests/pages under /pages/ and the socket proxy on one port; with
 // --allow-private and all ports, since the test pages are on this machine), drives Chrome with --headless=new (never a
@@ -59,6 +59,7 @@ for (let i = 2; i < process.argv.length; ++i) {
   else if (a === '--per-area') opts.perArea = Number(process.argv[++i]);
   else if (a === '--native-pages') opts.nativePages = resolve(process.argv[++i]);
   else if (a === '--offline') opts.offline = true;
+  else if (a === '--host-name') opts.hostName = process.argv[++i];
   else if (a === '--keep') opts.keep = true;
   else { console.error(`test_web: unknown argument ${a}`); process.exit(2); }
 }
@@ -154,6 +155,7 @@ function startServer() {
     const args = [script, ...(opts.dist ? [] : [opts.build]), '--port', '0', '--json', '--log', 'info'];
     if (!opts.dist) args.push('--pages', join(ROOT, 'tests', 'pages'), '--allow-private', '--allow-ports', 'all');
     if (opts.https) { const c = makeCertificate(); args.push('--cert', c.cert, '--key', c.key); }
+    if (opts.hostName) args.push('--allowed-host', opts.hostName);
     const env = { ...process.env };
     delete env.CPP_HTML_ACCESS_KEY;
     if (opts.accessKey) env.CPP_HTML_ACCESS_KEY = opts.accessKey;
@@ -335,6 +337,10 @@ try {
   results.mode = { dist: !!opts.dist, https: opts.https, accessKey: !!opts.accessKey };
   const access = await pageAddress();
   info.pageUrl = access.url;
+  // --host-name NAME: Chrome reaches the server as NAME (mapped to 127.0.0.1), as a deployed page under its own name.
+  const asNamed = (u) => { if (!opts.hostName) return u; const x = new URL(u); x.hostname = opts.hostName; return x.href; };
+  info.pageUrl = asNamed(info.pageUrl);
+  const chromeUrl = asNamed(info.url);
 
   const proxy = await proxyChecks(info, access);
   pass('proxy', proxy.pass, proxy);
@@ -343,7 +349,8 @@ try {
                                 extraArgs: ['--enable-features=SharedArrayBuffer', ...(opts.https ? ['--ignore-certificate-errors'] : []),
                                             // fewer processes and no cached pages: the run's peak stays clear of the 1500 MB cap
                                             '--renderer-process-limit=1', '--disable-site-isolation-trials',
-                                            '--disable-features=Translate,MediaRouter,BackForwardCache', '--js-flags=--max-old-space-size=256'] });
+                                            '--disable-features=Translate,MediaRouter,BackForwardCache', '--js-flags=--max-old-space-size=256',
+                                            ...(opts.hostName ? [`--host-resolver-rules=MAP ${opts.hostName} 127.0.0.1`] : [])] });
   results.chrome = chrome.version;
   try {
     const p = await chrome.browser.send('SystemInfo.getProcessInfo');
@@ -357,7 +364,7 @@ try {
 
   if (opts.accessKey) {
     // The page's prompt: the server answers / with its login form until the key was given once.
-    await page.send('Page.navigate', { url: info.url });
+    await page.send('Page.navigate', { url: chromeUrl });
     await sleep(500);
     const asked = await evaluate(page, "!!document.querySelector('input[name=key]')");
     await evaluate(page, `(() => { document.querySelector('input[name=key]').value = ${JSON.stringify(opts.accessKey)}; document.querySelector('form').submit(); })()`);
