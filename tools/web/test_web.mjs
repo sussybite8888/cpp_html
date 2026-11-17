@@ -451,10 +451,12 @@ try {
     // The internet, in the normal mode (scrollbars painted), from a started html_web.
     await openHtmlWeb(page, info, 'viewport=1280x720');
     const bridge = (await settle(page, 15000)).state.bridge;
+    // The bridge's WebSocket goes to the page's own origin (main.cpp): with --host-name, wss://NAME:port.
+    const pageOrigin = await evaluate(page, 'location.origin');
     const ex = await navigateAndTime(page, 'https://example.com/', 60000);
     const exTitle = ex.state.title;
     pass('example', exTitle === 'Example Domain' && !ex.state.loadFailed && ex.state.url.startsWith('https://example.com'),
-         { title: exTitle, url: ex.state.url, loadMs: ex.loadMs, settledMs: ex.settledMs, bridge, network: ex.state.network });
+         { title: exTitle, url: ex.state.url, loadMs: ex.loadMs, settledMs: ex.settledMs, bridge, pageOrigin, network: ex.state.network });
     results.timings.exampleLoadMs = ex.loadMs;
     writeFileSync(join(opts.out, 'example.web.png'), encodePng(await canvasImage(page)));
 

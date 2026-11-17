@@ -306,8 +306,8 @@ main thread only, and has no OffscreenCanvas transfer for a canvas element (a co
 therefore runs on the browser's main thread, driven by `emscripten_set_main_loop` at requestAnimationFrame
 (`browser::WebHost::tick`, `src/browser/web/web_host.h`): each frame sends the wheel events coalesced since the last one,
 runs engine tasks for at most 10 ms, runs a rendering update when one is due and paints its damage. The network threads
-and the worker pool are pthreads, started with the module (`-sPTHREAD_POOL_SIZE=13`: 9 network, up to 4 pool threads), so
-none waits for the main thread to return to the browser before it can run. The main thread's wasm stack is 64 MB
+and the worker pool are pthreads, started with the module (`-sPTHREAD_POOL_SIZE=14`: 9 network, the socket bridge's
+WebSocket thread (`src/browser/web/web_bridge.cpp`) and up to 4 pool threads), so none waits for the main thread to return to the browser before it can run. The main thread's wasm stack is 64 MB
 (`-sSTACK_SIZE`, the engine thread's native size), but recursion is bounded earlier by V8's own stack for the main thread,
 which a page cannot raise: test_web.mjs renders 1,000 nested elements; at 2,000 a rendering update throws a RangeError
 (maximum call stack size) out of the frame callback and the module stays alive (Chrome itself renders far deeper). Memory
@@ -362,9 +362,11 @@ whenever it expects bytes, and the read blocks until they come; an idle kept-ali
 of poll, recv and fcntl at link time). curl asks for `SOCK_STREAM | SOCK_CLOEXEC`, which the callback accepts as a stream.
 getsockname and getpeername are wrapped too, around a bug of Emscripten 6.0.13's bridge client: it sends their messages as
 `sizeof(d) + *address_len - 256` bytes, which wraps for curl's 128-byte `sockaddr_storage`, so the message never leaves
-and the calling thread waits for a reply forever; the wrappers always ask with 256 bytes. main.cpp builds the bridge URL `ws://127.0.0.1:<port>/?token=<token>` from the page URL's
-`proxy` and `token` parameters; shell.html points it at the page's own origin (`wss://` when the page came over https),
-where `tools/web/server.mjs` answers the upgrade. Without the parameters, or while the bridge is down, http(s) loads fail
+and the calling thread waits for a reply forever; the wrappers always ask with 256 bytes. main.cpp builds the bridge URL from the page's own origin (`wss://<host>/?token=<token>` when
+the page came over https, `ws://` otherwise) and the page URL's `token` parameter (`proxy` must be present too), where
+`tools/web/server.mjs` answers the upgrade. The bridge's WebSocket lives on a thread of its own (html_web links the
+bridge client with `--wrap` for `emscripten_websocket_new`, its onmessage registration and `send_binary`), where the
+page's scripts cannot rewrite its URL, so main.cpp builds the URL itself. Without the parameters, or while the bridge is down, http(s) loads fail
 with an error page.
 
 **The server and the proxy.** `tools/web/server.mjs` (Node 20 or later, Node's built-in modules only, so a dist folder

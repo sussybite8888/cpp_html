@@ -3,14 +3,16 @@
 //
 //   node tools/web/bench_web.mjs --build build-web [--runs 3] [--json out.json] URL...
 //
-// Starts tools/web/serve.py (static server and the patched socket proxy), opens html_web once with --headless=new (never
-// a visible window), then navigates to each URL --runs times (a fresh navigation each time, the HTTP cache as the engine
+// Starts tools/web/server.mjs (the page, tests/pages and the socket proxy on one port; --allow-private and all ports, as
+// test_web.mjs does), takes the page address with the session token from its / redirect, opens html_web once with
+// --headless=new (never a visible window), then navigates to each URL --runs times (a fresh navigation each time, the HTTP cache as the engine
 // keeps it) and reports per URL the medians of: load (the load event), settled (load event, network idle and no frame
 // pending for 400 ms), transfers, socket round trips (recv calls through the proxy) and the bytes received. Live sites:
 // run it when the network is quiet, and compare medians. Run it under the machine's memory cap:
 //   _tools/memcap.sh -m 1500 node tools/web/bench_web.mjs --build build-web https://github.com/
 
 import { spawn } from 'node:child_process';
+import { get as httpGet } from 'node:http';
 import { writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,16 +38,30 @@ if (!opts.build || !opts.urls.length) {
 
 function startServer() {
   return new Promise((res, rej) => {
-    const child = spawn('python3', [join(HERE, 'serve.py'), opts.build, '--port', '0', '--pages', join(ROOT, 'tests', 'pages'), '--json'],
-                        { stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, [join(HERE, 'server.mjs'), opts.build, '--port', '0', '--pages', join(ROOT, 'tests', 'pages'),
+                                           '--json', '--allow-private', '--allow-ports', 'all'],
+                        { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     let text = '';
-    const timer = setTimeout(() => rej(new Error('serve.py did not start within 60 s')), 60000);
-    child.on('exit', (code) => { clearTimeout(timer); rej(new Error(`serve.py exited (${code})`)); });
+    const timer = setTimeout(() => rej(new Error('server.mjs did not start within 60 s')), 60000);
+    child.on('exit', (code) => { clearTimeout(timer); rej(new Error(`server.mjs exited (${code})`)); });
     child.stdout.on('data', (d) => {
       text += d.toString();
       const line = text.split('\n').find((l) => l.startsWith('{'));
       if (line) { clearTimeout(timer); res({ child, info: JSON.parse(line) }); }
     });
+  });
+}
+
+// The page address with this session's token: server.mjs redirects / there (its --json url is the bare origin).
+function pageAddress(origin) {
+  return new Promise((res, rej) => {
+    const req = httpGet(new URL('/', origin), (r) => {
+      r.resume();
+      if (r.statusCode !== 302 || !r.headers.location) rej(new Error(`server.mjs answered / with ${r.statusCode}`));
+      else res(new URL(r.headers.location, origin).href);
+    });
+    req.on('error', rej);
+    req.setTimeout(10000, () => req.destroy(new Error('server.mjs did not answer /')));
   });
 }
 
@@ -88,7 +104,8 @@ try {
   await page.send('Runtime.enable');
   page.on('Runtime.consoleAPICalled', (e) => consoleLines.push(`${e.type}: ${e.args.map((a) => a.value ?? a.description).join(' ')}`));
   page.on('Runtime.exceptionThrown', (e) => consoleLines.push(`exception: ${e.exceptionDetails.exception?.description || e.exceptionDetails.text}`));
-  await page.send('Page.navigate', { url: `${server.info.url}&viewport=1280x720&chrome=0` });
+  const address = await pageAddress(server.info.url);
+  await page.send('Page.navigate', { url: `${address}&viewport=1280x720&chrome=0` });
   for (const t0 = Date.now(); (await state(page).catch(() => ({}))).bridge !== 'open';) {
     if (Date.now() - t0 > 60000) throw new Error(`html_web did not start within 60 s: ${JSON.stringify(await state(page).catch((e) => String(e)))}`);
     await sleep(50);
