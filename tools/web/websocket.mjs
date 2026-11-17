@@ -79,7 +79,7 @@ export class WebSocketConnection extends EventEmitter {
     this.lastSeen = Date.now();
     socket.setNoDelay(true);
     socket.on('data', (d) => this.onData(d));
-    socket.on('error', (e) => this.emit('error', e));
+    socket.on('error', (e) => { if (this.listenerCount('error')) this.emit('error', e); });  // then 'close' follows
     socket.on('close', () => this.finish());
     socket.on('end', () => { if (!this.closing) this.close(1006); socket.end(); });
     if (pingIntervalMs > 0) {

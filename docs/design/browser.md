@@ -293,8 +293,11 @@ the JS `WebAssembly` object stays unexposed inside the engine (QuickJS has none)
 emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DCPP_HTML_BUILD_TESTS=OFF \
       -DCPP_CANVAS_DIR=$PWD/third_party/cpp_canvas
 ninja -C build-web html_web
-python3 tools/web/serve.py build-web           # prints the URL to open (with ?url=<address> to open a page)
-node tools/web/test_web.mjs --build build-web  # headless Chrome; also ctest --test-dir build-web -R html_web_browser
+node tools/web/server.mjs build-web            # prints the address to open (add ?url=<address> to open a page)
+node tools/web/test_server.mjs                 # the server and proxy without a browser (ctest html_web_server)
+node tools/web/test_web.mjs --build build-web  # headless Chrome (ctest html_web_browser)
+ninja -C build-web html_web_dist               # build-web/dist: copy to a server, run `node server.mjs` (needs
+                                               # -DCPP_HTML_WEB_FONTS=open)
 ```
 
 **Threads.** cpp_canvas's browser backend draws with the page's own `CanvasRenderingContext2D`: its `EM_JS` side finds the
@@ -359,41 +362,132 @@ whenever it expects bytes, and the read blocks until they come; an idle kept-ali
 of poll, recv and fcntl at link time). curl asks for `SOCK_STREAM | SOCK_CLOEXEC`, which the callback accepts as a stream.
 getsockname and getpeername are wrapped too, around a bug of Emscripten 6.0.13's bridge client: it sends their messages as
 `sizeof(d) + *address_len - 256` bytes, which wraps for curl's 128-byte `sockaddr_storage`, so the message never leaves
-and the calling thread waits for a reply forever; the wrappers always ask with 256 bytes. The bridge URL is `ws://127.0.0.1:<port>/?token=<token>` from the page URL's
-`proxy` and `token` parameters; without them, or while the bridge is down, http(s) loads fail with an error page.
+and the calling thread waits for a reply forever; the wrappers always ask with 256 bytes. main.cpp builds the bridge URL `ws://127.0.0.1:<port>/?token=<token>` from the page URL's
+`proxy` and `token` parameters; shell.html points it at the page's own origin (`wss://` when the page came over https),
+where `tools/web/server.mjs` answers the upgrade. Without the parameters, or while the bridge is down, http(s) loads fail
+with an error page.
 
-**The proxy and its security.** Emscripten's stock `websocket_to_posix_proxy` listens on every interface and relays for
-any WebSocket client: any page open in the user's browser could use it as a TCP relay into the LAN. `tools/web/serve.py`
-therefore runs a patched copy that `tools/web/build_proxy.py` builds from Emscripten's sources (never edited) into
-`<build>/web-proxy`: it listens on 127.0.0.1 only; it accepts a WebSocket only when the upgrade request carries the
-session's random token (`CPP_HTML_PROXY_TOKEN`, not on the command line) and an Origin header equal to the static
-server's origin, answering anything else 403; it allows outgoing TCP only (socket for TCP over IPv4/IPv6, connect, send,
-recv, shutdown, socket options, getsockname, getpeername, getaddrinfo; bind, listen, accept, UDP and the rest are refused);
-it translates the client's (musl) socket addresses, families, flags and error numbers to and from the host's, which the
-stock proxy passes through unchanged (wrong on macOS); connects give up after 30 s. Each patch must match the stock source
-exactly once, so a changed Emscripten fails the build instead of yielding an unguarded proxy. Destinations are not
-restricted (the engine is a browser and loads localhost pages too): the token and the Origin check are what keep other
-pages and other machines out. test_web.mjs shows a wrong token, no token, a wrong or missing Origin and the machine's
-non-loopback address refused.
+**The server and the proxy.** `tools/web/server.mjs` (Node 20 or later, Node's built-in modules only, so a dist folder
+runs without `npm install`) serves the page and its files and, on WebSocket upgrades on the same port, is the proxy.
+`websocket.mjs` is the part of RFC 6455 it needs (handshake, masking required, fragmentation with control frames between
+fragments, ping/pong and a 30 s keep-alive ping, the closing handshake, a per-message size limit checked on frame headers
+before any payload is buffered, UTF-8 checks; protocol errors close with 1002, oversize messages with 1009).
+`socket_proxy.mjs` implements Emscripten 6.0.13's `websocket_to_posix_proxy` protocol, read from its sources
+(`tools/websocket_to_posix_proxy/src` and the client `system/lib/websocket/websocket_to_posix_socket.c`): one binary
+message `{callId, function, arguments}` per call in the client's ABI (wasm32 musl: little-endian ints, Linux numbering
+of families, flags, socket options and errno, a 16-bit family at the front of sockaddr), one reply `{callId, ret, errno,
+results}`. Served: socket (AF_INET/AF_INET6 stream only, judged on the client's musl constants before anything else;
+`SOCK_CLOEXEC`/`SOCK_NONBLOCK` accepted and ignored), connect, send, recv (MSG_PEEK, MSG_DONTWAIT, MSG_WAITALL; at most
+1 MB per reply), shutdown (SHUT_RDWR is the client's close: the socket number becomes free), getsockname, getpeername,
+getsockopt (SO_ERROR, SO_TYPE, SO_DOMAIN, SO_PROTOCOL, SO_KEEPALIVE, SO_SNDBUF/RCVBUF, TCP_NODELAY), setsockopt
+(SO_KEEPALIVE, TCP_NODELAY, TCP_KEEPIDLE, SO_RCVTIMEO honoured; SO_REUSEADDR, buffers, linger, timeouts and keep-alive
+tuning accepted without effect) and getaddrinfo (the server's resolver, `dns.lookup`, with the musl hint flags, numeric
+and named services, stream and datagram entries when no type is asked for). Refused with EACCES: socketpair, bind, listen,
+accept, sendto, recvfrom, sendmsg, recvmsg, getnameinfo and unknown calls. The client drops a reply shorter than its
+result structure and its thread then waits forever, so every reply, error replies included, is at least that long.
 
-**Serving.** `tools/web/serve.py <build>` serves `html_web.{html,js,wasm,data}` from 127.0.0.1 only, with
-`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (SharedArrayBuffer, which
-pthreads need, requires cross-origin isolation), starts the proxy on a free loopback port with a fresh token for this
-origin, prints the URL to open and stops the proxy when interrupted. It never opens a browser. Page URL parameters:
-`proxy`, `token`, `url` (open a page), `viewport=<w>x<h>` (fixed canvas size), `chrome=0` (no toolbar), `reference=1`
-(html_render's settings: hidden scrollbars, seeded randomness), `log=info`.
+The C proxy runs recv, connect and accept on a thread each and every other call synchronously in the WebSocket's reader
+thread. Node answers from its event loop instead, with the same per-thread semantics (each client thread waits only for
+its own callId): non-blocking calls at once in arrival order; connect when the connection is made, refused or times out
+(30 s); recv when bytes, the end of the stream or an error arrive, recvs on one socket in order, so a blocked recv never
+holds up other calls; getaddrinfo when the lookup ends (10 s, at most 16 at once per session); send at once unless more
+than 1 MB waits for the peer, then when it drained, as a blocking send. Received bytes are held per socket up to 1 MB,
+then reading from the peer pauses. Deliberate differences from the C proxy: socket numbers are the session's own (the
+lowest free from 64), not the server's descriptors; a shutdown during a connect aborts it (ECONNABORTED), so cancelled
+transfers stop at once; getsockopt's value follows the reply header, where the bridge client reads it (the C proxy puts an
+`option_len` field there, which the client then reads as the value).
 
-**Fonts.** The module has no system fonts. The build machine's font files listed in `CPP_HTML_WEB_FONTS_LIST` (default
-`tools/web/fonts.txt`: Times, Helvetica, Menlo, Courier, SF (system-ui), Lucida Grande, Apple Symbols, LastResort, Arial,
-Georgia, Times New Roman, Courier New, Verdana and Hiragino Sans W3 for Japanese) are preloaded at their own paths, so
-`FontDatabase` scans them where it looks natively, and a directory `CPP_HTML_WEB_FONTS_DIR` under `/fonts`. Apple Color
-Emoji (189 MB) is left out, so emoji show as missing glyphs. The generated `html_web.data` therefore contains the build
-machine's fonts: it is for that machine only and must never be committed or redistributed. Web fonts load over the
-network as usual.
+**Security.** On a server, the proxy is a TCP relay from the server's own network for whoever can use the page, so
+server.mjs is safe by default, locally and deployed:
+- It listens on 127.0.0.1. Any other address must be asked for (`--host`) and then needs an access key
+  (`CPP_HTML_ACCESS_KEY`, `--access-key-file`, or `--access-key`, at least 16 characters) or an explicit `--public`, which
+  prints a warning; otherwise it does not start. The same holds for a loopback server that names public host names for
+  a reverse proxy (`--allowed-host`).
+- Host names: every request and upgrade must name localhost, an IP literal or an `--allowed-host` name, so a DNS
+  rebinding page (its own name, resolving to this server) gets 403 and cannot read the token.
+- The WebSocket needs this run's random 192-bit token (`?token=`, compared in constant time; the page gets it from the
+  `/` redirect) and an Origin whose host and port are the request's Host; anything else gets 403. The token is never
+  logged (the printed address is `/`, which redirects to the page with it), and `Referrer-Policy: no-referrer` keeps it
+  out of Referer headers.
+- With an access key, every file and the WebSocket need the cookie a small login page sets once (HttpOnly, SameSite=Strict,
+  Secure over TLS, 30 days; its value is an HMAC of the key, never the key); ten wrong keys from one address lock it out
+  for ten minutes.
+- Egress filter, always on, applied by connect to the address it is about to connect to (getaddrinfo answers names as
+  usual; the client connects to an address, which is checked, so DNS rebinding cannot get around it; `net.connect` gets the
+  literal and never resolves): ports 80 and 443 only (`--allow-ports`), and never IPv4 0.0.0.0/8, 10.0.0.0/8,
+  100.64.0.0/10 (CGNAT), 127.0.0.0/8, 169.254.0.0/16 (link-local, with the cloud metadata address 169.254.169.254),
+  172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+  203.0.113.0/24, 224.0.0.0/4 (multicast), 240.0.0.0/4 (with 255.255.255.255); IPv6 outside 2000::/3 (::, ::1,
+  fc00::/7, fe80::/10, fec0::/10, ff00::/8, 100::/64, 64:ff9b:1::/48), 2001::/32 (Teredo), 2001:10::/28, 2001:20::/28,
+  2001:db8::/32, 3fff::/20; and the IPv4 inside ::ffff:0:0/96, ::ffff:0:0:0/96, ::/96, 64:ff9b::/96 and 2002::/16 is
+  judged as IPv4. `--allow-private` lifts the address part (test_web.mjs uses it for its loopback test pages).
+- Limits: 64 sockets per session, 128 per client address, 1024 in all (EMFILE/ENFILE beyond); 8 sessions per address, 64
+  in all; 4 MB per message; 512 calls waiting for replies per session (more closes the session with 1008); a connection
+  idle for 300 s is closed (ETIMEDOUT to its waiting recv); 30 s connect timeout; once 8 MB of replies wait for a client
+  that does not read, its session stops reading calls and answering recvs until the WebSocket drains. HTTP headers must
+  arrive within 10 s, whole requests within 30 s.
+- Static files: a fixed list (`/`, `/html_web.html` or `/index.html`, `/html_web.{js,wasm,data}`, and `/pages/` with
+  `--pages` for tests); `/pages/` paths are decoded one segment at a time and refused when a segment is empty, `.`, `..`,
+  hidden or holds `/`, `\`, NUL or `:`, and the real path must stay inside the directory. Responses carry COOP same-origin,
+  COEP require-corp, CORP same-origin, nosniff and no-referrer; `.gz` copies are served to browsers that accept gzip.
+- HTTPS: SharedArrayBuffer needs a secure context, which on anything but localhost means HTTPS: `--cert`/`--key` serve
+  HTTPS and the WebSocket as wss on the same port; behind a TLS reverse proxy, `--trust-proxy` takes the client address and
+  scheme from X-Forwarded-For/-Proto (from loopback peers only). The dist README has nginx and Caddy examples.
 
-**Testing.** `tools/web/test_web.mjs` builds nothing: it starts serve.py, drives Chrome with `--headless=new` over CDP and
+Threat model. Assets: the server's network position (its LAN, loopback services, cloud metadata) and its bandwidth and
+resources. Adversaries: (1) other web pages in the user's browser (cross-site WebSocket use: stopped by the token and the
+Origin check; DNS rebinding: the Host check); (2) other machines reaching the port (nothing listens beyond loopback unless
+asked, and then the access key); (3) users of the page itself, who may be anyone with `--public` (the egress filter keeps
+them to ports 80/443 of public addresses; they still get a relay from the server's address to the public web, which is the
+point of the service and what `--public`'s warning says; limits keep one client from exhausting sockets, memory or
+descriptors); (4) hostile servers the page connects to (bytes are relayed, never parsed; read buffers are bounded).
+Not covered: TLS is html_web's own, end to end, so the server sees destinations but not https contents; there is no
+per-user accounting or rate limiting of bandwidth; local users of the server machine can reach the loopback port (the
+token keeps their browser pages out, not their own programs).
+
+**Serving.** `node tools/web/server.mjs <build-dir>` serves the module from `<build-dir>/apps/html_web`, `node server.mjs`
+in a dist folder serves that folder; both print the address to open and never open a browser. `/` redirects to the page
+with the session's `proxy` and `token` parameters (other parameters are kept). Page URL parameters: `proxy`, `token`, `url`
+(open a page), `viewport=<w>x<h>` (fixed canvas size), `chrome=0` (no toolbar), `reference=1` (html_render's settings:
+hidden scrollbars, seeded randomness), `log=info`. `ninja html_web_dist` writes `<build>/dist`: `index.html` (the shell),
+`html_web.{js,wasm,data}` with `.gz` copies, `server.mjs` and its three modules, `README.txt` (the commands, the security
+flags, reverse-proxy examples) and `licenses/` (the fonts, curl, mbedTLS, QuickJS, brotli, the Chromium user-agent
+stylesheet, Unicode, WHATWG and webref). It runs from any directory on Linux or macOS with Node 20 or later.
+
+**Fonts.** The module has no system fonts; `cmake/WebFonts.cmake` preloads a set chosen with `CPP_HTML_WEB_FONTS`:
+- `system` (the default, for local development): the build machine's font files listed in `CPP_HTML_WEB_FONTS_LIST`
+  (default `tools/web/fonts.txt`: Times, Helvetica, Menlo, Courier, SF (system-ui), Lucida Grande, Apple Symbols,
+  LastResort, Arial, Georgia, Times New Roman, Courier New, Verdana and Hiragino Sans W3), preloaded at their own paths so
+  `FontDatabase` scans them where it looks natively. html_web.data then holds the machine's fonts, which must never be
+  committed or redistributed: `html_web_dist` refuses this set unless
+  `-DCPP_HTML_WEB_DIST_WITH_SYSTEM_FONTS_NOT_FOR_REDISTRIBUTION=ON`, and then marks the dist's README as for that machine
+  only.
+- `open`: openly licensed fonts fetched at configure time into `CPP_HTML_WEB_FONTS_CACHE` (default
+  `<CPP_HTML_WEB_DEPS_CACHE>/fonts`, outside the repository), pinned by version and SHA256, never committed, preloaded
+  under `/fonts` with their licences: Liberation Serif, Sans and Mono 2.1.5 (OFL 1.1; Times New Roman, Arial and Courier New
+  metrics), DejaVu Sans Mono and DejaVu Sans 2.37 (Bitstream Vera and Arev licences; Menlo derives from DejaVu Sans Mono),
+  Inter 4.1 (InterVariable.ttf, OFL 1.1, for system-ui), Noto Sans JP 2.004 (the Japanese subset of Noto Sans CJK, OFL 1.1)
+  and Noto Color Emoji 2.047 (CBDT, OFL 1.1; emoji render, which the system set lacks). html_web.data is 23.4 MB with
+  this set (37.1 MB with the system set). The engine's generic families name macOS fonts (Times, Helvetica, Menlo, SF),
+  so until `FontDatabase` reads the alias table the set ships (`/fonts/aliases.txt`: serif -> Liberation Serif,
+  sans-serif -> Liberation Sans, monospace -> DejaVu Sans Mono, system-ui -> Inter Variable, Arial -> Liberation Sans and
+  so on), text whose family does not name an installed font is drawn with the built-in last-resort font's metrics and
+  per-character fallback; pages that name Liberation, DejaVu, Inter or Noto families directly get them.
+
+A directory `CPP_HTML_WEB_FONTS_DIR` is preloaded under `/fonts` too (system set only). Web fonts load over the network as
+usual.
+
+**Testing.** `tools/web/test_server.mjs` (ctest `html_web_server`, a few seconds, loopback only, no build) tests the server
+in-process with a raw HTTP client and a WebSocket client that speaks the bridge protocol as html_web does: framing errors
+and limits, path traversal (plain, encoded, double-encoded, backslash, NUL, hidden files), Host, token, Origin and access
+key checks, the startup policy, every proxy call against a local echo server, every refused address range on a live
+connect (and a name resolving to 127.0.0.1), blocked ports, socket and session limits, waiting-call limits, the idle
+timeout, a client reset, HTTPS with a self-signed certificate, and that the token and key never reach the log.
+`tools/web/test_web.mjs` builds nothing: it starts server.mjs, drives Chrome with `--headless=new` over CDP and
 reads back canvas pixels and the engine's state through the exports `cpp_html_state`, `cpp_html_eval` and
 `cpp_html_frames`. It checks the proxy refusals, text on hello.html, scripts on tests/pages/js pages, nested pages,
 https://example.com and the Wikipedia article on SVG with wheel scrolling, and reports pixel differences of a sample of
 reference pages from the native html_render PNGs, sizes, load times and scroll frame times. It is the ctest
-`html_web_browser`, registered only in an emscripten configuration.
+`html_web_browser`; both are registered only in an emscripten configuration. `--dist DIR` runs a dist folder's own
+server.mjs from that folder with its default egress policy (the proxy, example.com and Wikipedia checks), `--https` with a
+self-signed certificate made for the run, `--access-key KEY` through the login page.

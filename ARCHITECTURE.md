@@ -187,8 +187,10 @@ A package that needs a change to a file it does not own records the request in i
 Canonical commands: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 && ninja -C build -j2 && ctest --test-dir build -j2 --no-tests=error --output-on-failure`. `ninja -C build loc` prints
 the line budget. Emscripten: `emcmake cmake -S . -B build-web -G Ninja -DCPP_HTML_BUILD_TESTS=OFF && ninja -C build-web
-html_web`, served by `python3 tools/web/serve.py build-web` (docs/design/browser.md §8.1; html_web options:
-`CPP_HTML_WEB_DEPS_CACHE`, `CPP_HTML_WEB_CA_BUNDLE`, `CPP_HTML_WEB_FONTS_LIST`, `CPP_HTML_WEB_FONTS_DIR`). Every
+html_web`, served by `node tools/web/server.mjs build-web`; `ninja -C build-web html_web_dist` writes a dist folder to
+run anywhere with `node server.mjs` (docs/design/browser.md §8.1; html_web options: `CPP_HTML_WEB_FONTS` (`system` or
+`open`; dist needs `open`), `CPP_HTML_WEB_DEPS_CACHE`, `CPP_HTML_WEB_FONTS_CACHE`, `CPP_HTML_WEB_CA_BUNDLE`,
+`CPP_HTML_WEB_FONTS_LIST`, `CPP_HTML_WEB_FONTS_DIR`). Every
 `ctest -R` regex in the work plan is anchored (`-R '^dom_unit$'`) and always run with `--no-tests=error`, so a
 missing test registration fails instead of passing vacuously.
 
@@ -1391,9 +1393,11 @@ native grayscale AA is 10-14% lighter than Chrome's macOS text (capabilities §5
   html_view's damage path into the page's `<canvas>` through cpp_canvas's browser backend and takes the host page's DOM
   input through the EventHandler. http(s) goes through libcurl and mbedTLS built for wasm and Emscripten's
   WebSocket-to-POSIX socket proxy (`-sPROXY_POSIX_SOCKETS`), with transfer pthreads on blocking sockets
-  (`loader/http/network_thread_web.cpp`); `tools/web/serve.py` serves it cross-origin isolated and runs a patched,
-  loopback-only, token- and Origin-checked copy of the proxy. Fonts of the build machine (`tools/web/fonts.txt`) are
-  preloaded at their own paths into the virtual file system (the generated `.data` is not redistributable).
+  (`loader/http/network_thread_web.cpp`); `tools/web/server.mjs` (Node, no dependencies) serves it cross-origin
+  isolated and implements the proxy protocol on the same port: loopback by default (an access key or `--public`
+  otherwise), token, Origin and Host checks, an egress filter on the connected address (ports 80/443 of public
+  addresses), resource limits, HTTPS. Fonts: the build machine's own (`CPP_HTML_WEB_FONTS=system`, not redistributable)
+  or fetched openly licensed ones (`open`, required by the `html_web_dist` dist folder).
 
 ---
 

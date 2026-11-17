@@ -377,6 +377,7 @@ export async function startServer(cfg, { log: logSink } = {}) {
     });
     socket.on('drain', () => { socket.resume(); session.flush(); });
     ws.on('protocolError', (why) => log('info', `WebSocket of ${ip}: ${why}`));
+    ws.on('error', (e) => log('debug', `WebSocket of ${ip}: ${e.code || e.message}`));
     ws.on('close', (code) => {
       session.close();
       sessions.delete(session);

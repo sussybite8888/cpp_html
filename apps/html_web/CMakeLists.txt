@@ -1,7 +1,8 @@
 # html_web: the browser compiled to WebAssembly (docs/design/browser.md section 8). The engine runs on the page's main
 # thread and paints into its <canvas> through cpp_canvas's browser backend; libcurl and mbedTLS (cmake/WebDependencies.cmake)
-# reach the network through Emscripten's WebSocket-to-POSIX socket proxy. tools/web/serve.py serves it with the headers
-# SharedArrayBuffer needs and starts the patched proxy; tools/web/test_web.mjs tests it in headless Chrome.
+# reach the network through Emscripten's WebSocket-to-POSIX socket proxy. tools/web/server.mjs serves it with the headers
+# SharedArrayBuffer needs and is that proxy (in Node); tools/web/test_web.mjs tests it in headless Chrome. html_web_dist
+# writes <build>/dist, a folder to copy to a server and run with `node server.mjs`.
 file(GLOB _sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
 add_executable(html_web ${_sources})
 target_link_libraries(html_web PRIVATE web_browser)
@@ -33,43 +34,57 @@ else()
   message(WARNING "html_web: no CA bundle at ${CPP_HTML_WEB_CA_BUNDLE}: https will fail (set CPP_HTML_WEB_CA_BUNDLE)")
 endif()
 
-# Fonts: the module has no system fonts. The build machine's font files named in CPP_HTML_WEB_FONTS_LIST are preloaded at
-# their own paths (FontDatabase finds them where it looks natively), and a directory given as CPP_HTML_WEB_FONTS_DIR under
-# /fonts. The generated html_web.data therefore holds the build machine's fonts: never commit or redistribute it.
-# ("SHELL:" keeps CMake from merging the repeated --preload-file options into one.)
-set(CPP_HTML_WEB_FONTS_LIST "${CMAKE_SOURCE_DIR}/tools/web/fonts.txt" CACHE FILEPATH
-    "Font files of the build machine preloaded into html_web, one absolute path per line")
+# Fonts (cmake/WebFonts.cmake): CPP_HTML_WEB_FONTS=system preloads the build machine's own font files (never to be
+# redistributed), =open fetched openly licensed ones (the set html_web_dist requires). A directory given as
+# CPP_HTML_WEB_FONTS_DIR is preloaded under /fonts as well.
+include("${CMAKE_SOURCE_DIR}/cmake/WebFonts.cmake")
+foreach(_preload ${CPP_HTML_WEB_FONT_PRELOADS})
+  target_link_options(html_web PRIVATE "${_preload}")
+endforeach()
+list(APPEND _link_depends ${CPP_HTML_WEB_FONT_DEPENDS})
 set(CPP_HTML_WEB_FONTS_DIR "" CACHE PATH "Directory of font files preloaded under /fonts in html_web")
-if(EXISTS "${CPP_HTML_WEB_FONTS_LIST}")
-  file(STRINGS "${CPP_HTML_WEB_FONTS_LIST}" _font_lines ENCODING UTF-8)
-  list(APPEND _link_depends "${CPP_HTML_WEB_FONTS_LIST}")
-  set(_fonts_missing "")
-  foreach(_line ${_font_lines})
-    string(STRIP "${_line}" _font)
-    if(_font STREQUAL "" OR _font MATCHES "^#")
-      continue()
-    endif()
-    if(EXISTS "${_font}")
-      string(REPLACE "@" "@@" _escaped "${_font}")
-      target_link_options(html_web PRIVATE "SHELL:--preload-file \"${_escaped}@${_escaped}\"")
-    else()
-      list(APPEND _fonts_missing "${_font}")
-    endif()
-  endforeach()
-  if(_fonts_missing)
-    message(STATUS "html_web: fonts not on this machine, left out: ${_fonts_missing}")
-  endif()
-endif()
 if(CPP_HTML_WEB_FONTS_DIR AND IS_DIRECTORY "${CPP_HTML_WEB_FONTS_DIR}")
+  if(CPP_HTML_WEB_FONTS STREQUAL "open")
+    message(FATAL_ERROR "CPP_HTML_WEB_FONTS_DIR and CPP_HTML_WEB_FONTS=open both preload /fonts; put the files beside the open set instead")
+  endif()
   target_link_options(html_web PRIVATE "SHELL:--preload-file \"${CPP_HTML_WEB_FONTS_DIR}@/fonts\"")
 endif()
 set_target_properties(html_web PROPERTIES SUFFIX ".html" LINK_DEPENDS "${_link_depends}")
 
-# The browser test (tools/web/test_web.mjs): registered only in an emscripten configuration (with or without the unit
-# tests), so the native suite never needs emcc. It starts tools/web/serve.py and drives headless Chrome; example.com and
-# Wikipedia need the internet.
+# dist: everything a server needs, to copy anywhere and run with `node server.mjs` (Node 20 or later, no npm install):
+# index.html (the shell), html_web.{js,wasm,data} with .gz copies, the server and its modules, README.txt and the
+# licences of what the files contain. The .data file is redistributed with it, so html_web_dist requires the open font
+# set; CPP_HTML_WEB_DIST_WITH_SYSTEM_FONTS_NOT_FOR_REDISTRIBUTION=ON makes a dist with this machine's fonts anyway, for
+# this machine only.
+option(CPP_HTML_WEB_DIST_WITH_SYSTEM_FONTS_NOT_FOR_REDISTRIBUTION
+       "Let html_web_dist package the build machine's fonts (CPP_HTML_WEB_FONTS=system); such a dist must never be copied elsewhere" OFF)
 find_program(CPP_HTML_NODE node)
+set(_licenses
+  "curl-COPYING.txt=${CMAKE_BINARY_DIR}/web-deps/curl/src/web_curl/COPYING"
+  "mbedTLS-LICENSE.txt=${CMAKE_BINARY_DIR}/web-deps/mbedtls/src/web_mbedtls/LICENSE"
+  "QuickJS-LICENSE.txt=${CMAKE_SOURCE_DIR}/third_party/quickjs/LICENSE"
+  "brotli-LICENSE.txt=${CMAKE_SOURCE_DIR}/third_party/brotli/LICENSE"
+  "Chromium-user-agent-stylesheet-LICENSE.txt=${CMAKE_SOURCE_DIR}/third_party/chromium-ua/LICENSE"
+  "Unicode-LICENSE.txt=${CMAKE_SOURCE_DIR}/third_party/unicode/LICENSE"
+  "WHATWG-LICENSE.txt=${CMAKE_SOURCE_DIR}/third_party/whatwg/LICENSE"
+  "webref-LICENSE.txt=${CMAKE_SOURCE_DIR}/third_party/webref/LICENSE")
+string(REPLACE ";" "|" _licenses "${_licenses}")
+add_custom_target(html_web_dist
+  COMMAND "${CMAKE_COMMAND}" "-DOUT=${CMAKE_BINARY_DIR}/dist" "-DAPP=$<TARGET_FILE_DIR:html_web>" "-DSRC=${CMAKE_SOURCE_DIR}"
+          "-DFONTS=${CPP_HTML_WEB_FONTS}" "-DFONT_LICENSES=${CPP_HTML_WEB_FONT_LICENSES}" "-DLICENSES=${_licenses}"
+          "-DSYSTEM_FONTS_OK=${CPP_HTML_WEB_DIST_WITH_SYSTEM_FONTS_NOT_FOR_REDISTRIBUTION}" "-DNODE=${CPP_HTML_NODE}"
+          -P "${CMAKE_SOURCE_DIR}/cmake/web/make_dist.cmake"
+  DEPENDS html_web
+  COMMENT "html_web: writing ${CMAKE_BINARY_DIR}/dist"
+  VERBATIM)
+
+# Tests, registered only in an emscripten configuration (with or without the unit tests), so the native suite never
+# needs emcc: html_web_server (tools/web/test_server.mjs: the server, the proxy protocol and its security checks on
+# loopback, no build needed, a few seconds) and html_web_browser (tools/web/test_web.mjs: starts tools/web/server.mjs
+# and drives headless Chrome; example.com and Wikipedia need the internet).
 if(CPP_HTML_NODE)
+  add_test(NAME html_web_server COMMAND "${CPP_HTML_NODE}" "${CMAKE_SOURCE_DIR}/tools/web/test_server.mjs")
+  set_tests_properties(html_web_server PROPERTIES LABELS "web" TIMEOUT 120)
   add_test(NAME html_web_browser
            COMMAND "${CPP_HTML_NODE}" "${CMAKE_SOURCE_DIR}/tools/web/test_web.mjs" --build "${CMAKE_BINARY_DIR}")
   set_tests_properties(html_web_browser PROPERTIES LABELS "web" TIMEOUT 900)

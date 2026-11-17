@@ -285,6 +285,14 @@ async function testWebSocketAuth(srv) {
     check(`WebSocket refused: ${name}`, c.status >= 400 && c.status < 500, c.status);
     c.sock?.destroy();
   }
+  // A client that resets its connection (a page closed abruptly) must not take the server down.
+  const reset = await ws(srv);
+  await P.socket(reset);
+  reset.sock.resetAndDestroy();
+  await sleep(200);
+  const after = await ws(srv);
+  check('a reset WebSocket leaves the server running', after.status === 101, after.status);
+  after.sock.destroy();
   const v = await ws(srv, { extraHeaders: 'Sec-WebSocket-Version: 8\r\n' });
   check('WebSocket: a second, wrong version header is refused', v.status !== 101, v.status);
   v.sock?.destroy();
