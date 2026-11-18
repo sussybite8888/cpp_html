@@ -12,7 +12,11 @@
 // calls); the egress filter (every blocked range, a name resolving to 127.0.0.1, blocked ports); limits (sockets per
 // session, sessions per address, oversize messages, idle timeout, idle-session eviction, connections per address);
 // backpressure (sends to a peer that never reads, pings from a client that never reads, fragment floods); HTTPS with a
-// self-signed certificate (openssl).
+// self-signed certificate (openssl). The relay of the single-threaded build (/relay, relay.mjs): the same token, Origin,
+// Host and access key checks, open/data/credit/close against an echo server, names resolved by the server, every
+// refused range (also through a name resolving to 127.0.0.1) and port, oversize messages, the upload window, the
+// download window (credits), streams per session, per address and in all, the idle timeout, CLOSE and a closed
+// WebSocket releasing the TCP connections, protocol violations.
 // Exit status 0 when every check passes. Run it under the machine's memory cap (_tools/memcap.sh).
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,6 +29,7 @@ import { connect as tlsConnect } from 'node:tls';
 import { blockedReason, EgressPolicy, parsePorts } from './egress.mjs';
 import { checkConfig, clientKey, parseArgs, startServer } from './server.mjs';
 import { AF, E, EAI, MSG, ProxySession, SOCK, decodeSockaddr, encodeSockaddr } from './socket_proxy.mjs';
+import { MAX_DATA, RelaySession, WINDOW, parseRelayReply, relayMessage } from './relay.mjs';
 import { decodeServerFrames, encodeClientFrame } from './websocket.mjs';
 
 const verbose = process.argv.includes('--verbose');
@@ -250,7 +255,14 @@ function testConfigPolicy() {
   check('config: --trust-proxy with a key', run(['--trust-proxy'], { CPP_HTML_ACCESS_KEY: 'k'.repeat(24) }).errors.length === 0);
   check('clientKey: IPv6 by /64, IPv4-mapped as IPv4', clientKey('2001:db8:1:2:aaaa::1') === clientKey('2001:db8:1:2:bbbb::2') &&
         clientKey('2001:db8:1:2::1') !== clientKey('2001:db8:1:3::1') && clientKey('::ffff:192.0.2.7') === '192.0.2.7');
-  check('config: non-loopback without TLS gets the secure-context note', run(['--host', '0.0.0.0', '--public']).warnings.some((w) => /secure context/.test(w)));
+  const plainHttp = run(['--host', '0.0.0.0'], { CPP_HTML_ACCESS_KEY: 'k'.repeat(24) }).warnings;
+  check('config: non-loopback plain HTTP warns that the key and token travel in clear, and names the single-threaded build',
+        plainHttp.some((w) => /WARNING: plain HTTP/.test(w) && /access key/.test(w) && /token/.test(w)) &&
+        plainHttp.some((w) => /single-threaded/.test(w)), plainHttp);
+  check('config: plain HTTP to other machines still needs a key or --public', run(['--host', '0.0.0.0']).errors.length > 0 &&
+        run(['--allowed-host', 'browser.example.com']).errors.length > 0);
+  check('config: HTTPS has no plain-HTTP warning', !run(['--host', '0.0.0.0', '--cert', 'c.pem', '--key', 'k.pem'], { CPP_HTML_ACCESS_KEY: 'k'.repeat(24) })
+        .warnings.some((w) => /plain HTTP/.test(w)));
 }
 
 async function testStatic(srv) {
@@ -727,8 +739,246 @@ async function testAccessKey(srv) {
   const ws2 = await ws(srv, { cookie });
   check('access key: a WebSocket with it and the token opens', ws2.status === 101, ws2.status);
   ws2.sock?.destroy();
+  const r1 = await rws(srv);
+  check('access key: the relay without it is refused', r1.status === 401, r1.status);
+  r1.sock?.destroy();
+  const r2 = await rws(srv, { cookie });
+  check('access key: the relay with it and the token opens', r2.status === 101, r2.status);
+  r2.sock?.destroy();
   for (let i = 0; i < 10; ++i) await form('another wrong key!');
   check('access key: guessing is rate limited', (await form(key)).status === 429);
+}
+
+// --- the relay (/relay) ---------------------------------------------------------------------------------------------------
+const relayPath = (srv, token = srv.tokenForTests()) => `/relay?token=${token}`;
+const rws = (srv, o = {}) => ws(srv, { path: relayPath(srv), ...o });
+// The next relay message of stream `id` (of any stream when id is null) matching `type`, other messages kept in order.
+async function relayNext(c, id, type, ms = 4000) {
+  c.relayKept ??= [];
+  const match = (m) => (id === null || m.id === id) && (!type || m.type === type);
+  const i = c.relayKept.findIndex(match);
+  if (i >= 0) return c.relayKept.splice(i, 1)[0];
+  const until = Date.now() + ms;
+  for (;;) {
+    const f = await c.nextFrame(Math.max(1, until - Date.now()));
+    if (!f) return null;
+    if (f.opcode === 0x8) { c.relayKept.push({ type: 'close', code: f.payload.length >= 2 ? f.payload.readUInt16BE(0) : 1005 }); if (type === 'close') return c.relayKept.pop(); continue; }
+    if (f.opcode !== 0x2) continue;
+    const m = parseRelayReply(f.payload);
+    if (match(m)) return m;
+    c.relayKept.push(m);
+  }
+}
+const relayClose = async (c, ms = 3000) => relayNext(c, null, 'close', ms);
+// OPEN and wait for OPENED or END.
+async function relayOpen(c, id, host, port, ms) {
+  c.send(0x2, relayMessage.open(id, host, port));
+  const until = Date.now() + (ms ?? 6000);
+  for (;;) {
+    const m = await relayNext(c, id, null, Math.max(1, until - Date.now()));
+    if (!m || m.type === 'opened' || m.type === 'end') return m;
+    c.relayKept.push(m);
+  }
+}
+
+async function testRelayAuth(srv) {
+  const good = await rws(srv);
+  check('relay: right token, Origin and Host -> 101', good.status === 101, good.status);
+  good.sock.destroy();
+  const t = srv.tokenForTests();
+  const cases = {
+    'wrong token': { path: relayPath(srv, 'A'.repeat(t.length)) }, 'no token': { path: '/relay' }, 'token prefix': { path: relayPath(srv, t.slice(0, -1)) },
+    'wrong Origin': { origin: 'http://evil.example' }, 'no Origin': { origin: null }, 'null Origin': { origin: 'null' },
+    'Origin of another port': { origin: `http://127.0.0.1:${srv.port + 1}` },
+    'wrong Host': { host: `rebound.example:${srv.port}`, origin: `http://rebound.example:${srv.port}` },
+    'Origin host differs from Host': { origin: `http://localhost:${srv.port}` },
+    'forwarded WebSocket without --trust-proxy': { extraHeaders: 'X-Forwarded-For: 203.0.113.9\r\n' },
+    'another path': { path: `/relay/x?token=${t}` },
+  };
+  for (const [name, o] of Object.entries(cases)) {
+    const c = await rws(srv, o);
+    check(`relay refused: ${name}`, c.status >= 400 && c.status < 500, c.status);
+    c.sock?.destroy();
+  }
+}
+
+async function testRelay(srv, echo) {
+  const { accounting } = srv.internalsForTests();
+  const c = await rws(srv);
+  check('relay session opens', c.status === 101);
+  const before = echo.conns.size;
+  const o = await relayOpen(c, 1, '127.0.0.1', echo.port);
+  check('relay: OPEN an address -> OPENED with the address connected to', o && o.type === 'opened' && o.address === '127.0.0.1' && o.port === echo.port && o.family === 4, o);
+  await sleep(50);
+  check('relay: the server made the TCP connection', echo.conns.size === before + 1, [before, echo.conns.size]);
+  c.send(0x2, relayMessage.data(1, Buffer.from('hello relay')));
+  const ack = await relayNext(c, 1, 'ack');
+  check('relay: DATA is acknowledged once written (ACK n)', ack && ack.n === 11, ack);
+  const back = await relayNext(c, 1, 'data');
+  check('relay: the peer\'s bytes come back as DATA', back && back.data.toString() === 'hello relay', back && back.data.toString());
+  c.send(0x2, relayMessage.credit(1, 11));
+  // A name: resolved by the server (localhost: --allow-private here).
+  const n = await relayOpen(c, 2, 'localhost', echo.port);
+  check('relay: OPEN a name -> resolved and connected by the server', n && n.type === 'opened' && (n.address === '127.0.0.1' || n.address === '::1'), n);
+  const bad = await relayOpen(c, 3, 'no-such-host.invalid', 443);
+  check('relay: an unknown name -> END with an EAI code (< 0)', bad && bad.type === 'end' && bad.code < 0, bad);
+  const odd = await relayOpen(c, 4, 'a b/c', 443);
+  check('relay: a name with other characters -> END EAI_NONAME, no lookup', odd && odd.type === 'end' && odd.code === EAI.NONAME, odd);
+  const refused = await relayOpen(c, 5, '127.0.0.1', 1);
+  check('relay: a refused connection -> END ECONNREFUSED', refused && refused.type === 'end' && refused.code === E.ECONNREFUSED, refused);
+  for (const id of [3, 4, 5]) c.send(0x2, relayMessage.close(id));
+  // A peer that answers and closes: its bytes, then END 0.
+  const once = createTcpServer((k) => { k.on('error', () => {}); k.end('goodbye'); });
+  await new Promise((r) => once.listen(0, '127.0.0.1', r));
+  await relayOpen(c, 6, '127.0.0.1', once.address().port);
+  const last = await relayNext(c, 6, 'data');
+  const eof = await relayNext(c, 6, 'end');
+  check('relay: the peer\'s last bytes, then END 0', last && last.data.toString() === 'goodbye' && eof && eof.code === 0, [last && last.data.toString(), eof]);
+  c.send(0x2, relayMessage.close(6));
+  once.close();
+  // CLOSE closes the TCP connection.
+  const open = echo.conns.size;
+  c.send(0x2, relayMessage.close(1));
+  await sleep(200);
+  check('relay: CLOSE closes the TCP connection', echo.conns.size === open - 1, [open, echo.conns.size]);
+  c.send(0x2, relayMessage.data(1, Buffer.from('after close')));  // ignored: no such stream
+  await sleep(50);
+  check('relay: DATA for a closed stream is ignored, the session stays', !c.closed);
+  // Closing the WebSocket closes every connection of the session and releases its places.
+  c.sock.destroy();
+  await sleep(300);
+  check('relay: a closed WebSocket closes its TCP connections', echo.conns.size === before, [before, echo.conns.size]);
+  check('relay: and releases their places', accounting.total === 0, accounting.total);
+  // Protocol violations close the session with 1008.
+  for (const [name, frames] of [
+    ['a reused stream id', [relayMessage.open(9, '127.0.0.1', echo.port), relayMessage.open(9, '127.0.0.1', echo.port)]],
+    ['an unknown message type', [Buffer.from([77, 1, 0, 0, 0])]],
+    ['a short message', [Buffer.from([1, 2])]],
+  ]) {
+    const k = await rws(srv);
+    for (const f of frames) k.send(0x2, f);
+    const cl = await relayClose(k);
+    check(`relay: ${name} closes the session (1008)`, cl && cl.code === 1008, cl);
+    k.sock.destroy();
+  }
+  const tx = await rws(srv);
+  tx.send(0x1, Buffer.from('text'));
+  const tc = await relayClose(tx);
+  check('relay: a text message closes the session (1008)', tc && tc.code === 1008, tc);
+  tx.sock.destroy();
+  await sleep(100);
+}
+
+// The egress policy (default: ports 80 and 443 of public addresses) on the addresses the server resolved or was given.
+async function testRelayEgress(srv) {
+  const c = await rws(srv);
+  let id = 100;
+  const refusedOpen = async (host, port) => { const m = await relayOpen(c, ++id, host, port); c.send(0x2, relayMessage.close(id)); return m; };
+  for (const port of [443, 80]) {
+    const m = await refusedOpen('localhost', port);
+    check(`relay egress: localhost:${port} (resolved to loopback by the server) -> EACCES`, m && m.type === 'end' && m.code === E.EACCES, m);
+  }
+  for (const a of ['10.0.0.1', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '127.0.0.1', '127.1.2.3', '0.0.0.0', '224.0.0.1',
+                   '255.255.255.255', '192.0.2.1', '198.18.0.1', '198.51.100.7', '203.0.113.5', '240.0.0.1', '192.0.0.8', '192.88.99.1']) {
+    const m = await refusedOpen(a, 443);
+    check(`relay egress refuses ${a}:443`, m && m.type === 'end' && m.code === E.EACCES, m);
+  }
+  for (const a of ['::1', '::', 'fe80::1', 'fc00::1', 'fd00::1', '::ffff:127.0.0.1', '::ffff:169.254.169.254', '64:ff9b::7f00:1', '2002:7f00:1::1',
+                   'ff02::1', '::127.0.0.1', '2001:db8::1', '2001::1']) {
+    const m = await refusedOpen(a, 443);
+    check(`relay egress refuses [${a}]:443`, m && m.type === 'end' && m.code === E.EACCES, m);
+  }
+  for (const port of [22, 25, 8080, 6379, 0, 65535]) {
+    const m = await refusedOpen('93.184.215.14', port);
+    check(`relay egress refuses port ${port} of a public address`, m && m.type === 'end' && m.code === E.EACCES, m);
+  }
+  const s = [...srv.internalsForTests().sessions][0];
+  check('relay egress: refusals are counted', s && s.stats.blocked >= 30, s && s.stats.blocked);
+  c.sock.destroy();
+  await sleep(100);
+}
+
+// Streams per session (4), per address (6) and in all (7); sessions per address (2, shared with the proxy); the idle
+// timeout (1 s); oversize messages (64 KB).
+async function testRelayLimits(srv, echo) {
+  const { accounting } = srv.internalsForTests();
+  const a = await rws(srv);
+  for (let i = 1; i <= 4; ++i) await relayOpen(a, i, '127.0.0.1', echo.port);
+  const fifth = await relayOpen(a, 5, '127.0.0.1', echo.port);
+  check('relay: streams per session: the fifth -> END EMFILE', fifth && fifth.type === 'end' && fifth.code === E.EMFILE, fifth);
+  a.send(0x2, relayMessage.close(1));
+  await sleep(100);
+  const again = await relayOpen(a, 6, '127.0.0.1', echo.port);
+  check('relay: a closed stream frees its place', again && again.type === 'opened', again);
+  const b = await rws(srv);
+  check('relay: a second session from the address', b.status === 101, b.status);
+  const third = await rws(srv);
+  check('relay: sessions per address (shared with the proxy): the third is refused', third.status === 429, third.status);
+  third.sock?.destroy();
+  await relayOpen(b, 1, '127.0.0.1', echo.port);
+  await relayOpen(b, 2, '127.0.0.1', echo.port);
+  const perIp = await relayOpen(b, 3, '127.0.0.1', echo.port);
+  check('relay: streams per address -> END EMFILE', perIp && perIp.type === 'end' && perIp.code === E.EMFILE && accounting.total === 6, [perIp, accounting.total]);
+  // Idle timeout (1 s): a silent peer ends with ETIMEDOUT.
+  echo.silent = true;
+  b.send(0x2, relayMessage.close(3));
+  b.send(0x2, relayMessage.close(2));
+  await sleep(50);
+  const idle = await relayOpen(b, 4, '127.0.0.1', echo.port);
+  const t0 = Date.now();
+  b.send(0x2, relayMessage.data(4, Buffer.from('x')));
+  const end = await relayNext(b, 4, 'end', 5000);
+  check('relay: idle timeout: a silent connection ends with END ETIMEDOUT', idle && idle.type === 'opened' && end && end.code === E.ETIMEDOUT && Date.now() - t0 < 4000, [idle, end]);
+  echo.silent = false;
+  // Oversize messages (--max-message 64 KB here): 1009.
+  b.send(0x2, relayMessage.data(4, Buffer.alloc(70000)));
+  const big = await relayClose(b);
+  check('relay: an oversize message closes the session (1009)', big && big.code === 1009, big);
+  b.sock.destroy();
+  a.sock.destroy();
+  await sleep(300);
+  check('relay: every place released', accounting.total === 0 && srv.sessionCount() === 0, [accounting.total, srv.sessionCount()]);
+}
+
+// Flow control: the server sends at most WINDOW per stream before the client's credit; the upload window is enforced.
+async function testRelayFlow(srv) {
+  const flood = createTcpServer((k) => {
+    k.on('error', () => {});
+    const block = Buffer.alloc(1 << 16, 0x7a);
+    const pump = () => { while (!k.destroyed && k.write(block)) { if ((k.sent = (k.sent || 0) + block.length) > (16 << 20)) return; } };
+    k.on('drain', pump);
+    pump();
+  });
+  await new Promise((r) => flood.listen(0, '127.0.0.1', r));
+  const c = await rws(srv);
+  c.sock.on('data', () => {});
+  const o = await relayOpen(c, 1, '127.0.0.1', flood.address().port);
+  let got = 0;
+  const count = async (ms) => { for (let m; (m = await relayNext(c, 1, 'data', ms));) got += m.data.length; };
+  await count(600);
+  check('relay: without credit the server sends at most WINDOW (+ one read) per stream', o && o.type === 'opened' && got >= WINDOW && got <= WINDOW + (1 << 17), got);
+  const first = got;
+  c.send(0x2, relayMessage.credit(1, first));
+  await count(600);
+  check('relay: a credit lets more come', got > first && got <= 2 * WINDOW + (1 << 17), [first, got]);
+  c.sock.destroy();
+  // DATA larger than MAX_DATA (within the server's 4 MB message limit): a violation.
+  const k = await rws(srv);
+  await relayOpen(k, 1, '127.0.0.1', flood.address().port);
+  k.send(0x2, relayMessage.data(1, Buffer.alloc(MAX_DATA + 1)));
+  const cl = await relayClose(k);
+  check('relay: DATA larger than MAX_DATA closes the session (1008)', cl && cl.code === 1008, cl);
+  k.sock.destroy();
+  flood.close();
+  // The upload window, on a stream that never connects (its lookup never answers): more than WINDOW + MAX_DATA
+  // unacknowledged is a violation.
+  let why = null;
+  const rs = new RelaySession(() => {}, { lookup: () => {}, onViolation: (w) => { why = w; } });
+  rs.handle(relayMessage.open(1, 'example.com', 443));
+  for (let i = 0; i < 6 && !why; ++i) rs.handle(relayMessage.data(1, Buffer.alloc(MAX_DATA)));
+  check('relay: more than the upload window unacknowledged closes the session', why === 'relay upload window exceeded', why);
+  rs.close();
+  await sleep(100);
 }
 
 async function main() {
@@ -757,6 +1007,15 @@ async function main() {
     const rel = await start(['--allow-private', '--allow-ports', 'all', '--max-sockets-per-session', '4', '--max-sockets-per-ip', '8'], { lingerMs: 1500 });
     servers.push(rel);
     await testRelease(rel);
+    // The single-threaded build's relay.
+    await testRelayAuth(plain);
+    await testRelay(plain, echo);
+    await testRelayEgress(strict);
+    const relayLimits = await start(['--allow-private', '--allow-ports', 'all', '--max-sockets-per-session', '4', '--max-sockets-per-ip', '6',
+                                     '--max-sessions-per-ip', '2', '--idle-timeout', '1', '--max-message', '65536']);
+    servers.push(relayLimits);
+    await testRelayLimits(relayLimits, echo);
+    await testRelayFlow(flow);
     const conns = await start(['--host', '::', '--max-connections-per-ip', '4']).catch(() => start(['--max-connections-per-ip', '4']));
     servers.push(conns);
     await testConnectionLimit(conns);

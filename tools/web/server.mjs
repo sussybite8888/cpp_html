@@ -6,7 +6,8 @@
 //   node server.mjs                              (in a dist folder: ninja -C build-web html_web_dist)
 //
 // One port serves the page, its files and, on WebSocket upgrade, Emscripten's websocket_to_posix_proxy protocol
-// (socket_proxy.mjs), through which html_web's own network stack makes TCP connections from this machine. Safe by
+// (socket_proxy.mjs, path /: the threaded build) or the relay of the single-threaded build (relay.mjs, path /relay),
+// through which html_web's own network stack makes TCP connections from this machine. Safe by
 // default: loopback only; another address needs an access key or an explicit --public; a per-session token and an
 // Origin check on the WebSocket; Host names checked (no DNS rebinding); an egress filter (egress.mjs: ports 80 and 443
 // of public addresses, checked on the address connected to); limits on sockets, sessions, message sizes and idle time;
@@ -21,6 +22,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGzip, constants as zlibConstants } from 'node:zlib';
 import { EgressPolicy, formatIPv6, parseIPv6 } from './egress.mjs';
+import { RelaySession } from './relay.mjs';
 import { Accounting, ProxySession } from './socket_proxy.mjs';
 import { WebSocketConnection, acceptKey, checkUpgradeHeaders } from './websocket.mjs';
 
@@ -63,6 +65,9 @@ const TYPES = {
   '.otf': 'font/otf', '.ico': 'image/x-icon', '.bmp': 'image/bmp', '.avif': 'image/avif', '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 const APP_FILES = ['html_web.js', 'html_web.wasm', 'html_web.data'];
+// The single-threaded build (pages that are not cross-origin isolated: plain HTTP from another machine), served when
+// present; it loads html_web.data too.
+const ST_FILES = ['html_web_st.js', 'html_web_st.wasm'];
 const COOKIE = 'cpp_html_access';
 const WS_HIGH_WATER = 4 << 20;  // bytes queued to a WebSocket before its session stops answering recvs
 
@@ -149,8 +154,12 @@ export function checkConfig(cfg) {
                   'this machine (to the ports and addresses the egress filter allows). Prefer an access key.');
   }
   if ((exposed || namedHosts.length) && !cfg.cert && !cfg.trustProxy) {
-    warnings.push('note: browsers allow SharedArrayBuffer (which html_web needs) only in a secure context: other machines ' +
-                  'need HTTPS (--cert/--key, or a TLS reverse proxy with --trust-proxy)');
+    warnings.push('WARNING: plain HTTP to other machines: the access key, the login cookie and the session token travel ' +
+                  'unencrypted, so anyone on the network path can read them and use this server\'s relay. html_web\'s ' +
+                  'own TLS still protects the https sites it opens end to end. Prefer HTTPS (--cert/--key, or a TLS ' +
+                  'reverse proxy with --trust-proxy).');
+    warnings.push('note: without HTTPS, browsers on other machines give the page no SharedArrayBuffer, so it runs ' +
+                  'html_web\'s single-threaded build (slower page loads; the threaded build needs HTTPS or localhost)');
   }
   if (cfg.allowPrivate) warnings.push('note: --allow-private: the proxy may connect to this machine and its private networks');
   return { errors, warnings };
@@ -348,7 +357,7 @@ export async function startServer(cfg, { log: logSink } = {}) {
     if (rawPath === '/html_web.html' || rawPath === '/index.html') {
       return sendFile(req, res, join(app.dir, app.page), { 'Content-Security-Policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'none'" });
     }
-    if (APP_FILES.includes(rawPath.slice(1))) return sendFile(req, res, join(app.dir, rawPath.slice(1)));
+    if (APP_FILES.includes(rawPath.slice(1)) || ST_FILES.includes(rawPath.slice(1))) return sendFile(req, res, join(app.dir, rawPath.slice(1)));
     if (pagesRoot && rawPath.startsWith('/pages/')) {
       const file = pagesFile(rawPath);
       return file ? sendFile(req, res, file) : send(res, 404, 'not found\n');
@@ -369,7 +378,9 @@ export async function startServer(cfg, { log: logSink } = {}) {
     if (!hostOk(host)) return deny('403 Forbidden', 'Host not served');
     const url = typeof req.url === 'string' ? req.url : '';
     const q = url.indexOf('?');
-    if ((q < 0 ? url : url.slice(0, q)) !== '/') return deny('404 Not Found', 'not the bridge path');
+    // `/`: the threaded build's socket bridge (socket_proxy.mjs); `/relay`: the single-threaded build's relay (relay.mjs).
+    const path = q < 0 ? url : url.slice(0, q);
+    if (path !== '/' && path !== '/relay') return deny('404 Not Found', 'not the bridge path');
     const params = new URLSearchParams(q < 0 ? '' : url.slice(q + 1));
     if (!sameSecret(params.get('token') || '', token)) return deny('403 Forbidden', 'wrong or missing token');
     // The Origin must be this server as the browser sees it: scheme, host and port (defaults filled in) all equal.
@@ -395,16 +406,18 @@ export async function startServer(cfg, { log: logSink } = {}) {
     const ws = new WebSocketConnection(socket, head, { maxMessage: cfg.maxMessage });
     sessionsByIp.set(ip, (sessionsByIp.get(ip) || 0) + 1);
     const started = Date.now();
-    const session = new ProxySession((b) => ws.send(b), {
+    const sessionOptions = {
       policy, accounting, clientIp: ip, maxSockets: cfg.maxSocketsPerSession, idleTimeoutMs: cfg.idleTimeout * 1000,
       connectTimeoutMs: cfg.connectTimeout * 1000, lingerMs: cfg.lingerMs, log, writable: () => ws.bufferedAmount < WS_HIGH_WATER,
       flow: (blocked) => (blocked ? ws.pause('send') : ws.resume('send')),
       onViolation: (why) => { log('info', `closing the session of ${ip}: ${why}`); ws.close(1008, why); },
-    });
+    };
+    const relay = path === '/relay';
+    const session = relay ? new RelaySession((b) => ws.send(b), sessionOptions) : new ProxySession((b) => ws.send(b), sessionOptions);
     session.ws = ws;
     session.ip = ip;
     sessions.add(session);
-    log('info', `session from ${ip} opened (${sessions.size} open)`);
+    log('info', `${relay ? 'relay ' : ''}session from ${ip} opened (${sessions.size} open)`);
     ws.on('message', (data, binary) => {
       if (!binary) { session.o.onViolation('text message'); return; }
       session.handle(data);
@@ -496,7 +509,7 @@ export async function startServer(cfg, { log: logSink } = {}) {
 export async function precompress(dir) {
   const app = findApp(dir);
   if (!app) throw new Error(`no html_web files in ${dir}`);
-  for (const f of [app.page, ...APP_FILES]) {
+  for (const f of [app.page, ...APP_FILES, ...ST_FILES.filter((g) => existsSync(join(app.dir, g)))]) {
     const file = join(app.dir, f);
     await pipeline(createReadStream(file), createGzip({ level: zlibConstants.Z_BEST_COMPRESSION }), createWriteStream(`${file}.gz`));
   }

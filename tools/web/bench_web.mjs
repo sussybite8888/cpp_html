@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // bench_web.mjs: load times of html_web in headless Chrome (the web build's counterpart of tools/bench_load.py).
 //
-//   node tools/web/bench_web.mjs --build build-web [--runs 3] [--json out.json] URL...
+//   node tools/web/bench_web.mjs --build build-web [--runs 3] [--json out.json] [--host-name NAME] URL...
 //
 // Starts tools/web/server.mjs (the page, tests/pages and the socket proxy on one port; --allow-private and all ports, as
 // test_web.mjs does), takes the page address with the session token from its / redirect, opens html_web once with
 // --headless=new (never a visible window), then navigates to each URL --runs times (a fresh navigation each time, the HTTP cache as the engine
 // keeps it) and reports per URL the medians of: load (the load event), settled (load event, network idle and no frame
 // pending for 400 ms), transfers, socket round trips (recv calls through the proxy) and the bytes received. Live sites:
-// run it when the network is quiet, and compare medians. Run it under the machine's memory cap:
+// run it when the network is quiet, and compare medians. --host-name NAME opens the page as http://NAME:<port>/ (Chrome
+// maps NAME to 127.0.0.1): plain HTTP under a name that is not localhost, so the page is not cross-origin isolated and
+// runs the single-threaded build (html_web_st), as on a public server without HTTPS. Run it under the machine's memory cap:
 //   _tools/memcap.sh -m 1500 node tools/web/bench_web.mjs --build build-web https://github.com/
 
 import { spawn } from 'node:child_process';
@@ -22,12 +24,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const opts = { build: null, runs: 3, json: null, urls: [] };
+const opts = { build: null, runs: 3, json: null, hostName: null, urls: [] };
 for (let i = 2; i < process.argv.length; ++i) {
   const a = process.argv[i];
   if (a === '--build') opts.build = resolve(process.argv[++i]);
   else if (a === '--runs') opts.runs = Number(process.argv[++i]);
   else if (a === '--json') opts.json = resolve(process.argv[++i]);
+  else if (a === '--host-name') opts.hostName = process.argv[++i];
   else if (a.startsWith('--')) { console.error(`bench_web: unknown option ${a}`); process.exit(2); }
   else opts.urls.push(a);
 }
@@ -39,7 +42,8 @@ if (!opts.build || !opts.urls.length) {
 function startServer() {
   return new Promise((res, rej) => {
     const child = spawn(process.execPath, [join(HERE, 'server.mjs'), opts.build, '--port', '0', '--pages', join(ROOT, 'tests', 'pages'),
-                                           '--json', '--allow-private', '--allow-ports', 'all'],
+                                           '--json', '--allow-private', '--allow-ports', 'all',
+                                           ...(opts.hostName ? ['--allowed-host', opts.hostName, '--public'] : [])],
                         { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     let text = '';
     const timer = setTimeout(() => rej(new Error('server.mjs did not start within 60 s')), 60000);
@@ -98,13 +102,17 @@ const consoleLines = [];
 const results = {};
 try {
   server = await startServer();
-  chrome = await launchChrome({ width: 1280, height: 860, dpr: 1, extraArgs: ['--enable-features=SharedArrayBuffer'] });
+  chrome = await launchChrome({ width: 1280, height: 860, dpr: 1, extraArgs: ['--enable-features=SharedArrayBuffer',
+    // as test_web.mjs: fewer processes and no cached pages keep the run under the memory cap
+    '--renderer-process-limit=1', '--disable-site-isolation-trials', '--disable-features=Translate,MediaRouter,BackForwardCache',
+    '--js-flags=--max-old-space-size=256', ...(opts.hostName ? [`--host-resolver-rules=MAP ${opts.hostName} 127.0.0.1`] : [])] });
   const page = await chrome.newPage();
   await page.send('Page.enable');
   await page.send('Runtime.enable');
   page.on('Runtime.consoleAPICalled', (e) => consoleLines.push(`${e.type}: ${e.args.map((a) => a.value ?? a.description).join(' ')}`));
   page.on('Runtime.exceptionThrown', (e) => consoleLines.push(`exception: ${e.exceptionDetails.exception?.description || e.exceptionDetails.text}`));
-  const address = await pageAddress(server.info.url);
+  let address = await pageAddress(server.info.url);
+  if (opts.hostName) { const u = new URL(address); u.hostname = opts.hostName; address = u.href; }
   await page.send('Page.navigate', { url: `${address}&viewport=1280x720&chrome=0` });
   for (const t0 = Date.now(); (await state(page).catch(() => ({}))).bridge !== 'open';) {
     if (Date.now() - t0 > 60000) throw new Error(`html_web did not start within 60 s: ${JSON.stringify(await state(page).catch((e) => String(e)))}`);
@@ -114,7 +122,7 @@ try {
     const runs = [];
     for (let i = 0; i < opts.runs; ++i) runs.push(await navigateAndTime(page, url));
     const m = (k) => median(runs.map((r) => r[k]));
-    results[url] = { loadMs: m('loadMs'), settledMs: m('settledMs'), transfers: m('transfers'), roundTrips: m('roundTrips'),
+    results[url] = { build: (await state(page)).build ?? null, loadMs: m('loadMs'), settledMs: m('settledMs'), transfers: m('transfers'), roundTrips: m('roundTrips'),
                      bytes: m('bytes'), runs };
     console.log(`${url}  load ${m('loadMs')} ms  settled ${m('settledMs')} ms  transfers ${m('transfers')}  round trips ${m('roundTrips')}  ` +
                 `bytes ${m('bytes')}  (${runs.map((r) => r.loadMs).join(', ')})`);

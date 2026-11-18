@@ -77,6 +77,21 @@ const NODE_ERRNO = {
 };
 export const errnoOf = (err) => NODE_ERRNO[err?.code] ?? E.EIO;
 
+// The EAI_* code (musl numbering) for a failed dns.lookup.
+export const lookupErrorCode = (err) => ({ ENOTFOUND: EAI.NONAME, ENODATA: EAI.NONAME, EAI_AGAIN: EAI.AGAIN, ETIMEOUT: EAI.AGAIN,
+  EAI_FAIL: EAI.FAIL, EAI_MEMORY: EAI.MEMORY, EAI_FAMILY: EAI.FAMILY, EAI_NODATA: EAI.NONAME, EAI_NONAME: EAI.NONAME }[err?.code] ?? EAI.FAIL);
+
+// A host name a lookup may be asked for: letters, digits, dots, hyphens and underscores, at most 253 characters.
+export const lookupableName = (name) => typeof name === 'string' && name.length <= 253 && /^[A-Za-z0-9._-]+$/.test(name);
+
+// A TCP connection to an address literal (family 4 or 6) that the egress policy allowed. net never resolves anything
+// here: the lookup it would use refuses.
+export function connectLiteral(address, port, family) {
+  const sock = new Socket({ allowHalfOpen: true });
+  sock.connect({ host: address, port, family, lookup: (_h, _o, cb) => cb(Object.assign(new Error('no lookups here'), { code: 'EACCES' })) });
+  return sock;
+}
+
 // Minimum reply sizes per function (the client's result struct), for error replies.
 const MIN_REPLY = { [MSG.SOCKETPAIR]: RESULT_HEADER + 8, [MSG.ACCEPT]: RESULT_HEADER + 4, [MSG.GETSOCKNAME]: RESULT_HEADER + 4,
   [MSG.GETPEERNAME]: RESULT_HEADER + 4, [MSG.RECVFROM]: RESULT_HEADER + 8, [MSG.GETADDRINFO]: GAI_RESULT };
@@ -357,7 +372,7 @@ export class ProxySession {
     s.state = 'connecting';
     s.connectCall = callId;
     s.peer = a;
-    const sock = new Socket({ allowHalfOpen: true });
+    const sock = connectLiteral(a.address, a.port, a.family === AF.INET6 ? 6 : 4);
     s.sock = sock;
     s.connectTimer = setTimeout(() => { this.finishConnect(s, -1, E.ETIMEDOUT); sock.destroy(); }, this.o.connectTimeoutMs);
     sock.once('connect', () => {
@@ -388,9 +403,6 @@ export class ProxySession {
     });
     sock.on('close', () => { s.eof = true; this.settleUnsent(s); this.serveRecvs(s); this.failSends(s, E.EPIPE); });
     sock.on('drain', () => this.drainSends(s));
-    // An address literal: net never resolves it; the lookup below is never asked, and refuses if it were.
-    sock.connect({ host: a.address, port: a.port, family: a.family === AF.INET6 ? 6 : 4,
-                   lookup: (_h, _o, cb) => cb(Object.assign(new Error('no lookups here'), { code: 'EACCES' })) });
   }
 
   finishConnect(s, ret, errno) {
@@ -666,7 +678,7 @@ export class ProxySession {
     const literal = isIPv4(node) ? 4 : isIPv6(node.replace(/%.*$/, '')) ? 6 : 0;
     if (literal) return answer([{ address: node.replace(/%.*$/, ''), family: literal }]);
     if (flags & AI.NUMERICHOST) return fail(EAI.NONAME);
-    if (node.length > 253 || !/^[A-Za-z0-9._-]+$/.test(node)) return fail(EAI.NONAME);
+    if (!lookupableName(node)) return fail(EAI.NONAME);
     if (this.lookups >= this.o.maxLookups) return fail(EAI.AGAIN);
     if (!this.hold()) return;
     ++this.lookups;
@@ -675,11 +687,7 @@ export class ProxySession {
     const timer = setTimeout(() => finish(() => fail(EAI.AGAIN)), this.o.lookupTimeoutMs);
     this.o.lookup(node, { all: true, family: family === AF.INET ? 4 : family === AF.INET6 ? 6 : 0, order: 'verbatim' }, (err, addresses) => {
       finish(() => {
-        if (err) {
-          const code = { ENOTFOUND: EAI.NONAME, ENODATA: EAI.NONAME, EAI_AGAIN: EAI.AGAIN, ETIMEOUT: EAI.AGAIN, EAI_FAIL: EAI.FAIL,
-                         EAI_MEMORY: EAI.MEMORY, EAI_FAMILY: EAI.FAMILY, EAI_NODATA: EAI.NONAME, EAI_NONAME: EAI.NONAME }[err.code] ?? EAI.FAIL;
-          return fail(code);
-        }
+        if (err) return fail(lookupErrorCode(err));
         answer(addresses);
       });
     });
