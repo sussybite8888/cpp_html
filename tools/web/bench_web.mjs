@@ -81,6 +81,9 @@ const state = async (page) => JSON.parse((await evaluate(page, "(() => { try { r
 
 async function navigateAndTime(page, address, timeoutMs = 120000) {
   const before = (await state(page)).network || {};
+  // The page's long tasks (over 50 ms on its main thread: script, layout, painting and, in html_web_st, the network).
+  await evaluate(page, `(() => { if (!window.__longTasks) { window.__longTasks = []; new PerformanceObserver((l) => {
+    for (const e of l.getEntries()) window.__longTasks.push(e.duration); }).observe({ type: 'longtask' }); } window.__longTasks.length = 0; })()`);
   const t0 = Date.now();
   await evaluate(page, `Module.ccall('cpp_html_navigate', null, ['string'], [${JSON.stringify(address)}])`);
   let loadMs = null, s = {}, quietSince = 0;
@@ -93,7 +96,8 @@ async function navigateAndTime(page, address, timeoutMs = 120000) {
     await sleep(25);
   }
   const n = s.network || {};
-  return { loadMs, settledMs: quietSince ? quietSince - t0 : null, transfers: (n.transfers ?? 0) - (before.transfers ?? 0),
+  const longTasks = await evaluate(page, 'window.__longTasks.slice()');
+  return { longTasks: longTasks.length, longestTaskMs: longTasks.length ? Math.round(Math.max(...longTasks)) : 0, loadMs, settledMs: quietSince ? quietSince - t0 : null, transfers: (n.transfers ?? 0) - (before.transfers ?? 0),
            roundTrips: (n.recvRoundTrips ?? 0) - (before.recvRoundTrips ?? 0), bytes: (n.bytes ?? 0) - (before.bytes ?? 0),
            title: s.title };
 }
@@ -125,10 +129,10 @@ try {
     const runs = [];
     for (let i = 0; i < opts.runs; ++i) runs.push(await navigateAndTime(page, url));
     const m = (k) => median(runs.map((r) => r[k]));
-    results[url] = { build: (await state(page)).build ?? null, loadMs: m('loadMs'), settledMs: m('settledMs'), transfers: m('transfers'), roundTrips: m('roundTrips'),
+    results[url] = { build: (await state(page)).build ?? null, longTasks: m('longTasks'), longestTaskMs: m('longestTaskMs'), loadMs: m('loadMs'), settledMs: m('settledMs'), transfers: m('transfers'), roundTrips: m('roundTrips'),
                      bytes: m('bytes'), runs };
     console.log(`${url}  load ${m('loadMs')} ms  settled ${m('settledMs')} ms  transfers ${m('transfers')}  round trips ${m('roundTrips')}  ` +
-                `bytes ${m('bytes')}  (${runs.map((r) => r.loadMs).join(', ')})`);
+                `bytes ${m('bytes')}  long tasks ${m('longTasks')} (longest ${m('longestTaskMs')} ms)  (${runs.map((r) => r.loadMs).join(', ')})`);
   }
 } catch (e) {
   console.error(`bench_web: ${e && e.stack || e}`);
