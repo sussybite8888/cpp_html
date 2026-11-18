@@ -12,9 +12,10 @@
 //   -Wl,--wrap=emscripten_websocket_new -Wl,--wrap=emscripten_websocket_set_onmessage_callback_on_thread
 //   -Wl,--wrap=emscripten_websocket_send_binary
 // Without them nothing here is called and the client keeps its WebSocket on the main thread (socketBridgeOnOwnThread).
+// The single-threaded build (html_web_st) has no bridge client: its network is network_thread_web_st.cpp's relay.
 #include "browser/web/web_bridge.h"
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(__EMSCRIPTEN_PTHREADS__)
 
 #include <emscripten.h>
 #include <emscripten/console.h>
@@ -154,4 +155,4 @@ std::string socketBridgeThreadState() {
 
 }  // namespace web::browser
 
-#endif  // __EMSCRIPTEN__
+#endif  // __EMSCRIPTEN__ && __EMSCRIPTEN_PTHREADS__

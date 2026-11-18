@@ -292,10 +292,11 @@ the JS `WebAssembly` object stays unexposed inside the engine (QuickJS has none)
 ```
 emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DCPP_HTML_BUILD_TESTS=OFF \
       -DCPP_CANVAS_DIR=$PWD/third_party/cpp_canvas
-ninja -C build-web html_web
+ninja -C build-web html_web                    # the threaded build
+ninja -C build-web html_web_st                 # the single-threaded build (a second configuration in build-web/st)
 node tools/web/server.mjs build-web            # prints the address to open (add ?url=<address> to open a page)
 node tools/web/test_server.mjs                 # the server and proxy without a browser (ctest html_web_server)
-node tools/web/test_web.mjs --build build-web  # headless Chrome (ctest html_web_browser)
+node tools/web/test_web.mjs --build build-web  # headless Chrome (ctest html_web_browser); --threads 0: html_web_st
 ninja -C build-web html_web_dist               # build-web/dist: copy to a server, run `node server.mjs` (needs
                                                # -DCPP_HTML_WEB_FONTS=open)
 ```
@@ -369,6 +370,43 @@ bridge client with `--wrap` for `emscripten_websocket_new`, its onmessage regist
 page's scripts cannot rewrite its URL, so main.cpp builds the URL itself. Without the parameters, or while the bridge is down, http(s) loads fail
 with an error page.
 
+**The single-threaded build (html_web_st).** SharedArrayBuffer, and so any pthread, exists only on a cross-origin
+isolated page, and COOP/COEP isolate a page only in a secure context (HTTPS, or localhost). Served over plain HTTP to
+another machine (`http://203.0.113.5:8000/`, `http://browser.example.com/`), the threaded module cannot start. So the
+same sources are built a second time without `-pthread` (`__EMSCRIPTEN_PTHREADS__` undefined; a second configuration of
+the tree in `<build>/st` with `CPP_HTML_WEB_SINGLE_THREAD=ON`, an ExternalProject of `apps/html_web/CMakeLists.txt` built
+after html_web, whose `html_web_st.{js,wasm}` are copied next to html_web's) and shell.html loads `html_web_st.js` when
+`crossOriginIsolated` is false (or with `?threads=0`); a small label in the bar says which build runs and, in its
+tooltip, why. It links the same `--preload-file` options, so its package is byte for byte `html_web.data`
+(`cmake/web/copy_st.cmake` checks it) and the page's `locateFile` loads that one: the 23 MB of fonts and certificates are
+shipped once. It uses plain ArrayBuffer memory growth (no `GROWABLE_ARRAYBUFFERS`), `-sENVIRONMENT=web`.
+- What threads did, the main thread does without blocking. The engine already ran there. The worker pool has no
+  threads (src/base/worker_pool.cpp), and an item posted with a reply loop runs as a task of its own on that loop,
+  work and reply together, so the caller's task stays short and WebHost::tick's budget is checked between them
+  (the only user is the JPEG decoder; `waitForIdle()` has nothing to wait for). Synchronous http(s) loads fail on the
+  main thread as in the threaded build.
+- The network (`src/loader/http/network_thread_web_st.cpp`) is the native design: one curl_multi (priority, 6 per
+  host, 32 at once; the multi handle shares connections, DNS and TLS sessions, so keep-alive works across all
+  transfers, unlike the threaded build's per-thread caches), run by `curl_multi_perform` from browser tasks: when a
+  relay message arrives (coalesced through a MessageChannel), when a transfer is submitted or cancelled, and when
+  curl's timer is due (setTimeout). A pump stops handing bytes to curl after 6 ms and asks for another, so TLS and the
+  sinks never hold the main thread long; the sinks only post to the engine's loop, which WebHost::tick runs within its
+  frame budget. cancel() removes the transfer from the multi handle at once (no sink call follows); timeouts are
+  curl's `CURLOPT_TIMEOUT_MS` (CURLE_OPERATION_TIMEDOUT), redirects stay the loader's, errors are curl's codes and texts.
+- curl's sockets are streams of the server's relay. html_web_st links `--wrap` for connect, send, recv, poll and
+  getsockopt: the opensocket callback takes a descriptor of Emscripten's socket emulation that is never connected (it
+  only provides the number) and records the transfer's URL host (curl follows no redirects and uses no proxy, so the
+  connection a transfer opens is to its own host; the address getaddrinfo gave curl is Emscripten's placeholder);
+  connect sends OPEN and returns EINPROGRESS; poll reports the stream readable (bytes, the end or an error), writable
+  (connected, upload window open) or in error; getsockopt(SO_ERROR) gives the server's errno, so connection failures,
+  egress refusals (EACCES) and the server's connect timeout reach curl as CURLE_COULDNT_CONNECT, and a name the server
+  could not resolve is reported as CURLE_COULDNT_RESOLVE_HOST, as the threaded build reports both; recv and send move
+  bytes between curl and the stream's queues in JavaScript (Module.htmlWebRelay), which hold at most the 1 MB window
+  per stream; closesocket sends CLOSE. HTTP/2 is not built here either (nghttp2 would now be possible: one multi
+  handle drives every connection). The relay's WebSocket goes to the page's own origin (`ws://<host>/relay?token=`,
+  `wss://` over https); if it closes (the server restarted, an idle session was evicted) the next request opens it
+  again (at most every 3 s), unlike the threaded bridge, which cannot reconnect.
+
 **The server and the proxy.** `tools/web/server.mjs` (Node 20 or later, Node's built-in modules only, so a dist folder
 runs without `npm install`) serves the page and its files and, on WebSocket upgrades on the same port, is the proxy.
 `websocket.mjs` is the part of RFC 6455 it needs (handshake, masking required, fragmentation with control frames between
@@ -406,8 +444,25 @@ lowest free from 64), not the server's descriptors; a shutdown during a connect 
 transfers stop at once; getsockopt's value follows the reply header, where the bridge client reads it (the C proxy puts an
 `option_len` field there, which the client then reads as the value).
 
+**The relay.** `tools/web/relay.mjs` serves html_web_st on the WebSocket path `/relay`, after the same checks as the
+proxy (token, Origin, Host, access key, sessions per address and in all). One WebSocket per page carries every TCP
+connection as a stream; binary messages are a type byte, the stream id (uint32 LE) and fields. Client to server: OPEN
+(port, host name or address literal), DATA (at most 256 KB), CLOSE, CREDIT (bytes consumed). Server to client: OPENED
+(the address connected to), DATA (64 KB pieces), END (0: the peer finished; an errno in musl numbering; a negative EAI_*
+code: the name did not resolve), ACK (bytes written to the peer). Flow control is by credit both ways: the server
+sends at most 1 MB per stream beyond the client's credits and stops reading that peer until more come; the client
+sends at most 1 MB per stream not yet acknowledged (more is a protocol violation), so no stream holds up another and
+neither side buffers without bound; the server also stops reading peers while more than 4 MB wait to go to the
+client. The server resolves names itself (`dns.lookup`, 10 s, at most 16 at once per session, more wait), applies the
+egress policy to every address the name resolved to, and connects to an allowed one as a literal (IPv4 first, the
+next on failure; 30 s for lookup and connect together). Limits are the proxy's and shared with it (`Accounting`):
+streams per session (64), per client address (128) and in all (1024), a closed stream's unsent bytes get 10 s, idle
+connections close after 300 s (END ETIMEDOUT), unsent bytes in all 64 MB (END ENOBUFS); a closed WebSocket closes
+every connection of its session. An unknown message type, a reused stream id, a short message, too much
+unacknowledged data or a text message closes the session with 1008.
+
 **Security.** On a server, the proxy is a TCP relay from the server's own network for whoever can use the page, so
-server.mjs is safe by default, locally and deployed:
+server.mjs is safe by default, locally and deployed (the relay of html_web_st has every protection listed here):
 - It listens on 127.0.0.1. Any other address must be asked for (`--host`) and then needs an access key
   (`CPP_HTML_ACCESS_KEY`, `--access-key-file`, or `--access-key`, at least 16 characters) or an explicit `--public`, which
   prints a warning; otherwise it does not start. The same holds for a loopback server that names public host names for
@@ -440,10 +495,16 @@ server.mjs is safe by default, locally and deployed:
   stops reading calls, until the WebSocket drains. HTTP headers must arrive within 10 s and whole requests within 15 s
   (checked every second); a client that does not read the error answer is cut off a second later. Ten wrong access keys
   lock an address out for ten minutes (the oldest of more than 10,000 such records are dropped first).
-- Static files: a fixed list (`/`, `/html_web.html` or `/index.html`, `/html_web.{js,wasm,data}`, and `/pages/` with
+- Static files: a fixed list (`/`, `/html_web.html` or `/index.html`, `/html_web.{js,wasm,data}`, `/html_web_st.{js,wasm}`
+  when present, and `/pages/` with
   `--pages` for tests); `/pages/` paths are decoded one segment at a time and refused when a segment is empty, `.`, `..`,
   hidden or holds `/`, `\`, NUL or `:`, and the real path must stay inside the directory. Responses carry COOP same-origin,
   COEP require-corp, CORP same-origin, nosniff and no-referrer; `.gz` copies are served to browsers that accept gzip.
+- Plain HTTP to other machines (no `--cert`, no `--trust-proxy`) is allowed with the same key-or-`--public` rule, and
+  prints a warning: the access key (when it is typed in), the login cookie and the session token cross the network
+  unencrypted, so anyone on the path can take them and use the relay as the visitor could, and sees the names of the
+  sites opened and the contents of plain-http sites. html_web's own TLS keeps https sites encrypted end to end between
+  the page and the site; the server never sees their contents either way.
 - HTTPS: SharedArrayBuffer needs a secure context, which on anything but localhost means HTTPS: `--cert`/`--key` serve
   HTTPS and the WebSocket as wss on the same port; behind a TLS reverse proxy, `--trust-proxy` takes the client address and
   scheme from X-Forwarded-For/-Proto (from loopback peers only) and needs an access key or `--public`. A server started
@@ -460,6 +521,12 @@ point of the service and what `--public`'s warning says; limits keep one client 
 descriptors, and buffers stay bounded when a client or a peer stops reading); (4) hostile servers the page connects to
 (bytes are relayed, never parsed; read buffers are bounded). Behind `--trust-proxy` the connection limit is the reverse
 proxy's job (all its connections come from loopback).
+Plain HTTP adds (5) anyone on the network path between a visitor and the server: they can read the key, cookie and
+token and so act as that visitor (use the relay within its egress policy and limits; not reach anything a visitor
+cannot), see which names are opened, and read or alter plain-http traffic and the page and module themselves (a
+modified page could, for example, show a fake site; https sites opened inside html_web keep their end-to-end TLS, but a
+tampered module could defeat it). Over HTTPS (or a TLS reverse proxy) none of this applies, which is why the dist README
+recommends it; the relay's server-side protections are the same in both cases.
 Not covered: TLS is html_web's own, end to end, so the server sees destinations but not https contents; there is no
 per-user accounting or rate limiting of bandwidth; local users of the server machine can reach the loopback port (the
 token keeps their browser pages out, not their own programs).
@@ -469,7 +536,7 @@ in a dist folder serves that folder; both print the address to open and never op
 with the session's `proxy` and `token` parameters (other parameters are kept). Page URL parameters: `proxy`, `token`, `url`
 (open a page), `viewport=<w>x<h>` (fixed canvas size), `chrome=0` (no toolbar), `reference=1` (html_render's settings:
 hidden scrollbars, seeded randomness), `log=info`. `ninja html_web_dist` writes `<build>/dist`: `index.html` (the shell),
-`html_web.{js,wasm,data}` with `.gz` copies, `server.mjs` and its three modules, `README.txt` (the commands, the security
+`html_web.{js,wasm,data}` and `html_web_st.{js,wasm}` with `.gz` copies, `server.mjs` and its four modules, `README.txt` (the commands, the security
 flags, reverse-proxy examples) and `licenses/` (the fonts, curl, mbedTLS, QuickJS, brotli, the Chromium user-agent
 stylesheet, Unicode, WHATWG and webref). It runs from any directory on Linux or macOS with Node 20 or later.
 
@@ -502,7 +569,12 @@ and limits, path traversal (plain, encoded, double-encoded, backslash, NUL, hidd
 key checks, the startup policy, every proxy call against a local echo server, every refused address range on a live
 connect (and a name resolving to 127.0.0.1), blocked ports, socket, session and connection limits, waiting-call limits,
 the idle timeout, idle-session eviction, sends to a peer that never reads, pings from a client that never reads, a flood
-of empty fragments, forwarded requests without `--trust-proxy`, a client reset, HTTPS with a self-signed certificate, and that the token and key never reach the log.
+of empty fragments, forwarded requests without `--trust-proxy`, a client reset, HTTPS with a self-signed certificate, and that the token and key never reach the log;
+and the relay: its token, Origin, Host and access key checks, OPEN/DATA/ACK/CREDIT/CLOSE against an echo server, names
+resolved by the server, unknown names, refused connections, the peer's end, every refused range (also `localhost`) and
+port, streams per session, per address and in all, the idle timeout, oversize messages, the download window (a peer
+sending 16 MB stops at the window until a credit), the upload window, CLOSE and a closed WebSocket closing the TCP
+connections, and protocol violations.
 `tools/web/test_web.mjs` builds nothing: it starts server.mjs, drives Chrome with `--headless=new` over CDP and
 reads back canvas pixels and the engine's state through the exports `cpp_html_state`, `cpp_html_eval` and
 `cpp_html_frames`. It checks the proxy refusals, text on hello.html, scripts on tests/pages/js pages, nested pages,
@@ -510,4 +582,7 @@ https://example.com and the Wikipedia article on SVG with wheel scrolling, and r
 reference pages from the native html_render PNGs, sizes, load times and scroll frame times. It is the ctest
 `html_web_browser`; both are registered only in an emscripten configuration. `--dist DIR` runs a dist folder's own
 server.mjs from that folder with its default egress policy (the proxy, example.com and Wikipedia checks), `--https` with a
-self-signed certificate made for the run, `--access-key KEY` through the login page.
+self-signed certificate made for the run, `--access-key KEY` through the login page, `--host-name NAME` as NAME (Chrome
+maps it to 127.0.0.1): without `--https` that is plain HTTP under a name that is not localhost, where the page must run
+html_web_st through the relay (the `build` check: the threaded build on localhost and over HTTPS, the single-threaded
+one there or with `--threads 0`), and the proxy check covers `/relay` as well.

@@ -15,6 +15,8 @@
              font: inherit; font-size: 14px; outline: none; }
   #address:focus { border-color: #1a73e8; }
   #status { min-width: 1.2em; text-align: center; color: #5f6368; }
+  #build { color: #80868b; font-size: 11px; cursor: default; white-space: nowrap; }
+  #message { position: absolute; inset: 0; display: none; padding: 40px; color: #202124; font-size: 15px; background: #fff; }
   #view { position: relative; flex: 1; min-height: 0; }
   #canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
   #kbd { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none;
@@ -28,9 +30,11 @@
   <button id="reload" title="Reload">&#x21bb;</button>
   <input id="address" spellcheck="false" autocomplete="off" placeholder="Address">
   <span id="status" title="Network"></span>
+  <span id="build"></span>
 </div>
 <div id="view">
   <canvas id="canvas" tabindex="-1"></canvas>
+  <div id="message"></div>
   <textarea id="kbd" aria-label="page input" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
 </div>
 <script>
@@ -38,8 +42,23 @@
   // html_web's page (apps/html_web/main.cpp, docs/design/browser.md section 8). The engine paints into #canvas; this script
   // forwards the DOM input to it and shows what it reports. Page URL: ?proxy=<port>&token=<token> (tools/web/server.mjs
   // redirects / to it), ?url=<address> opens a page, ?viewport=<w>x<h> fixes the canvas size, ?reference=1 renders as
-  // html_render does.
+  // html_render does, ?threads=0 runs the single-threaded build even where the threaded one could run.
   const params = new URLSearchParams(location.search);
+
+  // Which build: the threaded html_web needs SharedArrayBuffer, which browsers give only to cross-origin isolated pages
+  // (COOP/COEP, which server.mjs sends, take effect only in a secure context: HTTPS or localhost). Elsewhere, for example
+  // plain HTTP from another machine, html_web_st runs: the same engine without threads (slower loads). Both load
+  // html_web.data (fonts and CA certificates).
+  const isolated = window.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function';
+  const threaded = isolated && params.get('threads') !== '0';
+  const buildLabel = document.getElementById('build');
+  buildLabel.textContent = threaded ? 'threads' : '1 thread';
+  buildLabel.title = threaded
+    ? 'Threaded build (html_web.js): this page is cross-origin isolated, so SharedArrayBuffer is available.'
+    : isolated ? 'Single-threaded build (html_web_st.js), as asked for with ?threads=0.'
+               : 'Single-threaded build (html_web_st.js): this page is not cross-origin isolated (served over plain HTTP from ' +
+                 'another machine, or without COOP/COEP), so the browser gives it no SharedArrayBuffer. Pages load more ' +
+                 'slowly; serve it over HTTPS (or open it on localhost) for the threaded build.';
 
   const canvas = document.getElementById('canvas'), kbd = document.getElementById('kbd'), view = document.getElementById('view');
   const address = document.getElementById('address'), status = document.getElementById('status');
@@ -73,11 +92,14 @@
     htmlWebCursor(cursor) { canvas.style.cursor = cursor; },
     htmlWebClipboard(text) { if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {}); },
     htmlWebBridge(state) {
+      const via = threaded ? 'socket proxy' : 'socket relay';
       status.textContent = ['○', '…', '●', '✕'][state] || '';
-      status.title = ['No network (open the address tools/web/server.mjs prints)', 'Connecting to the socket proxy',
-                      'Network through the socket proxy', 'The socket proxy closed'][state] || '';
+      status.title = ['No network (open the address tools/web/server.mjs prints)', `Connecting to the server's ${via}`,
+                      `Network through the server's ${via}`, `The server's ${via} closed`][state] || '';
     },
     onRuntimeInitialized() { ready = true; },
+    // The single-threaded build's package is the threaded build's html_web.data (the same files).
+    locateFile: (path, prefix) => prefix + (path === 'html_web_st.data' ? 'html_web.data' : path),
   };
 
   // The canvas follows its box at the device's pixel ratio.
@@ -168,8 +190,21 @@
     call('cpp_html_command', null, ['number'], [buttons.reload.title === 'Stop' ? 3 : 2]);
     kbd.focus();
   });
+
+  // The module: emcc's own script tag (below, kept inert) loads html_web.js; the choice above decides instead.
+  const script = document.createElement('script');
+  script.src = threaded ? 'html_web.js' : 'html_web_st.js';
+  script.async = true;
+  script.onerror = () => {
+    const message = document.getElementById('message');
+    message.textContent = threaded ? 'html_web.js could not be loaded.'
+      : 'This page is not cross-origin isolated (plain HTTP from another machine?), so it needs the single-threaded build, ' +
+        'html_web_st.js, which the server does not have. Serve it over HTTPS, or build html_web_st (it is part of html_web_dist).';
+    message.style.display = 'block';
+  };
+  document.body.appendChild(script);
 })();
 </script>
-{{{ SCRIPT }}}
+<template id="emscripten-script">{{{ SCRIPT }}}</template>
 </body>
 </html>

@@ -187,10 +187,11 @@ A package that needs a change to a file it does not own records the request in i
 Canonical commands: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 && ninja -C build -j2 && ctest --test-dir build -j2 --no-tests=error --output-on-failure`. `ninja -C build loc` prints
 the line budget. Emscripten: `emcmake cmake -S . -B build-web -G Ninja -DCPP_HTML_BUILD_TESTS=OFF && ninja -C build-web
-html_web`, served by `node tools/web/server.mjs build-web`; `ninja -C build-web html_web_dist` writes a dist folder to
+html_web` (`ninja -C build-web` also builds `html_web_st`, the single-threaded build, in `build-web/st`), served by
+`node tools/web/server.mjs build-web`; `ninja -C build-web html_web_dist` writes a dist folder with both builds to
 run anywhere with `node server.mjs` (docs/design/browser.md §8.1; html_web options: `CPP_HTML_WEB_FONTS` (`system` or
 `open`; dist needs `open`), `CPP_HTML_WEB_DEPS_CACHE`, `CPP_HTML_WEB_FONTS_CACHE`, `CPP_HTML_WEB_CA_BUNDLE`,
-`CPP_HTML_WEB_FONTS_LIST`, `CPP_HTML_WEB_FONTS_DIR`). Every
+`CPP_HTML_WEB_FONTS_LIST`, `CPP_HTML_WEB_FONTS_DIR`, `CPP_HTML_WEB_BUILD_ST`, `CPP_HTML_WEB_ST_JOBS`). Every
 `ctest -R` regex in the work plan is anchored (`-R '^dom_unit$'`) and always run with `--no-tests=error`, so a
 missing test registration fails instead of passing vacuously.
 
@@ -1397,7 +1398,14 @@ native grayscale AA is 10-14% lighter than Chrome's macOS text (capabilities §5
   isolated and implements the proxy protocol on the same port: loopback by default (an access key or `--public`
   otherwise), token, Origin and Host checks, an egress filter on the connected address (ports 80/443 of public
   addresses), resource limits, HTTPS. Fonts: the build machine's own (`CPP_HTML_WEB_FONTS=system`, not redistributable)
-  or fetched openly licensed ones (`open`, required by the `html_web_dist` dist folder).
+  or fetched openly licensed ones (`open`, required by the `html_web_dist` dist folder). A page that is not
+  cross-origin isolated (plain HTTP from another machine: no SharedArrayBuffer) gets `html_web_st`, the same sources
+  built without `-pthread` (a second configuration in `<build>/st`): libcurl non-blocking on one curl_multi on the
+  main thread, pumped between frames, its connections streams of the server's relay (`/relay`,
+  `tools/web/relay.mjs`: one WebSocket per page, credit flow control, names resolved and egress-checked by the server)
+  through `--wrap` shims of connect/send/recv/poll/getsockopt (`loader/http/network_thread_web_st.cpp`); the worker
+  pool runs its items as tasks of the reply loop. shell.html picks the build by `crossOriginIsolated`; both load
+  `html_web.data`.
 
 ---
 

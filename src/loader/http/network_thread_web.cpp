@@ -18,7 +18,8 @@
 //     then the record).
 //   * closesocket callback: shutdown(SHUT_RDWR), which closes the socket in the proxy.
 //   * getsockname / getpeername: asked with a 256-byte address, around a length bug of Emscripten's bridge client.
-#if defined(__EMSCRIPTEN__) && defined(CPP_HTML_ENABLE_CURL)
+// The single-threaded build (html_web_st, no -pthread) has its own: network_thread_web_st.cpp.
+#if defined(__EMSCRIPTEN__) && defined(__EMSCRIPTEN_PTHREADS__) && defined(CPP_HTML_ENABLE_CURL)
 
 #include <curl/curl.h>
 #include <emscripten/threading.h>
@@ -635,4 +636,4 @@ NetworkThread::WebStats NetworkThread::webStats() {
 
 }  // namespace web::loader
 
-#endif  // __EMSCRIPTEN__ && CPP_HTML_ENABLE_CURL
+#endif  // __EMSCRIPTEN__ && __EMSCRIPTEN_PTHREADS__ && CPP_HTML_ENABLE_CURL

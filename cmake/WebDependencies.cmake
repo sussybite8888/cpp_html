@@ -48,26 +48,36 @@ endforeach()
 set(_web_prefix "${CMAKE_BINARY_DIR}/web-deps")
 set(_web_install "${_web_prefix}/install")
 set(_web_lib "${_web_install}/lib")
-# What every dependency is compiled with: the same toolchain, shared memory (-pthread) and -O2 as the engine.
+# What every dependency is compiled with: the same toolchain, shared memory (-pthread; none in html_web_st's sub-build)
+# and -O2 as the engine.
+if(CPP_HTML_WEB_SINGLE_THREAD)
+  set(_web_c_flags "")
+  set(_web_mbedtls_patch "")
+else()
+  set(_web_c_flags "-pthread")
+  # Several transfer threads run TLS at once and share PSA's key store: MBEDTLS_THREADING_C.
+  set(_web_mbedtls_patch PATCH_COMMAND "${CMAKE_COMMAND}" -DCONFIG=<SOURCE_DIR>/include/mbedtls/mbedtls_config.h
+                         -P "${CMAKE_CURRENT_LIST_DIR}/web/mbedtls_threading.cmake")
+endif()
 set(_web_cmake_args
   "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
   "-DCMAKE_CROSSCOMPILING_EMULATOR=${CMAKE_CROSSCOMPILING_EMULATOR}"
   "-DCMAKE_BUILD_TYPE=Release"
-  "-DCMAKE_C_FLAGS=-pthread"
+  "-DCMAKE_C_FLAGS=${_web_c_flags}"
   "-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG"
   "-DCMAKE_INSTALL_PREFIX=${_web_install}"
   "-DCMAKE_INSTALL_LIBDIR=lib"
   "-DCMAKE_POSITION_INDEPENDENT_CODE=OFF")
 
-# mbedTLS: the library only. Its default configuration gains MBEDTLS_THREADING_C (several transfer threads run TLS at once
-# and share PSA's key store); the installed mbedtls_config.h carries it, so curl and the engine see the same structures.
+# mbedTLS: the library only. Its default configuration gains MBEDTLS_THREADING_C in the threaded build (several transfer
+# threads run TLS at once and share PSA's key store); the installed mbedtls_config.h carries it, so curl and the engine
+# see the same structures. html_web_st runs TLS on the main thread only and keeps the default configuration.
 ExternalProject_Add(web_mbedtls
   URL "${_web_mbedtls_archive}"
   URL_HASH SHA256=${_web_mbedtls_sha}
   DOWNLOAD_EXTRACT_TIMESTAMP ON
   PREFIX "${_web_prefix}/mbedtls"
-  PATCH_COMMAND "${CMAKE_COMMAND}" -DCONFIG=<SOURCE_DIR>/include/mbedtls/mbedtls_config.h
-                -P "${CMAKE_CURRENT_LIST_DIR}/web/mbedtls_threading.cmake"
+  ${_web_mbedtls_patch}
   CMAKE_ARGS ${_web_cmake_args}
     -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF -DGEN_FILES=OFF -DMBEDTLS_FATAL_WARNINGS=OFF
     -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON

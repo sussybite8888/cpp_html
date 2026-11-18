@@ -2,6 +2,7 @@
 // test_web.mjs: html_web in headless Chrome (docs/design/browser.md section 8). Node >= 22, no npm dependencies.
 //
 //   node tools/web/test_web.mjs --build build-web [--out DIR] [--per-area 3] [--native-pages DIR] [--offline] [--keep]
+//                               [--threads 0]
 //   node tools/web/test_web.mjs --dist DIR [--https] [--access-key KEY] [--host-name NAME] [--out DIR]
 //
 // Builds nothing. Starts tools/web/server.mjs (the page, tests/pages under /pages/ and the socket proxy on one port; with
@@ -11,10 +12,17 @@
 // --dist DIR runs DIR/server.mjs from DIR as deployed (default egress policy, no test pages): only the proxy, example and
 // wikipedia checks. --https serves it with a self-signed certificate made for the run (Chrome gets
 // --ignore-certificate-errors); --access-key KEY sets CPP_HTML_ACCESS_KEY and logs in through the page's prompt first.
+// --host-name NAME opens the page as NAME (Chrome maps it to 127.0.0.1; the server gets --allowed-host NAME, so it needs
+// --access-key): without --https that is plain HTTP under a name that is not localhost, as on a public server without
+// TLS, where the page is not cross-origin isolated and must run the single-threaded build (html_web_st) through the
+// relay. --threads 0 asks the page for the single-threaded build on localhost too (?threads=0).
 //
 // Required checks (exit 1 when one fails):
 //   proxy      a wrong token, a wrong Origin, a wrong Host, no token, no access key (when set) and a non-loopback address
-//              are refused; the right ones get 101
+//              are refused; the right ones get 101 (the threaded build's bridge, /, and the single-threaded build's
+//              relay, /relay)
+//   build      the page runs the threaded build where it is cross-origin isolated (localhost, HTTPS) and the
+//              single-threaded one elsewhere (plain HTTP under --host-name) or when asked (--threads 0)
 //   hello      tests/pages/basic/hello.html draws text
 //   js         tests/pages/js/dom-01.html and timer-01.html run their scripts
 //   example    https://example.com loads over TLS through the proxy
@@ -60,6 +68,7 @@ for (let i = 2; i < process.argv.length; ++i) {
   else if (a === '--native-pages') opts.nativePages = resolve(process.argv[++i]);
   else if (a === '--offline') opts.offline = true;
   else if (a === '--host-name') opts.hostName = process.argv[++i];
+  else if (a === '--threads') opts.threads = process.argv[++i];
   else if (a === '--keep') opts.keep = true;
   else { console.error(`test_web: unknown argument ${a}`); process.exit(2); }
 }
@@ -223,6 +232,7 @@ function upgrade(host, port, path, origin, { hostHeader = `${host}:${port}`, coo
 
 async function proxyChecks(info, access) {
   const tls = opts.https, origin = new URL(info.url).origin, port = info.port, good = `/?token=${access.token}`, cookie = access.cookie;
+  const relay = `/relay?token=${access.token}`;
   const r = {
     rightTokenAndOrigin: await upgrade('127.0.0.1', port, good, origin, { cookie, tls }),
     wrongToken: await upgrade('127.0.0.1', port, `/?token=${'x'.repeat(access.token.length)}`, origin, { cookie, tls }),
@@ -230,8 +240,22 @@ async function proxyChecks(info, access) {
     wrongOrigin: await upgrade('127.0.0.1', port, good, 'http://evil.example', { cookie, tls }),
     noOrigin: await upgrade('127.0.0.1', port, good, null, { cookie, tls }),
     wrongHost: await upgrade('127.0.0.1', port, good, `${tls ? 'https' : 'http'}://rebound.example:${port}`, { hostHeader: `rebound.example:${port}`, cookie, tls }),
+    relayRight: await upgrade('127.0.0.1', port, relay, origin, { cookie, tls }),
+    relayWrongToken: await upgrade('127.0.0.1', port, `/relay?token=${'x'.repeat(access.token.length)}`, origin, { cookie, tls }),
+    relayNoToken: await upgrade('127.0.0.1', port, '/relay', origin, { cookie, tls }),
+    relayWrongOrigin: await upgrade('127.0.0.1', port, relay, 'http://evil.example', { cookie, tls }),
+    relayWrongHost: await upgrade('127.0.0.1', port, relay, `${tls ? 'https' : 'http'}://rebound.example:${port}`, { hostHeader: `rebound.example:${port}`, cookie, tls }),
   };
-  if (opts.accessKey) r.noAccessKey = await upgrade('127.0.0.1', port, good, origin, { tls });
+  if (opts.hostName) {
+    // As the browser reaches it: Host and Origin are the name.
+    const named = `${tls ? 'https' : 'http'}://${opts.hostName}:${port}`;
+    r.relayByName = await upgrade('127.0.0.1', port, relay, named, { hostHeader: `${opts.hostName}:${port}`, cookie, tls });
+    r.relayByNameOtherOrigin = await upgrade('127.0.0.1', port, relay, origin, { hostHeader: `${opts.hostName}:${port}`, cookie, tls });
+  }
+  if (opts.accessKey) {
+    r.noAccessKey = await upgrade('127.0.0.1', port, good, origin, { tls });
+    r.relayNoAccessKey = await upgrade('127.0.0.1', port, relay, origin, { tls });
+  }
   const lan = Object.values(networkInterfaces()).flat().find((a) => a && !a.internal && a.family === 'IPv4');
   r.nonLoopbackAddress = lan ? lan.address : null;
   r.nonLoopback = lan ? await upgrade(lan.address, port, good, origin, { tls }) : 'no non-loopback IPv4 address on this machine';
@@ -242,6 +266,9 @@ async function proxyChecks(info, access) {
   const refused = (s) => /^HTTP\/1\.1 (403|404)/.test(s);
   r.pass = r.rightTokenAndOrigin.startsWith('HTTP/1.1 101') && refused(r.wrongToken) && refused(r.noToken) && refused(r.wrongOrigin) &&
            refused(r.noOrigin) && refused(r.wrongHost) && (!opts.accessKey || r.noAccessKey.startsWith('HTTP/1.1 401')) &&
+           r.relayRight.startsWith('HTTP/1.1 101') && refused(r.relayWrongToken) && refused(r.relayNoToken) && refused(r.relayWrongOrigin) &&
+           refused(r.relayWrongHost) && (!opts.accessKey || r.relayNoAccessKey.startsWith('HTTP/1.1 401')) &&
+           (!opts.hostName || (r.relayByName.startsWith('HTTP/1.1 101') && refused(r.relayByNameOtherOrigin))) &&
            (!lan || /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|timeout/.test(r.nonLoopback)) && r.listening.every((l) => l.includes('127.0.0.1:'));
   return r;
 }
@@ -325,6 +352,12 @@ for (const ext of ['wasm', 'js', 'data', 'html']) {
   const f = join(appDir, opts.dist && ext === 'html' ? 'index.html' : `html_web.${ext}`);
   results.sizes[ext] = existsSync(f) ? statSync(f).size : null;
 }
+for (const ext of ['wasm', 'js']) {
+  const f = join(appDir, `html_web_st.${ext}`);
+  results.sizes[`st_${ext}`] = existsSync(f) ? statSync(f).size : null;
+}
+// The build the page must choose: threaded where it is cross-origin isolated (localhost, or HTTPS under any name).
+const expectedBuild = (opts.hostName && !opts.https) || opts.threads === '0' ? 'single-threaded' : 'threaded';
 
 let server = null, chrome = null, failed = false, serverInfo = null;
 const consoleLines = [];
@@ -334,9 +367,9 @@ try {
   server = await startServer();
   const info = serverInfo = server.info;
   results.processes.server = info.pid;
-  results.mode = { dist: !!opts.dist, https: opts.https, accessKey: !!opts.accessKey };
+  results.mode = { dist: !!opts.dist, https: opts.https, accessKey: !!opts.accessKey, hostName: opts.hostName || null, expectedBuild };
   const access = await pageAddress();
-  info.pageUrl = access.url;
+  info.pageUrl = access.url + (opts.threads === '0' ? '&threads=0' : '');
   // --host-name NAME: Chrome reaches the server as NAME (mapped to 127.0.0.1), as a deployed page under its own name.
   const asNamed = (u) => { if (!opts.hostName) return u; const x = new URL(u); x.hostname = opts.hostName; return x.href; };
   info.pageUrl = asNamed(info.pageUrl);
@@ -372,13 +405,23 @@ try {
     const s = await openHtmlWeb(page, info, 'viewport=1280x720');
     pass('accessKey', asked && s.state.url !== undefined, { promptShown: asked });
   }
+  {
+    // Which build runs, and that it is the one this page should get.
+    const started = await openHtmlWeb(page, info, 'viewport=1280x720');
+    const isolated = await evaluate(page, 'window.crossOriginIsolated === true');
+    const script = await evaluate(page, "[...document.scripts].map((s) => s.src).filter(Boolean).map((s) => s.split('/').pop()).join(',')");
+    const label = await evaluate(page, "(document.getElementById('build') || {}).textContent || ''");
+    pass('build', started.state.build === expectedBuild && isolated === !(opts.hostName && !opts.https) &&
+         script === (expectedBuild === 'threaded' ? 'html_web.js' : 'html_web_st.js'),
+         { build: started.state.build, expected: expectedBuild, crossOriginIsolated: isolated, script, label, pageOrigin: await evaluate(page, 'location.origin') });
+    results.timings.startupMs = started.startupMs;
+  }
   if (opts.dist) {
-    results.timings.startupMs = (await openHtmlWeb(page, info, 'viewport=1280x720')).startupMs;
+    // (startup measured above)
   } else {
   // Startup, then the reference pages in reference mode (html_render's settings: hidden scrollbars, seeded random).
   const pagesURL = `http://127.0.0.1:${info.port}/pages`;
-  const first = await openHtmlWeb(page, info, `viewport=1280x720&chrome=0&reference=1&url=${encodeURIComponent(pagesURL + '/basic/hello.html')}`);
-  results.timings.startupMs = first.startupMs;
+  await openHtmlWeb(page, info, `viewport=1280x720&chrome=0&reference=1&url=${encodeURIComponent(pagesURL + '/basic/hello.html')}`);
   const helloSettle = await settle(page);
   const hello = await canvasImage(page);
   let dark = 0;

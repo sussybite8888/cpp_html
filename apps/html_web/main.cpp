@@ -4,11 +4,14 @@
 // Threads: the engine runs on the browser's main thread, driven by emscripten_set_main_loop at requestAnimationFrame
 // (WebHost::tick), and paints into <canvas id=canvas> through cpp_canvas's browser backend, which draws with the page's
 // own CanvasRenderingContext2D and so only works on that thread. The network (src/loader/http/network_thread_web.cpp)
-// and the worker pool run on pthreads.
+// and the worker pool run on pthreads. The same sources also build html_web_st (no -pthread, so __EMSCRIPTEN_PTHREADS__
+// is not defined), which shell.html loads when the page is not cross-origin isolated (no SharedArrayBuffer: plain HTTP
+// from another machine): its network runs on the main thread too (src/loader/http/network_thread_web_st.cpp).
 //
-// Network: libcurl reaches the network through Emscripten's WebSocket-to-POSIX socket bridge and the patched native
-// proxy in tools/web/server.mjs. The page URL names the proxy's port and the session token
-// (?proxy=<port>&token=<token>); the token goes into the bridge URL, and the proxy refuses any connection without it.
+// Network: libcurl reaches the network through Emscripten's WebSocket-to-POSIX socket bridge and the socket proxy in
+// tools/web/server.mjs (threaded), or through the server's relay (html_web_st). The page URL names the proxy's port and
+// the session token (?proxy=<port>&token=<token>); the token goes into the WebSocket URL, and the server refuses any
+// connection without it.
 //
 // This file is the JavaScript side: the exports shell.html calls with the host page's DOM input, the toolbar and the
 // state readouts tools/web/test_web.mjs uses, and EM_JS calls back into shell.html for the chrome, cursor and clipboard.
@@ -17,8 +20,10 @@
 #endif
 
 #include <emscripten/emscripten.h>
+#ifdef __EMSCRIPTEN_PTHREADS__
 #include <emscripten/posix_socket.h>
 #include <emscripten/websocket.h>
+#endif
 
 #include <cstdlib>
 #include <memory>
@@ -29,6 +34,7 @@
 #include "browser/engine.h"
 #include "browser/web/web_bridge.h"
 #include "browser/web/web_host.h"
+#include "loader/http/network_relay_web.h"
 #include "loader/http/network_thread.h"
 
 #if CPP_HTML_ENABLE_JS && __has_include("bindings/bindings.h")
@@ -111,6 +117,7 @@ void setBridge(NetworkThread::Bridge state) {
   html_web_bridge(static_cast<int>(state));
 }
 
+#ifdef __EMSCRIPTEN_PTHREADS__
 // The bridge's WebSocket lives on its own thread (src/browser/web/web_bridge.cpp); its open, close and error events
 // come here.
 void bridgeStateChanged(int state) {
@@ -131,13 +138,20 @@ bool bridgeFailed(int, const EmscriptenWebSocketErrorEvent*, void*) {
   setBridge(NetworkThread::Bridge::Closed);
   return true;
 }
+#else
+// html_web_st: the relay's WebSocket reports its states here (src/loader/http/network_thread_web_st.cpp).
+void relayStateChanged(int state) {
+  g_bridge = static_cast<NetworkThread::Bridge>(state);
+  html_web_bridge(state);
+}
+#endif
 
 bool allOf(const std::string& s, const char* allowed) {
   return !s.empty() && s.find_first_not_of(allowed) == std::string::npos;
 }
 
-// The socket bridge to tools/web/server.mjs on the page's own origin. Without ?proxy= and ?token= there is no
-// network: http(s) loads fail with an error page, data:, blob: and about: still work.
+// The socket bridge (the relay in html_web_st) to tools/web/server.mjs on the page's own origin. Without ?proxy= and
+// ?token= there is no network: http(s) loads fail with an error page, data:, blob: and about: still work.
 void startBridge() {
   const std::string port = param("proxy"), token = param("token");
   if (!allOf(port, "0123456789") || port.size() > 5 ||
@@ -145,8 +159,13 @@ void startBridge() {
     setBridge(NetworkThread::Bridge::None);
     return;
   }
-  setBridge(NetworkThread::Bridge::Connecting);
   char* origin = html_web_bridge_origin();
+#ifndef __EMSCRIPTEN_PTHREADS__
+  const std::string relay = std::string(origin) + "/relay?token=" + token;
+  std::free(origin);
+  web::loader::startRelay(relay, relayStateChanged);
+#else
+  setBridge(NetworkThread::Bridge::Connecting);
   const std::string url = std::string(origin) + "/?token=" + token;
   std::free(origin);
   web::browser::setSocketBridgeStateCallback(bridgeStateChanged);
@@ -158,6 +177,7 @@ void startBridge() {
     emscripten_websocket_set_onclose_callback(socket, nullptr, bridgeClosed);
     emscripten_websocket_set_onerror_callback(socket, nullptr, bridgeFailed);
   }
+#endif
 }
 
 void frame() {
@@ -239,9 +259,15 @@ EMSCRIPTEN_KEEPALIVE const char* cpp_html_state() {
   web::JsonValue o = state ? *state : web::JsonValue::object();
   static const char* const kBridge[] = {"none", "connecting", "open", "closed"};
   o.set("bridge", kBridge[static_cast<int>(g_bridge)]);
+#ifdef __EMSCRIPTEN_PTHREADS__
+  o.set("build", "threaded");
   if (std::optional<web::JsonValue> thread = web::JsonValue::parse(web::browser::socketBridgeThreadState())) {
     o.set("bridgeThread", *thread);
   }
+#else
+  o.set("build", "single-threaded");
+  if (std::optional<web::JsonValue> relay = web::JsonValue::parse(web::loader::relayStateJson())) o.set("relay", *relay);
+#endif
   const NetworkThread::WebStats n = NetworkThread::webStats();
   web::JsonValue net = web::JsonValue::object();
   net.set("workers", n.workers);

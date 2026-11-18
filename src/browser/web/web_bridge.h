@@ -1,5 +1,5 @@
 // The socket bridge's WebSocket on a thread of its own (web_bridge.cpp; docs/design/browser.md section 8.1). html_web
-// only: the functions exist in an emscripten build.
+// only: the functions exist in the threaded emscripten build (-pthread), not in the single-threaded html_web_st.
 #pragma once
 
 #include <string>

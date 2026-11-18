@@ -7,6 +7,8 @@
 #   LICENSES         "<name>=<path>|..." licences of the code inside html_web.wasm
 #   SYSTEM_FONTS_OK  ON to package the build machine's fonts anyway (never to be copied elsewhere)
 #   NODE             node, to write the .gz copies (optional)
+#   ST               ON when html_web_st (the single-threaded build) is built: its .js and .wasm go in too (it loads
+#                    html_web.data, so the 23 MB package is shipped once)
 if(FONTS STREQUAL "system" AND NOT SYSTEM_FONTS_OK)
   message(FATAL_ERROR "html_web_dist: html_web.data holds this machine's own fonts (CPP_HTML_WEB_FONTS=system), which must not "
                       "be redistributed. Configure with -DCPP_HTML_WEB_FONTS=open (openly licensed fonts) and build again; "
@@ -16,10 +18,14 @@ endif()
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}/licenses")
 configure_file("${APP}/html_web.html" "${OUT}/index.html" COPYONLY)
-foreach(f html_web.js html_web.wasm html_web.data)
+set(_app_files html_web.js html_web.wasm html_web.data)
+if(ST)
+  list(APPEND _app_files html_web_st.js html_web_st.wasm)
+endif()
+foreach(f ${_app_files})
   configure_file("${APP}/${f}" "${OUT}/${f}" COPYONLY)
 endforeach()
-foreach(f server.mjs websocket.mjs socket_proxy.mjs egress.mjs)
+foreach(f server.mjs websocket.mjs socket_proxy.mjs relay.mjs egress.mjs)
   configure_file("${SRC}/tools/web/${f}" "${OUT}/${f}" COPYONLY)
 endforeach()
 file(READ "${SRC}/tools/web/dist-README.txt" _readme)

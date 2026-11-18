@@ -57,6 +57,11 @@ else()
   endif()
 endif()
 option(CPP_HTML_ENABLE_CURL "Enable http(s) loading through system libcurl" ${_curl_default})
+# html_web's single-threaded build (html_web_st, docs/design/browser.md section 8.1): apps/html_web configures this
+# source tree once more in <build>/st with this option, which drops -pthread everywhere.
+if(EMSCRIPTEN)
+  option(CPP_HTML_WEB_SINGLE_THREAD "Build html_web without threads (html_web_st; set by its sub-build of apps/html_web)" OFF)
+endif()
 if(CPP_HTML_ENABLE_CURL AND EMSCRIPTEN)
   include(WebDependencies)
 elseif(CPP_HTML_ENABLE_CURL AND NOT CURL_FOUND)
@@ -116,10 +121,15 @@ endif()
 
 # html_web (docs/design/browser.md section 8): every object of the wasm module is built for shared memory (pthreads: the
 # network threads and the worker pool) and native wasm exceptions (the engine catches a few of its own), at -O2 without
-# LTO. Directory scope, so cpp_canvas, QuickJS and brotli get the same flags.
+# LTO. Directory scope, so cpp_canvas, QuickJS and brotli get the same flags. html_web_st's objects have no -pthread.
 if(EMSCRIPTEN)
-  add_compile_options(-pthread -fwasm-exceptions)
-  add_link_options(-pthread -fwasm-exceptions)
+  if(CPP_HTML_WEB_SINGLE_THREAD)
+    add_compile_options(-fwasm-exceptions)
+    add_link_options(-fwasm-exceptions)
+  else()
+    add_compile_options(-pthread -fwasm-exceptions)
+    add_link_options(-pthread -fwasm-exceptions)
+  endif()
   foreach(lang C CXX)
     string(REPLACE "-O3" "-O2" CMAKE_${lang}_FLAGS_RELEASE "${CMAKE_${lang}_FLAGS_RELEASE}")
   endforeach()

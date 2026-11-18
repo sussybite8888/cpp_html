@@ -103,6 +103,18 @@ WorkerPool& WorkerPool::shared() {
 
 void WorkerPool::post(std::function<void()> work, EventLoop& replyLoop, std::function<void()> reply) {
   EventLoop* loop = &replyLoop;
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+  // html_web_st (no threads): the work runs as a task of its own on the reply loop, so the caller's task stays short and
+  // the host's frame budget (WebHost::tick) is checked between them; the reply follows in the same task. waitForIdle()
+  // has nothing to wait for (a queued item that never runs only frees its captures with the loop).
+  if (work) {
+    loop->postCrossThread([work = std::move(work), reply = std::move(reply)]() mutable {
+      work();
+      if (reply) reply();
+    });
+    return;
+  }
+#endif
   post([work = std::move(work), loop, reply = std::move(reply)]() mutable {
     if (work) work();
     if (reply) loop->postCrossThread(std::move(reply));
