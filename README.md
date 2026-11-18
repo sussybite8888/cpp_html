@@ -73,8 +73,10 @@ The server is safe by default; on a server keep these in mind (the dist README h
   ```
 
   Plain HTTP lets anyone on the network path read the access key (when typed in), the login cookie and the session
-  token, and use the relay with them, and see the names of the sites opened; html_web's own TLS still protects https
-  sites end to end. server.mjs warns about it at startup.
+  token, and use the relay with them, and see the names of the sites opened. html_web's own TLS keeps https sites'
+  contents from eavesdroppers only: anyone who can modify the traffic (a hostile Wi-Fi or proxy) can replace the page,
+  html_web_st.js or the .wasm, and a replaced engine sees everything browsed and typed in html_web, https sites and
+  passwords included. Do not use plain HTTP on untrusted networks or for logins. server.mjs warns about it at startup.
 - Host names other than localhost and IP addresses must be named with `--allowed-host` (this stops DNS rebinding).
 - The egress filter is always on: ports 80/443 (`--allow-ports`), never loopback, private, link-local (cloud metadata),
   CGNAT, multicast or reserved addresses (`--allow-private` lifts that), checked on the address actually connected to.

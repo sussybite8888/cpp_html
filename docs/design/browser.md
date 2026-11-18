@@ -434,8 +434,8 @@ The C proxy runs recv, connect and accept on a thread each and every other call 
 thread. Node answers from its event loop instead, with the same per-thread semantics (each client thread waits only for
 its own callId): non-blocking calls at once in arrival order; connect when the connection is made, refused or times out
 (30 s); recv when bytes, the end of the stream or an error arrive, recvs on one socket in order, so a blocked recv never
-holds up other calls; getaddrinfo when the lookup ends (10 s, at most 16 at once per session); send at once unless more
-than 1 MB waits for the peer, then when it drained, as a blocking send. As the C proxy's blocking send stops its session's
+holds up other calls; getaddrinfo when the lookup ends (10 s, at most 16 at once per session and 3 in all, below);
+send at once unless more than 1 MB waits for the peer, then when it drained, as a blocking send. As the C proxy's blocking send stops its session's
 reader thread, a waiting send (or more than 2 MB of the session waiting for its peers) pauses reading the session's
 WebSocket until the bytes drained or the connection failed; unsent bytes of all sessions together are capped at 64 MB
 (ENOBUFS beyond). Received bytes are held up to 1 MB per socket and 8 MB per session, then reading from those peers
@@ -456,8 +456,10 @@ neither side buffers without bound; the server also stops reading peers while mo
 client. The server resolves names itself (`dns.lookup`, 10 s, at most 16 at once per session, more wait), applies the
 egress policy to every address the name resolved to, and connects to an allowed one as a literal (IPv4 first, the
 next on failure; 30 s for lookup and connect together). Limits are the proxy's and shared with it (`Accounting`):
-streams per session (64), per client address (128) and in all (1024), a closed stream's unsent bytes get 10 s, idle
-connections close after 300 s (END ETIMEDOUT), unsent bytes in all 64 MB (END ENOBUFS); a closed WebSocket closes
+name lookups at once in all, proxy and relay together (the libuv thread pool's size less one, so 3 by default:
+getaddrinfo runs on that pool, which also reads the static files, and a lookup's timeout does not stop its thread, so a
+lookup keeps its place until getaddrinfo returns; the rest wait in order), streams per session (64), per client
+address (128) and in all (1024), a closed stream's unsent bytes get 10 s, idle connections close after 300 s (END ETIMEDOUT), unsent bytes in all 64 MB (END ENOBUFS); a closed WebSocket closes
 every connection of its session. An unknown message type, a reused stream id, a short message, too much
 unacknowledged data or a text message closes the session with 1008.
 
@@ -503,8 +505,10 @@ server.mjs is safe by default, locally and deployed (the relay of html_web_st ha
 - Plain HTTP to other machines (no `--cert`, no `--trust-proxy`) is allowed with the same key-or-`--public` rule, and
   prints a warning: the access key (when it is typed in), the login cookie and the session token cross the network
   unencrypted, so anyone on the path can take them and use the relay as the visitor could, and sees the names of the
-  sites opened and the contents of plain-http sites. html_web's own TLS keeps https sites encrypted end to end between
-  the page and the site; the server never sees their contents either way.
+  sites opened and the contents of plain-http sites. html_web's own TLS keeps https sites encrypted between the page and
+  the site against eavesdroppers, and the server never sees their contents either way; an attacker who can modify the
+  traffic can replace the page or the module and with it see everything (adversary 5 below). The warning, README.md and
+  dist's README.txt say so.
 - HTTPS: SharedArrayBuffer needs a secure context, which on anything but localhost means HTTPS: `--cert`/`--key` serve
   HTTPS and the WebSocket as wss on the same port; behind a TLS reverse proxy, `--trust-proxy` takes the client address and
   scheme from X-Forwarded-For/-Proto (from loopback peers only) and needs an access key or `--public`. A server started

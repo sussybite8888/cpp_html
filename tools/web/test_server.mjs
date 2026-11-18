@@ -16,7 +16,8 @@
 // Host and access key checks, open/data/credit/close against an echo server, names resolved by the server, every
 // refused range (also through a name resolving to 127.0.0.1) and port, oversize messages, the upload window, the
 // download window (credits), streams per session, per address and in all, the idle timeout, CLOSE and a closed
-// WebSocket releasing the TCP connections, protocol violations.
+// WebSocket releasing the TCP connections, protocol violations, DATA after the peer closed (no unsent bytes kept), the
+// server-wide cap on name lookups at once (proxy and relay).
 // Exit status 0 when every check passes. Run it under the machine's memory cap (_tools/memcap.sh).
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,7 +29,7 @@ import { join } from 'node:path';
 import { connect as tlsConnect } from 'node:tls';
 import { blockedReason, EgressPolicy, parsePorts } from './egress.mjs';
 import { checkConfig, clientKey, parseArgs, startServer } from './server.mjs';
-import { AF, E, EAI, MSG, ProxySession, SOCK, decodeSockaddr, encodeSockaddr } from './socket_proxy.mjs';
+import { AF, Accounting, E, EAI, MSG, ProxySession, SOCK, decodeSockaddr, encodeSockaddr } from './socket_proxy.mjs';
 import { MAX_DATA, RelaySession, WINDOW, parseRelayReply, relayMessage } from './relay.mjs';
 import { decodeServerFrames, encodeClientFrame } from './websocket.mjs';
 
@@ -981,6 +982,83 @@ async function testRelayFlow(srv) {
   await sleep(100);
 }
 
+// DATA for a stream whose peer has closed (the stream stays until the client's CLOSE) reserves nothing: the server-wide
+// unsent-byte budget comes back to 0, and another session can still upload.
+async function testRelayAfterPeerClose(srv, echo) {
+  const { accounting } = srv.internalsForTests();
+  const closer = createTcpServer((k) => { k.on('error', () => {}); setTimeout(() => k.destroy(), 50); });
+  await new Promise((r) => closer.listen(0, '127.0.0.1', r));
+  const c = await rws(srv);
+  c.sock.on('data', () => {});
+  const ids = [1, 2, 3, 4];
+  for (const id of ids) await relayOpen(c, id, '127.0.0.1', closer.address().port);
+  const ends = [];
+  for (const id of ids) ends.push(await relayNext(c, id, 'end', 3000));
+  check('relay: a peer that closes -> END', ends.every((m) => m && m.type === 'end'), ends);
+  await sleep(100);
+  const before = accounting.unsent;
+  for (let k = 0; k < 4; ++k) for (const id of ids) c.send(0x2, relayMessage.data(id, Buffer.alloc(60000, 0x61)));
+  await sleep(200);
+  check('relay: DATA after the peer closed reserves no unsent bytes', accounting.unsent === before && before === 0, [before, accounting.unsent]);
+  check('relay: and the session stays', !c.closed);
+  c.sock.destroy();
+  await sleep(300);
+  check('relay: unsent bytes back to 0 after the WebSocket closes', accounting.unsent === 0 && accounting.total === 0, [accounting.unsent, accounting.total]);
+  const d = await rws(srv);
+  await relayOpen(d, 1, '127.0.0.1', echo.port);
+  d.send(0x2, relayMessage.data(1, Buffer.alloc(60000, 0x62)));
+  const ack = await relayNext(d, 1, 'ack');
+  check('relay: another session\'s upload is acknowledged afterwards', ack && ack.type === 'ack' && ack.n === 60000, ack);
+  d.sock.destroy();
+  closer.close();
+  await sleep(200);
+  check('relay: all released', accounting.unsent === 0 && accounting.total === 0, [accounting.unsent, accounting.total]);
+}
+
+// Name lookups at once, all sessions together (Accounting.maxLookups): getaddrinfo shares libuv's thread pool with file
+// reads, and a timed-out lookup keeps its place until getaddrinfo returns.
+async function testLookupCap() {
+  const pending = [];
+  let running = 0, most = 0;
+  const lookup = (host, _o, cb) => { ++running; most = Math.max(most, running); pending.push(() => { --running; cb(null, [{ address: '192.0.2.1', family: 4 }]); }); };
+  const accounting = new Accounting({ maxLookups: 2 });
+  const policy = { check: () => 'refused for the test' };
+  const ends = [];
+  const sessions = [1, 2, 3].map(() => new RelaySession((b) => { const m = parseRelayReply(b); if (m.type === 'end') ends.push(m); },
+                                                     { accounting, policy, lookup, lookupTimeoutMs: 100, maxLookups: 4 }));
+  sessions.forEach((rs, i) => { for (let id = 1; id <= 3; ++id) rs.handle(relayMessage.open(id, `n${i}-${id}.example`, 443)); });
+  check('lookups: at most maxLookups run at once across sessions', most === 2 && running === 2 && accounting.lookups === 2, [most, running, accounting.lookups]);
+  await sleep(250);
+  check('lookups: a timed-out lookup keeps its place until getaddrinfo returns', running === 2 && accounting.lookups === 2 && most === 2, [running, accounting.lookups]);
+  check('lookups: lookups timed out while waiting answer EAI_AGAIN', ends.length === 9 && ends.every((m) => m.code === EAI.AGAIN), ends.length);
+  for (const f of pending.splice(0)) f();
+  check('lookups: the places are free again, nobody waits', accounting.lookups === 0 && accounting.lookupWaiting.length === 0 && running === 0,
+        [accounting.lookups, accounting.lookupWaiting.length, running]);
+  // Answers in time: every stream gets its lookup, two at once.
+  const ends2 = [];
+  const rs = new RelaySession((b) => { const m = parseRelayReply(b); if (m.type === 'end') ends2.push(m); }, { accounting, policy, lookup, maxLookups: 8 });
+  most = 0;
+  for (let id = 1; id <= 6; ++id) rs.handle(relayMessage.open(id, `m${id}.example`, 443));
+  for (let k = 0; k < 6 && pending.length; ++k) pending.shift()();
+  check('lookups: queued lookups all run, two at once', ends2.length === 6 && ends2.every((m) => m.code === E.EACCES) && most === 2 && accounting.lookups === 0,
+        [ends2.length, most, accounting.lookups]);
+  // The proxy shares the cap: its getaddrinfo waits for a place while the relay's lookups hold both.
+  const replies = [];
+  const ps = new ProxySession((b) => replies.push(b), { accounting, lookup, lookupTimeoutMs: 5000 });
+  most = 0;
+  rs.handle(relayMessage.open(7, 'r7.example', 443));
+  rs.handle(relayMessage.open(8, 'r8.example', 443));
+  const gai = Buffer.alloc(8 + 2048 + 128 + 20);
+  gai.writeInt32LE(1, 0); gai.writeInt32LE(MSG.GETADDRINFO, 4); gai.write('p.example', 8); gai.write('443', 8 + 2048);
+  ps.handle(gai);
+  check('lookups: the proxy\'s getaddrinfo waits for a place too', running === 2 && accounting.lookupWaiting.length === 1, [running, accounting.lookupWaiting.length]);
+  for (let k = 0; k < 3 && pending.length; ++k) pending.shift()();
+  check('lookups: and then answers', replies.length === 1 && replies[0].readInt32LE(4) === 0 && most === 2 && accounting.lookups === 0,
+        [replies.length, replies[0] && replies[0].readInt32LE(4), most, accounting.lookups]);
+  for (const s of [...sessions, rs]) s.close();
+  ps.close();
+}
+
 async function main() {
   const echo = await echoServer();
   const servers = [];
@@ -1016,6 +1094,8 @@ async function main() {
     servers.push(relayLimits);
     await testRelayLimits(relayLimits, echo);
     await testRelayFlow(flow);
+    await testRelayAfterPeerClose(flow, echo);
+    await testLookupCap();
     const conns = await start(['--host', '::', '--max-connections-per-ip', '4']).catch(() => start(['--max-connections-per-ip', '4']));
     servers.push(conns);
     await testConnectionLimit(conns);

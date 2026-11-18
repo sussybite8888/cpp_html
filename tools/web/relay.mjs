@@ -24,8 +24,8 @@
 // names are resolved here with the server's resolver and the egress policy (egress.mjs) is applied to every address the
 // name resolved to, before connecting to an allowed one as a literal (net never resolves anything itself), so DNS
 // rebinding cannot reach a refused address; limits per session (streams), per client address and in all (Accounting,
-// shared with the proxy), connect and idle timeouts, lookups at once per session, unsent bytes in all; a closed WebSocket
-// closes every connection of its session. Protocol violations (unknown types, a reused id, too much unacknowledged data,
+// shared with the proxy), connect and idle timeouts, lookups at once per session and in all, unsent bytes in all; a
+// closed WebSocket closes every connection of its session. Protocol violations (unknown types, a reused id, too much unacknowledged data,
 // oversize messages) close the session (onViolation).
 import { lookup } from 'node:dns';
 import { isIPv4, isIPv6 } from 'node:net';
@@ -130,10 +130,19 @@ export class RelaySession {
       };
       const timer = setTimeout(() => finish(() => this.fail(s, EAI.AGAIN)), this.o.lookupTimeoutMs);
       timer.unref?.();
-      this.o.lookup(s.host, { all: true, family: 0, order: 'verbatim' }, (e, addresses) => finish(() => {
-        if (e) return this.fail(s, lookupErrorCode(e));
-        this.connectTo(s, addresses);
-      }));
+      // A place among the server's lookups (Accounting.lookupSlot): getaddrinfo shares libuv's thread pool with file reads.
+      const run = () => {
+        if (finished || this.closed || s.state !== 'resolving') { finish(() => {}); return false; }
+        this.o.lookup(s.host, { all: true, family: 0, order: 'verbatim' }, (e, addresses) => {
+          this.o.accounting?.lookupDone();
+          finish(() => {
+            if (e) return this.fail(s, lookupErrorCode(e));
+            this.connectTo(s, addresses);
+          });
+        });
+        return true;
+      };
+      if (this.o.accounting) this.o.accounting.lookupSlot(run); else run();
     }
   }
 
@@ -216,7 +225,10 @@ export class RelaySession {
   data(id, payload) {
     if (payload.length > MAX_DATA) return this.violation('relay data message too large');
     const s = this.streams.get(id);
-    if (!s || s.state === 'failed' || s.ended && !s.sock) return;  // closed meanwhile: the client learns from END
+    // The connection is gone or no longer writable (the client learns from END): nothing is reserved for these bytes,
+    // since settle() has already released the stream's unsent bytes and no write callback would release them again.
+    if (!s || s.state === 'failed' || s.settled || s.ended && !s.sock ||
+        (s.sock && (s.sock.destroyed || s.sock.writableEnded))) return;
     s.unacked += payload.length;
     if (s.unacked > WINDOW + MAX_DATA) return this.violation('relay upload window exceeded');
     if (!payload.length) return;
@@ -231,9 +243,12 @@ export class RelaySession {
     else s.early.push(b);
   }
 
+  // Every byte reserved in data() is released exactly once: by this callback, or by settle() (which takes all of
+  // s.unsent, including writes still pending) when the connection goes first. data() reserves nothing once settled.
   write(s, b) {
+    if (s.sock.destroyed) { s.unsent -= b.length; this.o.accounting?.releaseUnsent(b.length); return; }
     s.sock.write(b, () => {
-      if (s.settled) return;
+      if (s.settled) return;  // settle() released these bytes with the rest of s.unsent
       s.unsent -= b.length;
       this.o.accounting?.releaseUnsent(b.length);
       if (this.streams.get(s.id) !== s) return;  // closed (its id may be in use again)

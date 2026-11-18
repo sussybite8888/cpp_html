@@ -64,9 +64,12 @@ The socket proxy makes TCP connections from your server for whoever uses the pag
     What plain HTTP exposes: anyone on the network path between a visitor and the server (the same Wi-Fi, an ISP, a
     proxy) can read the access key when it is typed in, the login cookie and the session token, and with them use the
     server's relay as that visitor could; they also see which sites are opened (the destination names travel in the
-    clear) and the plain-http sites' contents. html_web's own TLS still protects https sites end to end: their
-    contents stay encrypted between the page and the site. server.mjs prints a warning when it serves other machines
-    without TLS. Prefer HTTPS where you can (also a TLS reverse proxy, below).
+    clear) and the plain-http sites' contents. html_web's own TLS keeps https sites' contents encrypted between the
+    page and the site, but only against eavesdroppers: anyone who can modify the traffic (a hostile Wi-Fi or proxy)
+    can replace index.html, the .js or the .wasm on the way, and a replaced engine sees everything browsed and typed
+    in html_web, https sites and passwords included. So do not use plain HTTP on untrusted networks or for logins.
+    server.mjs prints a warning when it serves other machines without TLS. Prefer HTTPS where you can (also a TLS
+    reverse proxy, below).
   * Host names: requests must name this server: localhost, an IP address, or a name given with --allowed-host. This
     stops DNS rebinding.
   * Every WebSocket must carry this run's random token (the page gets it from the / redirect) and come from a page of

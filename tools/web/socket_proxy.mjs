@@ -142,15 +142,35 @@ const cstring = (buf, from, max) => {
   return buf.toString('utf8', from, end < 0 || end > from + max ? Math.min(buf.length, from + max) : end);
 };
 
-// Shared accounting of sockets and sessions: per client address and in total; bytes sent and not yet written out.
+// Name lookups at once by default, all sessions together: dns.lookup runs getaddrinfo on libuv's thread pool
+// (UV_THREADPOOL_SIZE, 4 by default), which also reads the static files; one thread is left for those.
+const defaultMaxLookups = () => Math.max(1, (Number(process.env.UV_THREADPOOL_SIZE) || 4) - 1);
+
+// Shared accounting of sockets and sessions: per client address and in total; bytes sent and not yet written out;
+// name lookups running.
 export class Accounting {
-  constructor({ maxSocketsPerIp = 128, maxSockets = 1024, maxUnsent = 64 << 20 } = {}) {
+  constructor({ maxSocketsPerIp = 128, maxSockets = 1024, maxUnsent = 64 << 20, maxLookups = defaultMaxLookups() } = {}) {
     this.maxSocketsPerIp = maxSocketsPerIp;
     this.maxSockets = maxSockets;
     this.maxUnsent = maxUnsent;
+    this.maxLookups = maxLookups;
     this.byIp = new Map();
     this.total = 0;
     this.unsent = 0;
+    this.lookups = 0;
+    this.lookupWaiting = [];  // bounded by the sessions' own lookup limits
+  }
+  // Runs start() when fewer than maxLookups lookups run (in order of asking). start() returns true when it began a
+  // lookup, which then holds its place until lookupDone(): until getaddrinfo returns, not until a session's timeout,
+  // because a timeout does not stop getaddrinfo's thread. false (the asker gave up meanwhile) frees the place at once.
+  lookupSlot(start) { this.lookupWaiting.push(start); this.pumpLookups(); }
+  lookupDone() { --this.lookups; this.pumpLookups(); }
+  pumpLookups() {
+    while (this.lookups < this.maxLookups && this.lookupWaiting.length) {
+      const start = this.lookupWaiting.shift();
+      ++this.lookups;
+      if (!start()) --this.lookups;
+    }
   }
   reserveUnsent(n) {
     if (this.unsent > 0 && this.unsent + n > this.maxUnsent) return false;
@@ -685,11 +705,17 @@ export class ProxySession {
     let finished = false;
     const finish = (fn) => { if (finished) return; finished = true; clearTimeout(timer); --this.lookups; this.done(); if (!this.closed) fn(); };
     const timer = setTimeout(() => finish(() => fail(EAI.AGAIN)), this.o.lookupTimeoutMs);
-    this.o.lookup(node, { all: true, family: family === AF.INET ? 4 : family === AF.INET6 ? 6 : 0, order: 'verbatim' }, (err, addresses) => {
-      finish(() => {
-        if (err) return fail(lookupErrorCode(err));
-        answer(addresses);
+    const run = () => {
+      if (finished || this.closed) { finish(() => {}); return false; }  // timed out (or closed) while waiting for a place
+      this.o.lookup(node, { all: true, family: family === AF.INET ? 4 : family === AF.INET6 ? 6 : 0, order: 'verbatim' }, (err, addresses) => {
+        this.o.accounting?.lookupDone();
+        finish(() => {
+          if (err) return fail(lookupErrorCode(err));
+          answer(addresses);
+        });
       });
-    });
+      return true;
+    };
+    if (this.o.accounting) this.o.accounting.lookupSlot(run); else run();
   }
 }

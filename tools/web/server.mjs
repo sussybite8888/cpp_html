@@ -156,7 +156,9 @@ export function checkConfig(cfg) {
   if ((exposed || namedHosts.length) && !cfg.cert && !cfg.trustProxy) {
     warnings.push('WARNING: plain HTTP to other machines: the access key, the login cookie and the session token travel ' +
                   'unencrypted, so anyone on the network path can read them and use this server\'s relay. html_web\'s ' +
-                  'own TLS still protects the https sites it opens end to end. Prefer HTTPS (--cert/--key, or a TLS ' +
+                  'own TLS keeps https sites\' contents from eavesdroppers only: an attacker who can modify traffic ' +
+                  '(public Wi-Fi, a hostile proxy) can replace the page and its .js/.wasm and read everything browsed ' +
+                  'and typed in html_web, https sites and passwords included. Prefer HTTPS (--cert/--key, or a TLS ' +
                   'reverse proxy with --trust-proxy).');
     warnings.push('note: without HTTPS, browsers on other machines give the page no SharedArrayBuffer, so it runs ' +
                   'html_web\'s single-threaded build (slower page loads; the threaded build needs HTTPS or localhost)');
