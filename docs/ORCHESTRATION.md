@@ -603,6 +603,25 @@ fixed that first, verified, and merged at d3bd967.
   run over HTTPS with an access key as browser.test, all checks pass; example.com 353 ms, Wikipedia 1.1 s load.
 - Open: blocked egress gives a generic connect error; Emscripten's getsockopt layout mismatch; sessionStorage.
 
+## Part web2 (2026-11-17): html_web over plain HTTP
+
+The user asked to "Make it work without HTTPS" on a public server. Browsers give SharedArrayBuffer only to cross-origin
+isolated pages, which needs a secure context, so the threaded html_web cannot start over plain HTTP from a public
+address; the user chose a single-threaded fallback. The orchestrator wrote package web-st (brief _tools/briefs/web-st.md,
+report _tools/briefs/web-st-report.md); a plain opus agent implemented it. Run wf_f5a59909-278 rejected it once (the
+relay leaked the shared unsent-byte budget after a peer closed, a server-wide denial of service; the plain-HTTP threat
+model understated what an active attacker gets), fixed both plus a server-wide cap on DNS lookups, reverified, and
+merged at 81bc92b.
+- html_web_st: the same sources without -pthread (a second configuration inside build-web/st). libcurl runs
+  non-blocking on the main thread in bounded slices; the worker pool runs tasks on the main loop. Each page opens one
+  WebSocket to /relay (tools/web/relay.mjs), which resolves names on the server and applies the egress filter and every
+  proxy limit. index.html picks the build from crossOriginIsolated and shows "threads" or "1 thread"; ?threads=0
+  forces it. Both builds share html_web.data; dist grows from 59 to 78 MB.
+- Over plain HTTP the server warns that the access key, cookie and token travel unencrypted, and that anyone who can
+  modify traffic can replace the page and see everything browsed in it.
+- Single-threaded load times match the threaded build on example.com, Wikipedia and github.com (server on the same
+  machine). test_server 412/412. Check: JS on 59/59; JS off only the known positioned miss.
+
 ## Machine notes (2026-11-14)
 
 - Memory and disk: with three agents building at once, macOS swap reached 12 GB and free disk fell to 1.2 GB twice. The
