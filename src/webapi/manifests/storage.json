@@ -1,0 +1,34 @@
+{
+ "interfaces": {
+  "Storage": {
+   "idl": ["html.idl"],
+   "header": "webapi/storage/storage.h",
+   "class": "web::webapi::Storage"
+  },
+  "StorageManager": {
+   "idl": ["storage.idl"],
+   "header": "webapi/storage/storage.h",
+   "class": "web::webapi::StorageManager"
+  }
+ },
+ "partials": {
+  "WindowLocalStorage": {
+   "idl": ["html.idl"],
+   "header": "webapi/storage/storage.h",
+   "freeFunctions": "web::webapi"
+  },
+  "WindowSessionStorage": {
+   "idl": ["html.idl"],
+   "header": "webapi/storage/storage.h",
+   "freeFunctions": "web::webapi"
+  },
+  "NavigatorStorage": {
+   "idl": ["storage.idl"],
+   "header": "webapi/storage/storage.h",
+   "freeFunctions": "web::webapi"
+  }
+ },
+ "dictionaries": {
+  "StorageEstimate": {"header": "webapi/storage/storage.h", "struct": "web::webapi::StorageEstimate"}
+ }
+}

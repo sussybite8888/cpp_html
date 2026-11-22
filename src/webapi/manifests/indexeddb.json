@@ -1,0 +1,181 @@
+{
+ "interfaces": {
+  "IDBRequest": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBRequest",
+   "active": true
+  },
+  "IDBOpenDBRequest": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBOpenDBRequest",
+   "active": true
+  },
+  "IDBVersionChangeEvent": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBVersionChangeEvent"
+  },
+  "IDBFactory": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBFactory"
+  },
+  "IDBDatabase": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBDatabase",
+   "active": true,
+   "members": {
+    "objectStoreNames": {
+     "custom": true
+    }
+   }
+  },
+  "IDBTransaction": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBTransaction",
+   "active": true,
+   "members": {
+    "objectStoreNames": {
+     "custom": true
+    }
+   }
+  },
+  "IDBObjectStore": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBObjectStore",
+   "members": {
+    "indexNames": {
+     "custom": true
+    }
+   }
+  },
+  "IDBIndex": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBIndex"
+  },
+  "IDBKeyRange": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBKeyRange"
+  },
+  "IDBCursor": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBCursor",
+   "members": {}
+  },
+  "IDBCursorWithValue": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBCursorWithValue"
+  },
+  "IDBRecord": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "class": "web::webapi::IDBRecord"
+  }
+ },
+ "partials": {
+  "WindowOrWorkerGlobalScope": {
+   "idl": [
+    "IndexedDB.idl"
+   ],
+   "header": "webapi/indexeddb/indexeddb.h",
+   "freeFunctions": "web::webapi"
+  }
+ },
+ "dictionaries": {
+  "IDBVersionChangeEventInit": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "struct": "web::webapi::IDBVersionChangeEventInit"
+  },
+  "IDBDatabaseInfo": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "struct": "web::webapi::IDBDatabaseInfo"
+  },
+  "IDBTransactionOptions": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "struct": "web::webapi::IDBTransactionOptions"
+  },
+  "IDBObjectStoreParameters": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "struct": "web::webapi::IDBObjectStoreParameters"
+  },
+  "IDBIndexParameters": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "struct": "web::webapi::IDBIndexParameters"
+  },
+  "IDBGetAllOptions": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "struct": "web::webapi::IDBGetAllOptions"
+  }
+ },
+ "enums": {
+  "IDBRequestReadyState": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "enum": "web::webapi::IDBRequestReadyState",
+   "values": {
+    "pending": "Pending",
+    "done": "Done"
+   }
+  },
+  "IDBTransactionDurability": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "enum": "web::webapi::IDBTransactionDurability",
+   "values": {
+    "default": "Default",
+    "strict": "Strict",
+    "relaxed": "Relaxed"
+   }
+  },
+  "IDBTransactionMode": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "enum": "web::webapi::IDBTransactionMode",
+   "values": {
+    "readonly": "ReadOnly",
+    "readwrite": "ReadWrite",
+    "versionchange": "VersionChange"
+   }
+  },
+  "IDBCursorDirection": {
+   "header": "webapi/indexeddb/indexeddb.h",
+   "enum": "web::webapi::IDBCursorDirection",
+   "values": {
+    "next": "Next",
+    "nextunique": "NextUnique",
+    "prev": "Prev",
+    "prevunique": "PrevUnique"
+   }
+  }
+ }
+}
