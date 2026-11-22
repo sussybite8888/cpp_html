@@ -1,0 +1,658 @@
+{
+  "factory": [
+    "[object IDBFactory]",
+    "function",
+    "cmp,constructor,databases,deleteDatabase,open"
+  ],
+  "shapes": [
+    "IDBRequest:constructor|error|onerror|onsuccess|readyState|result|source|transaction",
+    "IDBOpenDBRequest:constructor|onblocked|onupgradeneeded",
+    "IDBDatabase:close|constructor|createObjectStore|deleteObjectStore|name|objectStoreNames|onabort|onclose|onerror|onversionchange|transaction|version",
+    "IDBTransaction:abort|commit|constructor|db|durability|error|mode|objectStore|objectStoreNames|onabort|oncomplete|onerror",
+    "IDBObjectStore:add|autoIncrement|clear|constructor|count|createIndex|delete|deleteIndex|get|getAll|getAllKeys|getAllRecords|getKey|index|indexNames|keyPath|name|openCursor|openKeyCursor|put|transaction",
+    "IDBIndex:constructor|count|get|getAll|getAllKeys|getAllRecords|getKey|keyPath|multiEntry|name|objectStore|openCursor|openKeyCursor|unique",
+    "IDBCursor:advance|constructor|continue|continuePrimaryKey|delete|direction|key|primaryKey|request|source|update",
+    "IDBCursorWithValue:constructor|value",
+    "IDBKeyRange:constructor|includes|lower|lowerOpen|upper|upperOpen",
+    "IDBVersionChangeEvent:constructor|dataLoss|dataLossMessage|newVersion|oldVersion",
+    "IDBRecord:constructor|key|primaryKey|value"
+  ],
+  "open0": "throws TypeError: Failed to execute 'open' on 'IDBFactory': The version provided must not be 0.",
+  "openNeg": "throws TypeError: Failed to execute 'open' on 'IDBFactory': Value is outside the 'unsigned long long' value range.",
+  "openNaN": "throws TypeError: Failed to execute 'open' on 'IDBFactory': Value is not of type 'unsigned long long'.",
+  "openBig": "throws TypeError: Failed to execute 'open' on 'IDBFactory': Value is outside the 'unsigned long long' value range.",
+  "openStr": "object",
+  "cmp": [
+    -1,
+    0,
+    -1,
+    1,
+    1,
+    1,
+    1,
+    0
+  ],
+  "cmpBad": "throws DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.",
+  "cmpNaN": "throws DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.",
+  "cmpUndef": "throws DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.",
+  "cmpBool": "throws DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.",
+  "cmpInf": 1,
+  "cmpTyped": -1,
+  "cmpCycle": "throws DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.",
+  "cmpSparse": "throws DataError: Failed to execute 'cmp' on 'IDBFactory': The parameter is not a valid key.",
+  "keyRange": [
+    1,
+    5,
+    true,
+    false,
+    false,
+    true,
+    true,
+    false
+  ],
+  "keyRangeBad": "throws DataError: Failed to execute 'bound' on 'IDBKeyRange': The lower key is greater than the upper key.",
+  "keyRangeBad2": "throws DataError: Failed to execute 'bound' on 'IDBKeyRange': The lower key and upper key are equal and one of the bounds is open.",
+  "keyRangeBad3": "throws DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.",
+  "keyRangeBad4": "throws DataError: Failed to execute 'only' on 'IDBKeyRange': The parameter is not a valid key.",
+  "keyRangeBad5": "throws TypeError: Failed to construct 'IDBKeyRange': Illegal constructor",
+  "keyRangeBound1": [
+    1,
+    1,
+    false,
+    false
+  ],
+  "keyRangeInc": "throws DataError: Failed to execute 'includes' on 'IDBKeyRange': The parameter is not a valid key.",
+  "keyRangeUpper": [
+    true,
+    "z",
+    true,
+    true
+  ],
+  "keyRangeSame": [
+    false,
+    false,
+    "[1,2]"
+  ],
+  "openOrder": [
+    [
+      "upgradeneeded",
+      0,
+      3,
+      "done",
+      3,
+      "versionchange",
+      "IDBVersionChangeEvent",
+      false,
+      false,
+      0
+    ],
+    "tx.complete",
+    [
+      "success",
+      "done",
+      3,
+      null,
+      null
+    ]
+  ],
+  "reopenVersionError": [
+    "VersionError",
+    "The requested version (2) is less than the existing version (3).",
+    true,
+    true,
+    "done"
+  ],
+  "dbs": "[{\"name\":\"p1\",\"version\":3}]",
+  "pendingResult": [
+    "InvalidStateError",
+    "Failed to read the 'result' property from 'IDBRequest': The request has not finished."
+  ],
+  "pendingError": [
+    "InvalidStateError",
+    "Failed to read the 'error' property from 'IDBRequest': The request has not finished."
+  ],
+  "upgradeShape": [
+    true,
+    "[object DOMStringList]",
+    5,
+    "arr,auto,autokp,kp,plain",
+    true,
+    "auto",
+    "autokp"
+  ],
+  "dupStore": [
+    "ConstraintError",
+    "Failed to execute 'createObjectStore' on 'IDBDatabase': An object store with the specified name already exists."
+  ],
+  "badKeyPath": [
+    "SyntaxError",
+    "Failed to execute 'createObjectStore' on 'IDBDatabase': The keyPath option is not a valid key path."
+  ],
+  "emptyKpAuto": [
+    "InvalidAccessError",
+    "Failed to execute 'createObjectStore' on 'IDBDatabase': The autoIncrement option was set but the keyPath option was empty or an array."
+  ],
+  "arrKpAuto": [
+    "InvalidAccessError",
+    "Failed to execute 'createObjectStore' on 'IDBDatabase': The autoIncrement option was set but the keyPath option was empty or an array."
+  ],
+  "badKeyPath2": [
+    "SyntaxError",
+    "Failed to execute 'createObjectStore' on 'IDBDatabase': The keyPath option is not a valid key path."
+  ],
+  "emptyArrKp": [
+    "SyntaxError",
+    "Failed to execute 'createObjectStore' on 'IDBDatabase': The keyPath option is not a valid key path."
+  ],
+  "delMissing": [
+    "NotFoundError",
+    "Failed to execute 'deleteObjectStore' on 'IDBDatabase': The specified object store was not found."
+  ],
+  "storeShape": [
+    "kp",
+    "\"id\"",
+    false,
+    0,
+    true,
+    "[object IDBObjectStore]"
+  ],
+  "dupIndex": [
+    "ConstraintError",
+    "Failed to execute 'createIndex' on 'IDBObjectStore': An index with the specified name already exists."
+  ],
+  "arrMultiEntry": [
+    "InvalidAccessError",
+    "Failed to execute 'createIndex' on 'IDBObjectStore': The keyPath argument was an array and the multiEntry option is true."
+  ],
+  "badIndexKp": [
+    "SyntaxError",
+    "Failed to execute 'createIndex' on 'IDBObjectStore': The keyPath argument contains an invalid key path."
+  ],
+  "delIndexMissing": [
+    "NotFoundError",
+    "Failed to execute 'deleteIndex' on 'IDBObjectStore': The specified index was not found."
+  ],
+  "indexMissing": [
+    "NotFoundError",
+    "Failed to execute 'index' on 'IDBObjectStore': The specified index was not found."
+  ],
+  "indexShape": [
+    "i1",
+    "x",
+    false,
+    false,
+    true,
+    true,
+    "[object IDBIndex]",
+    "[\"x\",\"y\"]",
+    "i1"
+  ],
+  "renamed": [
+    "kp2",
+    false,
+    true
+  ],
+  "renameDup": [
+    "ConstraintError",
+    "Failed to set the 'name' property on 'IDBObjectStore': An object store with the specified name already exists."
+  ],
+  "renameIdxDup": [
+    "ConstraintError",
+    "Failed to set the 'name' property on 'IDBIndex': An index with the specified name already exists."
+  ],
+  "dbShape": [
+    "p2",
+    1,
+    "arr,auto,autokp,kp,plain",
+    "[object IDBDatabase]"
+  ],
+  "txErrors": {
+    "empty": [
+      "InvalidAccessError",
+      "Failed to execute 'transaction' on 'IDBDatabase': The storeNames parameter was empty."
+    ],
+    "missing": [
+      "NotFoundError",
+      "Failed to execute 'transaction' on 'IDBDatabase': One of the specified object stores was not found."
+    ],
+    "vc": [
+      "TypeError",
+      "Failed to execute 'transaction' on 'IDBDatabase': The mode provided ('versionchange') is not one of 'readonly' or 'readwrite'."
+    ],
+    "bogus": [
+      "TypeError",
+      "Failed to execute 'transaction' on 'IDBDatabase': The provided value 'bogus' is not a valid enum value of type IDBTransactionMode."
+    ],
+    "dur": [
+      "TypeError",
+      "Failed to execute 'transaction' on 'IDBDatabase': Failed to read the 'durability' property from 'IDBTransactionOptions': The provided value 'bad' is not a valid enum value of type IDBTransactionDurability."
+    ],
+    "createOutside": [
+      "InvalidStateError",
+      "Failed to execute 'createObjectStore' on 'IDBDatabase': The database is not running a version change transaction."
+    ],
+    "deleteOutside": [
+      "InvalidStateError",
+      "Failed to execute 'deleteObjectStore' on 'IDBDatabase': The database is not running a version change transaction."
+    ],
+    "txShape": [
+      "readwrite",
+      "relaxed",
+      true,
+      "kp,plain",
+      null,
+      "[object IDBTransaction]",
+      true
+    ],
+    "outOfScope": [
+      "NotFoundError",
+      "Failed to execute 'objectStore' on 'IDBTransaction': The specified object store was not found."
+    ],
+    "extraArg": "ok",
+    "inlineWithKey": [
+      "DataError",
+      "Failed to execute 'put' on 'IDBObjectStore': The object store uses in-line keys and the key parameter was provided."
+    ],
+    "noKey": [
+      "DataError",
+      "Failed to execute 'put' on 'IDBObjectStore': The object store uses out-of-line keys and has no key generator and the key parameter was not provided."
+    ],
+    "badKey": [
+      "DataError",
+      "Failed to execute 'put' on 'IDBObjectStore': The parameter is not a valid key."
+    ],
+    "clone": [
+      "DataCloneError",
+      "Failed to execute 'put' on 'IDBObjectStore': () => {} could not be cloned.",
+      25
+    ],
+    "noInlineKey": [
+      "DataError",
+      "Failed to execute 'put' on 'IDBObjectStore': Evaluating the object store's key path did not yield a value."
+    ],
+    "badInlineKey": [
+      "DataError",
+      "Failed to execute 'put' on 'IDBObjectStore': Evaluating the object store's key path yielded a value that is not a valid key."
+    ],
+    "getNoArg": [
+      "TypeError",
+      "Failed to execute 'get' on 'IDBObjectStore': 1 argument required, but only 0 present."
+    ],
+    "getBad": [
+      "DataError",
+      "Failed to execute 'get' on 'IDBObjectStore': The parameter is not a valid key."
+    ],
+    "delUndef": [
+      "DataError",
+      "Failed to execute 'delete' on 'IDBObjectStore': No key or key range specified."
+    ],
+    "countNull": "ok",
+    "getAllZero": "ok",
+    "getAllNeg": [
+      "TypeError",
+      "Failed to execute 'getAll' on 'IDBObjectStore': Value is outside the 'unsigned long' value range."
+    ],
+    "cursorBad": [
+      "DataError",
+      "Failed to execute 'openCursor' on 'IDBObjectStore': The parameter is not a valid key."
+    ],
+    "cursorDir": [
+      "TypeError",
+      "Failed to execute 'openCursor' on 'IDBObjectStore': The provided value 'sideways' is not a valid enum value of type IDBCursorDirection."
+    ],
+    "indexOnPlain": [
+      "NotFoundError",
+      "Failed to execute 'index' on 'IDBObjectStore': The specified index was not found."
+    ],
+    "createIndexOutside": [
+      "InvalidStateError",
+      "Failed to execute 'createIndex' on 'IDBObjectStore': The database is not running a version change transaction."
+    ],
+    "deleteIndexOutside": [
+      "InvalidStateError",
+      "Failed to execute 'deleteIndex' on 'IDBObjectStore': The database is not running a version change transaction."
+    ],
+    "renameOutside": [
+      "InvalidStateError",
+      "Failed to set the 'name' property on 'IDBObjectStore': The database is not running a version change transaction."
+    ],
+    "abortTwice": [
+      "InvalidStateError",
+      "Failed to execute 'abort' on 'IDBTransaction': The transaction has finished."
+    ],
+    "afterAbort": [
+      "InvalidStateError",
+      "Failed to execute 'objectStore' on 'IDBTransaction': The transaction has finished."
+    ],
+    "putAfterAbort": [
+      "TransactionInactiveError",
+      "Failed to execute 'put' on 'IDBObjectStore': The transaction has finished."
+    ],
+    "readonlyPut": [
+      "ReadOnlyError",
+      "Failed to execute 'put' on 'IDBObjectStore': The transaction is read-only."
+    ],
+    "readonlyClear": [
+      "ReadOnlyError",
+      "Failed to execute 'clear' on 'IDBObjectStore': The transaction is read-only."
+    ]
+  },
+  "inactive": "throws InvalidStateError: Failed to execute 'objectStore' on 'IDBTransaction': The transaction has finished.",
+  "finished": [
+    "TransactionInactiveError",
+    "Failed to execute 'put' on 'IDBObjectStore': The transaction has finished."
+  ],
+  "putget": {
+    "reqShape": [
+      "pending",
+      true,
+      true,
+      "[object IDBRequest]"
+    ],
+    "pendingResult": [
+      "InvalidStateError",
+      "Failed to read the 'result' property from 'IDBRequest': The request has not finished."
+    ],
+    "putKey": "x",
+    "after": [
+      "done",
+      null
+    ],
+    "addDup": [
+      "ConstraintError",
+      "Key already exists in the object store.",
+      "error",
+      true,
+      true,
+      true
+    ],
+    "auto": [
+      1,
+      2,
+      10,
+      11,
+      3,
+      "str",
+      12,
+      11.5,
+      13
+    ],
+    "autokp": [
+      1,
+      20,
+      21
+    ],
+    "autokpGet": "[{\"name\":\"n1\",\"id\":1},{\"name\":\"n2\",\"id\":20},{\"name\":\"n3\",\"id\":21}]",
+    "arrkp": [
+      1,
+      [
+        2
+      ]
+    ],
+    "kpDate": 7,
+    "keyTypes": [
+      "[object Number]",
+      "[object Number]",
+      "[object String]",
+      "[object Date]",
+      "[object Array]",
+      "[object ArrayBuffer]",
+      "[object ArrayBuffer]"
+    ],
+    "getRange": 1,
+    "count": [
+      8,
+      1,
+      5
+    ],
+    "getAllKeys": "[object Number]:0,[object Number]:1.5,[object Date]:Wed Dec 31 1969 16:00:00 GMT-0800 (Pacific Standard Time),[object String]:a,[object String]:x,[object ArrayBuffer]:[object ArrayBuffer],[object ArrayBuffer]:[object ArrayBuffer],[object Array]:1,b",
+    "getKey": [
+      "x",
+      null
+    ],
+    "getAllN": 2,
+    "getAllOpts": [
+      "1,b"
+    ],
+    "getAllOptsDir": 8,
+    "records": [
+      2,
+      "[object IDBRecord]",
+      "0",
+      "0"
+    ],
+    "delete": [
+      null,
+      null,
+      null
+    ],
+    "countAfter": 0
+  },
+  "txOrder": [
+    [
+      [
+        "s1",
+        true,
+        false,
+        false,
+        "success",
+        "readwrite"
+      ],
+      [
+        "e2",
+        true,
+        true
+      ],
+      "tx.error",
+      "db.error",
+      "tx.error",
+      "db.error",
+      "end",
+      "db.abort"
+    ],
+    "ConstraintError",
+    "Key already exists in the object store."
+  ],
+  "txOrderPrevented": [
+    "e2",
+    "s3",
+    "end"
+  ],
+  "abortOrder": [
+    [
+      "after abort()",
+      [
+        "req.error",
+        "AbortError",
+        "The transaction was aborted, so the request cannot be fulfilled.",
+        true
+      ],
+      [
+        "abort",
+        true,
+        false,
+        null
+      ]
+    ],
+    null
+  ],
+  "cursors": "throws TransactionInactiveError: Failed to execute 'getAll' on 'IDBObjectStore': The transaction has finished.",
+  "indexCursors": {
+    "next": "a:1 a:3 a:6 b:2 b:5 c:4",
+    "nextunique": "a:1 b:2 c:4",
+    "prev": "c:4 b:5 b:2 a:6 a:3 a:1",
+    "prevunique": "c:4 b:2 a:1",
+    "range": "b:2 b:5",
+    "rangePrev": "a:6 a:3 a:1",
+    "continuePrimaryKey": "a:1 b:5 c:4",
+    "indexGet": [
+      "{\"id\":1,\"x\":\"a\"}",
+      1,
+      3,
+      "1,3,6",
+      2,
+      null,
+      null
+    ],
+    "indexDeleted": "ok"
+  },
+  "uniqueMulti": {
+    "uniq": [
+      "ConstraintError",
+      "Unable to add key to index 'u': at least one key does not satisfy the uniqueness requirements."
+    ],
+    "afterFail": 1,
+    "m": "5,1,1,3,4",
+    "mDistinct": "1",
+    "mBad": 5,
+    "ar": "[1,4,5]",
+    "arCount": 3,
+    "afterDelete": "5,6,3,4"
+  },
+  "createIndexViolation": [
+    "created",
+    [
+      "tx.abort",
+      "ConstraintError",
+      "Unable to add key to index 'v': at least one key does not satisfy the uniqueness requirements."
+    ],
+    [
+      "open.error",
+      "AbortError",
+      "Version change transaction was aborted in upgradeneeded event handler."
+    ]
+  ],
+  "versionchange": [
+    [
+      [
+        "vc",
+        1,
+        2,
+        "IDBVersionChangeEvent",
+        true,
+        false,
+        false
+      ],
+      [
+        "blocked",
+        1,
+        2,
+        "IDBVersionChangeEvent",
+        "pending"
+      ],
+      [
+        "up",
+        1,
+        2
+      ],
+      "ok"
+    ],
+    [
+      [
+        "vc",
+        2,
+        null
+      ],
+      [
+        "del-success",
+        null,
+        "IDBVersionChangeEvent",
+        2,
+        null,
+        "done"
+      ]
+    ],
+    [
+      "InvalidStateError",
+      "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing."
+    ],
+    "[{\"name\":\"p1\",\"version\":3},{\"name\":\"p2\",\"version\":1},{\"name\":\"p4\",\"version\":1}]"
+  ],
+  "upgradeAbort": [
+    [
+      "upgrade",
+      5,
+      "s,t"
+    ],
+    [
+      "aborted",
+      1,
+      "done"
+    ],
+    [
+      "error",
+      "AbortError",
+      "Version change transaction was aborted in upgradeneeded event handler.",
+      "undef",
+      "done",
+      true,
+      true
+    ],
+    [
+      "version",
+      1,
+      "s"
+    ]
+  ],
+  "closeInUpgrade": [
+    "closed",
+    [
+      "err",
+      "AbortError",
+      "The connection was closed."
+    ]
+  ],
+  "structured": [
+    true,
+    true,
+    5,
+    "/x/gi",
+    2,
+    true,
+    "1,2,3",
+    null,
+    true,
+    "bigint",
+    "{\"a\":[1,2,{\"b\":3}]}",
+    true,
+    "r"
+  ],
+  "blobs": [
+    true,
+    3,
+    "text/x",
+    "abc"
+  ],
+  "requestSameResult": [
+    true
+  ],
+  "promiseInTx": [
+    1
+  ],
+  "timeoutInactive": [
+    "TransactionInactiveError",
+    "Failed to execute 'put' on 'IDBObjectStore': The transaction has finished."
+  ],
+  "closedTx": "throws InvalidStateError: Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.",
+  "global": [
+    "get,set,enumerable,configurable",
+    true
+  ],
+  "versionChangeEvent": [
+    3,
+    null,
+    0,
+    null,
+    "x"
+  ],
+  "ctors": [
+    "IDBRequest:Failed to construct 'IDBRequest': Illegal constructor",
+    "IDBTransaction:Failed to construct 'IDBTransaction': Illegal constructor",
+    "IDBDatabase:Failed to construct 'IDBDatabase': Illegal constructor",
+    "IDBObjectStore:Failed to construct 'IDBObjectStore': Illegal constructor",
+    "IDBIndex:Failed to construct 'IDBIndex': Illegal constructor",
+    "IDBCursor:Failed to construct 'IDBCursor': Illegal constructor",
+    "IDBFactory:Failed to construct 'IDBFactory': Illegal constructor",
+    "IDBOpenDBRequest:Failed to construct 'IDBOpenDBRequest': Illegal constructor"
+  ]
+}

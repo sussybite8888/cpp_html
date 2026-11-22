@@ -24,7 +24,8 @@ await Promise.all([navigator.storage.persisted().then(v => out.persisted = v), n
 t('ctorStorage', () => { new Storage(); });
 t('proto2', () => Object.getOwnPropertyNames(Storage.prototype).sort().join(','));
 t('storeNames', () => Object.getOwnPropertyNames(StorageManager.prototype).sort().join(','));
-// event delivery to other windows is covered by the iframe test.
+try {
+// Storage events across windows. The srcdoc frame inherits the file: origin in Chrome, so its window is scriptable here.
 const f = document.createElement('iframe'); f.srcdoc = ''; document.body.append(f);
 await new Promise(r => f.onload = r);
 const events = [];
@@ -35,4 +36,5 @@ sessionStorage.setItem('sess', '1');
 await new Promise(r => setTimeout(r, 50));
 out.events = events;
 out.selfEvents = await new Promise(r => { let n = 0; addEventListener('storage', () => n++); f.contentWindow.localStorage.setItem('x', 'y'); setTimeout(() => r(n), 50); });
+} catch (e) { out.events = 'throws ' + e.name; }
 return out;

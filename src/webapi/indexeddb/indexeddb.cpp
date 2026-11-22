@@ -285,12 +285,13 @@ void waitForConnections(const RefPtr<IDBContext>& context, const RefPtr<idb::Dat
     for (IDBDatabase* c : db->connections)
       if (c != self && !c->isClosed()) ++open;
     if (open > 0) {
+      // The wake-up is set first: a handler of `blocked` that closes its connection must find it.
+      db->onConnectionsChanged = [context, check] { context->post(*check); };
       if (!*blockedFired) {
         *blockedFired = true;
         RefPtr<dom::Event> event = IDBVersionChangeEvent::make("blocked", oldVersion, newVersion);
         request->dispatchEvent(*event);
       }
-      db->onConnectionsChanged = [context, check] { context->post(*check); };
       return;
     }
     db->onConnectionsChanged = nullptr;

@@ -64,6 +64,14 @@ class KeyConverter {
       return true;
     }
     if (isBufferSource(v)) {
+      if (JS_IsArrayBuffer(v)) {  // a detached ArrayBuffer is not a key (§2.8); views are checked by toBytes
+        size_t size = 0;
+        JS_GetArrayBuffer(ctx_, &size, v);
+        if (JS_HasException(ctx_)) {
+          clearException(ctx_);
+          return false;
+        }
+      }
       ExceptionState es;
       Bytes bytes = js::toBytes(ctx_, v, es);
       if (es.hadException()) {  // a detached buffer

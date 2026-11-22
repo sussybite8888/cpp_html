@@ -1,0 +1,13 @@
+{
+  "maxValueChars": 5242879,
+  "err": [
+    "QuotaExceededError",
+    "Failed to execute 'setItem' on 'Storage': Setting the value of 'k' exceeded the quota.",
+    22,
+    true
+  ],
+  "second": "QuotaExceededError",
+  "replace": "ok",
+  "astral": "ok",
+  "session": "ok"
+}

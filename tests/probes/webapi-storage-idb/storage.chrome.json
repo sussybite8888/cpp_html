@@ -1,0 +1,121 @@
+{
+  "order": "9,Z,a,10,é,c,B,b",
+  "keyFn": [
+    "9",
+    "Z",
+    "a",
+    "b",
+    null,
+    null
+  ],
+  "length": 8,
+  "coerce": [
+    "[object Object]",
+    "undefined",
+    "[object Object]",
+    null
+  ],
+  "named": [
+    "5",
+    "5",
+    true,
+    [
+      "bar baz",
+      "foo"
+    ],
+    true,
+    1
+  ],
+  "shadow": [
+    "number",
+    "function",
+    "L"
+  ],
+  "index": [
+    "zero",
+    "zero",
+    "zero"
+  ],
+  "proto": [
+    "[object Storage]",
+    true,
+    true,
+    true
+  ],
+  "descriptor": [
+    "1",
+    true,
+    true,
+    true
+  ],
+  "define": "7",
+  "quota": "no throw",
+  "quotaBoundary": "ok-full ok-keyplus",
+  "clear": 0,
+  "sessionSep": [
+    null,
+    "1"
+  ],
+  "storageEvent": [
+    "k",
+    "o",
+    "n",
+    "u",
+    true,
+    false,
+    false
+  ],
+  "storageEventDefaults": [
+    null,
+    null,
+    null,
+    "",
+    null
+  ],
+  "storageManager": [
+    "[object StorageManager]",
+    "function",
+    true
+  ],
+  "persisted": false,
+  "estimateKeys": "quota,usage,usageDetails numbernumber",
+  "persist": false,
+  "ctorStorage": "throws TypeError: Failed to construct 'Storage': Illegal constructor",
+  "proto2": "clear,constructor,getItem,key,length,removeItem,setItem",
+  "storeNames": "constructor,estimate,getDirectory,persist,persisted",
+  "events": [
+    [
+      "sess",
+      null,
+      "1",
+      true,
+      false,
+      true
+    ],
+    [
+      "ev",
+      null,
+      "1",
+      true,
+      true,
+      false
+    ],
+    [
+      "ev",
+      "1",
+      "2",
+      true,
+      true,
+      false
+    ],
+    [
+      "ev",
+      "2",
+      null,
+      true,
+      true,
+      false
+    ]
+  ],
+  "selfEvents": 1
+}

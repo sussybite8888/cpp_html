@@ -2,6 +2,8 @@
 #include "webapi/indexeddb/idb_store.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <optional>
 
 namespace web::webapi::idb {
@@ -140,11 +142,12 @@ Value StoreData::find(const Key& key) const {
   return it == records.end() ? Value() : it->second;
 }
 
+// The generator holds the next number; past 2^53 (where doubles stop counting by one) it is infinity: exhausted.
 bool StoreData::generateKey(Key& out, UndoLog* undo) {
   if (generator > kMaxGeneratorValue) return false;
   out = Key::makeNumber(generator);
   double old = generator;
-  generator += 1;
+  generator = generator >= kMaxGeneratorValue ? std::numeric_limits<double>::infinity() : generator + 1;
   if (undo) undo->push_back([self = RefPtr<StoreData>(this), old] { self->generator = old; });
   return true;
 }
@@ -155,7 +158,7 @@ void StoreData::updateGenerator(const Key& key, UndoLog* undo) {
   double value = std::floor(std::min(key.number, kMaxGeneratorValue));
   if (value < generator) return;
   double old = generator;
-  generator = value + 1;
+  generator = value >= kMaxGeneratorValue ? std::numeric_limits<double>::infinity() : value + 1;
   if (undo) undo->push_back([self = RefPtr<StoreData>(this), old] { self->generator = old; });
 }
 

@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>storage test child page</title>
+<body>
+<script>
+  // A second file: document of the same Page. File documents are cross-origin to each other, so the test page cannot touch
+  // this window: it posts {id, code}, this page evaluates the code in its own realm and answers {id, result} (or {id, error}).
+  // `events` collects the storage events this window receives.
+  window.events = [];
+  addEventListener('storage', e => events.push({key: e.key, oldValue: e.oldValue, newValue: e.newValue, url: e.url,
+                                                 local: e.storageArea === localStorage, session: e.storageArea === sessionStorage}));
+  addEventListener('message', async e => {
+    const {id, code} = e.data;
+    try {
+      const result = await (0, eval)(code);
+      e.source.postMessage({id, result}, '*');
+    } catch (error) {
+      e.source.postMessage({id, error: String(error && error.name) + ': ' + String(error && error.message)}, '*');
+    }
+  });
+  parent.postMessage({id: 'ready'}, '*');
+</script>
