@@ -4,34 +4,9 @@
 #include <cmath>
 #include <string>
 
-namespace web::canvas2d {
-namespace {
-int hexValue(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
-}  // namespace
+#include "css/values/color_parser.h"
 
-std::optional<gfx::Color> parseCanvasColor(const String& text, gfx::Color currentColor) {
-  std::string s = text.stripWhitespace().toLowerASCII().toUtf8();
-  if (s.empty()) return std::nullopt;
-  if (s == "transparent") return gfx::Color::transparent();
-  if (s == "currentcolor") return currentColor;
-  if (s[0] != '#') return gfx::namedColor(s);
-  // CSS Color 4 §5.2: 3, 4, 6 or 8 hex digits; short forms repeat each digit.
-  std::string digits = s.substr(1);
-  if (digits.size() != 3 && digits.size() != 4 && digits.size() != 6 && digits.size() != 8) return std::nullopt;
-  int v[8];
-  for (size_t i = 0; i < digits.size(); ++i)
-    if ((v[i] = hexValue(digits[i])) < 0) return std::nullopt;
-  bool shortForm = digits.size() <= 4;
-  auto channel = [&](size_t i) { return shortForm ? v[i] * 17 : v[2 * i] * 16 + v[2 * i + 1]; };
-  size_t count = shortForm ? digits.size() : digits.size() / 2;
-  return gfx::Color::fromRGBA8(static_cast<uint8_t>(channel(0)), static_cast<uint8_t>(channel(1)), static_cast<uint8_t>(channel(2)),
-                               count == 4 ? static_cast<uint8_t>(channel(3)) : 255);
-}
+namespace web::canvas2d {
 
 String serializeCanvasColor(gfx::Color c) {
   if (c.isOpaque()) {
@@ -44,20 +19,35 @@ String serializeCanvasColor(gfx::Color c) {
     return String(out.c_str());
   }
   // HTML: the alpha is the shortest decimal that round-trips to the same 8-bit value, rounded to 2 places if so.
-  double alpha = std::round(c.a * 100) / 100;
-  if (static_cast<int>(std::lround(alpha * 255)) != c.a8()) alpha = std::round(c.a * 1000) / 1000;
+  double alpha = std::round(static_cast<double>(c.a) * 100) / 100;
+  if (static_cast<int>(std::lround(alpha * 255)) != c.a8()) alpha = std::round(static_cast<double>(c.a) * 1000) / 1000;
   return "rgba(" + String::number(static_cast<int>(c.r8())) + ", " + String::number(static_cast<int>(c.g8())) + ", " +
          String::number(static_cast<int>(c.b8())) + ", " + String::number(alpha) + ")";
 }
 
-std::optional<gfx::AffineTransform> toAffineTransform(const dom::DOMMatrix2DInit& m) {
-  auto pick = [](const std::optional<double>& primary, const std::optional<double>& alias, double dflt) {
-    return primary ? *primary : alias ? *alias : dflt;
-  };
-  double v[6] = {pick(m.a, m.m11, 1), pick(m.b, m.m12, 0), pick(m.c, m.m21, 0), pick(m.d, m.m22, 1), pick(m.e, m.m41, 0), pick(m.f, m.m42, 0)};
-  for (double d : v)
-    if (!std::isfinite(d)) return std::nullopt;
-  return gfx::AffineTransform(v[0], v[1], v[2], v[3], v[4], v[5]);
+std::optional<ParsedCanvasColor> parseCanvasColor(const String& text, gfx::Color currentColor) {
+  // The grammar is one <color>; css::parseColorText accepts surrounding whitespace, as the CSS parser does for
+  // `fillStyle = " blue "` (Chrome: #0000ff).
+  RefPtr<const css::CSSColorValue> value = css::parseColorText(text.view());
+  // light-dark() needs a colour scheme the canvas does not have: Chrome refuses it (state.chrome.json).
+  if (!value || value->color().form == css::CSSColor::Form::LightDark) return std::nullopt;
+  css::ColorResolveContext context;
+  context.currentColor = currentColor;
+  css::CSSColor computed = css::computeColor(value->color(), context);  // currentcolor, system colours, color-mix(), relative colours
+  ParsedCanvasColor out;
+  out.color = css::resolveColor(computed, context);
+  // Legacy sRGB syntaxes (hex, rgb(), hsl(), hwb(), named) serialize as #rrggbb / rgba(); every other colour as its CSS
+  // computed value (Chrome: lab(50 40 59), color(srgb 0.5 0 0.5), oklch(0.7 0.1 120)).
+  if (computed.space == gfx::CssColorSpace::Srgb && computed.legacySyntax)
+    out.serialized = serializeCanvasColor(out.color);
+  else
+    out.serialized = computed.serialize();
+  return out;
+}
+
+CanvasState::Entry::Entry() {
+  fontDescription.families = {String("sans-serif")};
+  fontDescription.specifiedSize = fontDescription.computedSize = 10;
 }
 
 bool CanvasState::restore() {

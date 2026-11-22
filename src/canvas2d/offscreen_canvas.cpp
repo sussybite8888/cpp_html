@@ -2,58 +2,115 @@
 
 #include <algorithm>
 
+#include "canvas2d/bitmap_renderer.h"
+#include "codec/jpeg.h"
 #include "codec/png.h"
+#include "webapi/file/blob.h"
 
 namespace web::canvas2d {
+namespace {
+
+constexpr uint64_t kMaxSide = uint64_t{1} << 20;
+constexpr uint64_t kMaxEncodePixels = uint64_t{1} << 25;
+
+int clampSide(uint64_t v) { return static_cast<int>(std::min(v, kMaxSide)); }
+
+}  // namespace
 
 RefPtr<OffscreenCanvasRenderingContext2D> OffscreenCanvasRenderingContext2D::create(OffscreenCanvas& canvas, const CanvasRenderingContext2DSettings& settings) {
   RefPtr<OffscreenCanvasRenderingContext2D> context = adoptRef(new OffscreenCanvasRenderingContext2D(canvas, settings));
-  context->resize(static_cast<int>(std::min(canvas.width(), 1u << 20)), static_cast<int>(std::min(canvas.height(), 1u << 20)));
+  context->resize(clampSide(canvas.width()), clampSide(canvas.height()));
   return context;
 }
 
-RefPtr<OffscreenCanvas> OffscreenCanvas::create(unsigned width, unsigned height) { return adoptRef(new OffscreenCanvas(width, height)); }
+const ScriptWrappable* OffscreenCanvasRenderingContext2D::wrapperOwner() const { return &canvas_; }
+void OffscreenCanvasRenderingContext2D::contentDidChange() { canvas_.contentDidChange(); }
+void OffscreenCanvasRenderingContext2D::originTainted() { canvas_.setOriginClean(false); }
 
-void OffscreenCanvas::setWidth(unsigned width) {
-  width_ = width;
-  if (context_) context_->resize(static_cast<int>(std::min(width_, 1u << 20)), static_cast<int>(std::min(height_, 1u << 20)));
+OffscreenCanvas::OffscreenCanvas(uint64_t width, uint64_t height) : width_(width), height_(height) {}
+OffscreenCanvas::~OffscreenCanvas() = default;
+
+RefPtr<OffscreenCanvas> OffscreenCanvas::create(uint64_t width, uint64_t height) { return adoptRef(new OffscreenCanvas(width, height)); }
+
+void OffscreenCanvas::setPlaceholder(WeakPtr<ImageBitmapRenderingContext> placeholder) { placeholder_ = std::move(placeholder); }
+
+void OffscreenCanvas::contentDidChange() {
+  if (ImageBitmapRenderingContext* p = placeholder_.get()) p->offscreenDidDraw();
 }
 
-void OffscreenCanvas::setHeight(unsigned height) {
+void OffscreenCanvas::resizeContext() {
+  if (context_) context_->resize(clampSide(width_), clampSide(height_));
+  if (bitmapContext_) bitmapContext_->resize(clampSide(width_), clampSide(height_));
+  originClean_ = true;
+}
+
+void OffscreenCanvas::setWidth(uint64_t width) {
+  width_ = width;
+  resizeContext();
+}
+
+void OffscreenCanvas::setHeight(uint64_t height) {
   height_ = height;
-  if (context_) context_->resize(static_cast<int>(std::min(width_, 1u << 20)), static_cast<int>(std::min(height_, 1u << 20)));
+  resizeContext();
 }
 
 RefPtr<OffscreenCanvasRenderingContext2D> OffscreenCanvas::getContext2D(const CanvasRenderingContext2DSettings& settings) {
+  if (bitmapContext_) return nullptr;
   if (!context_) context_ = OffscreenCanvasRenderingContext2D::create(*this, settings);
   return context_;
 }
 
+RefPtr<ImageBitmapRenderingContext> OffscreenCanvas::getBitmapRenderer(const ImageBitmapRenderingContextSettings& settings) {
+  if (context_) return nullptr;
+  if (!bitmapContext_) bitmapContext_ = ImageBitmapRenderingContext::createForOffscreen(*this, settings.alpha);
+  return bitmapContext_;
+}
+
 RefPtr<const gfx::Bitmap> OffscreenCanvas::currentBitmap() const {
+  if (width_ == 0 || height_ == 0 || width_ > kMaxSide || height_ > kMaxSide || width_ * height_ > (uint64_t{1} << 26)) return nullptr;
   if (context_) return context_->bitmap();
-  if (width_ == 0 || height_ == 0 || static_cast<uint64_t>(width_) * height_ > (uint64_t{1} << 27)) return nullptr;
+  if (bitmapContext_) {
+    RefPtr<const gfx::Bitmap> pixels = bitmapContext_->bitmap();
+    if (pixels) return pixels;
+  }
   return makeRef<gfx::Bitmap>(static_cast<int>(width_), static_cast<int>(height_));
 }
 
 RefPtr<ImageBitmap> OffscreenCanvas::transferToImageBitmap(ExceptionState& es) {
   if (!context_) {
-    es.throwDOMException(DOMExceptionCode::InvalidStateError, "The canvas has no rendering context.");
+    es.throwDOMException(DOMExceptionCode::InvalidStateError, "The canvas has no 2d rendering context.");
     return nullptr;
   }
   RefPtr<const gfx::Bitmap> pixels = context_->bitmap();
-  RefPtr<ImageBitmap> result = ImageBitmap::create(pixels ? RefPtr<const gfx::Bitmap>(pixels->clone()) : nullptr);
+  // HTML §4.12.5.2 transferToImageBitmap: the bitmap moves to the result and the canvas is cleared (to transparent black).
+  RefPtr<ImageBitmap> result = ImageBitmap::create(pixels ? RefPtr<const gfx::Bitmap>(pixels->clone()) : makeRef<gfx::Bitmap>(1, 1), originClean_);
   context_->clearBitmap();
   return result;
 }
 
-RefPtr<Promise> OffscreenCanvas::convertToBlob(const ImageEncodeOptions&) {
-  RefPtr<const gfx::Bitmap> pixels = currentBitmap();
-  if (!pixels) {
+RefPtr<Promise> OffscreenCanvas::convertToBlob(const ImageEncodeOptions& options) {
+  auto reject = [](DOMExceptionCode code, const char* message) {
     RefPtr<Promise> p = Promise::create();
-    p->rejectWithDOMException(DOMExceptionCode::IndexSizeError, "The canvas has no pixels.");
+    p->rejectWithDOMException(code, message);
     return p;
+  };
+  if (!originClean_) return reject(DOMExceptionCode::SecurityError, "Tainted canvases may not be exported.");
+  if (width_ == 0 || height_ == 0) return reject(DOMExceptionCode::IndexSizeError, "The canvas has a zero width or height.");
+  RefPtr<const gfx::Bitmap> pixels = currentBitmap();
+  if (!pixels || width_ * height_ > kMaxEncodePixels) return reject(DOMExceptionCode::EncodingError, "The canvas is too large to encode.");
+  Bytes data;
+  String mime;
+  if (options.type.stripWhitespace().toLowerASCII() == "image/jpeg") {
+    const float q = options.quality && *options.quality >= 0 && *options.quality <= 1 ? static_cast<float>(*options.quality) : 0.92f;
+    data = codec::encodeJpeg(*pixels, q);
+    mime = "image/jpeg";
+  } else {
+    data = codec::encodePng(*pixels);
+    mime = "image/png";
   }
-  return Promise::resolved(codec::encodePng(*pixels));
+  if (data.empty()) return reject(DOMExceptionCode::EncodingError, "The canvas could not be encoded.");
+  RefPtr<webapi::Blob> blob = webapi::Blob::create(SharedBuffer::create(std::move(data)), mime);
+  return Promise::resolved(WrappableRef::of(blob.get()));
 }
 
 }  // namespace web::canvas2d

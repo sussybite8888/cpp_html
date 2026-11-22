@@ -1,14 +1,21 @@
-// OffscreenCanvas and OffscreenCanvasRenderingContext2D (HTML §4.12.5.2, §4.12.5.3). Main thread only in this
-// engine (no workers). Owner after wave 0: canvas2d.
+// OffscreenCanvas and OffscreenCanvasRenderingContext2D (HTML §4.12.5.2, §4.12.5.3). Main thread only in this engine:
+// there is no worker to transfer one to.
 #pragma once
 
 #include "base/promise.h"
 #include "canvas2d/canvas_2d_base.h"
 #include "canvas2d/image_bitmap.h"
+#include "dom/event_target.h"
+#include "html/event_handlers.h"
+
+namespace web::js {
+struct SerializableOps;
+}
 
 namespace web::canvas2d {
 
 class OffscreenCanvas;
+class ImageBitmapRenderingContext;
 
 class OffscreenCanvasRenderingContext2D final : public RefCounted<OffscreenCanvasRenderingContext2D>, public ScriptWrappable,
                                                 public BaseRenderingContext2D {
@@ -20,46 +27,65 @@ class OffscreenCanvasRenderingContext2D final : public RefCounted<OffscreenCanva
   RefPtr<const gfx::Bitmap> bitmap() const { return currentBitmap(); }
   void resize(int width, int height) { resizeBacking(width, height); }
   void clearBitmap() { clearPixels(); }
+  const ScriptWrappable* wrapperOwner() const override;
 
  protected:
-  void contentDidChange() override {}
+  void contentDidChange() override;
+  void originTainted() override;
 
  private:
   OffscreenCanvasRenderingContext2D(OffscreenCanvas& canvas, const CanvasRenderingContext2DSettings& settings)
-      : BaseRenderingContext2D(300, 150, settings.alpha), canvas_(canvas) {}
+      : BaseRenderingContext2D(300, 150, settings), canvas_(canvas) {}
   OffscreenCanvas& canvas_;
 };
 
-struct ImageEncodeOptions {
-  String type = "image/png";
-  double quality = 1;
-};
-
-class OffscreenCanvas final : public RefCounted<OffscreenCanvas>, public ScriptWrappable {
+class OffscreenCanvas final : public dom::EventTarget {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  static RefPtr<OffscreenCanvas> create(unsigned width, unsigned height);
-  unsigned width() const { return width_; }
-  unsigned height() const { return height_; }
+  static RefPtr<OffscreenCanvas> create(uint64_t width, uint64_t height);
+  static const js::SerializableOps& serializableOps();  // [Transferable] only: structured cloning throws DataCloneError
+  ~OffscreenCanvas() override;  // out of line: ImageBitmapRenderingContext is incomplete here
+  uint64_t width() const { return width_; }
+  uint64_t height() const { return height_; }
   // Setting either dimension resets the context's pixels and drawing state (HTML §4.12.5.2).
-  void setWidth(unsigned width);
-  void setHeight(unsigned height);
-  // getContext("2d", settings): the one context of this canvas, created on first use; null when a different
-  // context type was already chosen.
+  void setWidth(uint64_t width);
+  void setHeight(uint64_t height);
+  // getContext("2d"|"bitmaprenderer", settings): the one context of this canvas, created on first use; null when a
+  // different context type was already chosen.
   RefPtr<OffscreenCanvasRenderingContext2D> getContext2D(const CanvasRenderingContext2DSettings& settings = {});
-  // Pixels of the 2d context (a fresh transparent bitmap when none exists yet); null for a 0-sized canvas.
+  RefPtr<ImageBitmapRenderingContext> getBitmapRenderer(const ImageBitmapRenderingContextSettings& settings = {});
+  // Pixels of the context (a fresh transparent bitmap when none exists yet); null for a 0-sized or too large canvas.
   RefPtr<const gfx::Bitmap> currentBitmap() const;
+  bool originClean() const { return originClean_; }
+  void setOriginClean(bool clean) { originClean_ = clean; }
+  // transferControlToOffscreen: the placeholder <canvas> element's context shows this canvas (nothing when it is gone).
+  void setPlaceholder(WeakPtr<ImageBitmapRenderingContext> placeholder);
+  void contentDidChange();
   // Moves the pixels into an ImageBitmap and clears the canvas; InvalidStateError without a 2d context.
   RefPtr<ImageBitmap> transferToImageBitmap(ExceptionState&);
-  // convertToBlob(options): PNG-encodes the pixels (other types fall back to PNG, HTML §4.12.5.2). The promise
-  // resolves with the encoded bytes; the webapi Blob wrapper is applied by the bindings.
+  // convertToBlob(options): the pixels encoded as PNG or JPEG (other types fall back to PNG, HTML §4.12.5.2); resolves
+  // with a Blob, rejects with SecurityError when tainted and IndexSizeError for an empty canvas.
   RefPtr<Promise> convertToBlob(const ImageEncodeOptions& options = {});
 
+  HTML_DECLARE_EVENT_HANDLER_ACCESSOR(contextlost)
+  HTML_DECLARE_EVENT_HANDLER_ACCESSOR(contextrestored)
+  dom::EventListener* attributeEventHandler(const AtomicString& type) override { return handlers_.get(type); }
+  void setAttributeEventHandler(const AtomicString& type, RefPtr<dom::EventListener> listener) { handlers_.set(this, type, std::move(listener)); }
+  void traceJS(JSTracer& tracer) const override {
+    dom::EventTarget::traceJS(tracer);
+    handlers_.trace(tracer);
+  }
+
  private:
-  OffscreenCanvas(unsigned width, unsigned height) : width_(width), height_(height) {}
-  unsigned width_, height_;
+  OffscreenCanvas(uint64_t width, uint64_t height);
+  void resizeContext();
+  uint64_t width_, height_;
+  bool originClean_ = true;
   RefPtr<OffscreenCanvasRenderingContext2D> context_;
+  RefPtr<ImageBitmapRenderingContext> bitmapContext_;
+  WeakPtr<ImageBitmapRenderingContext> placeholder_;
+  html::EventHandlerMap handlers_;
 };
 
 }  // namespace web::canvas2d

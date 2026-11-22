@@ -1,0 +1,421 @@
+// drawImage, createPattern, ImageData, getImageData/putImageData, ImageBitmap, createImageBitmap and OffscreenCanvas
+// (HTML §4.12.5.1.7, §4.12.5.1.11, §4.12.5.1.14, §4.12.5.1.15, §4.12.5.2; WPT html/canvas/element/{drawing-images-to-the-canvas,
+// pixel-manipulation,fill-and-stroke-styles}, html/canvas/offscreen).
+function ctx(w, h) {
+  var c = document.createElement('canvas');
+  c.width = w || 20;
+  c.height = h || 20;
+  return c.getContext('2d');
+}
+function px(c, x, y) { return Array.from(c.getImageData(x, y, 1, 1).data).join(); }
+var RED = '255,0,0,255', GREEN = '0,255,0,255', BLUE = '0,0,255,255', CLEAR = '0,0,0,0';
+function solid(w, h, color) {
+  var c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  var g = c.getContext('2d');
+  g.fillStyle = color;
+  g.fillRect(0, 0, w, h);
+  return c;
+}
+
+test(function() {
+  var c = ctx(40, 40);
+  var src = solid(10, 10, '#f00');
+  c.drawImage(src, 5, 5);
+  assert_equals(px(c, 7, 7), RED);
+  assert_equals(px(c, 16, 16), CLEAR);
+  c.drawImage(src, 20, 20, 5, 5);
+  assert_equals(px(c, 22, 22), RED);
+  assert_equals(px(c, 26, 26), CLEAR);
+  var two = document.createElement('canvas');
+  two.width = 10;
+  two.height = 10;
+  var g = two.getContext('2d');
+  g.fillStyle = '#0f0';
+  g.fillRect(0, 0, 5, 10);
+  g.fillStyle = '#00f';
+  g.fillRect(5, 0, 5, 10);
+  c.clearRect(0, 0, 40, 40);
+  c.drawImage(two, 5, 0, 5, 10, 0, 0, 20, 20);  // the blue half scaled up
+  assert_equals(px(c, 10, 10), BLUE);
+  c.clearRect(0, 0, 40, 40);
+  c.drawImage(two, 0, 0, 10, 10, 30, 30, -10, -10);  // negative destination size mirrors the rectangle
+  assert_equals(px(c, 22, 25), BLUE, 'mirrored: the right half of the source is now on the left');
+  assert_equals(px(c, 28, 25), GREEN);
+  c.drawImage(two, 100, 100, 5, 5, 0, 0, 5, 5);  // source outside the image: nothing
+  c.drawImage(two, 0, 0, 0, 5, 0, 0, 5, 5);     // empty source: nothing
+  c.drawImage(two, NaN, 0);
+  c.drawImage(two, 0, 0, Infinity, 5);
+}, 'drawImage of a canvas');
+
+test(function() {
+  var c = ctx();
+  assert_throws_js(TypeError, function() { c.drawImage(null, 0, 0); });
+  assert_throws_js(TypeError, function() { c.drawImage({}, 0, 0); });
+  assert_throws_js(TypeError, function() { c.drawImage(solid(2, 2, '#000'), 0, 0, 1); });
+  assert_throws_js(TypeError, function() { c.drawImage(solid(2, 2, '#000')); });
+  var empty = document.createElement('canvas');
+  empty.width = 0;
+  assert_throws_dom('InvalidStateError', function() { c.drawImage(empty, 0, 0); });
+  var broken = new Image();
+  broken.src = 'data:image/png;base64,AAAA';  // not an image: broken once the load fails
+  c.drawImage(broken, 0, 0);  // not complete yet: nothing happens
+}, 'drawImage argument checking');
+
+test(function() {
+  var c = ctx(40, 40);
+  c.fillStyle = '#f00';
+  c.fillRect(0, 0, 40, 40);
+  var src = solid(10, 10, 'rgba(0, 0, 255, 0.5)');
+  c.drawImage(src, 0, 0);
+  var p = c.getImageData(5, 5, 1, 1).data;
+  assert_approx_equals(p[0], 128, 2);
+  assert_approx_equals(p[2], 128, 2);
+  c.globalAlpha = 0.5;
+  c.drawImage(solid(10, 10, '#0f0'), 20, 20);
+  p = c.getImageData(25, 25, 1, 1).data;
+  assert_approx_equals(p[0], 128, 2);
+  assert_approx_equals(p[1], 128, 2);
+}, 'drawImage composites with alpha');
+
+test(function() {
+  var c = ctx(40, 40);
+  var small = document.createElement('canvas');
+  small.width = small.height = 2;
+  var g = small.getContext('2d');
+  g.fillStyle = '#f00';
+  g.fillRect(0, 0, 1, 2);
+  g.fillStyle = '#00f';
+  g.fillRect(1, 0, 1, 2);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(small, 0, 0, 40, 40);
+  assert_equals(px(c, 19, 5), RED, 'pixelated: no blending at the seam');
+  assert_equals(px(c, 20, 5), BLUE);
+  c.imageSmoothingEnabled = true;
+  c.clearRect(0, 0, 40, 40);
+  c.drawImage(small, 0, 0, 40, 40);
+  var seam = c.getImageData(19, 5, 2, 1).data;
+  assert_true(seam[0] > 0 && seam[2] > 0 || seam[4] > 0, 'smoothed');
+}, 'imageSmoothingEnabled');
+
+test(function() {
+  var c = ctx(20, 4);
+  var tile = document.createElement('canvas');
+  tile.width = 2;
+  tile.height = 2;
+  var g = tile.getContext('2d');
+  g.fillStyle = '#f00';
+  g.fillRect(0, 0, 1, 2);
+  g.fillStyle = '#00f';
+  g.fillRect(1, 0, 1, 2);
+  var p = c.createPattern(tile, 'repeat');
+  assert_true(p instanceof CanvasPattern);
+  c.fillStyle = p;
+  c.fillRect(0, 0, 20, 4);
+  assert_equals(px(c, 0, 0), RED);
+  assert_equals(px(c, 1, 0), BLUE);
+  assert_equals(px(c, 2, 0), RED);
+  assert_equals(px(c, 19, 3), BLUE);
+  c.clearRect(0, 0, 20, 4);
+  c.fillStyle = c.createPattern(tile, 'no-repeat');
+  c.fillRect(0, 0, 20, 4);
+  assert_equals(px(c, 0, 0), RED);
+  assert_equals(px(c, 4, 0), CLEAR);
+  c.clearRect(0, 0, 20, 4);
+  c.fillStyle = c.createPattern(tile, 'repeat-x');
+  c.fillRect(0, 0, 20, 4);
+  assert_equals(px(c, 4, 1), RED);
+  assert_equals(px(c, 4, 3), CLEAR);
+  c.clearRect(0, 0, 20, 4);
+  c.fillStyle = c.createPattern(tile, 'repeat-y');
+  c.fillRect(0, 0, 20, 4);
+  assert_equals(px(c, 0, 3), RED);
+  assert_equals(px(c, 2, 3), CLEAR);
+  p = c.createPattern(tile, '');
+  assert_true(p instanceof CanvasPattern, 'empty repetition is repeat');
+  assert_true(c.createPattern(tile, null) instanceof CanvasPattern, 'null converts to the empty string');
+  assert_throws_dom('SyntaxError', function() { c.createPattern(tile, 'bogus'); });
+  var zero = document.createElement('canvas');
+  zero.width = 0;
+  assert_throws_dom('InvalidStateError', function() { c.createPattern(zero, 'repeat'); });
+  p.setTransform({ a: 2, d: 2 });
+  p.setTransform();
+  assert_throws_js(TypeError, function() { p.setTransform({ a: 1, m11: 2 }); });
+  c.clearRect(0, 0, 20, 4);
+  var shifted = c.createPattern(tile, 'repeat');
+  shifted.setTransform(new DOMMatrix([1, 0, 0, 1, 1, 0]));
+  c.fillStyle = shifted;
+  c.fillRect(0, 0, 20, 4);
+  assert_equals(px(c, 0, 0), BLUE, 'the pattern transform shifts the tile');
+}, 'createPattern');
+
+test(function() {
+  var c = ctx(20, 2);
+  var g = c.createLinearGradient(0, 0, 20, 0);
+  assert_true(g instanceof CanvasGradient);
+  assert_throws_dom('IndexSizeError', function() { g.addColorStop(1.5, 'red'); });
+  assert_throws_dom('IndexSizeError', function() { g.addColorStop(-0.1, 'red'); });
+  assert_throws_dom('SyntaxError', function() { g.addColorStop(0.5, 'bogus'); });
+  assert_throws_js(TypeError, function() { g.addColorStop(NaN, 'red'); });
+  g.addColorStop(0, '#000');
+  g.addColorStop(1, '#fff');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 20, 2);
+  assert_true(c.getImageData(2, 0, 1, 1).data[0] < c.getImageData(17, 0, 1, 1).data[0]);
+  assert_equals(c.fillStyle, g, 'the gradient object is returned');
+  c.fillStyle = 'red';
+  assert_equals(c.fillStyle, '#ff0000');
+  var empty = c.createLinearGradient(0, 0, 20, 0);
+  c.fillStyle = empty;
+  c.clearRect(0, 0, 20, 2);
+  c.fillRect(0, 0, 20, 2);
+  assert_equals(px(c, 5, 0), CLEAR, 'a gradient without stops paints transparent black');
+  assert_throws_dom('IndexSizeError', function() { c.createRadialGradient(0, 0, -1, 0, 0, 1); });
+  assert_throws_js(TypeError, function() { c.createRadialGradient(0, 0, Infinity, 0, 0, 1); });
+  assert_throws_js(TypeError, function() { c.createLinearGradient(NaN, 0, 1, 1); });
+  var radial = c.createRadialGradient(10, 1, 0, 10, 1, 10);
+  radial.addColorStop(0, '#f00');
+  radial.addColorStop(1, '#00f');
+  c.fillStyle = radial;
+  c.fillRect(0, 0, 20, 2);
+  assert_true(c.getImageData(10, 1, 1, 1).data[0] > 200);
+  assert_true(c.getImageData(1, 1, 1, 1).data[2] > 100);
+  var conic = c.createConicGradient(0, 10, 1);
+  conic.addColorStop(0, '#0f0');
+  conic.addColorStop(1, '#0f0');
+  c.fillStyle = conic;
+  c.fillRect(0, 0, 20, 2);
+  assert_equals(px(c, 15, 1), GREEN);
+  c.fillStyle = null;  // not a colour: ignored
+  assert_equals(c.fillStyle, conic);
+}, 'gradients');
+
+test(function() {
+  var c = ctx(10, 10);
+  var d = c.createImageData(3, 2);
+  assert_true(d instanceof ImageData);
+  assert_equals(d.width, 3);
+  assert_equals(d.height, 2);
+  assert_equals(d.data.length, 24);
+  assert_true(d.data instanceof Uint8ClampedArray);
+  assert_equals(d.data, d.data, 'the same array every time');
+  assert_equals(d.colorSpace, 'srgb');
+  assert_equals(d.pixelFormat, 'rgba-unorm8');
+  d.data[0] = 300;
+  d.data[1] = -5;
+  d.data[2] = 3.5;
+  assert_array_equals(Array.from(d.data.slice(0, 3)), [255, 0, 4], 'clamped, round half to even');
+  var e = c.createImageData(d);
+  assert_equals(e.width, 3);
+  assert_equals(e.data[0], 0, 'createImageData(ImageData) copies the size only');
+  var n = c.createImageData(-3, -2);
+  assert_equals(n.width, 3);
+  assert_equals(n.height, 2);
+  assert_throws_dom('IndexSizeError', function() { c.createImageData(0, 5); });
+  assert_throws_js(RangeError, function() { c.createImageData(1e9, 1e9); });
+  assert_throws_js(TypeError, function() { c.createImageData(null); });
+  assert_throws_js(TypeError, function() { c.createImageData(1); });
+}, 'createImageData');
+
+test(function() {
+  var d = new ImageData(new Uint8ClampedArray(8), 2);
+  assert_equals([d.width, d.height, d.colorSpace, d.pixelFormat].join(), '2,1,srgb,rgba-unorm8');
+  assert_throws_dom('InvalidStateError', function() { new ImageData(new Uint8ClampedArray(7), 2); });
+  assert_throws_dom('IndexSizeError', function() { new ImageData(new Uint8ClampedArray(8), 3); });
+  assert_throws_dom('IndexSizeError', function() { new ImageData(new Uint8ClampedArray(8), 2, 3); });
+  assert_throws_dom('IndexSizeError', function() { new ImageData(0, 1); });
+  assert_throws_dom('IndexSizeError', function() { new ImageData(1, 0); });
+  assert_throws_js(TypeError, function() { new ImageData(1); });
+  assert_equals(new ImageData(new Uint8ClampedArray(4), 1, 1, { colorSpace: 'display-p3' }).colorSpace, 'display-p3');
+  assert_throws_js(TypeError, function() { new ImageData(1, 1, { colorSpace: 'bogus' }); });
+  var s = new ImageData(2, 3);
+  assert_equals(s.data.length, 24);
+  assert_equals(new ImageData(new Uint8ClampedArray([1, 2, 3, 4]), 1).data[2], 3);
+}, 'new ImageData');
+
+test(function() {
+  var c = ctx(10, 10);
+  c.fillStyle = '#0f0';
+  c.fillRect(2, 2, 4, 4);
+  var d = c.getImageData(1, 1, 6, 6);
+  assert_equals(d.width, 6);
+  assert_equals(Array.from(d.data.slice(0, 4)).join(), '0,0,0,0');
+  assert_equals(Array.from(d.data.slice((1 * 6 + 1) * 4, (1 * 6 + 1) * 4 + 4)).join(), GREEN);
+  var p = c.getImageData(-2, -2, 4, 4);  // partly outside: transparent there
+  assert_equals(p.data[3], 0);
+  assert_equals(p.data[(2 * 4 + 2) * 4 + 3], 0);
+  var neg = c.getImageData(6, 6, -4, -4);  // negative sizes name the rectangle with that corner
+  assert_equals(neg.width, 4);
+  assert_equals(Array.from(neg.data.slice(0, 4)).join(), GREEN);
+  assert_throws_dom('IndexSizeError', function() { c.getImageData(0, 0, 0, 5); });
+  assert_throws_js(TypeError, function() { c.getImageData(NaN, 0, 5, 5); });
+  assert_throws_js(TypeError, function() { c.getImageData(0, 0, Infinity, 5); });
+  d.data[(1 * 6 + 1) * 4] = 255;
+  c.putImageData(d, 1, 1);
+  assert_equals(px(c, 2, 2), '255,255,0,255');
+  var e = c.createImageData(2, 2);
+  e.data.fill(255);
+  c.putImageData(e, 8, 8);
+  assert_equals(px(c, 9, 9), '255,255,255,255');
+  assert_equals(px(c, 7, 7), CLEAR);
+  c.putImageData(e, 0, 0, 1, 1, 1, 1);  // only the dirty rectangle (1,1)-(2,2) lands, at (1,1)
+  assert_equals(px(c, 1, 1), '255,255,255,255');
+  assert_equals(px(c, 0, 0), CLEAR);
+  c.putImageData(e, 100, 100);
+  c.putImageData(e, -100, -100);
+  c.putImageData(e, 0, 0, 5, 5, 1, 1);  // a dirty rectangle outside the data: nothing
+  assert_throws_js(TypeError, function() { c.putImageData(null, 0, 0); });
+  assert_throws_js(TypeError, function() { c.putImageData(e, 0); });
+  c.globalAlpha = 0.1;
+  c.setTransform(2, 0, 0, 2, 5, 5);
+  c.putImageData(e, 3, 3);
+  assert_equals(px(c, 3, 3), '255,255,255,255', 'transform and alpha are ignored');
+}, 'getImageData and putImageData');
+
+test(function() {
+  var c = ctx(2, 2);
+  c.fillStyle = 'rgba(255, 128, 0, 0.5)';
+  c.fillRect(0, 0, 2, 2);
+  var d = c.getImageData(0, 0, 1, 1).data;
+  assert_equals(d[3], 128);
+  assert_approx_equals(d[0], 255, 1, 'straight alpha: the colour is not darkened by the coverage');
+  assert_approx_equals(d[1], 128, 2);
+}, 'image data holds straight (non-premultiplied) pixels');
+
+test(function() {
+  var t = new OffscreenCanvas(10, 20);
+  assert_equals(t.width, 10);
+  assert_equals(t.height, 20);
+  var g = t.getContext('2d');
+  assert_true(g instanceof OffscreenCanvasRenderingContext2D);
+  assert_equals(Object.prototype.toString.call(g), '[object OffscreenCanvasRenderingContext2D]');
+  assert_equals(g.canvas, t);
+  assert_equals(t.getContext('2d'), g);
+  assert_equals(t.getContext('bitmaprenderer'), null, 'the context mode is fixed');
+  assert_equals(new OffscreenCanvas(5, 5).getContext('webgl'), null);
+  assert_throws_js(TypeError, function() { new OffscreenCanvas(5, 5).getContext('bogus'); });
+  assert_throws_js(TypeError, function() { new OffscreenCanvas(-1, 5); });
+  assert_throws_js(TypeError, function() { new OffscreenCanvas(5); });
+  var z = new OffscreenCanvas(0, 0);
+  assert_equals(z.width, 0);
+  g.fillStyle = '#f00';
+  g.fillRect(0, 0, 10, 20);
+  assert_equals(px(g, 5, 5), RED);
+  t.width = 30;
+  assert_equals(t.width, 30);
+  assert_equals(px(g, 5, 5), CLEAR, 'setting a dimension resets the bitmap');
+  assert_equals(g.fillStyle, '#000000');
+  assert_true(t.oncontextlost === null);
+  var seen = false;
+  t.oncontextlost = function() { seen = true; };
+  assert_equals(typeof t.oncontextlost, 'function');
+  assert_true(t instanceof EventTarget);
+}, 'OffscreenCanvas');
+
+test(function() {
+  var t = new OffscreenCanvas(4, 4);
+  assert_throws_dom('InvalidStateError', function() { t.transferToImageBitmap(); }, 'no context yet');
+  var g = t.getContext('2d');
+  g.fillStyle = '#010203';
+  g.fillRect(0, 0, 4, 4);
+  var b = t.transferToImageBitmap();
+  assert_true(b instanceof ImageBitmap);
+  assert_equals(b.width, 4);
+  assert_equals(b.height, 4);
+  assert_equals(px(g, 1, 1), CLEAR, 'transferToImageBitmap clears the canvas');
+  var host = ctx(8, 8);
+  host.drawImage(b, 2, 2);
+  assert_equals(px(host, 3, 3), '1,2,3,255');
+  b.close();
+  assert_equals(b.width, 0);
+  assert_equals(b.height, 0);
+  assert_throws_dom('InvalidStateError', function() { host.drawImage(b, 0, 0); });
+  assert_throws_dom('InvalidStateError', function() { host.createPattern(b, 'repeat'); });
+  b.close();  // closing twice is fine
+}, 'ImageBitmap from an OffscreenCanvas');
+
+test(function() {
+  var target = new OffscreenCanvas(3, 3);
+  var r = target.getContext('bitmaprenderer');
+  assert_true(r instanceof ImageBitmapRenderingContext);
+  assert_equals(r.canvas, target);
+  assert_equals(target.getContext('2d'), null);
+  var src = new OffscreenCanvas(3, 3);
+  var g = src.getContext('2d');
+  g.fillStyle = '#0f0';
+  g.fillRect(0, 0, 3, 3);
+  var b = src.transferToImageBitmap();
+  r.transferFromImageBitmap(b);
+  assert_equals(b.width, 0, 'the bitmap is closed by the transfer');
+  assert_throws_dom('InvalidStateError', function() { r.transferFromImageBitmap(b); });
+  r.transferFromImageBitmap(null);
+  assert_throws_js(TypeError, function() { r.transferFromImageBitmap({}); });
+  var onPage = document.createElement('canvas');
+  var rc = onPage.getContext('bitmaprenderer');
+  assert_equals(rc.canvas, onPage);
+}, 'ImageBitmapRenderingContext');
+
+promise_test(function(t) {
+  var src = solid(8, 4, '#f00');
+  var g = src.getContext('2d');
+  g.fillStyle = '#00f';
+  g.fillRect(0, 2, 8, 2);
+  return Promise.all([
+    createImageBitmap(src).then(function(b) {
+      assert_equals(b.width, 8);
+      assert_equals(b.height, 4);
+    }),
+    createImageBitmap(src, 2, 1, 4, 2).then(function(b) {
+      assert_equals(b.width, 4);
+      assert_equals(b.height, 2);
+      var h = ctx(4, 2);
+      h.drawImage(b, 0, 0);
+      assert_equals(px(h, 0, 0), RED);
+      assert_equals(px(h, 0, 1), BLUE);
+    }),
+    createImageBitmap(src, { imageOrientation: 'flipY' }).then(function(b) {
+      var h = ctx(8, 4);
+      h.drawImage(b, 0, 0);
+      assert_equals(px(h, 0, 0), BLUE);
+    }),
+    createImageBitmap(src, { resizeWidth: 4 }).then(function(b) {
+      assert_equals(b.width, 4);
+      assert_equals(b.height, 2);
+    }),
+    createImageBitmap(src, { resizeWidth: 4, resizeHeight: 8, resizeQuality: 'pixelated' }).then(function(b) {
+      assert_equals(b.width, 4);
+      assert_equals(b.height, 8);
+    }),
+    createImageBitmap(new ImageData(new Uint8ClampedArray([9, 8, 7, 255]), 1)).then(function(b) {
+      var h = ctx(1, 1);
+      h.drawImage(b, 0, 0);
+      assert_equals(px(h, 0, 0), '9,8,7,255');
+    }),
+    promise_rejects_js(t, TypeError, createImageBitmap({})),
+    promise_rejects_js(t, TypeError, createImageBitmap()),
+    promise_rejects_js(t, RangeError, createImageBitmap(src, 0, 0, 0, 5)),
+    promise_rejects_dom(t, 'InvalidStateError', createImageBitmap(src, { resizeWidth: 0 })),
+    promise_rejects_js(t, TypeError, createImageBitmap(src, 0, 0, 5)),
+  ]);
+}, 'createImageBitmap');
+
+promise_test(function(t) {
+  var t1 = new OffscreenCanvas(3, 3);
+  t1.getContext('2d').fillRect(0, 0, 3, 3);
+  return t1.convertToBlob().then(function(blob) {
+    assert_true(blob instanceof Blob);
+    assert_equals(blob.type, 'image/png');
+    assert_true(blob.size > 20);
+    return createImageBitmap(blob);
+  }).then(function(bitmap) {
+    assert_equals(bitmap.width, 3);
+    var h = ctx(3, 3);
+    h.drawImage(bitmap, 0, 0);
+    assert_equals(px(h, 1, 1), '0,0,0,255');
+    return new OffscreenCanvas(3, 3).convertToBlob({ type: 'image/jpeg', quality: 0.5 });
+  }).then(function(blob) {
+    assert_equals(blob.type, 'image/jpeg');
+    return promise_rejects_dom(t, 'IndexSizeError', new OffscreenCanvas(0, 3).convertToBlob());
+  });
+}, 'convertToBlob and createImageBitmap(Blob)');

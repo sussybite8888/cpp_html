@@ -18,7 +18,7 @@ class CanvasPattern final : public RefCounted<CanvasPattern>, public ScriptWrapp
   // The pattern keeps a copy: later changes to the source do not affect it (HTML §4.12.5.1.11).
   static RefPtr<CanvasPattern> create(const gfx::Bitmap* image, const String& repetition, bool originClean, ExceptionState&);
   // setTransform(DOMMatrix2DInit): a non-finite member makes the call a no-op.
-  void setTransform(const dom::DOMMatrix2DInit&);
+  void setTransform(const dom::DOMMatrix2DInit&, ExceptionState&);
   const gfx::AffineTransform& transform() const { return transform_; }
   const RefPtr<gfx::Bitmap>& image() const { return image_; }
   bool repeatX() const { return repeatX_; }

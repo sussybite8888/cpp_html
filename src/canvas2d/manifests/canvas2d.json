@@ -1,0 +1,46 @@
+{
+ "strict": true,
+ "interfaces": {
+  "CanvasRenderingContext2D": {"idl": ["html.idl"], "header": "canvas2d/canvas_rendering_context_2d.h", "class": "web::canvas2d::CanvasRenderingContext2D", "members": {"roundRect": {"custom": true}}},
+  "OffscreenCanvasRenderingContext2D": {"idl": ["html.idl"], "header": "canvas2d/offscreen_canvas.h", "class": "web::canvas2d::OffscreenCanvasRenderingContext2D", "members": {"roundRect": {"custom": true}}},
+  "CanvasGradient": {"idl": ["html.idl"], "header": "canvas2d/canvas_gradient.h", "class": "web::canvas2d::CanvasGradient"},
+  "CanvasPattern": {"idl": ["html.idl"], "header": "canvas2d/canvas_pattern.h", "class": "web::canvas2d::CanvasPattern"},
+  "TextMetrics": {"idl": ["html.idl"], "header": "canvas2d/text_metrics.h", "class": "web::canvas2d::TextMetrics", "members": {"emHeightAscent": {"hidden": true}, "emHeightDescent": {"hidden": true}}},
+  "ImageData": {"idl": ["html.idl"], "header": "canvas2d/image_data.h", "class": "web::canvas2d::ImageData", "members": {"data": {"custom": true}}},
+  "Path2D": {"idl": ["html.idl"], "header": "canvas2d/path2d.h", "class": "web::canvas2d::Path2D", "members": {"roundRect": {"custom": true}}},
+  "ImageBitmap": {"idl": ["html.idl"], "header": "canvas2d/image_bitmap.h", "class": "web::canvas2d::ImageBitmap"},
+  "ImageBitmapRenderingContext": {"idl": ["html.idl"], "header": "canvas2d/bitmap_renderer.h", "class": "web::canvas2d::ImageBitmapRenderingContext"},
+  "OffscreenCanvas": {"idl": ["html.idl"], "header": "canvas2d/offscreen_canvas.h", "class": "web::canvas2d::OffscreenCanvas", "members": {"getContext": {"custom": true}}}
+ },
+ "partials": {
+  "WindowOrWorkerGlobalScope": {"idl": ["html.idl"], "header": "canvas2d/image_bitmap.h", "freeFunctions": "web::canvas2d", "members": {"createImageBitmap": {"custom": true}}}
+ },
+ "dictionaries": {
+  "CanvasRenderingContext2DSettings": {"header": "canvas2d/canvas_types.h", "struct": "web::canvas2d::CanvasRenderingContext2DSettings"},
+  "ImageDataSettings": {"header": "canvas2d/canvas_types.h", "struct": "web::canvas2d::ImageDataSettings"},
+  "ImageBitmapRenderingContextSettings": {"header": "canvas2d/canvas_types.h", "struct": "web::canvas2d::ImageBitmapRenderingContextSettings"},
+  "ImageEncodeOptions": {"header": "canvas2d/canvas_types.h", "struct": "web::canvas2d::ImageEncodeOptions"},
+  "ImageBitmapOptions": {"header": "canvas2d/canvas_types.h", "struct": "web::canvas2d::ImageBitmapOptions"}
+ },
+ "enums": {
+  "PredefinedColorSpace": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::PredefinedColorSpace"},
+  "CanvasColorType": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasColorType"},
+  "CanvasFillRule": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasFillRule"},
+  "ImageSmoothingQuality": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::ImageSmoothingQuality"},
+  "CanvasLineCap": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasLineCap"},
+  "CanvasLineJoin": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasLineJoin"},
+  "CanvasTextAlign": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasTextAlign"},
+  "CanvasTextBaseline": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasTextBaseline"},
+  "CanvasDirection": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasDirection"},
+  "CanvasFontKerning": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasFontKerning"},
+  "CanvasFontStretch": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasFontStretch"},
+  "CanvasFontVariantCaps": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasFontVariantCaps"},
+  "CanvasTextRendering": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::CanvasTextRendering"},
+  "ImageDataPixelFormat": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::ImageDataPixelFormat"},
+  "ImageOrientation": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::ImageOrientation"},
+  "PremultiplyAlpha": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::PremultiplyAlpha"},
+  "ColorSpaceConversion": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::ColorSpaceConversion"},
+  "ResizeQuality": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::ResizeQuality"},
+  "OffscreenRenderingContextId": {"header": "canvas2d/canvas_types.h", "enum": "web::canvas2d::OffscreenRenderingContextId"}
+ }
+}

@@ -22,8 +22,8 @@ class CanvasGradient final : public RefCounted<CanvasGradient>, public ScriptWra
   // offsets keep insertion order.
   void addColorStop(double offset, const String& color, ExceptionState&);
   // The resolved gfx::Gradient (Canvas gradients interpolate in sRGB, non-premultiplied-legacy, HTML §4.12.5.1.10).
-  // Radial geometry: `start` and `end` are the centres of circles 0 and 1 (`focal`/`focalRadius` mirror circle 0,
-  // `radii` is circle 1); conic: `start` is the centre.
+  // Radial geometry (gfx two-circle convention): circle 0 is `focal`/`focalRadius`, circle 1 is `start`/`radii.width`;
+  // conic: `start` is the centre and `startAngle` is measured from 12 o'clock like CSS (canvas angle + 90 degrees).
   gfx::Gradient toGradient() const;
 
  private:

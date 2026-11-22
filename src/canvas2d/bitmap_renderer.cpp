@@ -1,13 +1,31 @@
 #include "canvas2d/bitmap_renderer.h"
 
+#include "canvas2d/offscreen_canvas.h"
+
 namespace web::canvas2d {
 
 RefPtr<ImageBitmapRenderingContext> ImageBitmapRenderingContext::create(html::HTMLCanvasElement& canvas, bool alpha, gfx::IntSize size) {
-  RefPtr<ImageBitmapRenderingContext> context = adoptRef(new ImageBitmapRenderingContext(canvas, alpha));
+  RefPtr<ImageBitmapRenderingContext> context = adoptRef(new ImageBitmapRenderingContext(&canvas, nullptr, alpha));
   context->resize(size.width, size.height);
   return context;
 }
 
+RefPtr<ImageBitmapRenderingContext> ImageBitmapRenderingContext::createForOffscreen(OffscreenCanvas& canvas, bool alpha) {
+  return adoptRef(new ImageBitmapRenderingContext(nullptr, &canvas, alpha));
+}
+
+std::variant<RefPtr<html::HTMLCanvasElement>, RefPtr<OffscreenCanvas>> ImageBitmapRenderingContext::canvas() const {
+  if (element_) return RefPtr<html::HTMLCanvasElement>(element_);
+  return RefPtr<OffscreenCanvas>(offscreen_);
+}
+
+const ScriptWrappable* ImageBitmapRenderingContext::wrapperOwner() const {
+  if (element_) return element_;
+  return offscreen_;
+}
+
+// HTML §4.12.5.1.16 transferFromImageBitmap: the bitmap's pixels move into the context and the bitmap is closed (its
+// width and height become 0); null replaces the displayed pixels with transparent black.
 void ImageBitmapRenderingContext::transferFromImageBitmap(RefPtr<ImageBitmap> bitmap, ExceptionState& es) {
   if (!bitmap) {
     pixels_ = nullptr;
@@ -18,9 +36,20 @@ void ImageBitmapRenderingContext::transferFromImageBitmap(RefPtr<ImageBitmap> bi
     bitmap->close();
   }
   didDraw();
+  if (element_) element_->didDraw();
+}
+
+RefPtr<const gfx::Bitmap> ImageBitmapRenderingContext::bitmap() const { return mirrored_ ? mirrored_->currentBitmap() : pixels_; }
+
+void ImageBitmapRenderingContext::mirrorOffscreen(OffscreenCanvas& offscreen) { mirrored_ = &offscreen; }
+
+void ImageBitmapRenderingContext::offscreenDidDraw() {
+  didDraw();
+  if (element_) element_->didDraw();
 }
 
 void ImageBitmapRenderingContext::resize(int, int) {
+  if (mirrored_) return;  // the placeholder's size is the OffscreenCanvas's
   pixels_ = nullptr;
   didDraw();
 }

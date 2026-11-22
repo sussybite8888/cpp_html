@@ -1,5 +1,6 @@
-// Wave-0 tests of the canvas2d module: context registration, the drawing state stack, fillRect/clearRect through
-// ExtCanvas and bitmap(), colour parsing, paths, gradients and ImageData (docs/design/canvas2d.md §1-§2).
+// Tests of the canvas2d module's contracts: context registration, the drawing state stack, fillRect/clearRect through
+// ExtCanvas and bitmap(), colours, paths, gradients, patterns, ImageData, OffscreenCanvas and ImageBitmap
+// (docs/design/canvas2d.md §1-§2).
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -9,24 +10,43 @@
 #include "canvas2d/offscreen_canvas.h"
 #include "canvas2d/registration.h"
 #include "codec/png.h"
+#include "dom/document.h"
 #include "framework/test.h"
+#include "html/elements/html_element.h"
+#include "html/elements/embedded/html_image_element.h"
+#include "html/elements/embedded/html_media_element.h"
+#include "canvas2d/image_bitmap.h"
+#include "canvas2d/bitmap_renderer.h"
 
 using namespace web;
 using namespace web::canvas2d;
 
 namespace {
 
-// The wave-0 CanvasRenderingContext2D never dereferences its HTMLCanvasElement (html-elements-embedded creates the
-// class after wave 0), so tests hand it a reference to scratch storage that is never read.
-html::HTMLCanvasElement& fakeCanvasElement() {
-  alignas(std::max_align_t) static unsigned char storage[64];
-  return *reinterpret_cast<html::HTMLCanvasElement*>(storage);
+// A document with one connected-less <canvas> element per call (the element is the context's `canvas`).
+struct Page {
+  Page() {
+    html::registerHTMLElements();
+    doc = dom::Document::createHTML();
+  }
+  RefPtr<html::HTMLCanvasElement> canvas() {
+    ExceptionState es;
+    return RefPtr<html::HTMLCanvasElement>(static_cast<html::HTMLCanvasElement*>(doc->createElement(AtomicString("canvas"), es).get()));
+  }
+  RefPtr<dom::Document> doc;
+};
+
+Page& page() {
+  static Page* p = new Page();
+  return *p;
 }
 
 RefPtr<CanvasRenderingContext2D> make2d(int w, int h, bool alpha = true) {
   CanvasRenderingContext2DSettings settings;
   settings.alpha = alpha;
-  return CanvasRenderingContext2D::create(fakeCanvasElement(), settings, gfx::IntSize(w, h));
+  static std::vector<RefPtr<html::HTMLCanvasElement>> keepAlive;  // the context refers to its element
+  keepAlive.push_back(page().canvas());
+  return CanvasRenderingContext2D::create(*keepAlive.back(), settings, gfx::IntSize(w, h));
 }
 
 struct Px { int r, g, b, a; };
@@ -35,6 +55,9 @@ Px at(const RefPtr<const gfx::Bitmap>& bitmap, int x, int y) {
   return {c.r8(), c.g8(), c.b8(), c.a8()};
 }
 bool isPx(Px p, int r, int g, int b, int a) { return p.r == r && p.g == g && p.b == b && p.a == a; }
+bool near(Px p, int r, int g, int b, int a, int tol = 2) {
+  return std::abs(p.r - r) <= tol && std::abs(p.g - g) <= tol && std::abs(p.b - b) <= tol && std::abs(p.a - a) <= tol;
+}
 
 }  // namespace
 
@@ -95,9 +118,8 @@ TEST(Canvas2D, StyleParsingAndSerialization) {
   ctx->setLineWidth(-1);
   ctx->setLineWidth(0);
   EXPECT_EQ(ctx->lineWidth(), 1.0);
-  ctx->setLineCap(String("round"));
-  ctx->setLineCap(String("bogus"));
-  EXPECT_EQ(ctx->lineCap(), String("round"));
+  ctx->setLineCap(CanvasLineCap::Round);
+  EXPECT_EQ(String(toString(ctx->lineCap())), String("round"));
   ctx->setGlobalCompositeOperation(String("xor"));
   ctx->setGlobalCompositeOperation(String("nonsense"));
   EXPECT_EQ(ctx->globalCompositeOperation(), String("xor"));
@@ -135,14 +157,28 @@ TEST(Canvas2D, StateStackAndTransforms) {
   EXPECT_TRUE(isPx(at(ctx->bitmap(), 1, 1), 0, 255, 0, 255));
   ExceptionState es;
   dom::DOMMatrix2DInit bad;
-  bad.a = std::numeric_limits<double>::infinity();
+  bad.a = 1;
+  bad.m11 = 2;  // an alias that disagrees with its primary member: TypeError
   ctx->setTransform(bad, es);
   EXPECT_TRUE(es.hadException());
+  es.clear();
+  dom::DOMMatrix2DInit infinite;
+  infinite.a = std::numeric_limits<double>::infinity();
+  ctx->setTransform(infinite, es);  // a non-finite member: the call does nothing
+  EXPECT_FALSE(es.hadException());
   ctx->resetTransform();
   EXPECT_TRUE(ctx->getTransform()->isIdentity());
   ExceptionState layerErr;
   ctx->endLayer(layerErr);
   EXPECT_EQ(layerErr.code(), DOMExceptionCode::InvalidStateError);
+}
+
+TEST(Canvas2D, ReplaysRunawaySaves) {
+  RefPtr<CanvasRenderingContext2D> ctx = make2d(4, 4);
+  for (int i = 0; i < 300000; ++i) ctx->save();  // bounded: memory does not grow with every call
+  ctx->setFillStyle(String("#123456"));
+  for (int i = 0; i < 300000; ++i) ctx->restore();
+  EXPECT_EQ(std::get<String>(ctx->fillStyle()), String("#000000"));
 }
 
 TEST(Canvas2D, PathsAndClip) {
@@ -154,11 +190,11 @@ TEST(Canvas2D, PathsAndClip) {
   ctx->arc(5, 5, -1, 0, 3, false, es);
   EXPECT_TRUE(es.hadException());
   es.clear();
-  ctx->roundRect(0, 0, 10, 10, {}, es);
+  ctx->roundRect(0, 0, 10, 10, RoundRectRadii{}, es);
   EXPECT_TRUE(es.hadException());
   es.clear();
   ctx->beginPath();
-  ctx->roundRect(2, 2, 10, 10, {3.0}, es);
+  ctx->roundRect(2, 2, 10, 10, RoundRectRadii{3.0}, es);
   EXPECT_FALSE(es.hadException());
   EXPECT_TRUE(ctx->isPointInPath(7, 7));
   EXPECT_FALSE(ctx->isPointInPath(2, 2));  // the rounded corner is cut
@@ -187,8 +223,45 @@ TEST(Canvas2D, PathsAndClip) {
   EXPECT_NEAR(merged->path().bounds().right(), 110, 0.01);
 }
 
+// Blink keeps the current path fixed in canvas space while the transform changes (the path is built under the transform
+// it was added with): the classic "ellipse by non-uniform scale, restore, stroke" idiom has a uniform line width.
+TEST(Canvas2D, PathStaysInCanvasSpaceAcrossTransformChanges) {
+  RefPtr<CanvasRenderingContext2D> ctx = make2d(40, 40);
+  ExceptionState es;
+  ctx->save();
+  ctx->translate(20, 20);
+  ctx->scale(2, 1);
+  ctx->beginPath();
+  ctx->rect(-5, -5, 10, 10);  // device rectangle x 10..30, y 15..25
+  ctx->restore();
+  EXPECT_TRUE(ctx->isPointInPath(12, 16));
+  EXPECT_TRUE(ctx->isPointInPath(28, 24));
+  EXPECT_FALSE(ctx->isPointInPath(8, 20));
+  ctx->setFillStyle(String("#0000ff"));
+  ctx->fill();
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 20, 20), 0, 0, 255, 255));
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 11, 16), 0, 0, 255, 255));
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 5, 20), 0, 0, 0, 0));
+}
+
+TEST(Canvas2D, IsPointInStroke) {
+  RefPtr<CanvasRenderingContext2D> ctx = make2d(40, 40);
+  ctx->beginPath();
+  ctx->moveTo(5, 20);
+  ctx->lineTo(35, 20);
+  ctx->setLineWidth(6);
+  EXPECT_TRUE(ctx->isPointInStroke(20, 22));
+  EXPECT_FALSE(ctx->isPointInStroke(20, 25));
+  EXPECT_FALSE(ctx->isPointInStroke(2, 20));
+  ctx->setLineCap(CanvasLineCap::Square);
+  EXPECT_TRUE(ctx->isPointInStroke(3, 20));
+  RefPtr<canvas2d::Path2D> p = canvas2d::Path2D::create(String("M0 0 L10 10 bogus"));  // geometry up to the error is kept
+  EXPECT_TRUE(ctx->isPointInStroke(*p, 5, 5));
+}
+
 TEST(Canvas2D, Path2DFromSvgPathData) {
-  EXPECT_FALSE(canvas2d::Path2D::create("M0 0 L10 0 L10 10 Z")->path().isEmpty());
+  EXPECT_FALSE(canvas2d::Path2D::create(String("M0 0 L10 0 L10 10 Z"))->path().isEmpty());
+  EXPECT_TRUE(canvas2d::Path2D::create(std::optional<std::variant<RefPtr<canvas2d::Path2D>, String>>())->path().isEmpty());
 }
 
 TEST(Canvas2D, GradientsAndPatterns) {
@@ -224,13 +297,13 @@ TEST(Canvas2D, GradientsAndPatterns) {
 
 TEST(Canvas2D, ImageDataAndPixelAccess) {
   ExceptionState es;
-  EXPECT_TRUE(ImageData::create(0, 5, {}, es) == nullptr);
+  EXPECT_TRUE(ImageData::create(0u, 5u, {}, es) == nullptr);
   EXPECT_EQ(es.code(), DOMExceptionCode::IndexSizeError);
   es.clear();
-  EXPECT_TRUE(ImageData::create(Bytes(7), 1, std::nullopt, {}, es) == nullptr);
+  EXPECT_TRUE(ImageData::create(Bytes(7), 1u, std::nullopt, {}, es) == nullptr);
   EXPECT_EQ(es.code(), DOMExceptionCode::InvalidStateError);
   es.clear();
-  RefPtr<ImageData> data = ImageData::create(Bytes(2 * 3 * 4, 0), 2, 3, {}, es);
+  RefPtr<ImageData> data = ImageData::create(Bytes(2 * 3 * 4, 0), 2u, 3u, {}, es);
   ASSERT_TRUE(data != nullptr);
   EXPECT_EQ(data->height(), 3);
   RefPtr<CanvasRenderingContext2D> ctx = make2d(6, 6);
@@ -253,6 +326,99 @@ TEST(Canvas2D, ImageDataAndPixelAccess) {
   EXPECT_EQ(partial->data()[(2 * 3 + 2) * 4], 10);
   EXPECT_TRUE(ctx->getImageData(0, 0, 0, 4, {}, es) == nullptr);
   EXPECT_EQ(es.code(), DOMExceptionCode::IndexSizeError);
+  es.clear();
+  RefPtr<ImageData> negative = ctx->createImageData(-3, -2, {}, es);  // the absolute value (§4.12.5.1.14)
+  EXPECT_EQ(negative->width(), 3);
+  EXPECT_EQ(negative->height(), 2);
+  ImageDataSettings float16;
+  float16.pixelFormat = ImageDataPixelFormat::RgbaFloat16;
+  EXPECT_TRUE(ImageData::create(1u, 1u, float16, es) == nullptr);  // not supported here: NotSupportedError
+  EXPECT_EQ(es.code(), DOMExceptionCode::NotSupportedError);
+  es.clear();
+  EXPECT_TRUE(ImageData::create(1u << 20, 1u << 20, {}, es) == nullptr);  // too large: RangeError, never an allocation
+  EXPECT_EQ(es.kind(), ExceptionState::Kind::RangeError);
+}
+
+TEST(Canvas2D, PutImageDataIgnoresTransformAndCompositing) {
+  RefPtr<CanvasRenderingContext2D> ctx = make2d(6, 6);
+  ExceptionState es;
+  RefPtr<ImageData> data = ImageData::create(Bytes{1, 2, 3, 128}, 1u, std::nullopt, {}, es);
+  ctx->setFillStyle(String("white"));
+  ctx->fillRect(0, 0, 6, 6);
+  ctx->setTransform(3, 0, 0, 3, 100, 100);
+  ctx->setGlobalAlpha(0.1);
+  ctx->setGlobalCompositeOperation(String("destination-out"));
+  ctx->putImageData(*data, 2, 2, es);
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 2, 2), 1, 2, 3, 128));  // replaced, not blended
+  ctx->putImageData(*data, 1000000000, -1000000000, es);       // far outside: nothing, no overflow
+  ctx->putImageData(*data, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), es);
+}
+
+TEST(Canvas2D, ShadowsBlurAndCompositing) {
+  RefPtr<CanvasRenderingContext2D> ctx = make2d(40, 40);
+  ctx->setShadowColor(String("rgba(0,0,0,1)"));
+  ctx->setShadowOffsetX(10);
+  ctx->setShadowOffsetY(10);
+  ctx->setFillStyle(String("#ff0000"));
+  ctx->fillRect(5, 5, 10, 10);
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 8, 8), 255, 0, 0, 255));      // the shape
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 22, 22), 0, 0, 0, 255));      // its shadow, shifted by (10, 10)
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 30, 30), 0, 0, 0, 0));
+  ctx->clearRect(0, 0, 40, 40);
+  ctx->setShadowOffsetX(0);
+  ctx->setShadowOffsetY(0);
+  ctx->setShadowBlur(8);  // sigma 4
+  ctx->fillRect(15, 15, 10, 10);
+  Px edge = at(ctx->bitmap(), 13, 20);  // outside the shape, inside the blur
+  EXPECT_GT(edge.a, 0);
+  EXPECT_LT(edge.a, 128);
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 20, 20), 255, 0, 0, 255));
+  EXPECT_EQ(at(ctx->bitmap(), 2, 2).a, 0);
+}
+
+TEST(Canvas2D, CompositeOperations) {
+  RefPtr<CanvasRenderingContext2D> ctx = make2d(10, 10);
+  ctx->setFillStyle(String("#ff0000"));
+  ctx->fillRect(0, 0, 10, 10);
+  ctx->setGlobalCompositeOperation(String("destination-out"));
+  ctx->fillRect(0, 0, 5, 10);
+  EXPECT_EQ(at(ctx->bitmap(), 2, 5).a, 0);
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 7, 5), 255, 0, 0, 255));
+  ctx->setGlobalCompositeOperation(String("source-in"));  // acts on the whole canvas, not only on the shape
+  ctx->setFillStyle(String("#00ff00"));
+  ctx->fillRect(7, 0, 2, 10);
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 7, 5), 0, 255, 0, 255));
+  EXPECT_EQ(at(ctx->bitmap(), 9, 5).a, 0);
+  ctx->setGlobalCompositeOperation(String("copy"));
+  ctx->setFillStyle(String("#0000ff"));
+  ctx->fillRect(0, 0, 2, 2);
+  EXPECT_TRUE(isPx(at(ctx->bitmap(), 1, 1), 0, 0, 255, 255));
+  EXPECT_EQ(at(ctx->bitmap(), 7, 5).a, 0);
+  ctx->setGlobalCompositeOperation(String("multiply"));
+  ctx->setFillStyle(String("#808080"));
+  ctx->fillRect(0, 0, 2, 2);
+  EXPECT_TRUE(near(at(ctx->bitmap(), 1, 1), 0, 0, 128, 255));
+}
+
+TEST(Canvas2D, FilterIsParsedAndApplied) {
+  RefPtr<CanvasRenderingContext2D> ctx = make2d(20, 20);
+  EXPECT_EQ(ctx->filter(), String("none"));
+  ctx->setFilter(String("bogus"));
+  EXPECT_EQ(ctx->filter(), String("none"));
+  ctx->setFilter(String("blur(-1px)"));
+  EXPECT_EQ(ctx->filter(), String("none"));
+  ctx->setFilter(String("invert(1)"));
+  EXPECT_EQ(ctx->filter(), String("invert(1)"));
+  ctx->setFillStyle(String("#ff0000"));
+  ctx->fillRect(0, 0, 10, 10);
+  EXPECT_TRUE(near(at(ctx->bitmap(), 5, 5), 0, 255, 255, 255));
+  ctx->setFilter(String("url(#missing)"));
+  EXPECT_EQ(ctx->filter(), String("url(#missing)"));
+  ctx->setFilter(String("grayscale(1) blur(2px)"));
+  ctx->clearRect(0, 0, 20, 20);
+  ctx->fillRect(5, 5, 10, 10);
+  EXPECT_TRUE(near(at(ctx->bitmap(), 10, 10), 54, 54, 54, 255, 8));
+  EXPECT_GT(at(ctx->bitmap(), 3, 10).a, 0);  // blurred beyond the shape
 }
 
 TEST(Canvas2D, OffscreenCanvasAndImageBitmap) {
@@ -263,6 +429,7 @@ TEST(Canvas2D, OffscreenCanvasAndImageBitmap) {
   es.clear();
   RefPtr<OffscreenCanvasRenderingContext2D> ctx = canvas->getContext2D();
   EXPECT_EQ(canvas->getContext2D().get(), ctx.get());
+  EXPECT_TRUE(canvas->getBitmapRenderer() == nullptr);  // another context type was chosen
   ctx->setFillStyle(String("#010203"));
   ctx->fillRect(0, 0, 4, 4);
   RefPtr<ImageBitmap> bitmap = canvas->transferToImageBitmap(es);
@@ -270,20 +437,86 @@ TEST(Canvas2D, OffscreenCanvasAndImageBitmap) {
   EXPECT_EQ(bitmap->width(), 4u);
   EXPECT_TRUE(isPx(at(bitmap->pixels(), 2, 2), 1, 2, 3, 255));
   EXPECT_TRUE(isPx(at(canvas->currentBitmap(), 2, 2), 0, 0, 0, 0));  // cleared by the transfer
-  ctx->drawImage(bitmap, 0, 0, es);
+  ctx->drawImage(canvas2d::resolveImageSourceObject(bitmap.get()), 0, 0, es);
   EXPECT_TRUE(isPx(at(canvas->currentBitmap(), 2, 2), 1, 2, 3, 255));
-  ctx->drawImage(CanvasImageSource(bitmap), 1, 1, 2, 2, 0, 0, 4, 4, es);
+  CanvasImageSource variant(bitmap);
+  ctx->drawImage(variant, 1, 1, 2, 2, 0, 0, 4, 4, es);
   EXPECT_FALSE(es.hadException());
   bitmap->close();
   EXPECT_EQ(bitmap->width(), 0u);
-  ctx->drawImage(bitmap, 0, 0, es);
+  ctx->drawImage(variant, 0, 0, es);
   EXPECT_EQ(es.code(), DOMExceptionCode::InvalidStateError);
+  es.clear();
   RefPtr<Promise> blob = canvas->convertToBlob();
   ASSERT_TRUE(blob->state() == Promise::State::Fulfilled);
-  const Bytes& png = std::get<Bytes>(blob->value());
-  EXPECT_TRUE(codec::isPng(png));
   canvas->setWidth(0);
   EXPECT_TRUE(canvas->currentBitmap() == nullptr);
+  RefPtr<Promise> empty = canvas->convertToBlob();
+  EXPECT_TRUE(empty->state() == Promise::State::Rejected);
+}
+
+TEST(Canvas2D, CreateImageBitmapCropsResizesAndFlips) {
+  RefPtr<OffscreenCanvas> canvas = OffscreenCanvas::create(8, 4);
+  RefPtr<OffscreenCanvasRenderingContext2D> ctx = canvas->getContext2D();
+  ctx->setFillStyle(String("#ff0000"));
+  ctx->fillRect(0, 0, 8, 2);
+  ctx->setFillStyle(String("#0000ff"));
+  ctx->fillRect(0, 2, 8, 2);
+  ResolvedImageSource source = resolveImageSourceObject(canvas.get());
+  auto bitmapOf = [](RefPtr<Promise> p) -> RefPtr<ImageBitmap> {
+    if (p->state() != Promise::State::Fulfilled) return nullptr;
+    return RefPtr<ImageBitmap>(static_cast<ImageBitmap*>(std::get<WrappableRef>(p->value()).object));
+  };
+  RefPtr<ImageBitmap> whole = bitmapOf(createImageBitmap(source, std::nullopt, {}));
+  ASSERT_TRUE(whole != nullptr);
+  EXPECT_EQ(whole->width(), 8u);
+  RefPtr<ImageBitmap> crop = bitmapOf(createImageBitmap(source, gfx::IntRect(2, 1, 4, 2), {}));
+  ASSERT_TRUE(crop != nullptr);
+  EXPECT_EQ(crop->width(), 4u);
+  EXPECT_TRUE(isPx(at(crop->pixels(), 0, 0), 255, 0, 0, 255));
+  EXPECT_TRUE(isPx(at(crop->pixels(), 0, 1), 0, 0, 255, 255));
+  RefPtr<ImageBitmap> outside = bitmapOf(createImageBitmap(source, gfx::IntRect(6, 0, 4, 1), {}));  // pixels past the source are transparent
+  ASSERT_TRUE(outside != nullptr);
+  EXPECT_TRUE(isPx(at(outside->pixels(), 3, 0), 0, 0, 0, 0));
+  EXPECT_TRUE(isPx(at(outside->pixels(), 0, 0), 255, 0, 0, 255));
+  ImageBitmapOptions flip;
+  flip.imageOrientation = ImageOrientation::FlipY;
+  RefPtr<ImageBitmap> flipped = bitmapOf(createImageBitmap(source, std::nullopt, flip));
+  EXPECT_TRUE(isPx(at(flipped->pixels(), 0, 0), 0, 0, 255, 255));
+  ImageBitmapOptions resize;
+  resize.resizeWidth = 4;  // the height follows the aspect ratio
+  RefPtr<ImageBitmap> small = bitmapOf(createImageBitmap(source, std::nullopt, resize));
+  ASSERT_TRUE(small != nullptr);
+  EXPECT_EQ(small->width(), 4u);
+  EXPECT_EQ(small->height(), 2u);
+  EXPECT_TRUE(createImageBitmap(source, gfx::IntRect(0, 0, 0, 5), {})->state() == Promise::State::Rejected);
+  ImageBitmapOptions zero;
+  zero.resizeHeight = 0;
+  EXPECT_TRUE(createImageBitmap(source, std::nullopt, zero)->state() == Promise::State::Rejected);
+  whole->close();
+  ResolvedImageSource closed = resolveImageSourceObject(whole.get());
+  EXPECT_TRUE(createImageBitmap(closed, std::nullopt, {})->state() == Promise::State::Rejected);
+}
+
+TEST(Canvas2D, TransferFromImageBitmapMovesPixels) {
+  RefPtr<OffscreenCanvas> source = OffscreenCanvas::create(2, 2);
+  source->getContext2D()->setFillStyle(String("#00ff00"));
+  source->getContext2D()->fillRect(0, 0, 2, 2);
+  ExceptionState es;
+  RefPtr<ImageBitmap> bitmap = source->transferToImageBitmap(es);
+  RefPtr<OffscreenCanvas> target = OffscreenCanvas::create(2, 2);
+  RefPtr<ImageBitmapRenderingContext> renderer = target->getBitmapRenderer();
+  ASSERT_TRUE(renderer != nullptr);
+  EXPECT_TRUE(target->getContext2D() == nullptr);
+  renderer->transferFromImageBitmap(bitmap, es);
+  EXPECT_FALSE(es.hadException());
+  EXPECT_TRUE(bitmap->isClosed());
+  EXPECT_TRUE(isPx(at(renderer->bitmap(), 1, 1), 0, 255, 0, 255));
+  renderer->transferFromImageBitmap(bitmap, es);  // a closed bitmap cannot be transferred
+  EXPECT_EQ(es.code(), DOMExceptionCode::InvalidStateError);
+  es.clear();
+  renderer->transferFromImageBitmap(nullptr, es);
+  EXPECT_TRUE(renderer->bitmap() == nullptr);
 }
 
 TEST(Canvas2D, ContextFactoriesAreRegistered) {
@@ -293,13 +526,36 @@ TEST(Canvas2D, ContextFactoriesAreRegistered) {
   ASSERT_TRUE(html::canvasContextFactory("webgl") != nullptr);
   EXPECT_TRUE(html::canvasContextFactory("nonsense") == nullptr);
   html::CanvasContextAttributes attributes;
-  RefPtr<html::CanvasRenderingContext> ctx = (*html::canvasContextFactory("2d"))(fakeCanvasElement(), attributes);
+  RefPtr<html::HTMLCanvasElement> element = page().canvas();
+  RefPtr<html::CanvasRenderingContext> ctx = (*html::canvasContextFactory("2d"))(*element, attributes);
   ASSERT_TRUE(ctx != nullptr);
   EXPECT_EQ(ctx->contextType(), String("2d"));
   EXPECT_EQ(ctx->bitmap()->width(), 300);
   EXPECT_EQ(ctx->bitmap()->height(), 150);
-  EXPECT_TRUE((*html::canvasContextFactory("webgl"))(fakeCanvasElement(), attributes) == nullptr);
-  RefPtr<html::CanvasRenderingContext> bitmapRenderer = (*html::canvasContextFactory("bitmaprenderer"))(fakeCanvasElement(), attributes);
+  EXPECT_TRUE((*html::canvasContextFactory("webgl"))(*element, attributes) == nullptr);
+  RefPtr<html::CanvasRenderingContext> bitmapRenderer = (*html::canvasContextFactory("bitmaprenderer"))(*element, attributes);
   EXPECT_EQ(bitmapRenderer->contextType(), String("bitmaprenderer"));
   EXPECT_TRUE(bitmapRenderer->bitmap() == nullptr);
+  // The element's getContext goes through the same registry and resizes to the element's size.
+  ExceptionState es;
+  element->setAttribute(dom::QualifiedName::attribute(AtomicString("width")), AtomicString("20"));
+  element->setAttribute(dom::QualifiedName::attribute(AtomicString("height")), AtomicString("10"));
+  RefPtr<html::CanvasRenderingContext> viaElement = element->getContext("2d", es);
+  ASSERT_TRUE(viaElement != nullptr);
+  EXPECT_EQ(viaElement->bitmap()->width(), 20);
+  EXPECT_TRUE(element->getContext("bitmaprenderer", es) == nullptr);  // the context mode is fixed by the first call
+}
+
+TEST(Canvas2D, DrawingATaintedSourceMakesTheCanvasUnreadable) {
+  RefPtr<CanvasRenderingContext2D> ctx = make2d(4, 4);
+  ResolvedImageSource dirty;
+  dirty.bitmap = makeRef<gfx::Bitmap>(2, 2);
+  dirty.width = dirty.height = 2;
+  dirty.originClean = false;
+  ExceptionState es;
+  ctx->drawImage(dirty, 0, 0, es);
+  EXPECT_FALSE(ctx->originClean());
+  EXPECT_FALSE(ctx->canvas().originClean());
+  EXPECT_TRUE(ctx->getImageData(0, 0, 1, 1, {}, es) == nullptr);
+  EXPECT_EQ(es.kind(), ExceptionState::Kind::SecurityError);
 }

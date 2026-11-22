@@ -21,7 +21,8 @@ RefPtr<CanvasPattern> CanvasPattern::create(const gfx::Bitmap* image, const Stri
   return p;
 }
 
-void CanvasPattern::setTransform(const dom::DOMMatrix2DInit& m) {
+void CanvasPattern::setTransform(const dom::DOMMatrix2DInit& m, ExceptionState& es) {
+  if (matrix2DInitConflicts(m)) return es.throwTypeError("The 2D matrix members and their aliases disagree.");
   if (std::optional<gfx::AffineTransform> t = toAffineTransform(m)) transform_ = *t;
 }
 

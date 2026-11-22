@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>draw-08</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}canvas{border:1px solid #ccc}</style>
+<body><canvas id=c width=300 height=200></canvas>
+<script>var c=document.getElementById("c").getContext("2d");
+var ops=["source-over","source-in","source-out","destination-over","xor","lighter","multiply","screen"];
+ops.forEach(function(op,i){var x=(i%4)*72+6,y=Math.floor(i/4)*96+6;c.save();c.beginPath();c.rect(x,y,64,88);c.clip();c.fillStyle="#06c";c.fillRect(x,y,40,60);c.globalCompositeOperation=op;c.fillStyle="#c30";c.fillRect(x+20,y+30,40,50);c.restore();});
+</script>

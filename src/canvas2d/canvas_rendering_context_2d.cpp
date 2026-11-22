@@ -1,5 +1,8 @@
 #include "canvas2d/canvas_rendering_context_2d.h"
 
+#include "dom/document.h"
+#include "style/style_engine.h"
+
 namespace web::canvas2d {
 
 RefPtr<CanvasRenderingContext2D> CanvasRenderingContext2D::create(html::HTMLCanvasElement& canvas, const CanvasRenderingContext2DSettings& settings,
@@ -10,6 +13,25 @@ RefPtr<CanvasRenderingContext2D> CanvasRenderingContext2D::create(html::HTMLCanv
 void CanvasRenderingContext2D::resize(int width, int height) {
   resizeBacking(width, height);
   didDraw();
+}
+
+const dom::Document* CanvasRenderingContext2D::hostDocument() const { return &canvas_.document(); }
+
+// Blink resolves relative font units, `inherit` direction and currentcolor against the canvas element's computed style
+// when it is in a document; a detached canvas uses the defaults (10px sans-serif, ltr, black).
+const style::ComputedStyle* CanvasRenderingContext2D::elementStyle() const {
+  if (!canvas_.isConnected()) return nullptr;
+  style_ = canvas_.computedStyle();
+  if (!style_) {
+    dom::Document& document = canvas_.document();
+    if (document.renderingHost()) style_ = style::StyleEngine::from(document).ensureComputedStyle(canvas_);
+  }
+  return style_.get();
+}
+
+gfx::Color CanvasRenderingContext2D::currentColor() const {
+  const style::ComputedStyle* style = elementStyle();
+  return style ? style->visitedDependentColor(css::PropertyId::Color) : gfx::Color::black();
 }
 
 }  // namespace web::canvas2d

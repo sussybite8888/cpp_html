@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>draw-09</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}canvas{border:1px solid #ccc}</style>
+<body><canvas id=c width=300 height=200></canvas>
+<script>var c=document.getElementById("c").getContext("2d");
+c.filter="blur(3px)";c.fillStyle="#06c";c.fillRect(20,20,60,60);c.filter="grayscale(1)";c.fillStyle="#c30";c.fillRect(100,20,60,60);c.filter="none";
+c.save();c.translate(220,60);c.rotate(.5);c.shadowColor="rgba(0,0,0,.4)";c.shadowBlur=6;c.shadowOffsetX=8;c.shadowOffsetY=8;c.fillStyle="#fc0";c.fillRect(-30,-30,60,60);c.restore();
+c.filter="drop-shadow(6px 6px 3px rgba(0,0,0,.5))";c.fillStyle="#080";c.beginPath();c.arc(70,150,35,0,7);c.fill();
+</script>

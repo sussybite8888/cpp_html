@@ -1,59 +1,145 @@
-// BaseRenderingContext2D (HTML §4.12.5.1): see the header for what is real in wave 0.
+// BaseRenderingContext2D (HTML §4.12.5.1).
 #include "canvas2d/canvas_2d_base.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <string>
 
 #include "canvas.h"
+#include "canvas2d/canvas_filter.h"
 #include "canvas2d/canvas_image_source.h"
-#include "canvas2d/canvas_text.h"
+#include "dom/document.h"
 
 namespace web::canvas2d {
 namespace {
 
-constexpr int64_t kMaxBackingPixels = int64_t{1} << 27;  // 512 MiB of RGBA8; larger canvases have no backing store
+constexpr int64_t kMaxBackingPixels = int64_t{1} << 26;   // 256 MiB of RGBA8; larger canvases have no backing store
+constexpr int64_t kMaxEffectPixels = int64_t{1} << 24;    // the offscreen bitmaps of shadows, filters and composite operators
+constexpr size_t kMaxSaveDepth = size_t{1} << 17;         // save() beyond this is remembered but not stored
+constexpr size_t kMaxLineDashSegments = size_t{1} << 15;  // a longer dash array is ignored (no real page needs one)
+constexpr float kMaxEffectReach = 1 << 14;                // blur radii and offsets of shadows and filters are bounded
 
 template <typename... Ds>
 bool allFinite(Ds... values) {
   return (std::isfinite(values) && ...);
 }
 
-bool oneOf(const String& value, std::initializer_list<const char*> allowed) {
-  for (const char* a : allowed)
-    if (value == a) return true;
-  return false;
-}
-
-// Assigns `value` to `field` when it is one of `allowed`; invalid values are ignored (the IDL enums of §4.12.5.1).
-void setEnum(String& field, const String& value, std::initializer_list<const char*> allowed) {
-  if (oneOf(value, allowed)) field = value;
-}
-
-// <length> for letterSpacing/wordSpacing: number plus unit (a bare 0 is allowed).
-bool isCSSLength(const String& v) {
-  std::string s = v.stripWhitespace().toUtf8();
-  size_t i = (!s.empty() && (s[0] == '-' || s[0] == '+')) ? 1 : 0, digits = i;
-  while (i < s.size() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '.')) ++i;
-  if (i == digits) return false;
-  bool unitless = i == s.size();
-  for (size_t k = i; k < s.size(); ++k)
-    if (!std::isalpha(static_cast<unsigned char>(s[k])) && s[k] != '%') return false;
-  return !unitless || std::strtod(s.c_str(), nullptr) == 0;
-}
-
-gfx::FillRule ruleOf(const String& rule) { return rule == "evenodd" ? gfx::FillRule::EvenOdd : gfx::FillRule::NonZero; }
+gfx::FillRule ruleOf(CanvasFillRule rule) { return rule == CanvasFillRule::Evenodd ? gfx::FillRule::EvenOdd : gfx::FillRule::NonZero; }
 
 gfx::ImageSampling samplingOf(const CanvasState::Entry& s) {
   if (!s.imageSmoothingEnabled) return gfx::ImageSampling::Nearest;
-  return s.imageSmoothingQuality == "low" ? gfx::ImageSampling::Bilinear : gfx::ImageSampling::HighQuality;
+  return s.imageSmoothingQuality == ImageSmoothingQuality::Low ? gfx::ImageSampling::Bilinear : gfx::ImageSampling::HighQuality;
 }
+
+struct CompositeName {
+  const char* name;
+  gfx::BlendMode mode;
+};
+// HTML §4.12.5.1.5 globalCompositeOperation values (CSS Compositing 1 §9 and §10 operators).
+constexpr CompositeName kCompositeNames[] = {
+    {"source-over", gfx::BlendMode::SourceOver},       {"source-in", gfx::BlendMode::SourceIn},
+    {"source-out", gfx::BlendMode::SourceOut},         {"source-atop", gfx::BlendMode::SourceAtop},
+    {"destination-over", gfx::BlendMode::DestinationOver}, {"destination-in", gfx::BlendMode::DestinationIn},
+    {"destination-out", gfx::BlendMode::DestinationOut},   {"destination-atop", gfx::BlendMode::DestinationAtop},
+    {"lighter", gfx::BlendMode::Lighter},              {"copy", gfx::BlendMode::Copy},
+    {"xor", gfx::BlendMode::Xor},                      {"multiply", gfx::BlendMode::Multiply},
+    {"screen", gfx::BlendMode::Screen},                {"overlay", gfx::BlendMode::Overlay},
+    {"darken", gfx::BlendMode::Darken},                {"lighten", gfx::BlendMode::Lighten},
+    {"color-dodge", gfx::BlendMode::ColorDodge},       {"color-burn", gfx::BlendMode::ColorBurn},
+    {"hard-light", gfx::BlendMode::HardLight},         {"soft-light", gfx::BlendMode::SoftLight},
+    {"difference", gfx::BlendMode::Difference},        {"exclusion", gfx::BlendMode::Exclusion},
+    {"hue", gfx::BlendMode::Hue},                      {"saturation", gfx::BlendMode::Saturation},
+    {"color", gfx::BlendMode::Color},                  {"luminosity", gfx::BlendMode::Luminosity},
+};
+
+// Operators whose result depends on the destination where the source is transparent: applied to the whole clip region
+// instead of the bounds of the shape (HTML §4.12.5.1.6: "the compositing operation affects the entire canvas").
+bool affectsWholeCanvas(gfx::BlendMode m) {
+  return m == gfx::BlendMode::SourceIn || m == gfx::BlendMode::SourceOut || m == gfx::BlendMode::DestinationIn ||
+         m == gfx::BlendMode::DestinationAtop || m == gfx::BlendMode::Copy;
+}
+
+// How far a filter chain spreads pixels beyond their source (blur 3 sigma, drop-shadow offset + 3 sigma).
+float filterMargin(const gfx::FilterChain& chain) {
+  float total = 0;
+  for (const gfx::FilterOp& op : chain) {
+    if (op.kind == gfx::FilterOp::Kind::Blur) total += 3 * std::max(0.0f, op.amount) + 2;
+    else if (op.kind == gfx::FilterOp::Kind::DropShadow)
+      total += std::max(std::fabs(op.offset.x), std::fabs(op.offset.y)) + 3 * std::max(0.0f, op.amount) + 2;
+  }
+  return std::min(total, kMaxEffectReach);
+}
+
+// `src` copied into a fresh transparent bitmap of the size of `frame`, placed so that src's (0,0) is at `at` in the
+// coordinates `frame` is given in.
+RefPtr<gfx::Bitmap> placedIn(const gfx::Bitmap& src, gfx::IntPoint at, const gfx::IntRect& frame) {
+  RefPtr<gfx::Bitmap> out = makeRef<gfx::Bitmap>(frame.width, frame.height);
+  const gfx::IntRect copy = gfx::IntRect(at.x, at.y, src.width(), src.height()).intersection(frame);
+  for (int y = copy.y; y < copy.y + copy.height; ++y)
+    std::memcpy(out->row(y - frame.y) + static_cast<size_t>(copy.x - frame.x) * 4, src.row(y - at.y) + static_cast<size_t>(copy.x - at.x) * 4,
+                static_cast<size_t>(copy.width) * 4);
+  return out;
+}
+
+// isPointInStroke with a dash pattern (HTML §4.12.5.1.2: the stroke is the dashes): gfx::Path::containsStroke ignores
+// dashes, so the dashed stroke is tested here along the flattened path. The pattern restarts at every subpath; the caps of a
+// dash extend it by half the width.
+bool dashedStrokeContains(const gfx::Path& path, gfx::Point p, const gfx::StrokeStyle& style) {
+  double period = 0;
+  for (float d : style.dash) period += d;
+  if (!(period > 0)) return path.containsStroke(p, style);
+  const float hw = style.width / 2;
+  const float reach = style.cap == gfx::LineCap::Butt ? 0.0f : hw;
+  auto dashOn = [&](double s) {
+    double phase = std::fmod(s + style.dashOffset, period);
+    if (phase < 0) phase += period;
+    for (double shift : {0.0, -period, period}) {  // a cap can reach across the period boundary
+      const double q = phase + shift;
+      double at = 0;
+      for (size_t i = 0; i < style.dash.size(); ++i) {
+        const double end = at + style.dash[i];
+        if (i % 2 == 0 && q >= at - reach && q <= end + reach) return true;
+        at = end;
+      }
+    }
+    return false;
+  };
+  for (const std::vector<gfx::Point>& line : path.flatten(0.25f)) {
+    double offset = 0;
+    for (size_t i = 0; i + 1 < line.size(); ++i) {
+      const gfx::Point a = line[i], b = line[i + 1];
+      const double dx = b.x - a.x, dy = b.y - a.y, len = std::hypot(dx, dy);
+      if (!(len > 0)) continue;
+      const double t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (len * len), 0.0, 1.0);
+      const double qx = a.x + t * dx, qy = a.y + t * dy;
+      if (std::hypot(p.x - qx, p.y - qy) <= hw) {
+        const double s = offset + t * len;
+        if (dashOn(s)) return true;
+      }
+      offset += len;
+    }
+  }
+  return false;
+}
+
+// Runs `draw` with the canvas mirrored about the centre of `rect`.
+template <class F>
+void mirrored(gfx::ExtCanvas& canvas, const gfx::Rect& rect, bool flipX, bool flipY, F&& draw) {
+  if (!flipX && !flipY) return draw();
+  canvas.save();
+  canvas.concatTransform(gfx::AffineTransform(flipX ? -1 : 1, 0, 0, flipY ? -1 : 1, flipX ? 2.0 * rect.x + rect.width : 0.0, flipY ? 2.0 * rect.y + rect.height : 0.0));
+  draw();
+  canvas.restore();
+}
+
+int64_t areaOf(const gfx::IntRect& r) { return r.isEmpty() ? 0 : static_cast<int64_t>(r.width) * r.height; }
 
 }  // namespace
 
-BaseRenderingContext2D::BaseRenderingContext2D(int width, int height, bool alpha) : hasAlpha_(alpha) { resizeBacking(width, height); }
+BaseRenderingContext2D::BaseRenderingContext2D(int width, int height, const CanvasRenderingContext2DSettings& settings) : settings_(settings) {
+  resizeBacking(width, height);
+}
 
 BaseRenderingContext2D::~BaseRenderingContext2D() = default;
 
@@ -61,8 +147,9 @@ void BaseRenderingContext2D::resizeBacking(int width, int height) {
   width_ = std::max(width, 0);
   height_ = std::max(height, 0);
   state_.reset();
-  path_.clear();
+  path_ = gfx::Path();
   layerDepth_ = 0;
+  droppedSaves_ = 0;
   originClean_ = true;
   cache_ = nullptr;
   cacheValid_ = false;
@@ -71,12 +158,12 @@ void BaseRenderingContext2D::resizeBacking(int width, int height) {
   if (width_ == 0 || height_ == 0 || int64_t{width_} * height_ > kMaxBackingPixels) return;
   backing_ = std::make_unique<::Canvas>(::Canvas::createVirtual(width_, height_));
   ext_ = std::make_unique<gfx::ExtCanvas>(*backing_);
-  backing_->clear(::Color{0, 0, 0, static_cast<uint8_t>(hasAlpha_ ? 0 : 255)});
+  backing_->clear(::Color{0, 0, 0, static_cast<uint8_t>(hasAlpha() ? 0 : 255)});
 }
 
 void BaseRenderingContext2D::clearPixels() {
   if (!ready()) return;
-  backing_->clear(::Color{0, 0, 0, static_cast<uint8_t>(hasAlpha_ ? 0 : 255)});
+  backing_->clear(::Color{0, 0, 0, static_cast<uint8_t>(hasAlpha() ? 0 : 255)});
   markDirty();
 }
 
@@ -94,16 +181,32 @@ RefPtr<const gfx::Bitmap> BaseRenderingContext2D::currentBitmap() const {
   return cache_;
 }
 
+// The canvas element's colour is only looked up (a style computation) when the text can refer to it.
+gfx::Color BaseRenderingContext2D::currentColorFor(const String& text) const {
+  return text.toLowerASCII().contains(u"current") ? currentColor() : gfx::Color::black();
+}
+
 // --- state ---------------------------------------------------------------------------------------------------------
 
 void BaseRenderingContext2D::save() {
+  if (state_.depth() + droppedSaves_ >= kMaxSaveDepth) {  // a runaway loop of save() calls must not exhaust memory
+    ++droppedSaves_;
+    return;
+  }
   state_.save();
   if (ready()) ext_->save();
 }
 
 void BaseRenderingContext2D::restore() {
+  if (droppedSaves_ > 0) {
+    --droppedSaves_;
+    return;
+  }
   if (!state_.restore()) return;
-  if (ready()) ext_->restore();
+  if (!ready()) return;
+  const gfx::AffineTransform before = ext_->transform();
+  ext_->restore();
+  ctmChanged(before);
 }
 
 void BaseRenderingContext2D::reset() {
@@ -111,43 +214,86 @@ void BaseRenderingContext2D::reset() {
   markDirty();
 }
 
-void BaseRenderingContext2D::beginLayer(const CanvasLayerOptions&) { ++layerDepth_; }
+void BaseRenderingContext2D::beginLayer(const CanvasLayerOptions& options) {
+  if (!ready()) return;
+  save();
+  ++layerDepth_;
+  gfx::LayerOptions layer;
+  layer.bounds = gfx::IntRect(0, 0, width_, height_);
+  layer.isolate = true;
+  if (std::optional<ParsedCanvasFilter> f = parseCanvasFilter(options.filter, effectiveCanvasFont(state_.current()).computedSize, currentColorFor(options.filter)))
+    layer.filters = f->chain;
+  ext_->beginLayer(layer);
+}
 
 void BaseRenderingContext2D::endLayer(ExceptionState& es) {
   if (layerDepth_ == 0) return es.throwDOMException(DOMExceptionCode::InvalidStateError, "endLayer() called without a matching beginLayer().");
   --layerDepth_;
+  if (ready()) ext_->endLayer();
+  restore();
+  markDirty();
 }
 
 // --- transforms (§4.12.5.1.3): a non-finite argument makes the call a no-op ------------------------------------------
 
+void BaseRenderingContext2D::ctmChanged(const gfx::AffineTransform& old) {
+  if (path_.isEmpty() || !ready()) return;
+  const gfx::AffineTransform now = ext_->transform();
+  if (now == old) return;
+  std::optional<gfx::AffineTransform> inverse = now.inverse();
+  if (!inverse) return;
+  path_ = path_.transformed(*inverse * old);
+}
+
 void BaseRenderingContext2D::scale(double x, double y) {
-  if (ready() && allFinite(x, y)) ext_->concatTransform(gfx::AffineTransform::scaling(x, y));
+  if (!ready() || !allFinite(x, y)) return;
+  const gfx::AffineTransform old = ext_->transform();
+  ext_->concatTransform(gfx::AffineTransform::scaling(x, y));
+  ctmChanged(old);
 }
 
 void BaseRenderingContext2D::rotate(double angle) {
-  if (ready() && allFinite(angle)) ext_->concatTransform(gfx::AffineTransform::rotation(angle));
+  if (!ready() || !allFinite(angle)) return;
+  const gfx::AffineTransform old = ext_->transform();
+  ext_->concatTransform(gfx::AffineTransform::rotation(angle));
+  ctmChanged(old);
 }
 
 void BaseRenderingContext2D::translate(double x, double y) {
-  if (ready() && allFinite(x, y)) ext_->concatTransform(gfx::AffineTransform::translation(x, y));
+  if (!ready() || !allFinite(x, y)) return;
+  const gfx::AffineTransform old = ext_->transform();
+  ext_->concatTransform(gfx::AffineTransform::translation(x, y));
+  ctmChanged(old);
 }
 
 void BaseRenderingContext2D::transform(double a, double b, double c, double d, double e, double f) {
-  if (ready() && allFinite(a, b, c, d, e, f)) ext_->concatTransform(gfx::AffineTransform(a, b, c, d, e, f));
+  if (!ready() || !allFinite(a, b, c, d, e, f)) return;
+  const gfx::AffineTransform old = ext_->transform();
+  ext_->concatTransform(gfx::AffineTransform(a, b, c, d, e, f));
+  ctmChanged(old);
 }
 
 void BaseRenderingContext2D::setTransform(double a, double b, double c, double d, double e, double f) {
-  if (ready() && allFinite(a, b, c, d, e, f)) ext_->setTransform(gfx::AffineTransform(a, b, c, d, e, f));
+  if (!ready() || !allFinite(a, b, c, d, e, f)) return;
+  const gfx::AffineTransform old = ext_->transform();
+  ext_->setTransform(gfx::AffineTransform(a, b, c, d, e, f));
+  ctmChanged(old);
 }
 
 void BaseRenderingContext2D::setTransform(const dom::DOMMatrix2DInit& init, ExceptionState& es) {
+  if (matrix2DInitConflicts(init)) return es.throwTypeError("The 2D matrix members and their aliases disagree.");
   std::optional<gfx::AffineTransform> t = toAffineTransform(init);
-  if (!t) return es.throwTypeError("The provided matrix has a non-finite member.");
-  if (ready()) ext_->setTransform(*t);
+  if (!t || !ready()) return;  // a non-finite member: the call does nothing (§4.12.5.1.3)
+  const gfx::AffineTransform old = ext_->transform();
+  ext_->setTransform(*t);
+  ctmChanged(old);
 }
 
 void BaseRenderingContext2D::resetTransform() {
-  if (ready()) ext_->setTransform(gfx::AffineTransform());
+  if (!ready()) return;
+  const gfx::AffineTransform old = ext_->transform();
+  ext_->setTransform(gfx::AffineTransform());
+  ctmChanged(old);
 }
 
 RefPtr<dom::DOMMatrix> BaseRenderingContext2D::getTransform() const {
@@ -171,20 +317,21 @@ void BaseRenderingContext2D::setGlobalAlpha(double alpha) {
 }
 
 void BaseRenderingContext2D::setGlobalCompositeOperation(const String& op) {
-  setEnum(state_.current().compositeOperation, op,
-          {"source-over", "source-in", "source-out", "source-atop", "destination-over", "destination-in", "destination-out",
-           "destination-atop", "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge",
-           "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"});
+  for (const CompositeName& n : kCompositeNames) {
+    if (op == n.name) {
+      state_.current().compositeOperation = op;
+      state_.current().blend = n.mode;
+      return;
+    }
+  }
 }
-
-void BaseRenderingContext2D::setImageSmoothingQuality(const String& q) { setEnum(state_.current().imageSmoothingQuality, q, {"low", "medium", "high"}); }
 
 void BaseRenderingContext2D::setStyle(FillStrokeStyle& style, gfx::Color& color, FillStrokeStyle value) {
   if (const String* text = std::get_if<String>(&value)) {
-    std::optional<gfx::Color> parsed = parseCanvasColor(*text, currentColor());
+    std::optional<ParsedCanvasColor> parsed = parseCanvasColor(*text, currentColorFor(*text));
     if (!parsed) return;  // an unparsable colour leaves the style unchanged (§4.12.5.1.5)
-    color = *parsed;
-    style = serializeCanvasColor(*parsed);
+    color = parsed->color;
+    style = parsed->serialized;
   } else if (const auto* g = std::get_if<RefPtr<CanvasGradient>>(&value)) {
     if (*g) style = value;
   } else if (const auto* p = std::get_if<RefPtr<CanvasPattern>>(&value)) {
@@ -206,10 +353,6 @@ RefPtr<CanvasGradient> BaseRenderingContext2D::createLinearGradient(double x0, d
 
 RefPtr<CanvasGradient> BaseRenderingContext2D::createRadialGradient(double x0, double y0, double r0, double x1, double y1, double r1,
                                                                     ExceptionState& es) {
-  if (!allFinite(x0, y0, r0, x1, y1, r1)) {
-    es.throwTypeError("The provided value is not finite.");
-    return nullptr;
-  }
   if (r0 < 0 || r1 < 0) {
     es.throwDOMException(DOMExceptionCode::IndexSizeError, "The radius provided is negative.");
     return nullptr;
@@ -221,13 +364,13 @@ RefPtr<CanvasGradient> BaseRenderingContext2D::createConicGradient(double startA
   return CanvasGradient::createConic(startAngle, x, y);
 }
 
-RefPtr<CanvasPattern> BaseRenderingContext2D::createPattern(const CanvasImageSource& source, const String& repetition, ExceptionState& es) {
-  ResolvedImageSource resolved = resolveCanvasImageSource(source);
-  if (resolved.broken) {
+RefPtr<CanvasPattern> BaseRenderingContext2D::createPattern(const ResolvedImageSource& source, const String& repetition, ExceptionState& es) {
+  if (source.broken) {
     es.throwDOMException(DOMExceptionCode::InvalidStateError, "The image argument is a closed or broken image.");
     return nullptr;
   }
-  return CanvasPattern::create(resolved.bitmap.get(), repetition, resolved.originClean, es);
+  RefPtr<const gfx::Bitmap> pixels = source.rasterize();
+  return CanvasPattern::create(pixels.get(), repetition, source.originClean, es);
 }
 
 void BaseRenderingContext2D::setShadowOffsetX(double v) { if (allFinite(v)) state_.current().shadowOffsetX = v; }
@@ -235,28 +378,35 @@ void BaseRenderingContext2D::setShadowOffsetY(double v) { if (allFinite(v)) stat
 void BaseRenderingContext2D::setShadowBlur(double v) { if (allFinite(v) && v >= 0) state_.current().shadowBlur = v; }
 
 void BaseRenderingContext2D::setShadowColor(const String& color) {
-  if (std::optional<gfx::Color> c = parseCanvasColor(color, currentColor())) state_.current().shadowColor = *c;
+  if (std::optional<ParsedCanvasColor> c = parseCanvasColor(color, currentColorFor(color))) state_.current().shadowColor = c->color;
 }
 
-void BaseRenderingContext2D::setFilter(const String& filter) {
-  String f = filter.stripWhitespace();
-  if (f == "none" || (f.contains(u'(') && f.endsWith(u")"))) state_.current().filter = f;
+void BaseRenderingContext2D::setFilter(const String& text) {
+  const float fontSize = effectiveCanvasFont(state_.current()).computedSize;
+  std::optional<ParsedCanvasFilter> parsed = parseCanvasFilter(text, fontSize, currentColorFor(text));
+  if (!parsed) return;
+  state_.current().filter = parsed->serialized;
+  state_.current().filterChain = std::move(parsed->chain);
 }
 
-gfx::Paint BaseRenderingContext2D::paintFor(const FillStrokeStyle& style, gfx::Color color) const {
+gfx::Paint BaseRenderingContext2D::paintFor(gfx::ExtCanvas& canvas, const FillStrokeStyle& style, gfx::Color color) {
   gfx::Paint paint;
   if (const auto* g = std::get_if<RefPtr<CanvasGradient>>(&style)) {
     gfx::Gradient gradient = (*g)->toGradient();
-    gradient.transform = ext_->transform();  // gradient coordinates are in the user space at paint time
+    gradient.transform = canvas.transform();  // gradient coordinates are in the user space at paint time
     paint.kind = gfx::Paint::Kind::Gradient;
     paint.gradient = std::make_shared<const gfx::Gradient>(std::move(gradient));
   } else if (const auto* p = std::get_if<RefPtr<CanvasPattern>>(&style)) {
     paint.kind = gfx::Paint::Kind::Image;
     paint.image = (*p)->image();
-    paint.imageTransform = ext_->transform() * (*p)->transform();
+    paint.imageTransform = canvas.transform() * (*p)->transform();
     paint.repeatX = (*p)->repeatX();
     paint.repeatY = (*p)->repeatY();
     paint.smooth = state_.current().imageSmoothingEnabled;
+    if (!(*p)->originClean() && originClean_) {  // §4.12.5.1.11: painting with a cross-origin pattern taints the canvas
+      originClean_ = false;
+      originTainted();
+    }
   } else {
     paint = gfx::Paint::solid(color);
   }
@@ -267,19 +417,140 @@ gfx::StrokeStyle BaseRenderingContext2D::strokeStyleFromState() const {
   const CanvasState::Entry& s = state_.current();
   gfx::StrokeStyle out;
   out.width = static_cast<float>(s.lineWidth);
-  out.cap = s.lineCap == "round" ? gfx::LineCap::Round : s.lineCap == "square" ? gfx::LineCap::Square : gfx::LineCap::Butt;
-  out.join = s.lineJoin == "round" ? gfx::LineJoin::Round : s.lineJoin == "bevel" ? gfx::LineJoin::Bevel : gfx::LineJoin::Miter;
+  out.cap = s.lineCap == CanvasLineCap::Round ? gfx::LineCap::Round : s.lineCap == CanvasLineCap::Square ? gfx::LineCap::Square : gfx::LineCap::Butt;
+  out.join = s.lineJoin == CanvasLineJoin::Round ? gfx::LineJoin::Round : s.lineJoin == CanvasLineJoin::Bevel ? gfx::LineJoin::Bevel : gfx::LineJoin::Miter;
   out.miterLimit = static_cast<float>(s.miterLimit);
-  for (double d : s.lineDash) out.dash.push_back(static_cast<float>(d));
+  double sum = 0;
+  for (double d : s.lineDash) sum += d;
+  if (sum > 0)  // an all-zero dash list draws solid (§4.12.5.1.2)
+    for (double d : s.lineDash) out.dash.push_back(static_cast<float>(d));
   out.dashOffset = static_cast<float>(s.lineDashOffset);
   return out;
+}
+
+// --- the drawing pipeline (§4.12.5.1.6 "shadows and filters") ------------------------------------------------------------
+
+void BaseRenderingContext2D::compositeBitmap(const gfx::Bitmap& bitmap, gfx::IntPoint at) {
+  ext_->save();
+  ext_->setTransform(gfx::AffineTransform());
+  ext_->drawBitmap(bitmap, gfx::Rect(static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())),
+                   gfx::Rect(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())), gfx::ImageSampling::Nearest, 1,
+                   state_.current().blend);
+  ext_->restore();
+}
+
+// Porter-Duff operators that also change the destination where the source is transparent (source-in, copy, ...): every
+// pixel of `src` is composited, because ExtCanvas::drawBitmap skips transparent source pixels.
+void BaseRenderingContext2D::compositeWhole(const gfx::Bitmap& src, gfx::IntPoint at) {
+  const gfx::IntRect r = gfx::IntRect(at.x, at.y, src.width(), src.height()).intersection(ext_->clipBounds()).intersection(gfx::IntRect(0, 0, width_, height_));
+  if (r.isEmpty()) return;
+  RefPtr<gfx::Bitmap> dst = ext_->readPixels(r);
+  if (!dst || dst->isEmpty()) return;
+  const float alpha = static_cast<float>(state_.current().globalAlpha);
+  const gfx::BlendMode mode = state_.current().blend;
+  for (int y = 0; y < r.height; ++y)
+    for (int x = 0; x < r.width; ++x) {
+      gfx::Color s = src.pixel(r.x - at.x + x, r.y - at.y + y);
+      s.a *= alpha;
+      dst->setPixel(x, y, gfx::ExtCanvas::blendPixel(s, dst->pixel(x, y), mode));
+    }
+  ext_->save();
+  ext_->setTransform(gfx::AffineTransform());
+  ext_->setGlobalAlpha(1);
+  ext_->writePixels(*dst, gfx::IntPoint(r.x, r.y));  // honours the clip coverage
+  ext_->restore();
+}
+
+void BaseRenderingContext2D::paintShape(const gfx::Rect& userBounds, const DrawFn& draw) {
+  const CanvasState::Entry& s = state_.current();
+  const bool shadow = s.shadowColor.a > 0 && (s.shadowBlur != 0 || s.shadowOffsetX != 0 || s.shadowOffsetY != 0);
+  const bool compositing = s.blend != gfx::BlendMode::SourceOver;
+  const bool filtered = !s.filterChain.empty();
+  markDirty();
+  if (!shadow && !compositing && !filtered) {
+    draw(*ext_);
+    return;
+  }
+
+  const gfx::IntRect canvasRect(0, 0, width_, height_);
+  const gfx::IntRect clipRect = ext_->clipBounds().intersection(canvasRect);
+  if (clipRect.isEmpty()) return;
+  const bool whole = affectsWholeCanvas(s.blend);
+  const gfx::AffineTransform T = ext_->transform();
+  const float sigma = shadow ? static_cast<float>(std::min(s.shadowBlur / 2, static_cast<double>(kMaxEffectReach / 4))) : 0.0f;
+  const int pad = shadow ? static_cast<int>(std::ceil(3 * sigma)) + 2 : 0;
+  const float offsetX = shadow ? static_cast<float>(std::clamp(s.shadowOffsetX, -static_cast<double>(kMaxEffectReach), static_cast<double>(kMaxEffectReach))) : 0.0f;
+  const float offsetY = shadow ? static_cast<float>(std::clamp(s.shadowOffsetY, -static_cast<double>(kMaxEffectReach), static_cast<double>(kMaxEffectReach))) : 0.0f;
+  const int margin = static_cast<int>(std::ceil(filterMargin(s.filterChain))) + 2;
+  if (!T.isInvertible() || !allFinite(userBounds.x, userBounds.y, userBounds.width, userBounds.height)) return;
+  const gfx::Rect deviceBounds = T.mapRect(userBounds);
+  if (!allFinite(deviceBounds.x, deviceBounds.y, deviceBounds.width, deviceBounds.height)) return;
+  // Bitmaps never reach farther than the clip can show, plus what filters and the shadow move into it.
+  const int reach = margin + pad + static_cast<int>(std::ceil(std::max(std::fabs(offsetX), std::fabs(offsetY)))) + 2;
+  const gfx::IntRect limit = canvasRect.inflated(reach, reach);
+  const gfx::Rect clamped = deviceBounds.intersection(gfx::Rect(static_cast<float>(limit.x), static_cast<float>(limit.y), static_cast<float>(limit.width), static_cast<float>(limit.height)));
+  if (clamped.isEmpty() && !whole) return;
+  gfx::IntRect region = gfx::enclosingIntRect(clamped).inflated(margin, margin).intersection(limit);
+  if (whole && region.isEmpty()) region = clipRect;  // the operator still acts on the whole clip region
+  if (region.isEmpty() || areaOf(region) > kMaxEffectPixels) {
+    draw(*ext_);  // too large for the offscreen steps: drawn plainly
+    return;
+  }
+
+  // Renders `draw` into a transparent bitmap of `frame` (device coordinates), the shape shifted by (shiftX, shiftY).
+  auto render = [&](const gfx::IntRect& frame, float shiftX, float shiftY) -> RefPtr<gfx::Bitmap> {
+    ::Canvas surface = ::Canvas::createVirtual(frame.width, frame.height);
+    surface.clear(::Color{0, 0, 0, 0});
+    gfx::ExtCanvas target(surface);
+    target.setTransform(gfx::AffineTransform::translation(shiftX - frame.x, shiftY - frame.y) * T);
+    draw(target);
+    return target.readPixels(gfx::IntRect(0, 0, frame.width, frame.height));
+  };
+
+  // Steps: A = the shape, filtered; B = its shadow; B and then A are composited with the operator.
+  std::vector<std::pair<RefPtr<gfx::Bitmap>, gfx::IntPoint>> layers;  // (bitmap, device position), in compositing order
+  if (shadow) {
+    const gfx::IntRect shadowRegion = gfx::IntRect(region.x + static_cast<int>(std::floor(offsetX)), region.y + static_cast<int>(std::floor(offsetY)),
+                                                   region.width + 1, region.height + 1).inflated(pad, pad);
+    if (areaOf(shadowRegion) <= kMaxEffectPixels) {
+      RefPtr<gfx::Bitmap> silhouette = render(shadowRegion, offsetX, offsetY);
+      if (filtered) gfx::ExtCanvas::applyFilters(*silhouette, s.filterChain);
+      // The shadow is the silhouette's alpha in the shadow colour (the colour's own alpha multiplies it).
+      uint8_t* p = silhouette->data();
+      const uint8_t r = s.shadowColor.r8(), g = s.shadowColor.g8(), b = s.shadowColor.b8();
+      const float a = s.shadowColor.a;
+      for (size_t i = 0, n = static_cast<size_t>(silhouette->width()) * silhouette->height(); i < n; ++i, p += 4) {
+        p[0] = r;
+        p[1] = g;
+        p[2] = b;
+        p[3] = static_cast<uint8_t>(std::lround(p[3] * a));
+      }
+      if (sigma > 0) gfx::ExtCanvas::blur(*silhouette, sigma);
+      layers.push_back({silhouette, gfx::IntPoint(shadowRegion.x, shadowRegion.y)});
+    }
+  }
+  const bool shapeThroughBitmap = compositing || filtered;
+  if (shapeThroughBitmap) {
+    RefPtr<gfx::Bitmap> image = render(region, 0, 0);
+    if (filtered) gfx::ExtCanvas::applyFilters(*image, s.filterChain);
+    layers.push_back({image, gfx::IntPoint(region.x, region.y)});
+  }
+  for (auto& [bitmap, at] : layers) {
+    if (whole) {  // the operator also acts where the shape is transparent: across the whole clip region
+      RefPtr<gfx::Bitmap> full = placedIn(*bitmap, at, clipRect);
+      compositeWhole(*full, gfx::IntPoint(clipRect.x, clipRect.y));
+    } else {
+      compositeBitmap(*bitmap, at);
+    }
+  }
+  if (!shapeThroughBitmap) draw(*ext_);  // source-over with only a shadow: the shape itself is drawn directly
 }
 
 // --- rects and paths -------------------------------------------------------------------------------------------------
 
 void BaseRenderingContext2D::clearRect(double x, double y, double w, double h) {
   if (!ready() || !allFinite(x, y, w, h) || w == 0 || h == 0) return;
-  if (hasAlpha_) {
+  if (hasAlpha()) {
     backing_->clearRect(static_cast<float>(x), static_cast<float>(y), static_cast<float>(w), static_cast<float>(h));
   } else {  // alpha: false canvases clear to opaque black
     ext_->save();
@@ -292,9 +563,10 @@ void BaseRenderingContext2D::clearRect(double x, double y, double w, double h) {
 
 void BaseRenderingContext2D::fillRect(double x, double y, double w, double h) {
   if (!ready() || !allFinite(x, y, w, h) || w == 0 || h == 0) return;
-  gfx::Rect r(static_cast<float>(std::min(x, x + w)), static_cast<float>(std::min(y, y + h)), static_cast<float>(std::abs(w)), static_cast<float>(std::abs(h)));
-  ext_->fillRect(r, paintFor(state_.current().fillStyle, state_.current().fillColor));
-  markDirty();
+  const gfx::Rect r(static_cast<float>(std::min(x, x + w)), static_cast<float>(std::min(y, y + h)), static_cast<float>(std::abs(w)), static_cast<float>(std::abs(h)));
+  const FillStrokeStyle style = state_.current().fillStyle;
+  const gfx::Color color = state_.current().fillColor;
+  paintShape(r, [&](gfx::ExtCanvas& c) { c.fillRect(r, paintFor(c, style, color)); });
 }
 
 void BaseRenderingContext2D::strokeRect(double x, double y, double w, double h) {
@@ -312,82 +584,118 @@ void BaseRenderingContext2D::strokeRect(double x, double y, double w, double h) 
   strokeGfxPath(p);
 }
 
-void BaseRenderingContext2D::fillPath(const gfx::Path& p, const String& rule) {
+void BaseRenderingContext2D::fillGfxPath(const gfx::Path& p, CanvasFillRule rule) {
   if (!ready() || p.isEmpty()) return;
-  ext_->fillPath(p, paintFor(state_.current().fillStyle, state_.current().fillColor), ruleOf(rule));
-  markDirty();
+  const FillStrokeStyle style = state_.current().fillStyle;
+  const gfx::Color color = state_.current().fillColor;
+  paintShape(p.bounds(), [&](gfx::ExtCanvas& c) { c.fillPath(p, paintFor(c, style, color), ruleOf(rule)); });
 }
 
 void BaseRenderingContext2D::strokeGfxPath(const gfx::Path& p) {
   if (!ready() || p.isEmpty()) return;
-  ext_->strokePath(p, paintFor(state_.current().strokeStyle, state_.current().strokeColor), strokeStyleFromState());
-  markDirty();
+  const FillStrokeStyle style = state_.current().strokeStyle;
+  const gfx::Color color = state_.current().strokeColor;
+  const gfx::StrokeStyle line = strokeStyleFromState();
+  paintShape(p.strokeBounds(line), [&](gfx::ExtCanvas& c) { c.strokePath(p, paintFor(c, style, color), line); });
 }
 
-void BaseRenderingContext2D::clipPath(const gfx::Path& p, const String& rule) {
+void BaseRenderingContext2D::clipGfxPath(const gfx::Path& p, CanvasFillRule rule) {
   if (ready()) ext_->clipPath(p, ruleOf(rule));
 }
 
-bool BaseRenderingContext2D::pointInPath(const gfx::Path& p, double x, double y, const String& rule) {
+bool BaseRenderingContext2D::pointInPath(const gfx::Path& p, double x, double y, CanvasFillRule rule) {
   if (!ready() || !allFinite(x, y)) return false;
-  std::optional<gfx::AffineTransform> inverse = ext_->transform().inverse();  // device point -> user space
+  std::optional<gfx::AffineTransform> inverse = ext_->transform().inverse();  // canvas point -> user space
   if (!inverse) return false;
   return p.contains(inverse->map(gfx::Point(static_cast<float>(x), static_cast<float>(y))), ruleOf(rule));
 }
 
-void BaseRenderingContext2D::fill(const String& rule) { fillPath(path_, rule); }
-void BaseRenderingContext2D::fill(const Path2D& p, const String& rule) { fillPath(p.path(), rule); }
+bool BaseRenderingContext2D::pointInStroke(const gfx::Path& p, double x, double y) {
+  if (!ready() || !allFinite(x, y)) return false;
+  std::optional<gfx::AffineTransform> inverse = ext_->transform().inverse();
+  if (!inverse) return false;
+  return dashedStrokeContains(p, inverse->map(gfx::Point(static_cast<float>(x), static_cast<float>(y))), strokeStyleFromState());
+}
+
+void BaseRenderingContext2D::fill(CanvasFillRule rule) { fillGfxPath(path_, rule); }
+void BaseRenderingContext2D::fill(const Path2D& p, CanvasFillRule rule) { fillGfxPath(p.path(), rule); }
 void BaseRenderingContext2D::stroke() { strokeGfxPath(path_); }
 void BaseRenderingContext2D::stroke(const Path2D& p) { strokeGfxPath(p.path()); }
-void BaseRenderingContext2D::clip(const String& rule) { clipPath(path_, rule); }
-void BaseRenderingContext2D::clip(const Path2D& p, const String& rule) { clipPath(p.path(), rule); }
-bool BaseRenderingContext2D::isPointInPath(double x, double y, const String& rule) { return pointInPath(path_, x, y, rule); }
-bool BaseRenderingContext2D::isPointInPath(const Path2D& p, double x, double y, const String& rule) { return pointInPath(p.path(), x, y, rule); }
-bool BaseRenderingContext2D::isPointInStroke(double, double) { return false; }
-bool BaseRenderingContext2D::isPointInStroke(const Path2D&, double, double) { return false; }
+void BaseRenderingContext2D::clip(CanvasFillRule rule) { clipGfxPath(path_, rule); }
+void BaseRenderingContext2D::clip(const Path2D& p, CanvasFillRule rule) { clipGfxPath(p.path(), rule); }
+bool BaseRenderingContext2D::isPointInPath(double x, double y, CanvasFillRule rule) { return pointInPath(path_, x, y, rule); }
+bool BaseRenderingContext2D::isPointInPath(const Path2D& p, double x, double y, CanvasFillRule rule) { return pointInPath(p.path(), x, y, rule); }
+bool BaseRenderingContext2D::isPointInStroke(double x, double y) { return pointInStroke(path_, x, y); }
+bool BaseRenderingContext2D::isPointInStroke(const Path2D& p, double x, double y) { return pointInStroke(p.path(), x, y); }
+
+// §4.12.5.1.10 drawFocusIfNeeded: a focus ring around the path when `element` is the document's focused area and a
+// descendant of the canvas (its fallback content). Chrome draws the platform focus ring (a 2 px dark ring here).
+void BaseRenderingContext2D::focusRing(const gfx::Path& p, dom::Element& element) {
+  if (!ready() || p.isEmpty()) return;
+  if (element.document().focusedElement() != &element) return;
+  const gfx::Color ring = gfx::Color::fromRGBA8(16, 16, 16, 255);
+  gfx::StrokeStyle line;
+  line.width = 2;
+  paintShape(p.strokeBounds(line), [&](gfx::ExtCanvas& c) {
+    c.save();
+    c.setGlobalAlpha(1);
+    c.strokePath(p, gfx::Paint::solid(ring), line);
+    c.restore();
+  });
+}
+
+void BaseRenderingContext2D::drawFocusIfNeeded(dom::Element& element) { focusRing(path_, element); }
+void BaseRenderingContext2D::drawFocusIfNeeded(const Path2D& p, dom::Element& element) { focusRing(p.path(), element); }
 
 // --- text -------------------------------------------------------------------------------------------------------------
 
 void BaseRenderingContext2D::fillText(const String& text, double x, double y, std::optional<double> maxWidth) {
   if (!ready() || !allFinite(x, y)) return;
-  drawCanvasText(*ext_, state_.current(), text, x, y, maxWidth, false, paintFor(state_.current().fillStyle, state_.current().fillColor));
-  markDirty();
+  const CanvasState::Entry s = state_.current();  // a copy: the draw callback runs on offscreen targets too
+  CanvasTextLine line = layoutCanvasText(s, *this, text);
+  const gfx::Rect ink = canvasTextInkBounds(line, s, x, y, maxWidth);
+  if (ink.isEmpty()) return;
+  paintShape(ink.inflated(2, 2), [&](gfx::ExtCanvas& c) { drawCanvasText(c, line, s, x, y, maxWidth, paintFor(c, s.fillStyle, s.fillColor), nullptr); });
 }
 
 void BaseRenderingContext2D::strokeText(const String& text, double x, double y, std::optional<double> maxWidth) {
   if (!ready() || !allFinite(x, y)) return;
-  drawCanvasText(*ext_, state_.current(), text, x, y, maxWidth, true, paintFor(state_.current().strokeStyle, state_.current().strokeColor));
-  markDirty();
+  const CanvasState::Entry s = state_.current();
+  CanvasTextLine line = layoutCanvasText(s, *this, text);
+  const gfx::Rect ink = canvasTextInkBounds(line, s, x, y, maxWidth);
+  if (ink.isEmpty()) return;
+  const gfx::StrokeStyle style = strokeStyleFromState();
+  const float spread = style.width * std::max(1.0f, style.join == gfx::LineJoin::Miter ? style.miterLimit : 1.0f);
+  paintShape(ink.inflated(spread, spread), [&](gfx::ExtCanvas& c) { drawCanvasText(c, line, s, x, y, maxWidth, paintFor(c, s.strokeStyle, s.strokeColor), &style); });
 }
 
-RefPtr<TextMetrics> BaseRenderingContext2D::measureText(const String& text) { return measureCanvasText(state_.current(), text); }
+RefPtr<TextMetrics> BaseRenderingContext2D::measureText(const String& text) { return measureCanvasText(state_.current(), *this, text); }
 
-void BaseRenderingContext2D::setFont(const String& font) { if (isValidCanvasFont(font)) state_.current().font = font.stripWhitespace(); }
-void BaseRenderingContext2D::setTextAlign(const String& v) { setEnum(state_.current().textAlign, v, {"start", "end", "left", "right", "center"}); }
-void BaseRenderingContext2D::setTextBaseline(const String& v) { setEnum(state_.current().textBaseline, v, {"top", "hanging", "middle", "alphabetic", "ideographic", "bottom"}); }
-void BaseRenderingContext2D::setDirection(const String& v) { setEnum(state_.current().direction, v, {"ltr", "rtl", "inherit"}); }
-void BaseRenderingContext2D::setLetterSpacing(const String& v) { if (isCSSLength(v)) state_.current().letterSpacing = v.stripWhitespace(); }
-void BaseRenderingContext2D::setWordSpacing(const String& v) { if (isCSSLength(v)) state_.current().wordSpacing = v.stripWhitespace(); }
-void BaseRenderingContext2D::setFontKerning(const String& v) { setEnum(state_.current().fontKerning, v, {"auto", "normal", "none"}); }
-void BaseRenderingContext2D::setFontStretch(const String& v) {
-  setEnum(state_.current().fontStretch, v, {"ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "normal", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"});
+void BaseRenderingContext2D::setFont(const String& font) {
+  std::optional<ParsedCanvasFont> parsed = parseCanvasFont(font, *this);
+  if (!parsed) return;
+  state_.current().font = parsed->serialized;
+  state_.current().fontDescription = parsed->description;
 }
-void BaseRenderingContext2D::setFontVariantCaps(const String& v) {
-  setEnum(state_.current().fontVariantCaps, v, {"normal", "small-caps", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps"});
+
+void BaseRenderingContext2D::setLang(const String& v) { state_.current().lang = v; }
+
+void BaseRenderingContext2D::setLetterSpacing(const String& v) {
+  if (std::optional<CanvasSpacing> s = parseCanvasSpacing(v, state_.current().fontDescription.computedSize)) state_.current().letterSpacing = s->text;
 }
-void BaseRenderingContext2D::setTextRendering(const String& v) {
-  setEnum(state_.current().textRendering, v, {"auto", "optimizeSpeed", "optimizeLegibility", "geometricPrecision"});
+
+void BaseRenderingContext2D::setWordSpacing(const String& v) {
+  if (std::optional<CanvasSpacing> s = parseCanvasSpacing(v, state_.current().fontDescription.computedSize)) state_.current().wordSpacing = s->text;
 }
 
 // --- line styles --------------------------------------------------------------------------------------------------------
 
 void BaseRenderingContext2D::setLineWidth(double v) { if (allFinite(v) && v > 0) state_.current().lineWidth = v; }
-void BaseRenderingContext2D::setLineCap(const String& v) { setEnum(state_.current().lineCap, v, {"butt", "round", "square"}); }
-void BaseRenderingContext2D::setLineJoin(const String& v) { setEnum(state_.current().lineJoin, v, {"round", "bevel", "miter"}); }
 void BaseRenderingContext2D::setMiterLimit(double v) { if (allFinite(v) && v > 0) state_.current().miterLimit = v; }
 void BaseRenderingContext2D::setLineDashOffset(double v) { if (allFinite(v)) state_.current().lineDashOffset = v; }
 
 void BaseRenderingContext2D::setLineDash(const std::vector<double>& segments) {
+  if (segments.size() > kMaxLineDashSegments) return;
   for (double d : segments)
     if (!allFinite(d) || d < 0) return;
   std::vector<double> dash = segments;
@@ -397,55 +705,76 @@ void BaseRenderingContext2D::setLineDash(const std::vector<double>& segments) {
 
 // --- images and pixels ----------------------------------------------------------------------------------------------------
 
-void BaseRenderingContext2D::drawImage(const CanvasImageSource& s, double dx, double dy, ExceptionState& es) {
-  if (allFinite(dx, dy)) drawImageImpl(s, std::nullopt, gfx::Point(static_cast<float>(dx), static_cast<float>(dy)), std::nullopt, es);
+void BaseRenderingContext2D::drawImage(const ResolvedImageSource& s, double dx, double dy, ExceptionState& es) {
+  if (allFinite(dx, dy)) drawImageResolved(s, std::nullopt, gfx::Point(static_cast<float>(dx), static_cast<float>(dy)), std::nullopt, es);
+  else if (s.broken) drawImageResolved(s, std::nullopt, gfx::Point(), std::nullopt, es);
 }
 
-void BaseRenderingContext2D::drawImage(const CanvasImageSource& s, double dx, double dy, double dw, double dh, ExceptionState& es) {
+void BaseRenderingContext2D::drawImage(const ResolvedImageSource& s, double dx, double dy, double dw, double dh, ExceptionState& es) {
   if (allFinite(dx, dy, dw, dh))
-    drawImageImpl(s, std::nullopt, gfx::Point(static_cast<float>(dx), static_cast<float>(dy)), gfx::Size(static_cast<float>(dw), static_cast<float>(dh)), es);
+    drawImageResolved(s, std::nullopt, gfx::Point(static_cast<float>(dx), static_cast<float>(dy)), gfx::Size(static_cast<float>(dw), static_cast<float>(dh)), es);
+  else if (s.broken) drawImageResolved(s, std::nullopt, gfx::Point(), std::nullopt, es);
 }
 
-void BaseRenderingContext2D::drawImage(const CanvasImageSource& s, double sx, double sy, double sw, double sh, double dx, double dy,
+void BaseRenderingContext2D::drawImage(const ResolvedImageSource& s, double sx, double sy, double sw, double sh, double dx, double dy,
                                        double dw, double dh, ExceptionState& es) {
-  if (!allFinite(sx, sy, sw, sh, dx, dy, dw, dh)) return;
-  drawImageImpl(s, gfx::Rect(static_cast<float>(sx), static_cast<float>(sy), static_cast<float>(sw), static_cast<float>(sh)),
-                gfx::Point(static_cast<float>(dx), static_cast<float>(dy)), gfx::Size(static_cast<float>(dw), static_cast<float>(dh)), es);
+  if (!allFinite(sx, sy, sw, sh, dx, dy, dw, dh)) {
+    if (s.broken) drawImageResolved(s, std::nullopt, gfx::Point(), std::nullopt, es);
+    return;
+  }
+  drawImageResolved(s, gfx::Rect(static_cast<float>(sx), static_cast<float>(sy), static_cast<float>(sw), static_cast<float>(sh)),
+                    gfx::Point(static_cast<float>(dx), static_cast<float>(dy)), gfx::Size(static_cast<float>(dw), static_cast<float>(dh)), es);
 }
 
 // §4.12.5.1.7 drawImage: without a destination size the destination is the source size. Negative sizes mirror the
 // rectangles; the source is clipped to the image and the destination shrinks proportionally.
-void BaseRenderingContext2D::drawImageImpl(const CanvasImageSource& source, std::optional<gfx::Rect> sourceRect, gfx::Point destOrigin,
-                                           std::optional<gfx::Size> destSize, ExceptionState& es) {
-  ResolvedImageSource resolved = resolveCanvasImageSource(source);
-  if (resolved.broken) return es.throwDOMException(DOMExceptionCode::InvalidStateError, "The image argument is a closed or broken image.");
-  if (!ready() || !resolved.bitmap || resolved.bitmap->isEmpty()) return;
-  gfx::Rect image(0, 0, static_cast<float>(resolved.bitmap->width()), static_cast<float>(resolved.bitmap->height()));
+void BaseRenderingContext2D::drawImageResolved(const ResolvedImageSource& source, std::optional<gfx::Rect> sourceRect, gfx::Point destOrigin,
+                                               std::optional<gfx::Size> destSize, ExceptionState& es) {
+  if (source.broken) return es.throwDOMException(DOMExceptionCode::InvalidStateError, "The image argument is a closed or broken image.");
+  if (!ready() || (!source.bitmap && !source.vector) || source.width <= 0 || source.height <= 0) return;
+  const gfx::Rect image(0, 0, source.width, source.height);
   gfx::Rect s = sourceRect.value_or(image);
   gfx::Rect d(destOrigin, destSize.value_or(s.size()));
   if (s.width == 0 || s.height == 0 || d.width == 0 || d.height == 0) return;
+  // The corners of the source rectangle map to the corners of the destination rectangle: one negative size and not the
+  // other mirrors the image.
+  const bool flipX = (s.width < 0) != (d.width < 0), flipY = (s.height < 0) != (d.height < 0);
   if (s.width < 0) { s.x += s.width; s.width = -s.width; }
   if (s.height < 0) { s.y += s.height; s.height = -s.height; }
   if (d.width < 0) { d.x += d.width; d.width = -d.width; }
   if (d.height < 0) { d.y += d.height; d.height = -d.height; }
-  gfx::Rect clipped = s.intersection(image);
+  const gfx::Rect clipped = s.intersection(image);
   if (clipped.isEmpty()) return;
-  float kx = d.width / s.width, ky = d.height / s.height;
+  const float kx = d.width / s.width, ky = d.height / s.height;
   d = gfx::Rect(d.x + (clipped.x - s.x) * kx, d.y + (clipped.y - s.y) * ky, clipped.width * kx, clipped.height * ky);
-  originClean_ = originClean_ && resolved.originClean;
-  ext_->drawBitmap(*resolved.bitmap, d, clipped, samplingOf(state_.current()));
-  markDirty();
+  if (!source.originClean && originClean_) {
+    originClean_ = false;
+    originTainted();
+  }
+  const gfx::ImageSampling sampling = samplingOf(state_.current());
+  if (source.bitmap) {
+    // Source rectangles are in CSS px of the image; the bitmap of a high-density <img> has more pixels.
+    const float px = source.bitmap->width() / source.width, py = source.bitmap->height() / source.height;
+    const gfx::Rect pixels(clipped.x * px, clipped.y * py, clipped.width * px, clipped.height * py);
+    RefPtr<const gfx::Bitmap> bitmap = source.bitmap;
+    paintShape(d, [&](gfx::ExtCanvas& c) { mirrored(c, d, flipX, flipY, [&] { c.drawBitmap(*bitmap, d, pixels, sampling); }); });
+  } else {
+    RefPtr<gfx::Image> vector = source.vector;
+    paintShape(d, [&](gfx::ExtCanvas& c) { mirrored(c, d, flipX, flipY, [&] { vector->drawSampled(c, d, clipped, sampling, 0); }); });
+  }
 }
 
 RefPtr<ImageData> BaseRenderingContext2D::createImageData(int sw, int sh, const ImageDataSettings& settings, ExceptionState& es) {
-  return ImageData::create(sw, sh, settings, es);
+  ImageDataSettings s = settings;
+  if (!s.colorSpace) s.colorSpace = settings_.colorSpace;
+  return ImageData::createForCanvas(sw, sh, s, es);
 }
 
 RefPtr<ImageData> BaseRenderingContext2D::createImageData(const ImageData& other, ExceptionState& es) {
   ImageDataSettings settings;
   settings.colorSpace = other.colorSpace();
   settings.pixelFormat = other.pixelFormat();
-  return ImageData::create(other.width(), other.height(), settings, es);
+  return ImageData::create(static_cast<uint32_t>(other.width()), static_cast<uint32_t>(other.height()), settings, es);
 }
 
 RefPtr<ImageData> BaseRenderingContext2D::getImageData(int sx, int sy, int sw, int sh, const ImageDataSettings& settings, ExceptionState& es) {
@@ -460,7 +789,9 @@ RefPtr<ImageData> BaseRenderingContext2D::getImageData(int sx, int sy, int sw, i
   int64_t x = sx, y = sy, w = sw, h = sh;
   if (w < 0) { x += w; w = -w; }
   if (h < 0) { y += h; h = -h; }
-  RefPtr<ImageData> out = ImageData::create(static_cast<int>(w), static_cast<int>(h), settings, es);
+  ImageDataSettings s = settings;
+  if (!s.colorSpace) s.colorSpace = settings_.colorSpace;
+  RefPtr<ImageData> out = ImageData::create(static_cast<uint32_t>(w), static_cast<uint32_t>(h), s, es);
   if (!out || !ready()) return out;
   // Pixels outside the canvas stay transparent black.
   int64_t x0 = std::max<int64_t>(x, 0), y0 = std::max<int64_t>(y, 0), x1 = std::min<int64_t>(x + w, width_), y1 = std::min<int64_t>(y + h, height_);
@@ -484,8 +815,11 @@ void BaseRenderingContext2D::putImageData(const ImageData& data, int dx, int dy,
   if (h < 0) { y += h; h = -h; }
   int64_t x0 = std::max<int64_t>(x, 0), y0 = std::max<int64_t>(y, 0), x1 = std::min<int64_t>(x + w, data.width()), y1 = std::min<int64_t>(y + h, data.height());
   if (x1 <= x0 || y1 <= y0) return;
+  // The destination rectangle must stay within what writePixels can address.
+  const int64_t destX = static_cast<int64_t>(dx) + x0, destY = static_cast<int64_t>(dy) + y0;
+  if (destX >= width_ || destY >= height_ || destX + (x1 - x0) <= 0 || destY + (y1 - y0) <= 0) return;
   RefPtr<gfx::Bitmap> region = data.toBitmap()->cropped(gfx::IntRect(static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x1 - x0), static_cast<int>(y1 - y0)));
-  ext_->writePixels(*region, gfx::IntPoint(static_cast<int>(dx + x0), static_cast<int>(dy + y0)));
+  ext_->writePixels(*region, gfx::IntPoint(static_cast<int>(destX), static_cast<int>(destY)));
   markDirty();
 }
 

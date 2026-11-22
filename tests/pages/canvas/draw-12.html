@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>draw-12</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}canvas{border:1px solid #ccc}</style>
+<body><canvas id=c width=300 height=200></canvas>
+<script>var c=document.getElementById("c").getContext("2d");
+c.font="20px Helvetica";c.fillStyle="#222";c.letterSpacing="4px";c.fillText("Spaced out",10,30);c.letterSpacing="0px";
+c.wordSpacing="20px";c.fillText("word  spacing here",10,60);c.wordSpacing="0px";
+c.direction="rtl";c.fillText("RTL start",290,90);c.direction="ltr";
+c.fillStyle="#06c";c.font="14px Menlo";c.fillText("monospace 0123456789",10,120);
+c.font="small-caps 20px Georgia";c.fillStyle="#c30";c.fillText("Small Caps Text",10,150);
+c.font="bold italic 22px Times";c.shadowColor="rgba(0,0,0,.35)";c.shadowBlur=3;c.shadowOffsetX=3;c.shadowOffsetY=3;c.fillStyle="#080";c.fillText("Shadow",10,185);
+c.shadowColor="transparent";c.font="16px Helvetica";c.fillStyle="#222";var m=c.measureText("measure me");c.fillText("measure me",150,185);c.fillRect(150,188,m.width,2);
+</script>
