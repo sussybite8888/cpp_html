@@ -285,6 +285,78 @@ TEST(IDBCursorWalk, ContinueTargetsAndPrimaryKey) {
   EXPECT_EQ(it->first.primary.number, 5.0);  // b:5 follows (b:3)
 }
 
+// A property test: seek() against a naive scan over every direction, range, position and continue target.
+TEST(IDBCursorWalk, MatchesAScanOnRandomData) {
+  uint32_t state = 12345;
+  auto next = [&](uint32_t n) { state = state * 1664525u + 1013904223u; return (state >> 8) % n; };
+  for (int round = 0; round < 60; ++round) {
+    idb::Entries e;
+    int n = 1 + static_cast<int>(next(14));
+    for (int i = 0; i < n; ++i) e.emplace(idb::EntryKey{num(next(5)), num(next(6))}, idb::Value());
+    std::vector<idb::EntryKey> sorted;
+    for (const auto& [k, _] : e) sorted.push_back(k);
+    for (int trial = 0; trial < 40; ++trial) {
+      auto dir = static_cast<idb::Direction>(next(4));
+      bool forward = dir == idb::Direction::Next || dir == idb::Direction::NextUnique;
+      bool unique = dir == idb::Direction::NextUnique || dir == idb::Direction::PrevUnique;
+      idb::KeyRange range;
+      bool useRange = next(2);
+      if (useRange) {
+        if (next(2)) { range.lower = num(next(5)); range.lowerOpen = next(2); }
+        if (next(2)) { range.upper = num(next(5)); range.upperOpen = next(2); }
+      }
+      idb::EntryKey position;
+      bool havePosition = next(2);
+      if (havePosition) position = {num(next(5)), num(next(6))};
+      std::optional<Key> target;
+      if (next(3) == 0) target = num(next(5));
+      // The reference: filter, order, apply the position and target, take the first (a unique walk takes each key's first entry).
+      std::vector<idb::EntryKey> candidates;
+      for (const idb::EntryKey& k : sorted) {
+        if (useRange && !range.contains(k.key)) continue;
+        if (havePosition) {
+          int c = idb::compare(k.key, position.key);
+          if (unique ? (forward ? c <= 0 : c >= 0) : (forward ? (c < 0 || (c == 0 && idb::compare(k.primary, position.primary) <= 0))
+                                                              : (c > 0 || (c == 0 && idb::compare(k.primary, position.primary) >= 0))))
+            continue;
+        }
+        if (target && (forward ? idb::compare(k.key, *target) < 0 : idb::compare(k.key, *target) > 0)) continue;
+        candidates.push_back(k);
+      }
+      std::optional<idb::EntryKey> expected;
+      if (!candidates.empty()) {
+        expected = forward ? candidates.front() : candidates.back();
+        if (unique && !forward)  // the lowest primary key of the key found
+          for (const idb::EntryKey& k : candidates)
+            if (idb::compare(k.key, expected->key) == 0) { expected = k; break; }
+      }
+      auto it = idb::seek(e, dir, useRange ? &range : nullptr, havePosition ? &position : nullptr, target ? &*target : nullptr);
+      if (!expected) {
+        EXPECT_TRUE(it == e.end()) << "round " << round << " trial " << trial;
+      } else {
+        ASSERT_TRUE(it != e.end()) << "round " << round << " trial " << trial;
+        EXPECT_EQ(idb::compare(it->first.key, expected->key), 0) << "round " << round << " trial " << trial;
+        EXPECT_EQ(idb::compare(it->first.primary, expected->primary), 0) << "round " << round << " trial " << trial;
+      }
+    }
+  }
+}
+
+TEST(IDBKey, KeyPathSyntaxSurvivesGarbage) {
+  uint32_t state = 7;
+  auto next = [&](uint32_t n) { state = state * 1664525u + 1013904223u; return (state >> 8) % n; };
+  const char16_t alphabet[] = {u'a', u'b', u'.', u'$', u'_', u'9', u' ', 0, 0xD800, 0xE9, u'[', u']'};
+  for (int i = 0; i < 2000; ++i) {
+    std::u16string s;
+    for (uint32_t j = 0, len = next(10); j < len; ++j) s.push_back(alphabet[next(sizeof(alphabet) / sizeof(char16_t))]);
+    bool ok = idb::isValidKeyPathString(StringView(s));
+    std::vector<String> parts = idb::splitKeyPath(String(StringView(s)));
+    if (ok && !s.empty()) {
+      for (const String& p : parts) EXPECT_TRUE(!p.isEmpty());
+    }
+  }
+}
+
 TEST(IDBRegistry, FindCreateAndDeleteKeepsTheName) {
   idb::Registry registry;
   EXPECT_TRUE(registry.find("a") == nullptr);
