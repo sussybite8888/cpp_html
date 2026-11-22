@@ -108,7 +108,7 @@ RefPtr<EventSource> EventSource::create(dom::ExecutionContext& context, const St
   url::URL parsed = url::URL::parse(input.view(), &context.baseURL());
   if (!parsed.isValid()) {
     es.throwDOMException(DOMExceptionCode::SyntaxError,
-                         String::fromUtf8("Failed to construct 'EventSource': Cannot parse url '" + input.toUtf8() + "'."));
+                         String::fromUtf8("Cannot parse url '" + input.toUtf8() + "'."));
     return nullptr;
   }
   RefPtr<EventSource> source = adoptRef(new EventSource(context, std::move(parsed), init.withCredentials));

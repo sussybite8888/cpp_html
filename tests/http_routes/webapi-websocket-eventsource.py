@@ -3,7 +3,6 @@
 #   /es/page.html          an empty page: the document the tests run in
 #   /es/basic              a comment, "one", a typed event with an id, a two-line event, then the stream ends
 #   /es/reconnect?k=KEY    hit 1: retry 40 + id a1 + "first", ends; later hits: "lastid=<Last-Event-ID header>", ends
-#   /es/log?k=KEY          the Last-Event-ID header of each /es/reconnect hit, as JSON
 #   /es/seq?n=N&size=S     events 0..N-1 (id = index, S bytes of data) from Last-Event-ID + 1, then holds the stream open
 #   /es/headers            one event whose data is the request headers as JSON, then holds the stream open
 #   /es/hold               one event, then holds the stream open
@@ -13,7 +12,6 @@
 import json, time
 
 HITS = {}
-LOG = {}
 
 
 def stream(h, chunks, hold=0.0, extra=()):
@@ -37,7 +35,6 @@ def basic(h):
 
 def reconnect(h):
     key = h.q("k", "x")
-    LOG.setdefault(key, []).append(h.headers.get("Last-Event-ID", ""))
     HITS[key] = HITS.get(key, 0) + 1
     if HITS[key] == 1:
         stream(h, [b"retry: 40\nid: a1\ndata: first\n\n"])
@@ -58,7 +55,6 @@ def status(h):
 ROUTES = {
     "/es/page.html": lambda h: h.respond(200, [("Content-Type", "text/html")], "<!doctype html><title>es</title>"),
     "/es/basic": basic, "/es/reconnect": reconnect, "/es/seq": seq, "/es/status": status,
-    "/es/log": lambda h: h.respond(200, [("Content-Type", "application/json")], json.dumps(LOG.get(h.q("k", "x"), []))),
     "/es/headers": lambda h: stream(h, [("data: %s\n\n" % json.dumps({k.lower(): v for k, v in h.headers.items()})).encode()], hold=1.0),
     "/es/hold": lambda h: stream(h, [b"data: held\n\n"], hold=1.0),
     "/es/wrong-type": lambda h: h.respond(200, [("Content-Type", "text/plain")], "data: no\n\n"),

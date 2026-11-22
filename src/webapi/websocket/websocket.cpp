@@ -5,6 +5,7 @@
 #include "webapi/websocket/websocket.h"
 
 #include <algorithm>
+#include <thread>
 
 #include "base/event_loop.h"
 #include "dom/element.h"  // ui_events.h holds RefPtr<Element> members
@@ -26,21 +27,20 @@ constexpr unsigned kMaxReasonBytes = 123;  // §3.1 close(): a Close frame holds
 // §3.1 constructor.
 RefPtr<WebSocket> WebSocket::create(dom::ExecutionContext& context, const String& input, const WebSocketProtocols& protocolArg,
                                     ExceptionState& es) {
-  const char* prefix = "Failed to construct 'WebSocket': ";
   url::URL parsed = url::URL::parse(input.view(), &context.baseURL());  // steps 1-2
   if (!parsed.isValid()) {
-    es.throwDOMException(DOMExceptionCode::SyntaxError, text(std::string(prefix) + "The URL '" + input.toUtf8() + "' is invalid."));
+    es.throwDOMException(DOMExceptionCode::SyntaxError, text("The URL '" + input.toUtf8() + "' is invalid."));
     return nullptr;
   }
   if (parsed.scheme() == "http") parsed.setProtocol(String("ws"));  // step 4
   else if (parsed.scheme() == "https") parsed.setProtocol(String("wss"));
   if (parsed.scheme() != "ws" && parsed.scheme() != "wss") {  // step 5
-    es.throwDOMException(DOMExceptionCode::SyntaxError, text(std::string(prefix) + "The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '" +
+    es.throwDOMException(DOMExceptionCode::SyntaxError, text("The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '" +
                                                            parsed.scheme() + "' is not allowed."));
     return nullptr;
   }
   if (parsed.fragment()) {  // step 6
-    es.throwDOMException(DOMExceptionCode::SyntaxError, text(std::string(prefix) + "The URL contains a fragment identifier ('#" + *parsed.fragment() +
+    es.throwDOMException(DOMExceptionCode::SyntaxError, text("The URL contains a fragment identifier ('#" + *parsed.fragment() +
                                                            "'). Fragment identifiers are not allowed in WebSocket URLs."));
     return nullptr;
   }
@@ -53,19 +53,18 @@ RefPtr<WebSocket> WebSocket::create(dom::ExecutionContext& context, const String
   }
   for (size_t i = 0; i < protocols.size(); ++i) {
     if (!ws::isToken(protocols[i])) {
-      es.throwDOMException(DOMExceptionCode::SyntaxError, text(std::string(prefix) + "The subprotocol '" + protocols[i] + "' is invalid."));
+      es.throwDOMException(DOMExceptionCode::SyntaxError, text("The subprotocol '" + protocols[i] + "' is invalid."));
       return nullptr;
     }
     if (std::find(protocols.begin(), protocols.begin() + static_cast<std::ptrdiff_t>(i), protocols[i]) != protocols.begin() + static_cast<std::ptrdiff_t>(i)) {
-      es.throwDOMException(DOMExceptionCode::SyntaxError, text(std::string(prefix) + "The subprotocol '" + protocols[i] + "' is duplicated."));
+      es.throwDOMException(DOMExceptionCode::SyntaxError, text("The subprotocol '" + protocols[i] + "' is duplicated."));
       return nullptr;
     }
   }
   // Mixed Content §5.1 (as Chrome enforces it): an insecure ws: connection from a secure page is blocked unless the target is
   // potentially trustworthy (loopback).
   if (parsed.scheme() == "ws" && context.url().scheme() == "https" && !loader::isPotentiallyTrustworthy(parsed)) {
-    es.throwDOMException(DOMExceptionCode::SecurityError, text(std::string(prefix) +
-                                                              "An insecure WebSocket connection may not be initiated from a page loaded over HTTPS."));
+    es.throwDOMException(DOMExceptionCode::SecurityError, "An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.");
     return nullptr;
   }
   RefPtr<WebSocket> socket = adoptRef(new WebSocket(context, std::move(parsed)));
@@ -92,6 +91,31 @@ void WebSocket::detach() {
   }
 }
 
+// Virtual time (headless runs) only advances while nothing is in flight, and the loop cannot see a connection thread:
+// it would jump to the page's next timer before the handshake or an echo reply arrives. While one is expected (CONNECTING,
+// CLOSING, or a short window after a send or a message) a ready task keeps the loop from idling, pausing 1 ms of real time
+// per turn. The principled fix is a pause counter on EventLoop (reported as a contract change request).
+void WebSocket::pumpVirtualTime() {
+  if (pumping_ || !context_ || !context_->eventLoop().virtualTimeEnabled()) return;
+  bool busy = state_ == State::Connecting || state_ == State::Closing ||
+              (state_ == State::Open && std::chrono::steady_clock::now() < awaitingUntil_);
+  if (!busy) return;
+  pumping_ = true;
+  RefPtr<WebSocket> keep(this);
+  context_->eventLoop().postTask(TaskSource::WebSocket,
+                                 [keep] {
+                                   keep->pumping_ = false;
+                                   std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                   keep->pumpVirtualTime();
+                                 },
+                                 &context_->taskGroup());
+}
+
+void WebSocket::expectReply(int milliseconds) {
+  awaitingUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+  pumpVirtualTime();
+}
+
 void WebSocket::contextDestroyed(dom::ExecutionContext&) {
   context_ = nullptr;  // the context is about to be freed; nothing may touch it again
   detach();
@@ -104,6 +128,7 @@ void WebSocket::traceJS(JSTracer& tracer) const {
 }
 
 bool WebSocket::hasPendingActivity() const {
+  if (finishing_) return true;
   switch (state_) {
     case State::Connecting:
       if (hasEventListeners(AtomicString("open"))) return true;
@@ -168,6 +193,7 @@ void WebSocket::start(std::vector<std::string> protocols) {
     });
   };
   connection_ = ws::Connection::start(std::move(options));
+  pumpVirtualTime();
 }
 
 // A connection event, on the main thread (§4 "when the WebSocket connection is established / a message is received /
@@ -184,6 +210,7 @@ void WebSocket::handle(ws::ConnectionEvent&& event) {
       for (const std::string& cookie : event.setCookies) context_->fetcher().cookieJar().setCookieFromHeader(cookieUrl, cookie, true);
       state_ = State::Open;
       dispatchSimpleEvent(AtomicString("open"));
+      expectReply(250);  // a server often speaks first
       break;
     }
     case Kind::Text:
@@ -195,6 +222,7 @@ void WebSocket::handle(ws::ConnectionEvent&& event) {
       break;
     case Kind::Closing:  // the server started the closing handshake (§4 "start the WebSocket closing handshake")
       if (state_ == State::Open) state_ = State::Closing;
+      pumpVirtualTime();
       break;
     case Kind::Closed:
       finish(event.clean, event.code, event.text, event.error);
@@ -217,6 +245,7 @@ void WebSocket::deliverMessage(ws::ConnectionEvent&& event) {
                                   String::emptyString(), SharedBuffer::create(std::move(event.data)));
     }
     dispatchEvent(*makeRef<dom::MessageEvent>(AtomicString("message"), init));
+    expectReply(50);  // more of a burst may follow
   }
   if (connection) connection->consumed(size);
 }
@@ -229,24 +258,26 @@ void WebSocket::finish(bool clean, uint16_t code, const std::string& reason, boo
   if (connection_) connection_->abort();  // a no-op for a finished thread; silences a failure raised from a task
   connection_.reset();
   if (link_) link_->owner = nullptr;
+  finishing_ = true;  // a collection triggered by the error handler must not drop the close handler (cf. XMLHttpRequest)
   if (error) dispatchSimpleEvent(AtomicString("error"));
   dom::CloseEvent::Init init;
   init.wasClean = clean;
   init.code = code;
   init.reason = String::fromUtf8(reason);
   dispatchEvent(*makeRef<dom::CloseEvent>(AtomicString("close"), init));
+  finishing_ = false;
 }
 
 // §3.1 close(code, reason).
 void WebSocket::close(std::optional<unsigned short> code, const std::optional<String>& reason, ExceptionState& es) {
   if (code && *code != 1000 && (*code < 3000 || *code > 4999)) {  // step 1
-    es.throwDOMException(DOMExceptionCode::InvalidAccessError, text("Failed to execute 'close' on 'WebSocket': The code must be either 1000, or between 3000 and 4999. " +
+    es.throwDOMException(DOMExceptionCode::InvalidAccessError, text("The code must be either 1000, or between 3000 and 4999. " +
                                                                   std::to_string(*code) + " is neither."));
     return;
   }
   std::string reasonBytes = code && reason ? reason->toUtf8() : std::string();  // step 2: a reason without a code is ignored
   if (reasonBytes.size() > kMaxReasonBytes) {
-    es.throwDOMException(DOMExceptionCode::SyntaxError, "Failed to execute 'close' on 'WebSocket': The message must not be greater than 123 bytes.");
+    es.throwDOMException(DOMExceptionCode::SyntaxError, "The message must not be greater than 123 bytes.");
     return;
   }
   if (state_ == State::Closing || state_ == State::Closed) return;  // step 3
@@ -260,12 +291,13 @@ void WebSocket::close(std::optional<unsigned short> code, const std::optional<St
   }
   state_ = State::Closing;  // step 5: start the closing handshake
   connection_->close(code.value_or(0), reasonBytes);
+  pumpVirtualTime();
 }
 
 // §3.1 send(data).
 void WebSocket::send(const WebSocketSendData& data, ExceptionState& es) {
   if (state_ == State::Connecting) {
-    es.throwDOMException(DOMExceptionCode::InvalidStateError, "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.");
+    es.throwDOMException(DOMExceptionCode::InvalidStateError, "Still in CONNECTING state.");
     return;
   }
   ws::Opcode opcode = ws::Opcode::Binary;
@@ -280,7 +312,10 @@ void WebSocket::send(const WebSocketSendData& data, ExceptionState& es) {
     payload.assign(blob->data()->span().begin(), blob->data()->span().end());
   }
   bufferedAmount_ += payload.size();  // also while CLOSING or CLOSED, where it is never sent (and never drains)
-  if (state_ == State::Open && connection_) connection_->send(opcode, std::move(payload));
+  if (state_ == State::Open && connection_) {
+    connection_->send(opcode, std::move(payload));
+    expectReply(250);
+  }
 }
 
 }  // namespace web::webapi
