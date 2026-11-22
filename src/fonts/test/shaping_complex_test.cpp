@@ -44,7 +44,10 @@ bool isRtl(StringView v) {
     if (b == unicode::BidiClass::R || b == unicode::BidiClass::AL) return true;
     if (b == unicode::BidiClass::L) return false;
   }
-  return scriptOf(v) == unicode::Script::Arabic;
+  uint32_t iso = ot::isoScriptTag(scriptOf(v));  // hb_script_get_horizontal_direction for the scripts tested
+  for (const char* t : {"Arab", "Hebr", "Syrc", "Thaa", "Nkoo", "Adlm", "Rohg", "Mand", "Mani", "Phlp", "Khar"})
+    if (iso == makeTag(t[0], t[1], t[2], t[3])) return true;
+  return false;
 }
 
 }  // namespace
@@ -382,7 +385,75 @@ TEST(ShapingComplex, SystemFontsMatchHbShapeGlyphs) {
   for (const auto& [font, counts] : perFont)
     if (counts.second) std::printf("  %-36s %d of %d runs differ\n", font.c_str(), counts.second, counts.first);
   std::printf("  hb-shape: %d of %d complex-script runs identical\n", compared - failures, compared);
-  EXPECT_GE(compared, 300);
+  EXPECT_GE(compared, 900);
+  EXPECT_LE(failures, 0);
+}
+
+// Random syllable soup per script (fixed seed): letters, signs, joiners and dotted circles of the block, against
+// hb-shape. This reaches the machines' and reorderings' corners that real words rarely do.
+TEST(ShapingComplex, RandomSyllablesMatchHbShape) {
+  std::string hb = hbShapePath();
+  if (hb.empty()) return;
+  struct Case {
+    const char* path;
+    int index;
+    uint32_t first, last;
+  };
+  const std::vector<Case> cases = {
+      {"/System/Library/Fonts/Kohinoor.ttc", 0, 0x0900, 0x097F},
+      {"/System/Library/Fonts/Supplemental/Shree714.ttc", 0, 0x0900, 0x097F},
+      {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0, 0x0900, 0x097F},
+      {"/System/Library/Fonts/KohinoorBangla.ttc", 0, 0x0980, 0x09FF},
+      {"/System/Library/Fonts/MuktaMahee.ttc", 0, 0x0A00, 0x0A7F},
+      {"/System/Library/Fonts/KohinoorGujarati.ttc", 0, 0x0A80, 0x0AFF},
+      {"/System/Library/Fonts/NotoSansOriya.ttc", 0, 0x0B00, 0x0B7F},
+      {"/System/Library/Fonts/ZitherTamil.otf", 0, 0x0B80, 0x0BFF},
+      {"/System/Library/Fonts/KohinoorTelugu.ttc", 0, 0x0C00, 0x0C7F},
+      {"/System/Library/Fonts/NotoSansKannada.ttc", 0, 0x0C80, 0x0CFF},
+      {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0, 0x0C80, 0x0CFF},
+      {"/System/Library/Fonts/ZitherMalayalam.otf", 0, 0x0D00, 0x0D7F},
+      {"/System/Library/Fonts/NotoSansMyanmar.ttc", 0, 0x1000, 0x109F},
+      {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0, 0x1780, 0x17FF},
+      {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0, 0x0F00, 0x0FFF},
+      {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0, 0x0E00, 0x0E7F},
+      {"/System/Library/Fonts/Supplemental/Tahoma.ttf", 0, 0x0E00, 0x0E7F},
+      {"/System/Library/Fonts/Supplemental/NotoSerifBalinese-Regular.ttf", 0, 0x1B00, 0x1B7F},
+      {"/System/Library/Fonts/Supplemental/NotoSansJavanese-Regular.otf", 0, 0xA980, 0xA9DF},
+      {"/System/Library/Fonts/SFArabic.ttf", 0, 0x0620, 0x06FF},
+      {"/System/Library/Fonts/Supplemental/NotoSansSyriac-Regular.ttf", 0, 0x0710, 0x074F},
+      {"/System/Library/Fonts/Supplemental/NotoSansMongolian-Regular.ttf", 0, 0x1800, 0x18AF},
+      {"/System/Library/Fonts/SFHebrew.ttf", 0, 0x0591, 0x05F4},
+      {"/System/Library/Fonts/Supplemental/AppleMyungjo.ttf", 0, 0x1100, 0x11FF},
+  };
+  std::mt19937 rng(2026);
+  int compared = 0, failures = 0;
+  for (const Case& c : cases) {
+    RefPtr<FontData> data = FontData::loadFromFile(c.path, c.index);
+    if (!data) continue;
+    std::vector<std::string> texts;
+    for (int k = 0; k < 120; ++k) {
+      std::u16string t;
+      int n = 1 + static_cast<int>(rng() % 10);
+      for (int i = 0; i < n; ++i) {
+        unsigned pick = rng() % 20;
+        uint32_t u = pick == 0 ? 0x200D : pick == 1 ? 0x200C : pick == 2 ? 0x25CC : c.first + rng() % (c.last - c.first + 1);
+        if (unicode::generalCategory(u) == unicode::GeneralCategory::Cn) u = c.first + 0x15;
+        t.push_back(static_cast<char16_t>(u));
+      }
+      texts.push_back(String(t).toUtf8());
+    }
+    auto expected = hbShape(hb, c.path, c.index, data->unitsPerEm(), texts);
+    if (expected.size() != texts.size()) continue;
+    for (size_t i = 0; i < texts.size(); ++i) {
+      ++compared;
+      std::string detail;
+      if (!sameAsHb(data, texts[i], expected[i], &detail) && ++failures <= 25)
+        std::printf("  %s#%d '%s'\n    hb   %s\n    ours%s\n", c.path, c.index, texts[i].c_str(), expected[i].c_str(),
+                    detail.c_str());
+    }
+  }
+  std::printf("  hb-shape random syllables: %d of %d runs identical\n", compared - failures, compared);
+  EXPECT_GE(compared, 2800);
   EXPECT_LE(failures, 0);
 }
 
@@ -442,7 +513,7 @@ TEST(ShapingComplex, FacesWithoutGsubMatchHbShape) {
   }
   rmdir(dir);
   std::printf("  hb-shape without GSUB: %d of %d runs identical\n", compared - failures, compared);
-  EXPECT_GE(compared, 100);
+  EXPECT_GE(compared, 170);
   EXPECT_LE(failures, 0);
 }
 
@@ -607,5 +678,5 @@ TEST(ShapingComplex, HostileInputNeverCrashes) {
     }
   }
   std::printf("  hostile input: %d shaping runs\n", shaped);
-  EXPECT_GE(shaped, 300);
+  EXPECT_GE(shaped, 570);
 }
