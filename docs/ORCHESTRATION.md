@@ -622,6 +622,25 @@ merged at 81bc92b.
 - Single-threaded load times match the threaded build on example.com, Wikipedia and github.com (server on the same
   machine). test_server 412/412. Check: JS on 59/59; JS off only the known positioned miss.
 
+## Rest of the plan (2026-11-21): parts rest-A to rest-E
+
+The user asked to "Implement the rest of architecture.md" and chose to run every remaining WORKPLAN package part by part,
+with a report after each part. 27 packages were unmerged (about 85k estimated lines; canvas2d was still the wave-0 stub).
+`_tools/rest_args.py <A..E>` writes `_tools/rest<X>_args.json` for `_tools/wave_part.js`; create the part's worktrees
+from main first.
+
+| Part | Packages |
+|---|---|
+| rest-A | shaping-complex, webapi-streams, canvas2d, webapi-storage-idb, webapi-websocket-eventsource, webapi-device-stubs, then status-w4 |
+| rest-B | webapi-messaging-workers, bindings-html-custom, css-typed-om-highlight, style-layout-container-queries, svg-filters, svg-smil |
+| rest-C | layout-multicol-fragmentation, layout-ruby, layout-mathml, view-transitions, then status-w5 |
+| rest-D | status-w6, then the six fidelity-* packages |
+| rest-E | corpus-refresh, then final-report |
+
+Environment at the start: Chrome auto-updated to 157 (references are 155/156; corpus-refresh regenerates them once at the
+end), about 5 GB of disk free, swap full, one build slot. rest-A launched as wf_ff54a07f-a60 from main 916e67a; the watchdog
+was restarted (log `_tools/watchdog.log`).
+
 ## Machine notes (2026-11-14)
 
 - Memory and disk: with three agents building at once, macOS swap reached 12 GB and free disk fell to 1.2 GB twice. The
