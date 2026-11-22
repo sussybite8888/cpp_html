@@ -559,3 +559,84 @@ TEST(Canvas2D, DrawingATaintedSourceMakesTheCanvasUnreadable) {
   EXPECT_TRUE(ctx->getImageData(0, 0, 1, 1, {}, es) == nullptr);
   EXPECT_EQ(es.kind(), ExceptionState::Kind::SecurityError);
 }
+
+// Untrusted script can pass any number to any method: nothing may crash, hang or allocate without bound.
+TEST(Canvas2D, HostileInputsStayBounded) {
+  RefPtr<OffscreenCanvas> canvas = OffscreenCanvas::create(40, 40);
+  RefPtr<OffscreenCanvasRenderingContext2D> c = canvas->getContext2D();
+  ExceptionState es;
+  const double huge = 1e300, inf = std::numeric_limits<double>::infinity(), nan = std::nan("");
+  c->setFillStyle(String("#f00"));
+  c->setShadowColor(String("#000"));
+  c->setShadowBlur(huge);
+  c->setShadowOffsetX(huge);
+  c->setShadowOffsetY(-huge);
+  c->fillRect(0, 0, 10, 10);
+  c->fillRect(-huge, -huge, 2 * huge, 2 * huge);
+  c->setShadowBlur(0);
+  c->setShadowOffsetX(0);
+  c->setShadowOffsetY(0);
+  c->setLineWidth(huge);
+  c->strokeRect(1, 1, 5, 5);
+  c->setLineWidth(1);
+  c->scale(huge, huge);
+  c->fillRect(0, 0, 1, 1);
+  c->setTransform(nan, 0, 0, 1, 0, 0);
+  c->setTransform(1e-300, 0, 0, 1e-300, 0, 0);
+  c->fillRect(0, 0, huge, huge);
+  c->resetTransform();
+  c->setFilter(String("blur(1e300px)"));
+  c->setFilter(String("drop-shadow(1e300px 1e300px 1e300px red) blur(100px)"));
+  c->fillRect(0, 0, 40, 40);
+  c->setFilter(String("none"));
+  c->setFont(String("1e9px Helvetica"));
+  c->fillText("Huge", 0, 20);
+  c->setFont(String("10px Helvetica"));
+  c->setLetterSpacing(String("1e300px"));
+  c->setWordSpacing(String("-1e300px"));
+  c->fillText("a b c", 0, 20);
+  RefPtr<TextMetrics> metrics = c->measureText(String(std::u16string(20000, u'W')));
+  EXPECT_TRUE(metrics != nullptr);
+  c->setLetterSpacing(String("0px"));
+  c->setWordSpacing(String("0px"));
+  c->fillText(String(std::u16string(30000, u'x')), 0, 20, 5);
+  c->setLineDash(std::vector<double>(40000, 0.001));
+  c->setLineDash({0.001, 0.001});
+  c->beginPath();
+  c->moveTo(0, 0);
+  c->lineTo(40, 40);
+  c->stroke();
+  c->setLineDash({});
+  RefPtr<ImageData> data = c->getImageData(std::numeric_limits<int>::min(), std::numeric_limits<int>::min(), 5, 5, {}, es);
+  EXPECT_TRUE(data != nullptr);
+  EXPECT_TRUE(c->getImageData(0, 0, std::numeric_limits<int>::max(), std::numeric_limits<int>::max(), {}, es) == nullptr);
+  EXPECT_EQ(es.kind(), ExceptionState::Kind::RangeError);
+  es.clear();
+  RefPtr<CanvasGradient> g = c->createLinearGradient(0, 0, huge, inf);
+  for (int i = 0; i < 70000; ++i) g->addColorStop(i / 70000.0, "red", es);
+  c->setFillStyle(g);
+  c->fillRect(0, 0, 40, 40);
+  c->createConicGradient(nan, inf, huge)->addColorStop(0.5, "blue", es);
+  RefPtr<OffscreenCanvas> tiny = OffscreenCanvas::create(2, 2);
+  tiny->getContext2D()->fillRect(0, 0, 2, 2);
+  RefPtr<ImageBitmap> bitmap = tiny->transferToImageBitmap(es);
+  c->drawImage(resolveImageSourceObject(bitmap.get()), 0, 0, huge, huge, es);
+  c->drawImage(resolveImageSourceObject(bitmap.get()), -huge, -huge, 2 * huge, 2 * huge, es);
+  c->drawImage(resolveImageSourceObject(bitmap.get()), 0, 0, 2, 2, -inf, 0, 5, 5, es);
+  ImageBitmapOptions big;
+  big.resizeWidth = 1u << 31;
+  EXPECT_TRUE(createImageBitmap(resolveImageSourceObject(tiny.get()), std::nullopt, big)->state() == Promise::State::Rejected);
+  createImageBitmap(resolveImageSourceObject(tiny.get()), gfx::IntRect(std::numeric_limits<int>::min(), 0, std::numeric_limits<int>::max(), 1), {});  // extreme crop: no overflow
+  RefPtr<OffscreenCanvas> enormous = OffscreenCanvas::create(uint64_t{1} << 40, uint64_t{1} << 40);
+  RefPtr<OffscreenCanvasRenderingContext2D> none = enormous->getContext2D();
+  none->fillRect(0, 0, 10, 10);  // no backing store: ignored
+  none->fillText("x", 0, 0);
+  EXPECT_TRUE(enormous->currentBitmap() == nullptr);
+  EXPECT_TRUE(enormous->convertToBlob()->state() == Promise::State::Rejected);
+  for (int i = 0; i < 2000; ++i) {  // paths grow, transforms accumulate: both stay finite
+    c->rotate(0.5);
+    c->arc(20, 20, 1e6, 0, 7, false, es);
+  }
+  c->fill();
+  EXPECT_TRUE(c->bitmap() != nullptr);
+}

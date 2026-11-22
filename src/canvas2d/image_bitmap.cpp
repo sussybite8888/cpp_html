@@ -56,13 +56,18 @@ RefPtr<ImageBitmap> ImageBitmap::create(RefPtr<const gfx::Bitmap> pixels, bool o
 }
 
 RefPtr<gfx::Bitmap> cropAndResizeBitmap(const gfx::Bitmap& source, std::optional<gfx::IntRect> crop, const ImageBitmapOptions& options) {
-  gfx::IntRect rect(0, 0, source.width(), source.height());
+  int64_t rx = 0, ry = 0, rw = source.width(), rh = source.height();
   if (crop) {
-    rect = *crop;
-    if (rect.width < 0) { rect.x += rect.width; rect.width = -rect.width; }  // a negative size names the same rectangle
-    if (rect.height < 0) { rect.y += rect.height; rect.height = -rect.height; }
+    rx = crop->x;
+    ry = crop->y;
+    rw = crop->width;
+    rh = crop->height;
+    if (rw < 0) { rx += rw; rw = -rw; }  // a negative size names the same rectangle (64-bit: no overflow at INT_MIN)
+    if (rh < 0) { ry += rh; rh = -rh; }
   }
-  if (rect.width <= 0 || rect.height <= 0 || static_cast<int64_t>(rect.width) * rect.height > kMaxBitmapPixels) return nullptr;
+  if (rw <= 0 || rh <= 0 || rw * rh > kMaxBitmapPixels) return nullptr;
+  const gfx::IntRect rect(static_cast<int>(rx), static_cast<int>(ry), static_cast<int>(rw), static_cast<int>(rh));
+  if (rx != rect.x || ry != rect.y) return nullptr;  // a crop origin beyond int range lies outside any source
   // §8.9.1 step "crop": pixels outside the source are transparent black.
   RefPtr<gfx::Bitmap> out = makeRef<gfx::Bitmap>(rect.width, rect.height);
   const gfx::IntRect inside = rect.intersection(gfx::IntRect(0, 0, source.width(), source.height()));
