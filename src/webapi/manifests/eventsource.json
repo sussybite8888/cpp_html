@@ -1,0 +1,16 @@
+{
+ "interfaces": {
+  "EventSource": {
+   "idl": ["html.idl"],
+   "header": "webapi/eventsource/event_source.h",
+   "class": "web::webapi::EventSource",
+   "active": true
+  }
+ },
+ "dictionaries": {
+  "EventSourceInit": {
+   "header": "webapi/eventsource/event_source.h",
+   "struct": "web::webapi::EventSourceInit"
+  }
+ }
+}

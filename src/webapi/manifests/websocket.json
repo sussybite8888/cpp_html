@@ -1,0 +1,17 @@
+{
+ "interfaces": {
+  "WebSocket": {
+   "idl": ["websockets.idl"],
+   "header": "webapi/websocket/websocket.h",
+   "class": "web::webapi::WebSocket",
+   "active": true
+  }
+ },
+ "enums": {
+  "BinaryType": {
+   "header": "webapi/websocket/websocket.h",
+   "enum": "web::webapi::BinaryType",
+   "values": {"blob": "Blob", "arraybuffer": "ArrayBuffer"}
+  }
+ }
+}
