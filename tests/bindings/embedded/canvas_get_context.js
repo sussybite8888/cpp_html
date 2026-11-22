@@ -1,7 +1,6 @@
 // HTMLCanvasElement.getContext (HTML §4.12.5.1) for the context ids this engine has no context for: null, as Chrome answers
 // (tests/probes/github-hero/getcontext.chrome.json), except "webgpu", a GPUCanvasContext in Chrome and null here (no WebGPU,
-// ARCHITECTURE.md §19). "2d" and "bitmaprenderer" still throw NotSupportedError until canvas2d binds
-// CanvasRenderingContext2D and ImageBitmapRenderingContext.
+// ARCHITECTURE.md §19). "2d" and "bitmaprenderer" return the canvas2d package's contexts.
 test(function() {
   var ids = ['webgl', 'experimental-webgl', 'webgl2', 'webgpu', 'bogus', '', '2D', 'WebGL', 'webgl ', ' webgl', 'webgl3',
              'experimental-webgl2', 'moz-webgl', 'null', 'undefined', 'BitmapRenderer'];
@@ -39,6 +38,7 @@ test(function() {
 
 test(function() {
   var c = document.createElement('canvas');
-  assert_throws_dom('NotSupportedError', function() { c.getContext('2d'); });
-  assert_throws_dom('NotSupportedError', function() { c.getContext('bitmaprenderer'); });
-}, 'contexts without bindings yet still throw NotSupportedError');
+  assert_true(c.getContext('2d') instanceof CanvasRenderingContext2D);
+  assert_equals(c.getContext('bitmaprenderer'), null, 'the first context id fixes the mode');
+  assert_true(document.createElement('canvas').getContext('bitmaprenderer') instanceof ImageBitmapRenderingContext);
+}, '2d and bitmaprenderer return canvas2d contexts');

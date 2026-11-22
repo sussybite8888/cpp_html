@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>elements-03</title><style>body{margin:8px;font:14px/1.3 Helvetica,Arial,sans-serif}canvas{border:1px solid #ccc}</style>
+<body><canvas id=c width=200 height=100></canvas><canvas id=d width=120 height=100></canvas>
+<script>var o=document.getElementById("c").transferControlToOffscreen();var g=o.getContext("2d");g.fillStyle="#06c";g.fillRect(10,10,80,50);g.fillStyle="#fc0";g.beginPath();g.arc(150,50,30,0,7);g.fill();g.font="16px Helvetica";g.fillStyle="#222";g.fillText("offscreen",10,90);
+var s=new OffscreenCanvas(120,100);var x=s.getContext("2d");x.fillStyle="#c30";x.fillRect(0,0,120,100);x.fillStyle="#fff";x.font="bold 20px Helvetica";x.fillText("bitmap",20,55);
+var b=s.transferToImageBitmap();document.getElementById("d").getContext("bitmaprenderer").transferFromImageBitmap(b);
+</script>
