@@ -244,7 +244,7 @@ TEST(ShaperContract, ItemizeOrientationAndStubDispatch) {
   for (const Run& run : itemize(text.view(), levels, *list, vertical))
     EXPECT_EQ(static_cast<int>(run.orientation), static_cast<int>(GlyphOrientation::VerticalRotated));
   // wave-0 dispatch stubs; shapeWithAAT is real since shaping-aat and applies exactly when the plan picks morx
-  EXPECT_TRUE(complexShaperFor(unicode::Script::Arabic) == nullptr);
+  EXPECT_TRUE(complexShaperFor(unicode::Script::Arabic) != nullptr);  // real since shaping-complex
   RefPtr<Font> f = runs.front().font;
   ShapeResult unused;
   EXPECT_EQ(shapeWithAAT(*f, text.view(), 0, 1, ShapeOptions(), unused), aat::planFor(f->data(), ShapeOptions()).applyMorx);
