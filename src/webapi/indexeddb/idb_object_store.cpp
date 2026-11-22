@@ -133,17 +133,9 @@ IDBOutcome runQuery(Query kind, const RefPtr<idb::StoreData>& store, const RefPt
       }
       return out;
     }
-    case Query::Count: {
+    case Query::Count: {  // §4.7 count(): the entries of the range, walked in key order
       double n = 0;
-      idb::EntryKey position;
-      bool have = false;
-      for (auto it = idb::seek(entries, idb::Direction::Next, r, nullptr); it != entries.end();
-           it = idb::seek(entries, idb::Direction::Next, r, &position)) {
-        ++n;
-        position = it->first;
-        have = true;
-      }
-      (void)have;
+      for (auto it = idb::firstInRange(entries, r); it != entries.end() && idb::withinUpper(r, it->first.key); ++it) ++n;
       out.result.kind = Result::Kind::Number;
       out.result.number = n;
       return out;
