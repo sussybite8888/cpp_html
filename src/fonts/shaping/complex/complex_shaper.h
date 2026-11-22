@@ -21,8 +21,9 @@ class ComplexShaper {
   virtual void collectFeatures(std::vector<Feature>& features) const = 0;
 };
 
-// The shaper for `script`, or nullptr when the default shaper handles it
-// (wave-0 stub: always nullptr).
+// The shaper for `script`, or nullptr when the default shaper handles it. The returned object also derives
+// from ot::ShaperHooks; per plan it chooses the shaper HarfBuzz's hb_ot_shaper_categorize would for the GSUB
+// script the font provides (Arabic, Hebrew, Thai/Lao, Hangul, Indic, Khmer, Myanmar, USE, or the default).
 const ComplexShaper* complexShaperFor(unicode::Script script);
 
 }  // namespace web::fonts
