@@ -641,6 +641,11 @@ Environment at the start: Chrome auto-updated to 157 (references are 155/156; co
 end), about 5 GB of disk free, swap full, one build slot. rest-A launched as wf_ff54a07f-a60 from main 916e67a; the watchdog
 was restarted (log `_tools/watchdog.log`).
 
+Paused by the user (2026-11-21) by stopping wf_ff54a07f-a60; nothing merged. Partial work left in the worktrees: webapi-streams
+4 commits, canvas2d 3, webapi-websocket-eventsource 2, webapi-device-stubs uncommitted edits; shaping-complex,
+webapi-storage-idb and status-w4 not started. To resume: restart the watchdog, `python3 _tools/rest_args.py A`, add
+`"resume": ["webapi-streams", "canvas2d", "webapi-websocket-eventsource", "webapi-device-stubs"]` to the args, and launch.
+
 ## Machine notes (2026-11-14)
 
 - Memory and disk: with three agents building at once, macOS swap reached 12 GB and free disk fell to 1.2 GB twice. The
