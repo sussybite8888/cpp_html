@@ -641,10 +641,12 @@ Environment at the start: Chrome auto-updated to 157 (references are 155/156; co
 end), about 5 GB of disk free, swap full, one build slot. rest-A launched as wf_ff54a07f-a60 from main 916e67a; the watchdog
 was restarted (log `_tools/watchdog.log`).
 
-Paused by the user (2026-11-21) by stopping wf_ff54a07f-a60; nothing merged. Partial work left in the worktrees: webapi-streams
-4 commits, canvas2d 3, webapi-websocket-eventsource 2, webapi-device-stubs uncommitted edits; shaping-complex,
-webapi-storage-idb and status-w4 not started. To resume: restart the watchdog, `python3 _tools/rest_args.py A`, add
-`"resume": ["webapi-streams", "canvas2d", "webapi-websocket-eventsource", "webapi-device-stubs"]` to the args, and launch.
+Paused by the user (2026-11-21) by stopping wf_ff54a07f-a60. shaping-complex (9c9c000, c2981b1, merge fix 593a8cc) and
+webapi-storage-idb (2d0620f..b1b8840) had already merged. Partial work left in the worktrees: webapi-streams 4 commits,
+canvas2d 3, webapi-websocket-eventsource 2 (a verifier worktree verify-webapi-websocket-eventsource also exists),
+webapi-device-stubs uncommitted edits; status-w4 not started. To resume: restart the watchdog, `python3 _tools/rest_args.py A`,
+drop the two merged packages and status-w4's merge_after on them, add `"resume": ["webapi-streams", "canvas2d",
+"webapi-websocket-eventsource", "webapi-device-stubs"]`, and launch.
 
 ## Machine notes (2026-11-14)
 
