@@ -259,6 +259,9 @@ RefPtr<gfx::BitmapImage> decodeGif(ByteSpan data) {
     int entries = !tableOff ? 0 : f.localTableOffset ? f.localTableEntries : s.globalTableEntries;
     totalBytes += static_cast<size_t>(cw) * ch * 4;
     if (totalBytes > kMaxTotalFrameBytes) break;
+    // Nothing is drawn after the last kept frame, so it needs neither a restore copy nor its own copy of the canvas.
+    // A 60-byte file can declare a 256 MB canvas, so each copy avoided matters.
+    const bool last = &f == &s.frames.back() || totalBytes + static_cast<size_t>(cw) * ch * 4 > kMaxTotalFrameBytes;
 
     // Dispose of the previous frame before drawing this one.
     if (prevInfo) {
@@ -268,10 +271,11 @@ RefPtr<gfx::BitmapImage> decodeGif(ByteSpan data) {
           if (x1 > x0) std::memset(canvas->row(y) + x0 * 4, 0, static_cast<size_t>(x1 - x0) * 4);
         }
       } else if (prevInfo->disposal == 3 && restore) {
-        canvas = restore->clone();
+        canvas = std::move(restore);
       }
     }
-    restore = f.disposal == 3 ? canvas->clone() : nullptr;
+    restore = nullptr;
+    if (f.disposal == 3 && !last) restore = canvas->clone();
 
     size_t pixels = static_cast<size_t>(f.width) * f.height;
     indices.assign(pixels, 0);
@@ -316,7 +320,8 @@ RefPtr<gfx::BitmapImage> decodeGif(ByteSpan data) {
         d[3] = 255;
       }
     }
-    out.push_back({canvas->clone(), f.delayMs / 1000.0});
+    out.push_back({last ? std::move(canvas) : canvas->clone(), f.delayMs / 1000.0});
+    if (last) break;
     prevInfo = &f;
   }
   if (out.empty()) return nullptr;

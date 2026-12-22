@@ -323,9 +323,20 @@ TEST(Gif, TruncatedAndCorruptNeverCrash) {
   }
   EXPECT_GT(decoded, 0u);
   std::mt19937 rng(11);
+  // Two frames, because readGifHeader sizes the canvas from the first two; the size check below needs all of them.
+  GifBuilder two(8, 8, kPal, 0);
+  for (int f = 0; f < 2; ++f) {
+    two.gce(f ? 3 : 2, 4, f == 1 ? 3 : -1);
+    two.frame(f, f, 4, 4, std::vector<uint8_t>(16, static_cast<uint8_t>(f)));
+  }
+  const Bytes small = two.finish();
   for (int i = 0; i < 2000; ++i) {
-    Bytes m = gif;
+    Bytes m = small;
     for (int k = 0; k < 3; ++k) m[rng() % m.size()] = static_cast<uint8_t>(rng());
+    // Corrupt sizes declare canvases of up to 256 MB. macOS caches the freed blocks, so decoding many of them in a row
+    // reached 2 GB; HugeDeclaredCanvas covers those sizes with a single file.
+    auto h = readGifHeader(m);
+    if (h && static_cast<size_t>(h->width) * h->height > (size_t{1} << 20)) continue;
     decodeGif(m);
     decodeImage(m);
   }
@@ -335,6 +346,26 @@ TEST(Gif, TruncatedAndCorruptNeverCrash) {
   if (partial) {
     EXPECT_EQ(partial->firstFrame().width(), 8);
   }
+}
+
+// A few dozen bytes that declare an 8192x8192 screen (the pixel limit) decode with one canvas per kept frame, and a
+// screen past the limit is refused.
+TEST(Gif, HugeDeclaredCanvas) {
+  auto file = [](int w, int h) {
+    GifBuilder g(w, h, kPal, 0);
+    for (int f = 0; f < 3; ++f) {
+      g.gce(1, 4, -1);
+      g.frame(f, f, 4, 4, std::vector<uint8_t>(16, static_cast<uint8_t>(f)));
+    }
+    return g.finish();
+  };
+  {
+    auto img = decodeGif(file(8192, 8192));
+    ASSERT_OR_RETURN(img);
+    EXPECT_EQ(img->frameCount(), 2u);   // the 512 MB frame budget keeps two
+    EXPECT_EQ(px(img->firstFrame(), 8191, 8191), 0u);
+  }
+  EXPECT_FALSE(decodeGif(file(8193, 8192)));
 }
 
 TEST(Gif, RejectsNonGif) {
