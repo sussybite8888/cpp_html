@@ -668,6 +668,19 @@ GIFs and was killed at random by the watchdog; the orchestrator removed decodeGi
 fuzz test (peak 771 MB). The three packages get another fix round as rest-A3 (_tools/restA3_args.json, restA3.js): opus fixes
 webapi-streams, sonnet takes webapi-device-stubs over from haiku with an opus verifier.
 
+Paused by the user (2026-12-21, about midnight) by stopping rest-A3 (wf_67ab7ecc-d1a). Nothing is running; the watchdog is
+stopped. webapi-device-stubs merged (main 2ebbc4e, gate green except the 13 known font tests); rest-A3's whole-tree check
+did not run. State of the rest (reports in _tools/restA3_partial_results.json):
+- canvas2d: pkg/canvas2d 411801a, clean, rebased on 2ebbc4e. Its fixer finished and reports a green acceptance; only its
+  re-verification was cut off. Resume as verifyOnly.
+- webapi-streams: head 5e2718f plus UNCOMMITTED edits of an interrupted fixer (src/webapi/streams/*, gc.js; ordering.js and
+  parity.js are deleted in the index, apparently to shrink the package: check that their cases are kept elsewhere). Open
+  blocker: use-after-free when a tee branch is teed again and an inner branch is piped (_tools/fix_findings.json). Resume as
+  fixFirst, and tell the fixer about the uncommitted edits.
+To resume: start _tools/watchdog.sh in the background; make rest-A4 args from _tools/restA3_args.json with these two packages;
+run _tools/embed_args.py; launch by scriptPath. Then status-w4 and fonts-os-refresh in one run, route _tools/restA2_ccrs.json
+and the rest-A3 change requests, report rest-A to the user, and go on to rest-B.
+
 ## Machine notes (2026-11-14)
 
 - Memory and disk: with three agents building at once, macOS swap reached 12 GB and free disk fell to 1.2 GB twice. The
