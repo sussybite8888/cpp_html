@@ -20,6 +20,7 @@
 #include "canvas2d/canvas_image_source.h"
 #include "canvas2d/canvas_path.h"
 #include "canvas2d/canvas_pattern.h"
+#include "canvas2d/canvas_filter.h"
 #include "canvas2d/canvas_state.h"
 #include "canvas2d/canvas_text.h"
 #include "canvas2d/canvas_types.h"
@@ -63,7 +64,7 @@ class BaseRenderingContext2D : public CanvasPath, public CanvasTextHost {
   double globalAlpha() const { return state_.current().globalAlpha; }
   void setGlobalAlpha(double alpha);
   String globalCompositeOperation() const { return state_.current().compositeOperation; }
-  void setGlobalCompositeOperation(const String& operation);  // the 26 modes; others are ignored
+  void setGlobalCompositeOperation(const String& operation);  // the 26 modes and Chrome's "clear"; others are ignored
   bool imageSmoothingEnabled() const { return state_.current().imageSmoothingEnabled; }
   void setImageSmoothingEnabled(bool enabled) { state_.current().imageSmoothingEnabled = enabled; }
   ImageSmoothingQuality imageSmoothingQuality() const { return state_.current().imageSmoothingQuality; }
@@ -86,7 +87,7 @@ class BaseRenderingContext2D : public CanvasPath, public CanvasTextHost {
   void setShadowOffsetY(double v);
   double shadowBlur() const { return state_.current().shadowBlur; }
   void setShadowBlur(double v);
-  String shadowColor() const { return serializeCanvasColor(state_.current().shadowColor); }
+  String shadowColor() const { return state_.current().shadowColorText; }
   void setShadowColor(const String& color);
   String filter() const { return state_.current().filter; }
   void setFilter(const String& filter);  // "none" or a CSS filter function list; url() references are kept but do nothing
@@ -223,8 +224,13 @@ class BaseRenderingContext2D : public CanvasPath, public CanvasTextHost {
   void compositeBitmap(const gfx::Bitmap&, gfx::IntPoint at);
   void compositeWhole(const gfx::Bitmap&, gfx::IntPoint at);
 
+  // The source with a concrete object size: an image without a natural size takes the canvas's (contain fit).
+  ResolvedImageSource sizedSource(const ResolvedImageSource&) const;
+  std::optional<ParsedCanvasFilter> parseFilter(const String& text) const;
+
   int width_ = 0, height_ = 0;
   CanvasRenderingContext2DSettings settings_;
+  bool clearing_ = false;  // inside a "clear" operation: every paint is opaque
   bool originClean_ = true;
   unsigned layerDepth_ = 0;
   size_t droppedSaves_ = 0;

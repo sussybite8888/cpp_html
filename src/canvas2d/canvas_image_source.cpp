@@ -90,6 +90,9 @@ ResolvedImageSource resolveImageSourceObject(const html::HTMLImageElement* eleme
     out.height = size.height ? *size.height : static_cast<float>(out.bitmap->height());
   } else {
     out.vector = image;
+    out.naturalSizeMissing = !size.width || !size.height;
+    out.sizeless = !size.width && !size.height;
+    out.aspectRatio = size.aspectRatio.value_or(0);
     out.width = size.width ? *size.width : size.height && size.aspectRatio ? *size.height * *size.aspectRatio : 300.0f;
     out.height = size.height ? *size.height : size.width && size.aspectRatio ? *size.width / *size.aspectRatio : 150.0f;
   }

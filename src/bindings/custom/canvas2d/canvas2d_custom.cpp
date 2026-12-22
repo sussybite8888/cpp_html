@@ -7,11 +7,14 @@
 
 #include "bindings/custom/canvas2d/canvas2d_glue.h"
 #include "bindings/support/support.h"
+#include "browser/frame.h"
+#include "browser/window.h"
 #include "canvas2d/bitmap_renderer.h"
 #include "canvas2d/canvas_rendering_context_2d.h"
 #include "canvas2d/image_bitmap.h"
 #include "canvas2d/image_data.h"
 #include "canvas2d/offscreen_canvas.h"
+#include "dom/document.h"
 #include "generated/bindings/canvas2d/conversions.h"
 #include "generated/bindings/dom/conversions.h"
 #include "generated/bindings/wrapper_types.h"
@@ -30,6 +33,18 @@ namespace {
 
 using canvas2d::CanvasRenderingContext2DSettings;
 using canvas2d::ImageBitmapRenderingContextSettings;
+
+// A placeholder <canvas> takes the size of its OffscreenCanvas's frame after the next rendering update: an animation
+// frame callback that posts a task, so this update's callbacks still read the old size (Chrome).
+void commitAfterRendering(dom::Document& document, std::function<void()> commit) {
+  auto* frame = dynamic_cast<browser::Frame*>(document.host());
+  browser::Window* window = frame ? frame->windowIfExists() : nullptr;
+  if (!window) return commit();
+  RefPtr<dom::Document> keep(&document);
+  window->requestAnimationFrame(browser::NativeFrameRequestCallback::create([keep, commit = std::move(commit)](double) {
+    keep->eventLoop().postTask(TaskSource::Rendering, commit, &keep->taskGroup());
+  }));
+}
 
 // `options` of getContext: null / undefined are the empty dictionary, any other value is converted to the dictionary
 // of the context type (a non-object is a TypeError, WebIDL §3.2.17).
@@ -237,6 +252,7 @@ JSValue OffscreenCanvas_getContext(JSContext* ctx, JSValueConst thisVal, int arg
     support::prefixException(es, prefix);
     return js::throwException(ctx, es);
   }
+  canvas2d::setPlaceholderCommitScheduler(&commitAfterRendering);  // frames are only pushed by a context
   ScriptWrappable* result = nullptr;
   switch (id) {
     case canvas2d::OffscreenRenderingContextId::N2d: {

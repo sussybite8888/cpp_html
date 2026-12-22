@@ -64,7 +64,14 @@ TEST(Canvas2DState, FontGetterMatchesChrome) {
     RefPtr<OffscreenCanvasRenderingContext2D> c = fresh();
     c->setFont(String("10px sans-serif"));
     c->setFont(String::fromUtf8(input));
-    return c->font().toUtf8();
+    std::string got = c->font().toUtf8();
+    // The probe's canvas was a <canvas> (percentages of 10px); an OffscreenCanvas resolves them to 0 (Chrome:
+    // review2.chrome.json "offscreenFonts"). Element percentages are covered by tests/bindings/canvas/text.js.
+    if (input == "120% sans-serif") {
+      EXPECT_EQ(got, "0px sans-serif");
+      got = "12px sans-serif";
+    }
+    return got;
   });
 }
 

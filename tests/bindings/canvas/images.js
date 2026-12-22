@@ -428,3 +428,103 @@ promise_test(function(t) {
     return promise_rejects_dom(t, 'IndexSizeError', empty.convertToBlob());
   });
 }, 'convertToBlob and createImageBitmap(Blob)');
+
+// Chrome does not antialias the edges of an image placed axis-aligned: tiles at fractional positions and scales leave no
+// seams (tests/probes/canvas2d/review2.chrome.json "edges").
+test(function() {
+  var tile = solid(8, 8, '#f00');
+  [0.3, 0.5, 0.7].forEach(function(offset) {
+    [1, 1.3, 0.77].forEach(function(scale) {
+      var c = ctx(48, 48);
+      c.setTransform(scale, 0, 0, scale, offset, offset);
+      for (var i = 0; i < 3; ++i)
+        for (var j = 0; j < 3; ++j) c.drawImage(tile, i * 8, j * 8);
+      var data = c.getImageData(0, 0, 48, 48).data;
+      var end = Math.floor(offset + 24 * scale + 0.5), first = Math.floor(offset + 0.5);
+      for (var y = 0; y < 48; ++y)
+        for (var x = 0; x < 48; ++x) {
+          var inside = x >= first && x < end && y >= first && y < end;
+          if (data[(y * 48 + x) * 4 + 3] !== (inside ? 255 : 0))
+            assert_unreached('offset ' + offset + ' scale ' + scale + ' alpha at ' + x + ',' + y + ': ' + data[(y * 48 + x) * 4 + 3]);
+        }
+    });
+  });
+}, 'drawImage does not antialias axis-aligned edges');
+
+test(function() {
+  var tile = solid(8, 8, '#f00');
+  var c = ctx(20, 20);
+  c.translate(10, 10);
+  c.scale(-1, 1);
+  c.drawImage(tile, 0.3, 0.3);
+  assert_equals(px(c, 9, 10), RED);
+  assert_equals(px(c, 1, 10), '0,0,0,0');
+  var r = ctx(30, 30);
+  r.translate(15, 2);
+  r.rotate(0.3);
+  r.drawImage(tile, 0, 0);
+  var a = r.getImageData(0, 0, 30, 30).data, partial = 0;
+  for (var i = 3; i < a.length; i += 4)
+    if (a[i] > 0 && a[i] < 255) ++partial;
+  assert_true(partial > 0, 'rotated edges stay antialiased');
+  var thin = ctx(10, 4);
+  thin.drawImage(tile, 3.25, 0, 0.5, 4);
+  assert_equals(thin.getImageData(3, 1, 1, 1).data[3], 128, 'thinner than a pixel: antialiased');
+}, 'drawImage flipped, rotated and thinner than a pixel');
+
+test(function() {
+  // Snapped edges sample where the unrounded rectangle would, clamped to the bitmap's edge pixels.
+  var two = document.createElement('canvas');
+  two.width = 2;
+  two.height = 1;
+  var g = two.getContext('2d');
+  g.fillStyle = '#f00';
+  g.fillRect(0, 0, 1, 1);
+  g.fillStyle = '#00f';
+  g.fillRect(1, 0, 1, 1);
+  var c = ctx(20, 2);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(two, 0.3, 0, 8.4, 2);
+  assert_equals(px(c, 0, 0), RED);
+  assert_equals(px(c, 3, 0), RED);
+  assert_equals(px(c, 5, 0), BLUE);
+  assert_equals(px(c, 8, 0), BLUE);
+  assert_equals(px(c, 9, 0), '0,0,0,0');
+}, 'drawImage nearest sampling at snapped edges');
+
+promise_test(function() {
+  function load(attrs) {
+    var img = new Image();
+    img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" ' + attrs + '><rect width="100%" height="100%" fill="red"/></svg>');
+    return img.decode().then(function() { return img; });
+  }
+  function extent(c) {
+    var w = c.canvas.width, h = c.canvas.height, d = c.getImageData(0, 0, w, h).data, x1 = 0, y1 = 0;
+    for (var y = 0; y < h; ++y)
+      for (var x = 0; x < w; ++x)
+        if (d[(y * w + x) * 4 + 3]) { x1 = Math.max(x1, x + 1); y1 = Math.max(y1, y + 1); }
+    return x1 + 'x' + y1;
+  }
+  var sizeless;
+  return load('viewBox="0 0 10 20"').then(function(img) {
+    sizeless = img;
+    var c = ctx(300, 300);
+    c.drawImage(img, 0, 0);
+    assert_equals(extent(c), '150x300', 'contain fit of the canvas');
+    var p = ctx(100, 100);
+    p.fillStyle = p.createPattern(img, 'no-repeat');
+    p.fillRect(0, 0, 100, 100);
+    assert_equals(extent(p), '50x100', 'pattern');
+    var d = ctx(100, 100);
+    d.drawImage(img, 0, 0, 30, 40);
+    assert_equals(extent(d), '25x40', 'destination size: the viewBox keeps its ratio');
+    var s = ctx(100, 100);
+    s.drawImage(img, 0, 0, 25, 50, 0, 0, 20, 20);
+    assert_equals(extent(s), '20x20', 'source rectangle');
+    return createImageBitmap(sizeless).then(function() { assert_unreached('resolved'); }, function(e) { assert_equals(e.name, 'InvalidStateError'); });
+  }).then(function() {
+    return createImageBitmap(sizeless, {resizeWidth: 10, resizeHeight: 20});
+  }).then(function(b) {
+    assert_equals(b.width + 'x' + b.height, '10x20');
+  });
+}, 'drawImage of an SVG image without a natural size');

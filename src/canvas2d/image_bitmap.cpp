@@ -103,6 +103,9 @@ RefPtr<Promise> createImageBitmap(const ResolvedImageSource& source, std::option
   if ((options.resizeWidth && *options.resizeWidth == 0) || (options.resizeHeight && *options.resizeHeight == 0))
     return rejected(DOMExceptionCode::InvalidStateError, "The resize dimension is zero.");
   if (source.broken) return rejected(DOMExceptionCode::InvalidStateError, "The image source is not usable.");
+  // Chrome needs both natural dimensions of an SVG image (or both resize options) to make a bitmap of it.
+  if (source.vector && source.naturalSizeMissing && !(options.resizeWidth && options.resizeHeight))
+    return rejected(DOMExceptionCode::InvalidStateError, "The image element contains an SVG image without intrinsic dimensions.");
   RefPtr<const gfx::Bitmap> pixels = source.rasterize();
   if (!pixels) {
     // A canvas without a context is a transparent bitmap of its size; an image that is not available yet is an error.

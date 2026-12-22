@@ -15,7 +15,11 @@ constexpr uint64_t kMaxEncodePixels = uint64_t{1} << 25;
 
 int clampSide(uint64_t v) { return static_cast<int>(std::min(v, kMaxSide)); }
 
+PlaceholderCommitScheduler commitScheduler = nullptr;
+
 }  // namespace
+
+void setPlaceholderCommitScheduler(PlaceholderCommitScheduler scheduler) { commitScheduler = scheduler; }
 
 RefPtr<OffscreenCanvasRenderingContext2D> OffscreenCanvasRenderingContext2D::create(OffscreenCanvas& canvas, const CanvasRenderingContext2DSettings& settings) {
   RefPtr<OffscreenCanvasRenderingContext2D> context = adoptRef(new OffscreenCanvasRenderingContext2D(canvas, settings));
@@ -35,7 +39,42 @@ RefPtr<OffscreenCanvas> OffscreenCanvas::create(uint64_t width, uint64_t height)
 void OffscreenCanvas::setPlaceholder(WeakPtr<ImageBitmapRenderingContext> placeholder) { placeholder_ = std::move(placeholder); }
 
 void OffscreenCanvas::contentDidChange() {
-  if (ImageBitmapRenderingContext* p = placeholder_.get()) p->offscreenDidDraw();
+  if (ImageBitmapRenderingContext* p = placeholder_.get()) {
+    p->offscreenDidDraw();
+    schedulePlaceholderCommit();
+  }
+}
+
+std::optional<gfx::IntSize> OffscreenCanvas::frameSize() const {
+  if (context_) return gfx::IntSize(clampSide(width_), clampSide(height_));
+  if (bitmapContext_) {
+    if (RefPtr<const gfx::Bitmap> pixels = bitmapContext_->bitmap()) return gfx::IntSize(pixels->width(), pixels->height());
+  }
+  return std::nullopt;
+}
+
+void OffscreenCanvas::schedulePlaceholderCommit() {
+  ImageBitmapRenderingContext* p = placeholder_.get();
+  if (!p || !p->element() || commitPending_) return;
+  const std::optional<gfx::IntSize> size = frameSize();
+  if (!size || *size == p->elementSize()) return;
+  if (!commitScheduler) return commitPlaceholderSize();
+  commitPending_ = true;
+  commitScheduler(p->element()->document(), [self = RefPtr<OffscreenCanvas>(this)] { self->commitPlaceholderSize(); });
+}
+
+void OffscreenCanvas::commitPlaceholderSize() {
+  commitPending_ = false;
+  ImageBitmapRenderingContext* p = placeholder_.get();
+  const std::optional<gfx::IntSize> size = frameSize();
+  if (!p || !p->element() || !size || *size == p->elementSize()) return;
+  // The width / height setters of a placeholder throw: the content attributes change (which resizes the context).
+  RefPtr<html::HTMLCanvasElement> element(p->element());
+  ExceptionState es;
+  element->setAttribute(AtomicString("width"), AtomicString(String::number(size->width)), es);
+  element->setAttribute(AtomicString("height"), AtomicString(String::number(size->height)), es);
+  // A changed canvas size does not dirty its layout box by itself; rebuilding the box picks up the natural size.
+  element->setNeedsStyleRecalc(dom::StyleChangeType::Reattach);
 }
 
 void OffscreenCanvas::resizeContext() {
@@ -74,12 +113,14 @@ void OffscreenCanvas::setWidth(uint64_t width) {
   if (detached_) return;
   width_ = width;
   resizeContext();
+  if (context_) schedulePlaceholderCommit();
 }
 
 void OffscreenCanvas::setHeight(uint64_t height) {
   if (detached_) return;
   height_ = height;
   resizeContext();
+  if (context_) schedulePlaceholderCommit();
 }
 
 RefPtr<OffscreenCanvasRenderingContext2D> OffscreenCanvas::getContext2D(const CanvasRenderingContext2DSettings& settings) {

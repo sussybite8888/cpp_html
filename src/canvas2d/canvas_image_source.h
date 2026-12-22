@@ -26,6 +26,10 @@ struct ResolvedImageSource {
   float width = 0, height = 0;       // the size in CSS px that source rectangles are given in (density-corrected for <img>)
   bool originClean = true;           // false taints the destination canvas (cross-origin sources without CORS)
   bool broken = false;               // a broken image, a closed ImageBitmap or a zero-sized canvas: InvalidStateError
+  // A vector <img> without both natural dimensions; `sizeless` when it has neither (the destination canvas then provides
+  // the default object size for `width` x `height`, fitted to `aspectRatio` when that is not 0).
+  bool naturalSizeMissing = false, sizeless = false;
+  float aspectRatio = 0;
   // A raster of the source at its natural size (vector images are rasterized); null when there is nothing.
   RefPtr<const gfx::Bitmap> rasterize() const;
 };

@@ -8,6 +8,7 @@
 
 #include "canvas.h"
 #include "canvas2d/canvas_filter.h"
+#include "canvas2d/canvas_image_placement.h"
 #include "canvas2d/canvas_image_source.h"
 #include "dom/document.h"
 
@@ -52,6 +53,7 @@ constexpr CompositeName kCompositeNames[] = {
     {"difference", gfx::BlendMode::Difference},        {"exclusion", gfx::BlendMode::Exclusion},
     {"hue", gfx::BlendMode::Hue},                      {"saturation", gfx::BlendMode::Saturation},
     {"color", gfx::BlendMode::Color},                  {"luminosity", gfx::BlendMode::Luminosity},
+    {"clear", gfx::BlendMode::DestinationOut},  // Chrome only (CanvasState::Entry::clear)
 };
 
 // Operators whose result depends on the destination where the source is transparent: applied to the whole clip region
@@ -264,8 +266,7 @@ void BaseRenderingContext2D::beginLayer(const CanvasLayerOptions& options) {
   gfx::LayerOptions layer;
   layer.bounds = gfx::IntRect(0, 0, width_, height_);
   layer.isolate = true;
-  if (std::optional<ParsedCanvasFilter> f = parseCanvasFilter(options.filter, effectiveCanvasFont(state_.current()).computedSize, currentColorFor(options.filter)))
-    layer.filters = f->chain;
+  if (std::optional<ParsedCanvasFilter> f = parseFilter(options.filter)) layer.filters = f->chain;
   ext_->beginLayer(layer);
 }
 
@@ -367,6 +368,7 @@ void BaseRenderingContext2D::setGlobalCompositeOperation(const String& op) {
     if (op == n.name) {
       state_.current().compositeOperation = op;
       state_.current().blend = n.mode;
+      state_.current().clear = op == "clear";
       return;
     }
   }
@@ -415,7 +417,7 @@ RefPtr<CanvasPattern> BaseRenderingContext2D::createPattern(const ResolvedImageS
     es.throwDOMException(DOMExceptionCode::InvalidStateError, "The image argument is a closed or broken image.");
     return nullptr;
   }
-  RefPtr<const gfx::Bitmap> pixels = source.rasterize();
+  RefPtr<const gfx::Bitmap> pixels = sizedSource(source).rasterize();
   return CanvasPattern::create(pixels.get(), repetition, source.originClean, es);
 }
 
@@ -424,12 +426,19 @@ void BaseRenderingContext2D::setShadowOffsetY(double v) { if (allFinite(v)) stat
 void BaseRenderingContext2D::setShadowBlur(double v) { if (allFinite(v) && v >= 0) state_.current().shadowBlur = v; }
 
 void BaseRenderingContext2D::setShadowColor(const String& color) {
-  if (std::optional<ParsedCanvasColor> c = parseCanvasColor(color, currentColorFor(color))) state_.current().shadowColor = c->color;
+  if (std::optional<ParsedCanvasColor> c = parseCanvasColor(color, currentColorFor(color))) {
+    state_.current().shadowColor = c->color;
+    state_.current().shadowColorText = c->serialized;
+  }
+}
+
+std::optional<ParsedCanvasFilter> BaseRenderingContext2D::parseFilter(const String& text) const {
+  const std::unique_ptr<css::CalcResolver> lengths = canvasLengthResolver(*this, effectiveCanvasFont(state_.current()), 1);
+  return parseCanvasFilter(text, *lengths, currentColorFor(text));
 }
 
 void BaseRenderingContext2D::setFilter(const String& text) {
-  const float fontSize = effectiveCanvasFont(state_.current()).computedSize;
-  std::optional<ParsedCanvasFilter> parsed = parseCanvasFilter(text, fontSize, currentColorFor(text));
+  std::optional<ParsedCanvasFilter> parsed = parseFilter(text);
   if (!parsed) return;
   state_.current().filter = parsed->serialized;
   state_.current().filterChain = std::move(parsed->chain);
@@ -437,6 +446,7 @@ void BaseRenderingContext2D::setFilter(const String& text) {
 
 gfx::Paint BaseRenderingContext2D::paintFor(gfx::ExtCanvas& canvas, const FillStrokeStyle& style, gfx::Color color) {
   gfx::Paint paint;
+  if (clearing_) return gfx::Paint::solid(gfx::Color::black());
   if (const auto* g = std::get_if<RefPtr<CanvasGradient>>(&style)) {
     gfx::Gradient gradient = (*g)->toGradient();
     gradient.transform = canvas.transform();  // gradient coordinates are in the user space at paint time
@@ -479,6 +489,7 @@ gfx::StrokeStyle BaseRenderingContext2D::strokeStyleFromState() const {
 void BaseRenderingContext2D::compositeBitmap(const gfx::Bitmap& bitmap, gfx::IntPoint at) {
   ext_->save();
   ext_->setTransform(gfx::AffineTransform());
+  if (clearing_) ext_->setGlobalAlpha(1);
   ext_->drawBitmap(bitmap, gfx::Rect(static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())),
                    gfx::Rect(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())), gfx::ImageSampling::Nearest, 1,
                    state_.current().blend);
@@ -527,9 +538,15 @@ void BaseRenderingContext2D::compositeWhole(const gfx::Bitmap& src, gfx::IntPoin
 
 void BaseRenderingContext2D::paintShape(const gfx::Rect& userBounds, const DrawFn& draw) {
   const CanvasState::Entry& s = state_.current();
-  const bool shadow = s.shadowColor.a > 0 && (s.shadowBlur != 0 || s.shadowOffsetX != 0 || s.shadowOffsetY != 0);
+  // Chrome's "clear" removes the destination where the shape covers it: no paint alpha, global alpha, shadow or filter.
+  const bool shadow = !s.clear && s.shadowColor.a > 0 && (s.shadowBlur != 0 || s.shadowOffsetX != 0 || s.shadowOffsetY != 0);
   const bool compositing = s.blend != gfx::BlendMode::SourceOver;
-  const bool filtered = !s.filterChain.empty();
+  const bool filtered = !s.clear && !s.filterChain.empty();
+  struct Clearing {
+    bool& flag;
+    Clearing(bool& f, bool on) : flag(f) { flag = on; }
+    ~Clearing() { flag = false; }
+  } clearing(clearing_, s.clear);
   markDirty();
   if (!shadow && !compositing && !filtered) {
     draw(*ext_);
@@ -557,7 +574,7 @@ void BaseRenderingContext2D::paintShape(const gfx::Rect& userBounds, const DrawF
   gfx::IntRect region = gfx::enclosingIntRect(clamped).inflated(margin, margin).intersection(limit);
   if (whole && region.isEmpty()) region = clipRect;  // the operator still acts on the whole clip region
   if (region.isEmpty() || areaOf(region) > kMaxEffectPixels) {
-    draw(*ext_);  // too large for the offscreen steps: drawn plainly
+    if (!clearing_) draw(*ext_);  // too large for the offscreen steps: drawn plainly
     return;
   }
 
@@ -759,11 +776,11 @@ void BaseRenderingContext2D::setFont(const String& font) {
 void BaseRenderingContext2D::setLang(const String& v) { state_.current().lang = v; }
 
 void BaseRenderingContext2D::setLetterSpacing(const String& v) {
-  if (std::optional<CanvasSpacing> s = parseCanvasSpacing(v, state_.current().fontDescription.computedSize)) state_.current().letterSpacing = s->text;
+  if (std::optional<CanvasSpacing> s = parseCanvasSpacing(v)) state_.current().letterSpacing = s->text;
 }
 
 void BaseRenderingContext2D::setWordSpacing(const String& v) {
-  if (std::optional<CanvasSpacing> s = parseCanvasSpacing(v, state_.current().fontDescription.computedSize)) state_.current().wordSpacing = s->text;
+  if (std::optional<CanvasSpacing> s = parseCanvasSpacing(v)) state_.current().wordSpacing = s->text;
 }
 
 // --- line styles --------------------------------------------------------------------------------------------------------
@@ -804,13 +821,29 @@ void BaseRenderingContext2D::drawImage(const ResolvedImageSource& s, double sx, 
                     gfx::Point(static_cast<float>(dx), static_cast<float>(dy)), gfx::Size(static_cast<float>(dw), static_cast<float>(dh)), es);
 }
 
+ResolvedImageSource BaseRenderingContext2D::sizedSource(const ResolvedImageSource& source) const {
+  ResolvedImageSource out = source;
+  if (!source.vector || !source.sizeless || width_ <= 0 || height_ <= 0) return out;
+  // CSS Images 3 §5.3 with the canvas as the default object size (Chrome: review2.chrome.json "svgSizeless").
+  const float w = static_cast<float>(width_), h = static_cast<float>(height_);
+  out.width = w;
+  out.height = h;
+  if (source.aspectRatio > 0) {
+    if (w / h > source.aspectRatio) out.width = h * source.aspectRatio;
+    else out.height = w / source.aspectRatio;
+  }
+  return out;
+}
+
 // §4.12.5.1.7 drawImage: without a destination size the destination is the source size. A negative size only names the
 // rectangle from its other corner (the image keeps its direction); the source is clipped to the image and the
 // destination shrinks proportionally.
-void BaseRenderingContext2D::drawImageResolved(const ResolvedImageSource& source, std::optional<gfx::Rect> sourceRect, gfx::Point destOrigin,
+void BaseRenderingContext2D::drawImageResolved(const ResolvedImageSource& input, std::optional<gfx::Rect> sourceRect, gfx::Point destOrigin,
                                                std::optional<gfx::Size> destSize, ExceptionState& es) {
-  if (source.broken) return es.throwDOMException(DOMExceptionCode::InvalidStateError, "The image argument is a closed or broken image.");
-  if (!ready() || (!source.bitmap && !source.vector) || source.width <= 0 || source.height <= 0) return;
+  if (input.broken) return es.throwDOMException(DOMExceptionCode::InvalidStateError, "The image argument is a closed or broken image.");
+  if (!ready()) return;
+  ResolvedImageSource source = sizedSource(input);
+  if ((!source.bitmap && !source.vector) || source.width <= 0 || source.height <= 0) return;
   const gfx::Rect image(0, 0, source.width, source.height);
   gfx::Rect s = sourceRect.value_or(image);
   gfx::Rect d(destOrigin, destSize.value_or(s.size()));
@@ -828,15 +861,32 @@ void BaseRenderingContext2D::drawImageResolved(const ResolvedImageSource& source
     originTainted();
   }
   const gfx::ImageSampling sampling = samplingOf(state_.current());
+  // A vector image without both natural dimensions has no coordinate space of its own to cut a source rectangle from:
+  // it is rasterized at its concrete size first.
+  if (source.vector && source.naturalSizeMissing && !(clipped == image)) {
+    source.bitmap = source.rasterize();
+    source.vector = nullptr;
+    if (!source.bitmap) return;
+  }
   if (source.bitmap) {
     // Source rectangles are in CSS px of the image; the bitmap of a high-density <img> has more pixels.
     const float px = source.bitmap->width() / source.width, py = source.bitmap->height() / source.height;
     const gfx::Rect pixels(clipped.x * px, clipped.y * py, clipped.width * px, clipped.height * py);
-    RefPtr<const gfx::Bitmap> bitmap = source.bitmap;
-    paintShape(d, [&](gfx::ExtCanvas& c) { c.drawBitmap(*bitmap, d, pixels, sampling); });
+    const ImagePlacement placed = placeImage(ext_->transform(), source.bitmap, d, pixels, sampling);
+    paintShape(placed.cover, [&](gfx::ExtCanvas& c) {
+      if (clearing_) return c.fillRect(placed.cover, gfx::Color::black());
+      if (!placed.clip) return c.drawBitmap(*placed.bitmap, placed.dest, placed.source, sampling);
+      c.save();
+      c.clipRect(placed.cover);
+      c.drawBitmap(*placed.bitmap, placed.dest, placed.source, sampling);
+      c.restore();
+    });
   } else {
     RefPtr<gfx::Image> vector = source.vector;
-    paintShape(d, [&](gfx::ExtCanvas& c) { vector->drawSampled(c, d, clipped, sampling, 0); });
+    paintShape(d, [&](gfx::ExtCanvas& c) {
+      if (clearing_) return c.fillRect(d, gfx::Color::black());
+      vector->drawSampled(c, d, clipped, sampling, 0);
+    });
   }
 }
 

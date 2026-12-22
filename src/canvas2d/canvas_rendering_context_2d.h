@@ -29,6 +29,7 @@ class CanvasRenderingContext2D final : public html::CanvasRenderingContext, publ
   gfx::Color currentColor() const override;
   const style::ComputedStyle* elementStyle() const override;
   const dom::Document* hostDocument() const override;
+  fonts::WebFontProvider* webFontProvider() const override;
 
  protected:
   const dom::Node* canvasNode() const override;
@@ -38,6 +39,8 @@ class CanvasRenderingContext2D final : public html::CanvasRenderingContext, publ
  private:
   CanvasRenderingContext2D(html::HTMLCanvasElement& canvas, const CanvasRenderingContext2DSettings& settings, gfx::IntSize size)
       : BaseRenderingContext2D(size.width, size.height, settings), canvas_(canvas) {}
+  // The element's computed style as it is (null when it is not connected).
+  const style::ComputedStyle* currentStyle() const;
   html::HTMLCanvasElement& canvas_;
   mutable std::shared_ptr<const style::ComputedStyle> style_;  // keeps the style that elementStyle() hands out alive
 };

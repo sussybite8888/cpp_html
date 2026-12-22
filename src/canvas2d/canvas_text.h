@@ -12,6 +12,8 @@
 
 #include "canvas2d/canvas_state.h"
 #include "canvas2d/text_metrics.h"
+#include "css/values/calc.h"
+#include "css/values/units.h"
 #include "dom/document.h"
 #include "fonts/font.h"
 #include "gfx/canvas_ext.h"
@@ -26,8 +28,11 @@ class CanvasTextHost {
   // The canvas element's computed style when the element is connected to a document and styled; null for an
   // OffscreenCanvas or a detached canvas (the default font 10px sans-serif is then the font all relative lengths
   // resolve against).
+  // Brought up to date first: the values of a style change made in this task are read.
   virtual const style::ComputedStyle* elementStyle() const { return nullptr; }
   virtual const dom::Document* hostDocument() const { return nullptr; }
+  // The fonts of the element's document (no style update: drawing does not need one).
+  virtual fonts::WebFontProvider* webFontProvider() const { return nullptr; }
 };
 
 // The result of parsing a `font` value (ignored by the setter when parsing fails).
@@ -36,16 +41,23 @@ struct ParsedCanvasFont {
   String serialized;  // the `font` getter: [italic] [bold|<weight>] [small-caps] <size>px <families>
 };
 std::optional<ParsedCanvasFont> parseCanvasFont(const String& text, const CanvasTextHost&);
+
+// Resolves the lengths and math functions of a canvas value: em against `font`, rem and viewport units against the
+// document of the host's canvas, percentages against `percent`.
+std::unique_ptr<css::CalcResolver> canvasLengthResolver(const CanvasTextHost&, const fonts::FontDescription& font, double percent);
 // The default context font: 10px sans-serif.
 ParsedCanvasFont defaultCanvasFont();
 
-// letterSpacing / wordSpacing: "<number><length unit>" or 0, no surrounding space (Blink parses the value as a CSS
-// <length> exactly); returns the canonical text ("0" -> "0px") and the px value for `fontSizePx`.
+// letterSpacing / wordSpacing: exactly one dimension token of a length unit, no surrounding space, no unitless zero and
+// no math function (Chrome: review2.chrome.json "spacing"); `text` is what the getter returns ("1.5Em" -> "1.5em").
 struct CanvasSpacing {
   String text;
-  float px = 0;
+  double value = 0;
+  css::Unit unit = css::Unit::Px;
 };
-std::optional<CanvasSpacing> parseCanvasSpacing(const String& text, float fontSizePx);
+std::optional<CanvasSpacing> parseCanvasSpacing(const String& text);
+// The spacing in px for text set in `font`: em and rem are its size, viewport, line-height and container units are 0.
+float canvasSpacingPx(const CanvasSpacing&, const fonts::FontDescription& font);
 
 // One laid-out line of text: the glyphs in visual order with their pen origins relative to the start of the line, the
 // advance width (letter and word spacing included) and the bounds of the ink.

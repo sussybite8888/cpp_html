@@ -186,3 +186,100 @@ test(function() {
   c.fontVariantCaps = 'normal';
   assert_less_than(small, c.measureText('Small Caps').width);
 }, 'letter and word spacing, kerning, caps');
+
+// Chrome resolves the font size against the element's up-to-date style, its root and the viewport
+// (tests/probes/canvas2d/review2.chrome.json "dirtyStyle", "fontSizes", "offscreenFonts").
+test(function() {
+  var e = document.createElement('canvas');
+  document.body.appendChild(e);
+  var c = e.getContext('2d');
+  e.style.color = 'blue';
+  c.fillStyle = 'currentcolor';
+  assert_equals(c.fillStyle, '#0000ff');
+  e.style.color = 'lime';
+  c.shadowColor = 'currentcolor';
+  assert_equals(c.shadowColor, '#00ff00');
+  e.style.fontSize = '40px';
+  c.font = '2em serif';
+  assert_equals(c.font, '80px serif');
+  e.style.fontSize = '33px';
+  c.font = '100% x';
+  assert_equals(c.font, '33px x');
+  var sheet = document.createElement('style');
+  sheet.textContent = 'canvas { direction: rtl }';
+  c.font = '20px sans-serif';
+  var before = c.measureText('abc').actualBoundingBoxLeft;
+  document.head.appendChild(sheet);
+  assert_true(c.measureText('abc').actualBoundingBoxLeft > before + 10, 'inherited direction from an inserted sheet');
+  sheet.remove();
+  e.remove();
+}, 'canvas values read the style as it is now');
+
+test(function() {
+  var c = ctx();
+  function font(v) { c.font = '10px serif'; c.font = v; return c.font; }
+  assert_equals(font('10vw x'), (window.innerWidth / 10) + 'px x');
+  assert_equals(font('10vh x'), (window.innerHeight / 10) + 'px x');
+  assert_equals(font('calc(10px + 2px) x'), '12px x');
+  assert_equals(font('min(20px, 2em) x'), '20px x');
+  assert_equals(font('max(1px, 1rem) x'), '16px x');
+  assert_equals(font('clamp(4px, 1vw, 6px) x'), '6px x');
+  assert_equals(font('calc(150% + 1px) x'), '16px x');
+  assert_equals(font('calc(1px - 5px) x'), '0px x');
+  assert_equals(font('calc(2) x'), '10px serif', 'a number is not a size');
+  var o = new OffscreenCanvas(10, 10).getContext('2d');
+  o.font = '5vw x';
+  assert_equals(o.font, '0px x');
+  o.font = 'calc(1em + 1rem) x';
+  assert_equals(o.font, '20px x');
+}, 'font sizes with viewport units and math functions');
+
+test(function() {
+  var c = ctx();
+  c.font = '20px sans-serif';
+  var w = c.measureText('abc').width;
+  c.letterSpacing = '1vw';
+  assert_equals(c.measureText('abc').width, w, 'viewport units are 0 (Chrome)');
+  c.letterSpacing = '1em';
+  assert_approx_equals(c.measureText('abc').width, w + 60, 0.01);
+  c.letterSpacing = '0px';
+  var m = c.measureText('');
+  c.textBaseline = 'top';
+  var top = c.measureText('');
+  assert_equals(m.width, 0);
+  assert_equals(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, 0);
+  assert_equals(top.actualBoundingBoxAscent, -top.actualBoundingBoxDescent);
+  assert_true(top.actualBoundingBoxAscent < 0, 'an empty string sits on the alphabetic baseline');
+}, 'spacing units and the metrics of an empty string');
+
+test(function() {
+  var c = ctx(20, 20);
+  function blurAlpha(filter) {
+    c.clearRect(0, 0, 200, 20);
+    c.filter = filter;
+    c.fillRect(2, 2, 4, 4);
+    return Array.from(c.getImageData(0, 0, 20, 20).data).join();
+  }
+  assert_equals(blurAlpha('blur(calc(1px + 1px))'), blurAlpha('blur(2px)'));
+  assert_equals(blurAlpha('drop-shadow(1rem 0 red)'), blurAlpha('drop-shadow(16px 0 red)'));
+  assert_equals(blurAlpha('drop-shadow(min(8px, 50vw) 0 red)'), blurAlpha('drop-shadow(8px 0 red)'));
+  assert_equals(blurAlpha('opacity(calc(20% + 30%))'), blurAlpha('opacity(0.5)'));
+  assert_equals(c.filter, 'opacity(0.5)');
+}, 'ctx.filter resolves relative lengths and math functions');
+
+test(function() {
+  // Chrome thins dark stroked text (its mask gamma); white stroked text keeps its coverage.
+  function ink(color) {
+    var c = ctx(80, 40);
+    c.font = '24px sans-serif';
+    c.strokeStyle = color;
+    c.lineWidth = 1;
+    c.strokeText('mmm', 4, 30);
+    var d = c.getImageData(0, 0, 80, 40).data, sum = 0;
+    for (var i = 3; i < d.length; i += 4) sum += d[i];
+    return sum;
+  }
+  var dark = ink('#000'), light = ink('#fff');
+  assert_true(dark > 0);
+  assert_true(dark < light * 0.8, dark + ' vs ' + light);
+}, 'thin strokeText');

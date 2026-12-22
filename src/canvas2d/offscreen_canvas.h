@@ -2,6 +2,7 @@
 // there is no worker yet; structuredClone's transfer list moves one (serialization.cpp).
 #pragma once
 
+#include <functional>
 #include <optional>
 
 #include "base/promise.h"
@@ -18,6 +19,11 @@ namespace web::canvas2d {
 
 class OffscreenCanvas;
 class ImageBitmapRenderingContext;
+
+// Runs `commit` after the next rendering update of `document` (the bindings install it: canvas2d is below the browser).
+// Without one a placeholder <canvas> takes its OffscreenCanvas's size at once.
+using PlaceholderCommitScheduler = void (*)(dom::Document& document, std::function<void()> commit);
+void setPlaceholderCommitScheduler(PlaceholderCommitScheduler scheduler);
 
 class OffscreenCanvasRenderingContext2D final : public RefCounted<OffscreenCanvasRenderingContext2D>, public ScriptWrappable,
                                                 public BaseRenderingContext2D {
@@ -94,9 +100,15 @@ class OffscreenCanvas final : public dom::EventTarget {
  private:
   OffscreenCanvas(uint64_t width, uint64_t height);
   void resizeContext();
+  // HTML §4.12.5.3 "placeholder canvas element": the element takes the size of the frame the canvas pushes to it, at
+  // the rendering update after the task that drew or resized (Chrome: review2.chrome.json "placeholderTiming").
+  std::optional<gfx::IntSize> frameSize() const;
+  void schedulePlaceholderCommit();
+  void commitPlaceholderSize();
   uint64_t width_, height_;
   bool originClean_ = true;
   bool detached_ = false;
+  bool commitPending_ = false;
   RefPtr<OffscreenCanvasRenderingContext2D> context_;
   RefPtr<ImageBitmapRenderingContext> bitmapContext_;
   WeakPtr<ImageBitmapRenderingContext> placeholder_;

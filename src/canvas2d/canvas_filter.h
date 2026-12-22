@@ -3,6 +3,7 @@
 
 #include <optional>
 
+#include "css/values/calc.h"
 #include "base/string.h"
 #include "gfx/canvas_ext.h"
 #include "gfx/color.h"
@@ -16,6 +17,7 @@ struct ParsedCanvasFilter {
 
 // Parses `text` as `none` or a <filter-value-list>. Lengths resolve against `fontSizePx` (the context's font) and
 // drop-shadow() colours against `currentColor`. Returns nullopt for anything else (the assignment is then ignored).
-std::optional<ParsedCanvasFilter> parseCanvasFilter(const String& text, float fontSizePx, gfx::Color currentColor);
+// `lengths` resolves the relative lengths and math functions (percentages of an amount are fractions of 1).
+std::optional<ParsedCanvasFilter> parseCanvasFilter(const String& text, const css::CalcResolver& lengths, gfx::Color currentColor);
 
 }  // namespace web::canvas2d

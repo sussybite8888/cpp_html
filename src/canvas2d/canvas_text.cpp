@@ -7,13 +7,17 @@
 #include <deque>
 
 #include "base/utf.h"
+#include "canvas.h"
 #include "css/parser/tokenizer.h"
 #include "css/properties/property_parser.h"
+#include "css/values/calc.h"
 #include "css/values/css_value.h"
+#include "dom/element.h"
 #include "fonts/opentype/color.h"
 #include "fonts/shaper.h"
 #include "fonts/shaping/ot_shape.h"
 #include "style/font_builder.h"
+#include "style/length_resolution.h"
 #include "style/types/fonts.h"
 #include "unicode/bidi.h"
 #include "unicode/properties.h"
@@ -99,42 +103,77 @@ int relativeWeight(bool bolder, int parent) {
   return parent < 550 ? 100 : parent < 750 ? 400 : 700;
 }
 
-// A <length-percentage> font size in px against the parent description, or nullopt for a unit the canvas cannot
-// resolve without a viewport (vw, vh, container units) and for calc().
-std::optional<float> lengthToPx(const css::CSSNumericValue& n, const fonts::FontDescription& parent, float rootSize,
-                                const CanvasTextHost& host) {
-  const double v = n.value();
-  switch (n.unit()) {
-    case css::Unit::Px: return static_cast<float>(v);
-    case css::Unit::Cm: return static_cast<float>(v * 96 / 2.54);
-    case css::Unit::Mm: return static_cast<float>(v * 96 / 25.4);
-    case css::Unit::Q: return static_cast<float>(v * 96 / 101.6);
-    case css::Unit::In: return static_cast<float>(v * 96);
-    case css::Unit::Pt: return static_cast<float>(v * 96 / 72);
-    case css::Unit::Pc: return static_cast<float>(v * 16);
-    case css::Unit::Em: case css::Unit::QuirkyEm: return static_cast<float>(v * parent.computedSize);
-    case css::Unit::Rem: return static_cast<float>(v * rootSize);
-    case css::Unit::Percentage: return static_cast<float>(v * parent.computedSize / 100);
-    case css::Unit::Ex: case css::Unit::Ch: case css::Unit::Cap: case css::Unit::Ic: {
-      // Font-relative units of the parent: the primary font's x-height / "0" advance / cap height / ideograph advance.
-      RefPtr<fonts::FontList> list = fonts::FontCache::instance().fontList(parent, nullptr);
-      if (!list || list->fonts().empty()) return static_cast<float>(v * parent.computedSize / 2);
-      const fonts::ScaledMetrics& m = list->primaryFont().metrics();
-      float unit = n.unit() == css::Unit::Ex ? m.xHeight : n.unit() == css::Unit::Ch ? m.zeroAdvance
-                   : n.unit() == css::Unit::Cap ? m.capHeight : m.ideographicAdvance;
-      return static_cast<float>(v * unit);
-    }
-    default: (void)host; return std::nullopt;
-  }
+// The primary font's x-height, "0" advance, ideograph advance and cap height (CSS Values 4 §6.1.1).
+void fontUnitsOf(const fonts::FontDescription& d, float& ex, float& ch, float& ic, float& cap) {
+  RefPtr<fonts::FontList> list = fonts::FontCache::instance().fontList(d, nullptr);
+  if (list && !list->fonts().empty()) style::fontUnitsFromMetrics(list->primaryFont().metrics(), d.computedSize, ex, ch, ic, cap);
 }
 
-float rootFontSize(const CanvasTextHost& host) {
-  if (host.hostDocument() && host.hostDocument()->documentElement()) {
-    const auto style = host.hostDocument()->documentElement()->computedStyle();
-    if (style) return style->fontDescription().computedSize;
+float lineHeightOf(const style::ComputedStyle* style, const fonts::FontDescription& d) {
+  if (style) {
+    const style::Length& l = style->lineHeight();
+    if (l.isPercent()) return d.computedSize * l.value() / 100;
+    if (l.isFixed()) return l.value();
   }
-  return 16;
+  RefPtr<fonts::FontList> list = fonts::FontCache::instance().fontList(d, nullptr);
+  const float spacing = list && !list->fonts().empty() ? list->primaryFont().metrics().lineSpacing : 0;
+  return spacing > 0 ? spacing : d.computedSize * 1.2f;
 }
+
+// Resolves the lengths of a canvas value (CSS Values 4 §6): relative to `em`, the root font and the viewport as the
+// style engine does; percentages against `percent`.
+class CanvasLengths final : public css::CalcResolver {
+ public:
+  CanvasLengths(const style::CSSToLengthConversionData& data, double percent) : data_(data), percent_(percent) {}
+  double lengthToPx(double value, css::Unit unit) const override { return data_.lengthToPx(value, unit); }
+  std::optional<double> percentageBase() const override { return percent_; }
+
+ private:
+  const style::CSSToLengthConversionData& data_;
+  double percent_;
+};
+
+// The bases of the `font` size (Chrome: review2.chrome.json "fontSizes", "offscreenFonts"): the parent font and the
+// root element of the canvas's document with its viewport. An OffscreenCanvas has no document: rem is the default font
+// size, and viewport units, percentages and lh are 0.
+style::CSSToLengthConversionData fontSizeLengths(const CanvasTextHost& host, const style::ComputedStyle* elementStyle,
+                                                 const fonts::FontDescription& parent) {
+  const dom::Document* document = host.hostDocument();
+  const dom::Element* root = document ? document->documentElement() : nullptr;
+  std::shared_ptr<const style::ComputedStyle> rootStyle = root ? root->computedStyle() : nullptr;
+  fonts::FontDescription rootFont = rootStyle ? rootStyle->fontDescription() : defaultDescription();
+  if (!rootStyle && document) rootFont.computedSize = rootFont.specifiedSize = 16;
+  style::CSSToLengthConversionData::FontSizes f;
+  f.em = f.quirkyEm = parent.computedSize;
+  f.rem = rootFont.computedSize;
+  f.ex = f.ch = f.em / 2;
+  f.ic = f.em;
+  f.cap = f.em * 0.7f;
+  f.rex = f.rch = f.rem / 2;
+  f.ric = f.rem;
+  f.rcap = f.rem * 0.7f;
+  fontUnitsOf(parent, f.ex, f.ch, f.ic, f.cap);
+  fontUnitsOf(rootFont, f.rex, f.rch, f.ric, f.rcap);
+  f.lh = document ? lineHeightOf(elementStyle, parent) : 0;
+  f.rlh = document ? lineHeightOf(rootStyle.get(), rootFont) : 0;
+  gfx::SizeT<double> viewport{0, 0};
+  if (document && document->host()) {
+    const gfx::IntSize size = document->host()->viewportSize();
+    viewport = {static_cast<double>(size.width), static_cast<double>(size.height)};
+  }
+  return style::CSSToLengthConversionData(f, viewport, nullptr, 1);
+}
+
+class OwnedCanvasLengths final : public css::CalcResolver {
+ public:
+  OwnedCanvasLengths(style::CSSToLengthConversionData data, double percent) : data_(std::move(data)), percent_(percent) {}
+  double lengthToPx(double value, css::Unit unit) const override { return data_.lengthToPx(value, unit); }
+  std::optional<double> percentageBase() const override { return percent_; }
+
+ private:
+  style::CSSToLengthConversionData data_;
+  double percent_;
+};
 
 String serializeFamily(const style::FontFamilyEntry& e) {
   if (e.kind == style::FontFamilyEntry::Kind::Generic) return e.name;
@@ -152,6 +191,10 @@ String serializeFamily(const style::FontFamilyEntry& e) {
 }
 
 }  // namespace
+
+std::unique_ptr<css::CalcResolver> canvasLengthResolver(const CanvasTextHost& host, const fonts::FontDescription& font, double percent) {
+  return std::make_unique<OwnedCanvasLengths>(fontSizeLengths(host, host.elementStyle(), font), percent);
+}
 
 ParsedCanvasFont defaultCanvasFont() {
   ParsedCanvasFont out;
@@ -188,6 +231,7 @@ std::optional<ParsedCanvasFont> parseCanvasFont(const String& text, const Canvas
   d.style = fonts::FontStyle::Normal;
   d.weight = 400;
   d.width = 100;
+  const bool offscreen = !host.hostDocument();
 
   style::FontFamilyList families;
   const CSSValue* sizeValue = nullptr;
@@ -219,6 +263,10 @@ std::optional<ParsedCanvasFont> parseCanvasFont(const String& text, const Canvas
         else if (v.isKeyword(Keyword::Bolder)) d.weight = relativeWeight(true, parent.weight);
         else if (v.isKeyword(Keyword::Lighter)) d.weight = relativeWeight(false, parent.weight);
         else if (v.kind() == CSSValue::Kind::Numeric) d.weight = std::clamp(static_cast<int>(std::lround(v.to<css::CSSNumericValue>().value())), 1, 1000);
+        else if (v.kind() == CSSValue::Kind::Calc) {
+          if (std::optional<double> w = css::evaluateContextFree(v.to<css::CSSCalcValue>().root()); w && std::isfinite(*w))
+            d.weight = std::clamp(static_cast<int>(std::lround(std::clamp(*w, 1.0, 1000.0))), 1, 1000);
+        }
         break;
       case css::PropertyId::FontWidth:
         if (!wide && v.kind() == CSSValue::Kind::Keyword) d.width = widthPercent(v.to<css::CSSKeywordValue>().keyword());
@@ -242,12 +290,21 @@ std::optional<ParsedCanvasFont> parseCanvasFont(const String& text, const Canvas
       if (k == Keyword::Larger) size = parent.computedSize * 1.2f;
       else if (k == Keyword::Smaller) size = parent.computedSize / 1.2f;
       else size = style::FontBuilder::keywordSize(k, families.isMonospaceOnly(), dom::DocumentMode::NoQuirks);
-    } else if (sizeValue->kind() == CSSValue::Kind::Numeric) {
-      std::optional<float> px = lengthToPx(sizeValue->to<css::CSSNumericValue>(), parent, rootFontSize(host), host);
-      if (!px || *px < 0) return std::nullopt;
-      size = *px;
+    } else if (sizeValue->kind() == CSSValue::Kind::Numeric || sizeValue->kind() == CSSValue::Kind::Calc) {
+      const style::CSSToLengthConversionData data = fontSizeLengths(host, elementStyle, parent);
+      const double percent = offscreen ? 0 : parent.computedSize;
+      double px = 0;
+      if (sizeValue->kind() == CSSValue::Kind::Calc) {
+        px = css::evaluateCalc(sizeValue->to<css::CSSCalcValue>().root(), CanvasLengths(data, percent));
+        px = std::isnan(px) ? 0 : std::max(px, 0.0);  // CSS Values 4 §10.12: clamped to the allowed range
+      } else {
+        const auto& n = sizeValue->to<css::CSSNumericValue>();
+        px = n.unit() == css::Unit::Percentage ? percent * n.value() / 100 : data.lengthToPx(n.value(), n.unit());
+        if (!(px >= 0)) return std::nullopt;
+      }
+      size = static_cast<float>(std::min<double>(px, kMaxFontSize));
     } else {
-      return std::nullopt;  // calc() and other forms the canvas does not resolve
+      return std::nullopt;
     }
   }
   d.specifiedSize = d.computedSize = std::clamp(size, 0.0f, kMaxFontSize);
@@ -260,8 +317,8 @@ std::optional<ParsedCanvasFont> parseCanvasFont(const String& text, const Canvas
   if (d.weight == 700) b.append(String("bold "));
   else if (d.weight != 400) b.append(String::number(d.weight) + " ");
   if (d.variantCaps == fonts::FontVariantCaps::SmallCaps) b.append(String("small-caps "));
-  b.append(String::number(static_cast<double>(d.computedSize)));
-  b.append(String("px "));
+  b.append(css::CSSNumericValue::create(d.computedSize, css::Unit::Px)->cssText());  // six significant digits (Chrome)
+  b.append(String(" "));
   for (size_t i = 0; i < families.entries.size(); ++i) {
     if (i) b.append(String(", "));
     b.append(serializeFamily(families.entries[i]));
@@ -270,38 +327,36 @@ std::optional<ParsedCanvasFont> parseCanvasFont(const String& text, const Canvas
   return out;
 }
 
-std::optional<CanvasSpacing> parseCanvasSpacing(const String& text, float fontSizePx) {
-  // A <length> with no surrounding whitespace: <number><unit>, or the bare number 0.
-  std::string s = text.toUtf8();
-  if (s.empty()) return std::nullopt;
-  size_t i = 0;
-  if (s[i] == '+' || s[i] == '-') ++i;
-  const size_t digitsStart = i;
-  while (i < s.size() && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '.')) ++i;
-  if (i == digitsStart) return std::nullopt;
-  if (i < s.size() && (s[i] == 'e' || s[i] == 'E') && i + 1 < s.size() &&
-      (std::isdigit(static_cast<unsigned char>(s[i + 1])) || ((s[i + 1] == '-' || s[i + 1] == '+') && i + 2 < s.size() && std::isdigit(static_cast<unsigned char>(s[i + 2])))))
-    for (i += 2; i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]));) ++i;
-  char* end = nullptr;
-  const double number = std::strtod(s.substr(0, i).c_str(), &end);
-  if (end == s.c_str() || !std::isfinite(number)) return std::nullopt;
-  const std::string unit = s.substr(i);
+std::optional<CanvasSpacing> parseCanvasSpacing(const String& text) {
+  RefPtr<const css::TokenizedText> tokens = css::TokenizedText::tokenize(text.view());
+  css::TokenRange range = tokens->range();
+  if (range.size() != 1 || range.peek().type != css::TokenType::Dimension) return std::nullopt;
+  const css::Token& token = range.peek();
+  std::optional<css::Unit> unit = css::unitFromName(std::string_view(String(token.unit).toUtf8()));
+  if (!unit || css::categoryOf(*unit) != css::UnitCategory::Length || !std::isfinite(token.number)) return std::nullopt;
+  // The token must be all there is (a comment would hide what Blink's parser rejects only for whitespace).
+  if (token.offset != 0 || token.length != text.length()) return std::nullopt;
   CanvasSpacing out;
-  if (unit.empty()) {
-    if (number != 0) return std::nullopt;
-    out.text = "0px";
-    return out;
-  }
-  std::optional<css::Unit> u = css::unitFromName(std::string_view(unit));
-  if (!u || css::categoryOf(*u) != css::UnitCategory::Length) return std::nullopt;
-  css::CSSNumericValue value(number, *u);
-  const fonts::FontDescription ref = [&] { auto d = defaultDescription(); d.computedSize = fontSizePx; return d; }();
-  class NoHost : public CanvasTextHost {} host;
-  std::optional<float> px = lengthToPx(value, ref, 16, host);
-  if (!px) return std::nullopt;
-  out.text = text;
-  out.px = *px;
+  out.value = token.number;
+  out.unit = *unit;
+  out.text = css::CSSNumericValue::create(out.value, out.unit)->cssText();
   return out;
+}
+
+float canvasSpacingPx(const CanvasSpacing& spacing, const fonts::FontDescription& font) {
+  if (spacing.unit == css::Unit::Px) return static_cast<float>(std::clamp(spacing.value, -1e7, 1e7));
+  style::CSSToLengthConversionData::FontSizes f;
+  f.em = f.quirkyEm = f.rem = f.ic = f.ric = font.computedSize;
+  f.ex = f.ch = f.rex = f.rch = f.em / 2;
+  f.cap = f.rcap = f.em * 0.7f;
+  fontUnitsOf(font, f.ex, f.ch, f.ic, f.cap);
+  f.rex = f.ex;
+  f.rch = f.ch;
+  f.ric = f.ic;
+  f.rcap = f.cap;
+  f.lh = f.rlh = 0;
+  const double px = style::CSSToLengthConversionData(f, {0, 0}, nullptr, 1).lengthToPx(spacing.value, spacing.unit);
+  return std::isfinite(px) ? static_cast<float>(std::clamp(px, -1e7, 1e7)) : 0.0f;
 }
 
 // --- layout ----------------------------------------------------------------------------------------------------------
@@ -528,8 +583,7 @@ fonts::FontDescription effectiveCanvasFont(const CanvasState::Entry& s) {
 CanvasTextLine layoutCanvasText(const CanvasState::Entry& state, const CanvasTextHost& host, const String& text) {
   CanvasTextLine line;
   const fonts::FontDescription desc = effectiveCanvasFont(state);
-  fonts::WebFontProvider* provider = host.elementStyle() ? host.elementStyle()->webFontProvider() : nullptr;
-  RefPtr<fonts::FontList> list = fonts::FontCache::instance().fontList(desc, provider);
+  RefPtr<fonts::FontList> list = fonts::FontCache::instance().fontList(desc, host.webFontProvider());
   if (!list || list->fonts().empty()) return line;
   line.primary = RefPtr<fonts::Font>(const_cast<fonts::Font*>(&list->primaryFont()));
 
@@ -542,7 +596,10 @@ CanvasTextLine layoutCanvasText(const CanvasState::Entry& state, const CanvasTex
 
   // The paragraph direction: `direction`, with `inherit` taking the element's (ltr without one).
   bool rtl = state.direction == CanvasDirection::Rtl;
-  if (state.direction == CanvasDirection::Inherit && host.elementStyle()) rtl = host.elementStyle()->direction() == gfx::TextDirection::Rtl;
+  if (state.direction == CanvasDirection::Inherit) {
+    const style::ComputedStyle* style = host.elementStyle();
+    rtl = style && style->direction() == gfx::TextDirection::Rtl;
+  }
   line.rtl = rtl;
   const unicode::Direction forced = rtl ? unicode::Direction::Rtl : unicode::Direction::Ltr;
   const unicode::BidiParagraph paragraph = unicode::resolveLevels(t.view(), &forced);
@@ -561,9 +618,8 @@ CanvasTextLine layoutCanvasText(const CanvasState::Entry& state, const CanvasTex
   const std::vector<std::pair<size_t, size_t>> words =
       fonts::wordShapingRanges(t.view());  // Blink's CachingWordShapeIterator: kerning and ligatures never cross a space
 
-  const CanvasSpacing letter = parseCanvasSpacing(state.letterSpacing, desc.computedSize).value_or(CanvasSpacing{});
-  const CanvasSpacing wordSp = parseCanvasSpacing(state.wordSpacing, desc.computedSize).value_or(CanvasSpacing{});
-  const float letterSpacing = letter.px, wordSpacing = wordSp.px;
+  const float letterSpacing = canvasSpacingPx(parseCanvasSpacing(state.letterSpacing).value_or(CanvasSpacing{}), desc);
+  const float wordSpacing = canvasSpacingPx(parseCanvasSpacing(state.wordSpacing).value_or(CanvasSpacing{}), desc);
 
   struct Piece {
     size_t start, end;
@@ -656,6 +712,9 @@ RefPtr<TextMetrics> measureCanvasText(const CanvasState::Entry& state, const Can
     v.actualBoundingBoxRight = line.ink.x + line.ink.width + align;
     v.actualBoundingBoxAscent = -line.ink.y - base;
     v.actualBoundingBoxDescent = line.ink.y + line.ink.height + base;
+  } else {  // Blink: an empty ink box sits on the alphabetic baseline
+    v.actualBoundingBoxAscent = -base;
+    v.actualBoundingBoxDescent = base;
   }
   v.fontBoundingBoxAscent = m.ascent - base;
   v.fontBoundingBoxDescent = m.descent + base;
@@ -697,6 +756,69 @@ void contrastFor(gfx::Color fill, float& gamma, float& emboldenPerEm) {
   emboldenPerEm = a.emboldenPerEm + (b.emboldenPerEm - a.emboldenPerEm) * t;
 }
 
+// Chrome draws stroked glyphs as coverage masks too, and there a luminance-keyed mask gamma thins dark text: coverage c
+// becomes k c + (1 - k) c^5 (fitted to Chrome's ink at 12 to 100 px; glyphs over 256 px are drawn as paths, without it).
+constexpr float kMaxMaskFontSize = 256;
+float strokeLinearShare(gfx::Color color) {
+  struct Point {
+    float luminance, k;
+  };
+  constexpr Point kPoints[] = {{0.0f, 0.5f}, {0.4f, 0.62f}, {0.6f, 0.8f}, {0.8f, 1.0f}, {1.0f, 1.0f}};
+  const float l = std::clamp(0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b, 0.0f, 1.0f);
+  size_t i = 0;
+  while (i + 2 < std::size(kPoints) && l > kPoints[i + 1].luminance) ++i;
+  const float t = std::clamp((l - kPoints[i].luminance) / (kPoints[i + 1].luminance - kPoints[i].luminance), 0.0f, 1.0f);
+  return kPoints[i].k + (kPoints[i + 1].k - kPoints[i].k) * t;
+}
+
+// Strokes `draws` in a solid colour with the coverage adjusted by `k` (strokeLinearShare); false (nothing drawn) when the area is too
+// large for an offscreen mask.
+bool strokeGlyphsAdjusted(gfx::ExtCanvas& canvas, const std::vector<gfx::ExtCanvas::GlyphDraw>& draws, gfx::Color color,
+                          const gfx::StrokeStyle& stroke, float k) {
+  gfx::Rect bounds;
+  bool first = true;
+  for (const gfx::ExtCanvas::GlyphDraw& g : draws) {
+    gfx::Rect b = g.outline->bounds();
+    b.x += g.position.x;
+    b.y += g.position.y;
+    bounds = first ? b : bounds.unionRect(b);
+    first = false;
+  }
+  const float reach = stroke.width / 2 * std::max(1.5f, stroke.join == gfx::LineJoin::Miter ? stroke.miterLimit : 1.0f);
+  bounds = gfx::Rect(bounds.x - reach, bounds.y - reach, bounds.width + 2 * reach, bounds.height + 2 * reach);
+  const gfx::AffineTransform t = canvas.transform();
+  const gfx::Rect device = t.mapRect(bounds);
+  if (!(std::fabs(device.x) < 1e7f && std::fabs(device.y) < 1e7f && device.width < 1e7f && device.height < 1e7f)) return false;
+  const gfx::IntRect r = gfx::enclosingIntRect(device).inflated(1, 1).intersection(canvas.clipBounds());
+  if (r.isEmpty()) return true;
+  if (static_cast<int64_t>(r.width) * r.height > (int64_t{1} << 22)) return false;
+  ::Canvas surface = ::Canvas::createVirtual(r.width, r.height);
+  surface.clear(::Color{0, 0, 0, 0});
+  gfx::ExtCanvas mask(surface);
+  mask.setTransform(gfx::AffineTransform::translation(-r.x, -r.y) * t);
+  mask.strokeGlyphs(draws, gfx::Paint::solid(gfx::Color::white()), stroke);
+  RefPtr<gfx::Bitmap> pixels = mask.readPixels(gfx::IntRect(0, 0, r.width, r.height));
+  uint8_t table[256];
+  for (int i = 0; i < 256; ++i) {
+    const float c = i / 255.0f;
+    table[i] = static_cast<uint8_t>(std::lround(255 * (k * c + (1 - k) * c * c * c * c * c) * color.a));
+  }
+  uint8_t* p = pixels->data();
+  const uint8_t red = color.r8(), green = color.g8(), blue = color.b8();
+  for (size_t i = 0, n = static_cast<size_t>(pixels->width()) * pixels->height(); i < n; ++i, p += 4) {
+    p[0] = red;
+    p[1] = green;
+    p[2] = blue;
+    p[3] = table[p[3]];
+  }
+  canvas.save();
+  canvas.setTransform(gfx::AffineTransform());
+  canvas.drawBitmap(*pixels, gfx::Rect(static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.width), static_cast<float>(r.height)),
+                    gfx::Rect(0, 0, static_cast<float>(r.width), static_cast<float>(r.height)), gfx::ImageSampling::Nearest);
+  canvas.restore();
+  return true;
+}
+
 }  // namespace
 
 void drawCanvasText(gfx::ExtCanvas& canvas, const CanvasTextLine& line, const CanvasState::Entry& state, double x, double y,
@@ -733,6 +855,9 @@ void drawCanvasText(gfx::ExtCanvas& canvas, const CanvasTextLine& line, const Ca
     }
     if (draws.empty()) continue;
     if (stroke) {
+      const float k = paint.kind == gfx::Paint::Kind::Solid ? strokeLinearShare(paint.color) : 1;
+      if (k < 0.99f && font->size() * deviceScale <= kMaxMaskFontSize && strokeGlyphsAdjusted(canvas, draws, paint.color, *stroke, k))
+        continue;
       canvas.strokeGlyphs(draws, paint, *stroke);
       continue;
     }

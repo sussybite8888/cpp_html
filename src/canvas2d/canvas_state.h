@@ -42,6 +42,7 @@ class CanvasState {
     double globalAlpha = 1;
     String compositeOperation = "source-over";
     gfx::BlendMode blend = gfx::BlendMode::SourceOver;
+    bool clear = false;  // globalCompositeOperation "clear": destination-out by the shape's coverage alone
     bool imageSmoothingEnabled = true;
     ImageSmoothingQuality imageSmoothingQuality = ImageSmoothingQuality::Low;
     // line styles
@@ -52,6 +53,7 @@ class CanvasState {
     // shadows and filter
     double shadowOffsetX = 0, shadowOffsetY = 0, shadowBlur = 0;
     gfx::Color shadowColor = gfx::Color::transparent();
+    String shadowColorText = "rgba(0, 0, 0, 0)";  // what the shadowColor getter returns (ParsedCanvasColor::serialized)
     String filter = "none";
     gfx::FilterChain filterChain;  // `filter` parsed (empty for none; length units already in px)
     // text

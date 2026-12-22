@@ -24,6 +24,9 @@ class ImageBitmapRenderingContext final : public html::CanvasRenderingContext {
   // The OffscreenCanvas drew: the placeholder repaints.
   void offscreenDidDraw();
   WeakPtr<ImageBitmapRenderingContext> weakPtr() { return weak_.getWeakPtr(); }
+  // The <canvas> element of the context (null for an OffscreenCanvas) and its width x height attributes' size.
+  html::HTMLCanvasElement* element() const { return element_; }
+  gfx::IntSize elementSize() const { return elementSize_; }
   // readonly attribute (HTMLCanvasElement or OffscreenCanvas) canvas
   std::variant<RefPtr<html::HTMLCanvasElement>, RefPtr<OffscreenCanvas>> canvas() const;
   // transferFromImageBitmap(bitmap): the context takes the pixels and closes `bitmap`; null clears the display.
@@ -43,6 +46,7 @@ class ImageBitmapRenderingContext final : public html::CanvasRenderingContext {
   html::HTMLCanvasElement* element_;
   OffscreenCanvas* offscreen_;
   bool alpha_;
+  gfx::IntSize elementSize_{0, 0};
   RefPtr<const gfx::Bitmap> pixels_;
   RefPtr<OffscreenCanvas> mirrored_;  // the offscreen canvas that owns the pixels shown: kept alive for the placeholder
   WeakPtrFactory<ImageBitmapRenderingContext> weak_{this};

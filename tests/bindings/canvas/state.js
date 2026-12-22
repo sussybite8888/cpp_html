@@ -248,9 +248,7 @@ test(function() {
     c.letterSpacing = v;
     assert_equals(c.letterSpacing, v, v);
   });
-  c.letterSpacing = '0';
-  assert_equals(c.letterSpacing, '0px');
-  ['5', 'bogus', '10%', ' 4px '].forEach(function(v) {
+  ['0', '-0', '5', 'bogus', '10%', ' 4px ', '3.px', 'calc(1px + 1px)', '1px/**/', '1deg'].forEach(function(v) {
     c.letterSpacing = '3px';
     c.letterSpacing = v;
     assert_equals(c.letterSpacing, '3px', v);
@@ -258,7 +256,11 @@ test(function() {
     c.wordSpacing = v;
     assert_equals(c.wordSpacing, '3px', v);
   });
-}, 'letterSpacing and wordSpacing take a CSS length');
+  [['1e1px', '10px'], ['.5px', '0.5px'], ['+3px', '3px'], ['1.5Em', '1.5em'], ['1PX', '1px'], ['1vh', '1vh'], ['2rem', '2rem']].forEach(function(e) {
+    c.letterSpacing = e[0];
+    assert_equals(c.letterSpacing, e[1], e[0]);
+  });
+}, 'letterSpacing and wordSpacing take one CSS length dimension');
 
 test(function() {
   var c = ctx();
@@ -389,3 +391,44 @@ test(function() {
   assert_equals(px(c, 1, 1), '0,0,0,0');
   assert_equals(c.fillStyle, '#000000');
 }, 'getContext and canvas resets');
+
+test(function() {
+  var c = ctx();
+  c.shadowColor = 'red';
+  assert_equals(c.shadowColor, '#ff0000');
+  c.shadowColor = 'color(srgb 1 0 0)';
+  assert_equals(c.shadowColor, 'color(srgb 1 0 0)');
+  c.shadowColor = 'bogus';
+  assert_equals(c.shadowColor, 'color(srgb 1 0 0)');
+}, 'shadowColor serializes as fillStyle does');
+
+test(function() {
+  var c = ctx(10, 4);
+  function at(x) { return Array.from(c.getImageData(x, 2, 1, 1).data).join(); }
+  function fresh() {
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    c.fillStyle = '#f00';
+    c.fillRect(0, 0, 10, 4);
+    c.globalCompositeOperation = 'clear';
+  }
+  fresh();
+  assert_equals(c.globalCompositeOperation, 'clear');
+  c.globalAlpha = 0.5;
+  c.fillStyle = 'transparent';
+  c.fillRect(0, 0, 4, 4);
+  assert_equals(at(1), '0,0,0,0', 'the paint does not matter');
+  assert_equals(at(8), '255,0,0,255', 'outside the shape');
+  fresh();
+  var g = c.createLinearGradient(0, 0, 10, 0);
+  g.addColorStop(0, 'transparent');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 4, 4);
+  assert_equals(at(1), '0,0,0,0', 'gradient');
+  fresh();
+  c.drawImage(ctx(4, 4).canvas, 0, 0, 4, 4);
+  assert_equals(at(1), '0,0,0,0', 'transparent image');
+  assert_equals(at(8), '255,0,0,255');
+  c.globalCompositeOperation = 'source-over';
+  assert_equals(c.globalCompositeOperation, 'source-over');
+}, 'globalCompositeOperation clear');

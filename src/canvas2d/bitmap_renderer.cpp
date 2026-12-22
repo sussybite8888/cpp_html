@@ -37,6 +37,7 @@ void ImageBitmapRenderingContext::transferFromImageBitmap(RefPtr<ImageBitmap> bi
   }
   didDraw();
   if (element_) element_->didDraw();
+  if (offscreen_) offscreen_->contentDidChange();  // a placeholder <canvas> shows the new frame
 }
 
 RefPtr<const gfx::Bitmap> ImageBitmapRenderingContext::bitmap() const { return mirrored_ ? mirrored_->currentBitmap() : pixels_; }
@@ -48,8 +49,9 @@ void ImageBitmapRenderingContext::offscreenDidDraw() {
   if (element_) element_->didDraw();
 }
 
-void ImageBitmapRenderingContext::resize(int, int) {
-  if (mirrored_) return;  // the placeholder's size is the OffscreenCanvas's
+void ImageBitmapRenderingContext::resize(int width, int height) {
+  elementSize_ = gfx::IntSize(width, height);
+  if (mirrored_) return;  // the placeholder's pixels are the OffscreenCanvas's
   pixels_ = nullptr;
   didDraw();
 }

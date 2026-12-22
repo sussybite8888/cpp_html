@@ -86,3 +86,57 @@ test(function() {
   g.drawImage(img, 0, 0);
   g.getImageData(0, 0, 1, 1);
 }, 'origin-clean canvases stay readable');
+
+function frame() { return new Promise(function(resolve) { requestAnimationFrame(function() { resolve(); }); }); }
+function frames() { return frame().then(frame).then(frame); }
+function placeholder() {
+  var e = document.createElement('canvas');
+  e.width = 20;
+  e.height = 20;
+  document.body.appendChild(e);
+  return e;
+}
+function size(e) {
+  var r = e.getBoundingClientRect();
+  return [e.width, e.height, e.getAttribute('width'), e.getAttribute('height'), r.width, r.height].join();
+}
+
+promise_test(function() {
+  var e = placeholder(), o = e.transferControlToOffscreen();
+  o.getContext('2d');
+  return frames().then(function() {
+    o.width = 60;
+    o.height = 50;
+    assert_equals(size(e), '20,20,20,20,20,20', 'unchanged in the same task');
+    return new Promise(function(resolve) { requestAnimationFrame(function() { assert_equals(e.width, 20, 'first frame'); resolve(); }); });
+  }).then(frames).then(function() {
+    assert_equals(size(e), '60,50,60,50,60,50');
+    o.width = 70;
+    o.width = 30;
+    return frames();
+  }).then(function() {
+    assert_equals(size(e), '30,50,30,50,30,50', 'the last size wins');
+    assert_throws_dom('InvalidStateError', function() { e.width = 3; });
+    e.remove();
+  });
+}, 'resizing a transferred OffscreenCanvas resizes its placeholder canvas');
+
+promise_test(function() {
+  var none = placeholder(), withoutContext = none.transferControlToOffscreen();
+  var e = placeholder(), o = e.transferControlToOffscreen();
+  var b = o.getContext('bitmaprenderer');
+  withoutContext.width = 45;
+  return createImageBitmap(ctx(50, 40).canvas).then(function(bitmap) {
+    b.transferFromImageBitmap(bitmap);
+    return frames();
+  }).then(function() {
+    assert_equals(size(none), '20,20,20,20,20,20', 'no context, no frames');
+    assert_equals(size(e), '50,40,50,40,50,40', 'the size of the transferred bitmap');
+    o.width = 33;
+    return frames();
+  }).then(function() {
+    assert_equals(e.width, 50);
+    none.remove();
+    e.remove();
+  });
+}, 'a placeholder canvas takes the size of the frames of its OffscreenCanvas');
