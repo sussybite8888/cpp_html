@@ -648,6 +648,19 @@ webapi-device-stubs uncommitted edits; status-w4 not started. To resume: restart
 drop the two merged packages and status-w4's merge_after on them, add `"resume": ["webapi-streams", "canvas2d",
 "webapi-websocket-eventsource", "webapi-device-stubs"]`, and launch.
 
+## 2026-12-21: rest-A resumed as rest-A2; new machine state
+
+The user asked to continue the plan. The machine changed since the pause: 16 GB of RAM, about 555 GB of free disk, macOS
+26.7.3, a new SDK, Chrome 159, HarfBuzz 15.2. build-gate pointed at a removed SDK and was reconfigured with cmake --fresh.
+Two build slots now (_tools/buildslots.max). Baseline of main 994bbed: full build clean, ctest 59/60; fonts_unit fails 13
+tests because system fonts and HarfBuzz changed (_tools/fonts_known_red_2026-12-21.txt). Until the new package
+fonts-os-refresh (brief _tools/briefs/fonts-os-refresh.md) lands, the gate tolerates exactly those 13.
+
+rest-A2 (args _tools/restA2_args.json, script _tools/restA2.js made by _tools/embed_args.py): canvas2d and
+webapi-websocket-eventsource are verify-only, because both were fully implemented before the pause (reports in
+_tools/restA_partial_results.json); webapi-streams and webapi-device-stubs resume. canvas2d's owned paths now include the
+three HTML canvas files it had to change. After it: status-w4 and fonts-os-refresh in one run, then rest-B.
+
 ## Machine notes (2026-11-14)
 
 - Memory and disk: with three agents building at once, macOS swap reached 12 GB and free disk fell to 1.2 GB twice. The
