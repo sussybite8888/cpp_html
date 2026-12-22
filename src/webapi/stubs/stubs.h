@@ -17,6 +17,7 @@
 
 #include "base/event_loop.h"
 #include "dom/execution_context.h"
+#include "js/value.h"
 #include "webapi/webapi_types.h"
 
 namespace web::dom {
@@ -43,13 +44,16 @@ class PermissionStatus final : public dom::EventTarget {
   String name_;
 };
 
-// Permissions §5.1 query(): a rejected TypeError for an unknown name, otherwise a resolved "denied" status.
+// Permissions §5.1 query(permissionDesc): the descriptor is an IDL `object` (ScriptValue); its `name` member is the
+// PermissionName. An unknown or missing name rejects with TypeError; a known name resolves with a "denied" status.
 class Permissions final : public RefCounted<Permissions>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
   static RefPtr<Permissions> create(dom::ExecutionContext&) { return makeRef<Permissions>(); }
-  RefPtr<Promise> query(const String& permissionName, ExceptionState& es);
+  RefPtr<Promise> query(const js::ScriptValue& permissionDesc);
+  // The query core for an already-converted `name` (used by query and by hosts without a JS realm).
+  static RefPtr<Promise> queryName(const String& name);
 };
 
 // Geolocation API §5: every request calls the error callback with PERMISSION_DENIED (code 1).
@@ -133,7 +137,7 @@ class ScreenOrientation final : public dom::EventTarget {
   unsigned short angle() const { return 0; }
   // §4.3 lock(): an unknown OrientationLockType rejects TypeError (WebIDL §3.2: argument conversion failures of a
   // promise-returning operation reject); every valid type rejects NotSupportedError.
-  RefPtr<Promise> lock(const String& orientation, ExceptionState& es);
+  RefPtr<Promise> lock(const String& orientation);
   void unlock() {}
   static bool isOrientationLockType(StringView value);
 

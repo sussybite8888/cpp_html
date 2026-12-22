@@ -4,12 +4,18 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <string_view>
 
 #include "base/event_loop.h"
 #include "dom/events/create_event.h"
 #include "dom/execution_context.h"
 #include "webapi/stubs/device_events.h"
+
+#if CPP_HTML_ENABLE_JS
+#include "js/quickjs_interop.h"
+#include "js/realm.h"
+#endif
 
 namespace web::webapi {
 
@@ -34,9 +40,9 @@ RefPtr<Promise> rejected(DOMExceptionCode code, const char* message) {
   return p;
 }
 
-RefPtr<Promise> rejectedWithTypeError(const char* message) {
+RefPtr<Promise> rejectedWithTypeError(String message) {
   ExceptionState es;
-  es.throwTypeError(String(message));
+  es.throwTypeError(std::move(message));
   return Promise::rejected(PromiseRejection::from(es));
 }
 
@@ -65,14 +71,51 @@ constexpr std::array kOrientationLockTypes = {
 
 bool isPermissionName(StringView name) { return inAsciiTable(name, kPermissionNames); }
 
-RefPtr<Promise> Permissions::query(const String& name, ExceptionState& es) {
+// Permissions §5.1 query() step 2 reads `name` from the descriptor (WebIDL §3.2 dictionary conversion): a missing name
+// is a TypeError, and a name that is not a PermissionName is a TypeError with Chrome's message.
+namespace {
+std::optional<String> descriptorName(const js::ScriptValue& descriptor) {
+#if CPP_HTML_ENABLE_JS
+  if (js::Realm* realm = js::Realm::current()) {
+    JSContext* ctx = js::context(*realm);
+    JSValue name = JS_GetPropertyStr(ctx, js::raw(descriptor), "name");
+    if (JS_IsException(name)) {
+      JS_FreeValue(ctx, JS_GetException(ctx));
+      return std::nullopt;
+    }
+    if (JS_IsUndefined(name)) {
+      JS_FreeValue(ctx, name);
+      return std::nullopt;
+    }
+    std::optional<String> text = js::toStringValue(ctx, name);
+    if (!text) JS_FreeValue(ctx, JS_GetException(ctx));
+    JS_FreeValue(ctx, name);
+    return text;
+  }
+#else
+  (void)descriptor;
+#endif
+  return std::nullopt;
+}
+}  // namespace
+
+RefPtr<Promise> Permissions::query(const js::ScriptValue& permissionDesc) {
+  std::optional<String> name = descriptorName(permissionDesc);
+  if (!name) {
+    return rejectedWithTypeError(String(
+        "Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': "
+        "Required member is undefined."));
+  }
+  return queryName(*name);
+}
+
+RefPtr<Promise> Permissions::queryName(const String& name) {
   // Permissions §5.1 step 2: a name that is not a PermissionName rejects with TypeError (WebIDL §3.2 conversion).
   if (!isPermissionName(name)) {
-    es.throwTypeError(String::fromUtf8(
+    return rejectedWithTypeError(String::fromUtf8(
         std::string("Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from "
                     "'PermissionDescriptor': The provided value '") +
         name.toUtf8() + "' is not a valid enum value of type PermissionName."));
-    return Promise::rejected(PromiseRejection::from(es));
   }
   RefPtr<PermissionStatus> status = PermissionStatus::create(name);
   return Promise::resolved(PromiseValue(WrappableRef::of(status.get())));
@@ -112,10 +155,10 @@ RefPtr<Promise> Clipboard::writeText(const String& text) {
 void Clipboard::setWriteHook(std::function<void(const String&)> hook) { writeHook() = std::move(hook); }
 
 RefPtr<Promise> rejectFullscreenRequest() {
-  return rejectedWithTypeError("Permissions check failed");
+  return rejectedWithTypeError(String("Permissions check failed"));
 }
 RefPtr<Promise> rejectExitFullscreenRequest() {
-  return rejectedWithTypeError("Failed to execute 'exitFullscreen' on 'Document': Document not active");
+  return rejectedWithTypeError(String("Failed to execute 'exitFullscreen' on 'Document': Document not active"));
 }
 RefPtr<Promise> rejectPointerLockRequest() {
   return rejected(DOMExceptionCode::NotAllowedError, "A user gesture is required to request Pointer Lock.");
@@ -123,11 +166,11 @@ RefPtr<Promise> rejectPointerLockRequest() {
 
 bool ScreenOrientation::isOrientationLockType(StringView value) { return inAsciiTable(value, kOrientationLockTypes); }
 
-RefPtr<Promise> ScreenOrientation::lock(const String& orientation, ExceptionState& es) {
+RefPtr<Promise> ScreenOrientation::lock(const String& orientation) {
   if (!isOrientationLockType(orientation)) {
-    es.throwTypeError(String::fromUtf8(std::string("Failed to execute 'lock' on 'ScreenOrientation': The provided value '") +
-                                       orientation.toUtf8() + "' is not a valid enum value of type OrientationLockType."));
-    return Promise::rejected(PromiseRejection::from(es));
+    return rejectedWithTypeError(String::fromUtf8(
+        std::string("Failed to execute 'lock' on 'ScreenOrientation': The provided value '") + orientation.toUtf8() +
+        "' is not a valid enum value of type OrientationLockType."));
   }
   return rejectOrientationLock();
 }

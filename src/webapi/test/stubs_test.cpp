@@ -38,9 +38,7 @@ struct ErrorRecorder : PositionErrorCallback {
 }  // namespace
 
 TEST(WebapiStubs, PermissionsQueryResolvesDenied) {
-  RefPtr<Permissions> permissions = Permissions::create(*documentAt("https://example.com/"));
-  ExceptionState es;
-  RefPtr<Promise> p = permissions->query(String("geolocation"), es);
+  RefPtr<Promise> p = Permissions::queryName(String("geolocation"));
   ASSERT_TRUE(p->state() == Promise::State::Fulfilled);
   ASSERT_TRUE(std::holds_alternative<WrappableRef>(p->value()));
   auto* status = static_cast<PermissionStatus*>(std::get<WrappableRef>(p->value()).object);
@@ -49,10 +47,11 @@ TEST(WebapiStubs, PermissionsQueryResolvesDenied) {
 }
 
 TEST(WebapiStubs, PermissionsQueryRejectsUnknownNames) {
-  RefPtr<Permissions> permissions = Permissions::create(*documentAt("https://example.com/"));
-  ExceptionState es;
-  RefPtr<Promise> p = permissions->query(String("not-a-permission"), es);
+  RefPtr<Promise> p = Permissions::queryName(String("not-a-permission"));
   EXPECT_TRUE(rejectedWith(*p, ExceptionState::Kind::TypeError));
+  // No descriptor object (undefined `name`, no realm in this test) is a TypeError too.
+  RefPtr<Promise> missing = Permissions::create(*documentAt("https://example.com/"))->query(js::ScriptValue());
+  EXPECT_TRUE(rejectedWith(*missing, ExceptionState::Kind::TypeError));
   EXPECT_TRUE(isPermissionName(std::u16string_view(u"clipboard-read")));
   EXPECT_FALSE(isPermissionName(std::u16string_view(u"clipboard_read")));
   EXPECT_FALSE(isPermissionName(std::u16string_view(u"")));
@@ -129,10 +128,8 @@ TEST(WebapiStubs, ScreenOrientationReportsLandscapeAndRefusesLocks) {
   RefPtr<ScreenOrientation> o = ScreenOrientation::create();
   EXPECT_TRUE(o->type() == OrientationType::LandscapePrimary);
   EXPECT_EQ(static_cast<int>(o->angle()), 0);
-  ExceptionState es;
-  EXPECT_TRUE(rejectedWithDOM(*o->lock(String("landscape"), es), DOMExceptionCode::NotSupportedError));
-  ExceptionState bad;
-  EXPECT_TRUE(rejectedWith(*o->lock(String("sideways"), bad), ExceptionState::Kind::TypeError));
+  EXPECT_TRUE(rejectedWithDOM(*o->lock(String("landscape")), DOMExceptionCode::NotSupportedError));
+  EXPECT_TRUE(rejectedWith(*o->lock(String("sideways")), ExceptionState::Kind::TypeError));
   EXPECT_TRUE(ScreenOrientation::isOrientationLockType(std::u16string_view(u"portrait-secondary")));
   EXPECT_FALSE(ScreenOrientation::isOrientationLockType(std::u16string_view(u"Landscape")));
   o->unlock();
