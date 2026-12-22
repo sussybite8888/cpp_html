@@ -661,6 +661,13 @@ webapi-websocket-eventsource are verify-only, because both were fully implemente
 _tools/restA_partial_results.json); webapi-streams and webapi-device-stubs resume. canvas2d's owned paths now include the
 three HTML canvas files it had to change. After it: status-w4 and fonts-os-refresh in one run, then rest-B.
 
+rest-A2 (wf_29273d1e-2fa) merged webapi-websocket-eventsource (main a84f71b). canvas2d, webapi-streams and
+webapi-device-stubs failed re-verification with real defects (_tools/fix_findings.json, reports in
+_tools/restA2_reports.json, change requests in _tools/restA2_ccrs.json, not yet routed). codec_unit peaked at 2 GB on corrupt
+GIFs and was killed at random by the watchdog; the orchestrator removed decodeGif's redundant canvas copies and bounded the
+fuzz test (peak 771 MB). The three packages get another fix round as rest-A3 (_tools/restA3_args.json, restA3.js): opus fixes
+webapi-streams, sonnet takes webapi-device-stubs over from haiku with an opus verifier.
+
 ## Machine notes (2026-11-14)
 
 - Memory and disk: with three agents building at once, macOS swap reached 12 GB and free disk fell to 1.2 GB twice. The
