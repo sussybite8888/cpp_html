@@ -7,7 +7,9 @@
    "header": "webapi/stubs/stubs.h",
    "class": "web::webapi::Permissions",
    "members": {
-    "query": {}
+    "query": {
+     "custom": true
+    }
    }
   },
   "PermissionStatus": {
@@ -31,12 +33,108 @@
    "header": "webapi/stubs/stubs.h",
    "class": "web::webapi::Geolocation",
    "members": {
-    "clearWatch": {}
-   },
-   "unimplemented": [
-    "getCurrentPosition",
-    "watchPosition"
-   ]
+    "clearWatch": {},
+    "getCurrentPosition": {
+     "custom": true
+    },
+    "watchPosition": {
+     "custom": true
+    }
+   }
+  },
+  "GeolocationPositionError": {
+   "idl": [
+    "geolocation.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "class": "web::webapi::GeolocationPositionError",
+   "members": {
+    "code": {},
+    "message": {}
+   }
+  },
+  "Notification": {
+   "idl": [
+    "notifications.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "class": "web::webapi::Notification",
+   "members": {
+    "constructor": {
+     "custom": true
+    },
+    "title": {},
+    "permission": {
+     "static": true
+    },
+    "requestPermission": {
+     "static": true,
+     "custom": true
+    },
+    "maxActions": {
+     "static": true
+    },
+    "onclick": {
+     "hidden": true
+    },
+    "onshow": {
+     "hidden": true
+    },
+    "onerror": {
+     "hidden": true
+    },
+    "onclose": {
+     "hidden": true
+    },
+    "dir": {
+     "hidden": true
+    },
+    "lang": {
+     "hidden": true
+    },
+    "body": {
+     "hidden": true
+    },
+    "navigate": {
+     "hidden": true
+    },
+    "tag": {
+     "hidden": true
+    },
+    "image": {
+     "hidden": true
+    },
+    "icon": {
+     "hidden": true
+    },
+    "badge": {
+     "hidden": true
+    },
+    "vibrate": {
+     "hidden": true
+    },
+    "timestamp": {
+     "hidden": true
+    },
+    "renotify": {
+     "hidden": true
+    },
+    "silent": {
+     "hidden": true
+    },
+    "requireInteraction": {
+     "hidden": true
+    },
+    "data": {
+     "hidden": true
+    },
+    "actions": {
+     "hidden": true
+    },
+    "close": {
+     "hidden": true
+    }
+   }
   },
   "Clipboard": {
    "idl": [
@@ -46,12 +144,14 @@
    "class": "web::webapi::Clipboard",
    "members": {
     "readText": {},
-    "writeText": {}
-   },
-   "unimplemented": [
-    "read",
-    "write"
-   ]
+    "writeText": {},
+    "read": {
+     "custom": true
+    },
+    "write": {
+     "custom": true
+    }
+   }
   },
   "ScreenOrientation": {
    "idl": [
@@ -62,12 +162,144 @@
    "members": {
     "type": {},
     "angle": {},
-    "unlock": {}
+    "unlock": {},
+    "lock": {
+     "custom": true
+    }
    },
    "unimplemented": [
-    "onchange",
-    "lock"
+    "onchange"
    ]
+  },
+  "DeviceOrientationEvent": {
+   "idl": [
+    "orientation-event.idl"
+   ],
+   "header": "webapi/stubs/device_events.h",
+   "class": "web::webapi::DeviceOrientationEvent",
+   "members": {
+    "constructor": {
+     "custom": true
+    },
+    "alpha": {},
+    "beta": {},
+    "gamma": {},
+    "absolute": {},
+    "requestPermission": {
+     "hidden": true
+    }
+   }
+  },
+  "DeviceMotionEvent": {
+   "idl": [
+    "orientation-event.idl"
+   ],
+   "header": "webapi/stubs/device_events.h",
+   "class": "web::webapi::DeviceMotionEvent",
+   "members": {
+    "constructor": {
+     "custom": true
+    },
+    "acceleration": {},
+    "accelerationIncludingGravity": {},
+    "rotationRate": {},
+    "interval": {
+     "hidden": true
+    },
+    "requestPermission": {
+     "hidden": true
+    }
+   }
+  },
+  "DeviceMotionEventAcceleration": {
+   "idl": [
+    "orientation-event.idl"
+   ],
+   "header": "webapi/stubs/device_events.h",
+   "class": "web::webapi::DeviceMotionEventAcceleration",
+   "members": {
+    "x": {},
+    "y": {},
+    "z": {}
+   }
+  },
+  "DeviceMotionEventRotationRate": {
+   "idl": [
+    "orientation-event.idl"
+   ],
+   "header": "webapi/stubs/device_events.h",
+   "class": "web::webapi::DeviceMotionEventRotationRate",
+   "members": {
+    "alpha": {},
+    "beta": {},
+    "gamma": {}
+   }
+  }
+ },
+ "partials": {
+  "Navigator": {
+   "idl": [
+    "permissions.idl",
+    "geolocation.idl",
+    "clipboard-apis.idl",
+    "vibration.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "freeFunctions": "web::webapi",
+   "members": {
+    "permissions": {
+     "custom": true
+    },
+    "geolocation": {
+     "custom": true
+    },
+    "clipboard": {
+     "custom": true
+    },
+    "vibrate": {
+     "custom": true
+    }
+   }
+  },
+  "Element": {
+   "idl": [
+    "fullscreen.idl",
+    "pointerlock.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "freeFunctions": "web::webapi",
+   "members": {
+    "requestFullscreen": {
+     "custom": true
+    },
+    "requestPointerLock": {
+     "custom": true
+    }
+   }
+  },
+  "Document": {
+   "idl": [
+    "fullscreen.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "freeFunctions": "web::webapi",
+   "members": {
+    "exitFullscreen": {
+     "custom": true
+    }
+   }
+  },
+  "Screen": {
+   "idl": [
+    "screen-orientation.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "freeFunctions": "web::webapi",
+   "members": {
+    "orientation": {
+     "custom": true
+    }
+   }
   }
  },
  "enums": {
@@ -88,6 +320,15 @@
     "portrait-secondary": "PortraitSecondary",
     "landscape-primary": "LandscapePrimary",
     "landscape-secondary": "LandscapeSecondary"
+   }
+  },
+  "NotificationPermission": {
+   "header": "webapi/stubs/stubs.h",
+   "enum": "web::webapi::NotificationPermission",
+   "values": {
+    "default": "Default",
+    "granted": "Granted",
+    "denied": "Denied"
    }
   }
  }

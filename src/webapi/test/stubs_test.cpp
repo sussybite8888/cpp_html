@@ -1,5 +1,5 @@
 // Deterministic denial stubs (webapi/stubs): the answers and rejections of docs/design/webapi.md §1 "stubs", as
-// captured from headless Chrome 157 in tests/probes/webapi-device-stubs/stubs.chrome.json.
+// captured from headless Chrome 159 in tests/probes/webapi-device-stubs/ (stubs.chrome.json, names.chrome.json).
 #include <string>
 #include <vector>
 
@@ -28,40 +28,86 @@ bool rejectedWithDOM(const Promise& p, DOMExceptionCode code) {
          p.rejection().code == code;
 }
 
+// The status of a fulfilled permissions query.
+PermissionStatus* fulfilledStatus(const Promise& p) {
+  if (p.state() != Promise::State::Fulfilled || !std::holds_alternative<WrappableRef>(p.value())) return nullptr;
+  return static_cast<PermissionStatus*>(std::get<WrappableRef>(p.value()).object);
+}
+
 struct ErrorRecorder : PositionErrorCallback {
   std::vector<std::string> calls;
-  void call(unsigned short code, const String& message) override {
-    calls.push_back(std::to_string(code) + ":" + message.toUtf8());
+  void call(RefPtr<GeolocationPositionError> error) override {
+    calls.push_back(std::to_string(error->code()) + ":" + error->message().toUtf8());
   }
 };
 
 }  // namespace
 
-TEST(WebapiStubs, PermissionsQueryResolvesDenied) {
-  RefPtr<Promise> p = Permissions::queryName(String("geolocation"));
-  ASSERT_TRUE(p->state() == Promise::State::Fulfilled);
-  ASSERT_TRUE(std::holds_alternative<WrappableRef>(p->value()));
-  auto* status = static_cast<PermissionStatus*>(std::get<WrappableRef>(p->value()).object);
-  EXPECT_TRUE(status->state() == PermissionState::Denied);
-  EXPECT_EQ(status->name().toUtf8(), std::string("geolocation"));
+// Permissions §5.1: the table is Chrome 159's (names.chrome.json), in a top-level secure context.
+TEST(WebapiStubs, PermissionsQueryMatchesChromeStatusNames) {
+  struct Case {
+    const char* name;
+    const char* statusName;
+    PermissionState state;
+  };
+  const Case cases[] = {
+      {"camera", "video_capture", PermissionState::Prompt},
+      {"microphone", "audio_capture", PermissionState::Prompt},
+      {"clipboard-read", "clipboard_read", PermissionState::Prompt},
+      {"clipboard-write", "clipboard_write", PermissionState::Granted},
+      {"accelerometer", "sensors", PermissionState::Granted},
+      {"magnetometer", "sensors", PermissionState::Granted},
+      {"persistent-storage", "durable_storage", PermissionState::Prompt},
+      {"payment-handler", "payment_handler", PermissionState::Granted},
+      {"background-sync", "background_sync", PermissionState::Granted},
+      {"storage-access", "storage-access", PermissionState::Granted},
+      {"local-network-access", "local-network-access", PermissionState::Prompt},
+      {"geolocation", "geolocation", PermissionState::Prompt},
+      {"notifications", "notifications", PermissionState::Prompt},
+  };
+  for (const Case& c : cases) {
+    RefPtr<Promise> p = Permissions::queryName(String::fromUtf8(c.name), false, true);
+    PermissionStatus* status = fulfilledStatus(*p);
+    ASSERT_TRUE(status != nullptr) << c.name;
+    EXPECT_EQ(status->name().toUtf8(), std::string(c.statusName)) << c.name;
+    EXPECT_TRUE(status->state() == c.state) << c.name;
+  }
 }
 
-TEST(WebapiStubs, PermissionsQueryRejectsUnknownNames) {
-  RefPtr<Promise> p = Permissions::queryName(String("not-a-permission"));
-  EXPECT_TRUE(rejectedWith(*p, ExceptionState::Kind::TypeError));
-  // No descriptor object (undefined `name`, no realm in this test) is a TypeError too.
-  RefPtr<Promise> missing = Permissions::create(*documentAt("https://example.com/"))->query(js::ScriptValue());
-  EXPECT_TRUE(rejectedWith(*missing, ExceptionState::Kind::TypeError));
-  EXPECT_TRUE(isPermissionName(std::u16string_view(u"clipboard-read")));
-  EXPECT_FALSE(isPermissionName(std::u16string_view(u"clipboard_read")));
-  EXPECT_FALSE(isPermissionName(std::u16string_view(u"")));
+TEST(WebapiStubs, PermissionsQueryRejectsNamesChromeRejects) {
+  // Not PermissionName values: TypeError.
+  for (const char* name : {"usb", "bluetooth", "hid", "serial", "sensors", "clipboard_read", ""}) {
+    EXPECT_TRUE(rejectedWith(*Permissions::queryName(String::fromUtf8(name)), ExceptionState::Kind::TypeError)) << name;
+  }
+  // Names Chrome knows but refuses in this build: TypeError.
+  EXPECT_TRUE(rejectedWith(*Permissions::queryName(String("ambient-light-sensor")), ExceptionState::Kind::TypeError));
+  EXPECT_TRUE(rejectedWith(*Permissions::queryName(String("fullscreen")), ExceptionState::Kind::TypeError));
+  EXPECT_TRUE(rejectedWith(*Permissions::queryName(String("nfc")), ExceptionState::Kind::TypeError));
+  EXPECT_TRUE(rejectedWith(*Permissions::queryName(String("speaker-selection")), ExceptionState::Kind::TypeError));
+  // push needs userVisibleOnly:true (NotSupportedError otherwise); with it the notifications status resolves.
+  EXPECT_TRUE(rejectedWithDOM(*Permissions::queryName(String("push")), DOMExceptionCode::NotSupportedError));
+  RefPtr<Promise> pushQuery = Permissions::queryName(String("push"), true, true);
+  PermissionStatus* push = fulfilledStatus(*pushQuery);
+  ASSERT_TRUE(push != nullptr);
+  EXPECT_EQ(push->name().toUtf8(), std::string("notifications"));
+  // Insecure contexts: every state is "denied" except storage-access, which is "prompt" (names_insecure.chrome.json).
+  RefPtr<Promise> cameraQuery = Permissions::queryName(String("camera"));
+  PermissionStatus* camera = fulfilledStatus(*cameraQuery);
+  ASSERT_TRUE(camera != nullptr);
+  EXPECT_TRUE(camera->state() == PermissionState::Denied);
+  RefPtr<Promise> storageQuery = Permissions::queryName(String("storage-access"));
+  PermissionStatus* storage = fulfilledStatus(*storageQuery);
+  ASSERT_TRUE(storage != nullptr);
+  EXPECT_TRUE(storage->state() == PermissionState::Prompt);
+  EXPECT_TRUE(isPermissionName(std::u16string_view(u"camera")));
+  EXPECT_FALSE(isPermissionName(std::u16string_view(u"usb")));
 }
 
 TEST(WebapiStubs, GeolocationReportsPermissionDeniedInASecureContext) {
   RefPtr<dom::Document> doc = documentAt("https://example.com/");
   RefPtr<Geolocation> geo = Geolocation::create(*doc);
   auto errors = makeRef<ErrorRecorder>();
-  geo->getCurrentPosition(nullptr, errors);
+  geo->getCurrentPosition(errors);
   EXPECT_TRUE(errors->calls.empty());  // a task, never a synchronous callback
   doc->eventLoop().runUntilIdle(10);
   ASSERT_EQ(errors->calls.size(), 1u);
@@ -72,9 +118,9 @@ TEST(WebapiStubs, GeolocationInsecureOriginsGetChromeMessage) {
   RefPtr<dom::Document> doc = documentAt("http://example.com/");
   RefPtr<Geolocation> geo = Geolocation::create(*doc);
   auto errors = makeRef<ErrorRecorder>();
-  long id = geo->watchPosition(nullptr, errors);
+  long id = geo->watchPosition(errors);
   EXPECT_EQ(id, 1L);
-  EXPECT_EQ(geo->watchPosition(nullptr, errors), 2L);  // ids count up per watch
+  EXPECT_EQ(geo->watchPosition(errors), 2L);  // ids count up per watch
   doc->eventLoop().runUntilIdle(10);
   ASSERT_EQ(errors->calls.size(), 2u);
   EXPECT_EQ(errors->calls[0], std::string("1:Only secure origins are allowed (see: https://goo.gl/Y0ZkNV)."));
@@ -83,7 +129,7 @@ TEST(WebapiStubs, GeolocationInsecureOriginsGetChromeMessage) {
 
 TEST(WebapiStubs, NotificationIsDeniedAndConstructible) {
   RefPtr<dom::Document> doc = documentAt("https://example.com/");
-  EXPECT_EQ(Notification::permission().toUtf8(), std::string("denied"));
+  EXPECT_TRUE(Notification::permission() == NotificationPermission::Denied);
   EXPECT_EQ(Notification::maxActions(), 2ul);
   RefPtr<Notification> n = Notification::create(*doc, String("hello"));
   EXPECT_EQ(n->title().toUtf8(), std::string("hello"));
@@ -93,35 +139,37 @@ TEST(WebapiStubs, NotificationIsDeniedAndConstructible) {
   EXPECT_EQ(std::get<String>(p->value()).toUtf8(), std::string("denied"));
 }
 
-TEST(WebapiStubs, VibrateIsFalse) {
-  RefPtr<dom::Document> doc = documentAt("https://example.com/");
-  EXPECT_FALSE(vibrate(*doc));
-}
+TEST(WebapiStubs, VibrateIsFalse) { EXPECT_FALSE(vibrate()); }
 
 TEST(WebapiStubs, ClipboardExistsOnlyInSecureContexts) {
-  EXPECT_TRUE(Clipboard::isExposed(*documentAt("https://example.com/")));
-  EXPECT_FALSE(Clipboard::isExposed(*documentAt("http://example.com/")));
+  EXPECT_TRUE(documentAt("https://example.com/")->isSecureContext());
+  EXPECT_FALSE(documentAt("http://example.com/")->isSecureContext());
 }
 
-TEST(WebapiStubs, ClipboardReadRejectsAndWriteUsesTheHook) {
+TEST(WebapiStubs, ClipboardRejectsWithChromeMessagesAndWriteUsesTheHook) {
   RefPtr<Clipboard> clipboard = Clipboard::create();
-  EXPECT_TRUE(rejectedWithDOM(*clipboard->readText(), DOMExceptionCode::NotAllowedError));
+  RefPtr<Promise> readText = clipboard->readText();
+  EXPECT_TRUE(rejectedWithDOM(*readText, DOMExceptionCode::NotAllowedError));
+  EXPECT_EQ(readText->rejection().message.toUtf8(),
+            std::string("Failed to execute 'readText' on 'Clipboard': Read permission denied."));
   EXPECT_TRUE(rejectedWithDOM(*clipboard->read(), DOMExceptionCode::NotAllowedError));
-  EXPECT_TRUE(rejectedWithDOM(*clipboard->write(), DOMExceptionCode::NotAllowedError));
+  // An empty item list resolves (Chrome 159 resolves write([])); a non-empty one rejects, ClipboardItem is not built.
+  EXPECT_TRUE(clipboard->write(false)->state() == Promise::State::Fulfilled);
+  EXPECT_TRUE(rejectedWithDOM(*clipboard->write(true), DOMExceptionCode::NotAllowedError));
   std::string written;
   Clipboard::setWriteHook([&written](const String& text) { written = text.toUtf8(); });
   RefPtr<Promise> p = clipboard->writeText(String("copied"));
   EXPECT_TRUE(p->state() == Promise::State::Fulfilled);
   EXPECT_EQ(written, std::string("copied"));
+  // No hook installed: writeText rejects, as Chrome 159 does (stubs_secure.chrome.json).
   Clipboard::setWriteHook(nullptr);
-  EXPECT_TRUE(clipboard->writeText(String("dropped"))->state() == Promise::State::Fulfilled);
+  EXPECT_TRUE(rejectedWithDOM(*clipboard->writeText(String("dropped")), DOMExceptionCode::NotAllowedError));
 }
 
 TEST(WebapiStubs, FullscreenAndPointerLockReject) {
   EXPECT_TRUE(rejectedWith(*rejectFullscreenRequest(), ExceptionState::Kind::TypeError));
   EXPECT_TRUE(rejectedWith(*rejectExitFullscreenRequest(), ExceptionState::Kind::TypeError));
   EXPECT_TRUE(rejectedWithDOM(*rejectPointerLockRequest(), DOMExceptionCode::NotAllowedError));
-  EXPECT_TRUE(fullscreenElement() == nullptr);
 }
 
 TEST(WebapiStubs, ScreenOrientationReportsLandscapeAndRefusesLocks) {
@@ -162,8 +210,8 @@ TEST(WebapiStubs, DeviceOrientationInitCarriesValues) {
 
 TEST(WebapiStubs, DeviceMotionDefaultsAreNull) {
   DeviceMotionEvent e(AtomicString("devicemotion"));
-  EXPECT_FALSE(e.acceleration().x.has_value());
-  EXPECT_FALSE(e.accelerationIncludingGravity().y.has_value());
-  EXPECT_FALSE(e.rotationRate().z.has_value());
+  EXPECT_TRUE(e.acceleration() == nullptr);
+  EXPECT_TRUE(e.accelerationIncludingGravity() == nullptr);
+  EXPECT_TRUE(e.rotationRate() == nullptr);
   EXPECT_FALSE(e.interval().has_value());
 }

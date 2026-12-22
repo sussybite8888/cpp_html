@@ -1,15 +1,18 @@
-// Deterministic denial stubs (ARCHITECTURE.md §19, docs/design/webapi.md §1 "stubs"). Every answer is fixed and matches
-// headless Chrome 157 as captured by tests/probes/webapi-device-stubs/stubs.js (stubs.chrome.json):
-//   Permissions.query -> PermissionStatus "denied" (unknown names reject TypeError, Permissions spec §5.1 step 2);
-//   Geolocation -> error code 1 (PERMISSION_DENIED) on a task; Notification "denied", maxActions 2, constructible;
-//   navigator.vibrate -> false; navigator.clipboard exists only in secure contexts (HTML §8.3.4 / Clipboard API §5.1),
-//   readText/read/write reject NotAllowedError, writeText goes to the browser's in-process clipboard hook;
-//   Element.requestFullscreen rejects TypeError, document.exitFullscreen rejects TypeError, fullscreenElement is null;
-//   requestPointerLock rejects NotAllowedError (Pointer Lock §3.1); screen.orientation: landscape-primary angle 0,
+// Deterministic denial stubs (ARCHITECTURE.md §19, docs/design/webapi.md §1 "stubs"). The answers are the ones headless
+// Chrome 159 gives, as captured by tests/probes/webapi-device-stubs/ (stubs.js, stubs.chrome.json, names.chrome.json):
+//   Permissions.query -> PermissionStatus with the Chrome status.name and state from kPermissionTable (stubs.cpp), the
+//     state being "denied" in an insecure context (except storage-access, "prompt");
+//     names Chrome does not accept reject TypeError, and push without userVisibleOnly rejects NotSupportedError;
+//   Geolocation -> GeolocationPositionError code 1 (PERMISSION_DENIED) delivered on a task;
+//   Notification "denied", maxActions 2, constructible (no notification is shown);
+//   navigator.vibrate -> false; navigator.clipboard exists only in secure contexts (Clipboard API §5.1);
+//   Clipboard.readText/read reject NotAllowedError; writeText goes through the installed clipboard hook;
+//   Element.requestFullscreen rejects TypeError, Document.exitFullscreen rejects TypeError, fullscreenElement is null;
+//   requestPointerLock rejects NotAllowedError (Pointer Lock §3.1); screen.orientation: landscape-primary, angle 0,
 //   lock() rejects NotSupportedError (Screen Orientation §4.3), unlock() is a no-op;
 //   DeviceMotionEvent / DeviceOrientationEvent are real Events whose sensor members are null (no sensors).
-// Owner: webapi-device-stubs. The createEvent factories are registered by registerDeviceEventInterfaces(), which runs
-// from a static initializer in stubs.cpp and may be called again (idempotent).
+// Owner: webapi-device-stubs. The JS bindings are in stubs_bindings.cpp; createEvent factories are registered by
+// registerDeviceEventInterfaces(), which runs from a static initializer in stubs.cpp and may be called again.
 #pragma once
 
 #include <functional>
@@ -17,58 +20,73 @@
 
 #include "base/event_loop.h"
 #include "dom/execution_context.h"
-#include "js/value.h"
 #include "webapi/webapi_types.h"
-
-namespace web::dom {
-class Element;
-}
 
 namespace web::webapi {
 
 enum class PermissionState : uint8_t { Granted, Denied, Prompt };
 
-// Permissions §3 (the PermissionName enum as Chrome 157 exposes it).
+// Permissions §3 PermissionName as Chrome 159 accepts it (names outside the table reject TypeError).
 bool isPermissionName(StringView name);
 
+// PermissionStatus: `name` is Chrome's status.name for the queried permission (e.g. "video_capture" for "camera").
 class PermissionStatus final : public dom::EventTarget {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  static RefPtr<PermissionStatus> create(String name) { return adoptRef(new PermissionStatus(std::move(name))); }
-  PermissionState state() const { return PermissionState::Denied; }
+  static RefPtr<PermissionStatus> create(String name, PermissionState state) {
+    return adoptRef(new PermissionStatus(std::move(name), state));
+  }
+  PermissionState state() const { return state_; }
   const String& name() const { return name_; }
 
  private:
-  explicit PermissionStatus(String name) : name_(std::move(name)) {}
+  PermissionStatus(String name, PermissionState state) : name_(std::move(name)), state_(state) {}
   String name_;
+  PermissionState state_;
 };
 
-// Permissions §5.1 query(permissionDesc): the descriptor is an IDL `object` (ScriptValue); its `name` member is the
-// PermissionName. An unknown or missing name rejects with TypeError; a known name resolves with a "denied" status.
+// Permissions §5.1 query(permissionDesc). The descriptor is read by the custom binding (stubs_bindings.cpp), which
+// passes the converted `name` and `userVisibleOnly` here.
 class Permissions final : public RefCounted<Permissions>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
   static RefPtr<Permissions> create(dom::ExecutionContext&) { return makeRef<Permissions>(); }
-  RefPtr<Promise> query(const js::ScriptValue& permissionDesc);
-  // The query core for an already-converted `name` (used by query and by hosts without a JS realm).
-  static RefPtr<Promise> queryName(const String& name);
+  // `secureContext` selects the state column: Chrome reports "denied" for most names in an insecure context (only
+  // storage-access is "prompt" there), and the table's own state in a secure one.
+  static RefPtr<Promise> queryName(const String& name, bool userVisibleOnly = false, bool secureContext = false);
 };
 
-// Geolocation API §5: every request calls the error callback with PERMISSION_DENIED (code 1).
+// Geolocation API §6.2 GeolocationPositionError.
+class GeolocationPositionError final : public RefCounted<GeolocationPositionError>, public ScriptWrappable {
+  DEFINE_WRAPPERTYPEINFO();
+
+ public:
+  GeolocationPositionError(unsigned short code, String message) : code_(code), message_(std::move(message)) {}
+  unsigned short code() const { return code_; }
+  const String& message() const { return message_; }
+
+ private:
+  unsigned short code_;
+  String message_;
+};
+
+// Geolocation API §5 PositionErrorCallback, as a native callback (the JS adapter lives in stubs_bindings.cpp).
 class PositionErrorCallback : public RefCounted<PositionErrorCallback> {
  public:
   virtual ~PositionErrorCallback() = default;
-  virtual void call(unsigned short code, const String& message) = 0;
+  virtual void call(RefPtr<GeolocationPositionError> error) = 0;
 };
+
+// Geolocation API §5: every request calls the error callback with PERMISSION_DENIED (code 1) on a task.
 class Geolocation final : public RefCounted<Geolocation>, public ScriptWrappable {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
   static RefPtr<Geolocation> create(dom::ExecutionContext& context);
-  void getCurrentPosition(RefPtr<RefCountedBase> successCallback, RefPtr<PositionErrorCallback> errorCallback);
-  long watchPosition(RefPtr<RefCountedBase> successCallback, RefPtr<PositionErrorCallback> errorCallback);
+  void getCurrentPosition(RefPtr<PositionErrorCallback> errorCallback);
+  long watchPosition(RefPtr<PositionErrorCallback> errorCallback);
   void clearWatch(long) {}
 
  private:
@@ -76,7 +94,10 @@ class Geolocation final : public RefCounted<Geolocation>, public ScriptWrappable
   long nextWatchId_ = 1;
 };
 
-// Notifications API §4: permission is always "denied"; the constructor succeeds and shows nothing (Chrome 157).
+// Notifications API §4 NotificationPermission.
+enum class NotificationPermission : uint8_t { Default, Granted, Denied };
+
+// Notifications API §4: permission is always "denied"; the constructor succeeds and shows nothing (Chrome 159).
 class Notification final : public dom::EventTarget {
   DEFINE_WRAPPERTYPEINFO();
 
@@ -85,7 +106,7 @@ class Notification final : public dom::EventTarget {
     return adoptRef(new Notification(title));
   }
   const String& title() const { return title_; }
-  static String permission() { return "denied"; }
+  static NotificationPermission permission() { return NotificationPermission::Denied; }
   static RefPtr<Promise> requestPermission();
   static unsigned long maxActions() { return 2; }
 
@@ -100,11 +121,11 @@ class Clipboard final : public dom::EventTarget {
 
  public:
   static RefPtr<Clipboard> create() { return adoptRef(new Clipboard()); }
-  static bool isExposed(dom::ExecutionContext& context) { return context.isSecureContext(); }
   RefPtr<Promise> readText();                // rejects NotAllowedError
   RefPtr<Promise> writeText(const String&);  // through the installed clipboard hook
   RefPtr<Promise> read();                    // rejects NotAllowedError
-  RefPtr<Promise> write();                   // rejects NotAllowedError
+  RefPtr<Promise> write(bool hasItems);      // resolves for an empty item list; ClipboardItem is not implemented
+  // Installed by the browser (status-w4) to Editor::setClipboardText; without a hook writeText drops the text.
   static void setWriteHook(std::function<void(const String&)> hook);
 
  private:
@@ -112,16 +133,14 @@ class Clipboard final : public dom::EventTarget {
 };
 
 // Vibration API §4.1: always false (no vibration hardware).
-inline bool vibrate(dom::ExecutionContext&) { return false; }
+inline bool vibrate() { return false; }
 
 // Fullscreen API §4.1 requestFullscreen(): without user activation Chrome rejects with TypeError "Permissions check
 // failed"; this engine never grants activation to a fullscreen request.
 RefPtr<Promise> rejectFullscreenRequest();
-// Fullscreen API §4.2 exitFullscreen(): no fullscreen element, so TypeError "Document not active" (Chrome 157).
+// Fullscreen API §4.2 exitFullscreen(): no fullscreen element, so TypeError "Document not active" (Chrome 159).
 RefPtr<Promise> rejectExitFullscreenRequest();
-// Document.fullscreenElement (Fullscreen API §4.1): never set, so null.
-inline dom::Element* fullscreenElement() { return nullptr; }
-// Pointer Lock §3.1 requestPointerLock(): NotAllowedError, a user gesture is required (Chrome 157 message).
+// Pointer Lock §3.1 requestPointerLock(): NotAllowedError, a user gesture is required (Chrome 159 message).
 RefPtr<Promise> rejectPointerLockRequest();
 
 // Screen Orientation §2.1 OrientationType.
@@ -135,8 +154,7 @@ class ScreenOrientation final : public dom::EventTarget {
   static RefPtr<ScreenOrientation> create() { return adoptRef(new ScreenOrientation()); }
   OrientationType type() const { return OrientationType::LandscapePrimary; }
   unsigned short angle() const { return 0; }
-  // §4.3 lock(): an unknown OrientationLockType rejects TypeError (WebIDL §3.2: argument conversion failures of a
-  // promise-returning operation reject); every valid type rejects NotSupportedError.
+  // §4.3 lock(): an unknown OrientationLockType rejects TypeError; every valid type rejects NotSupportedError.
   RefPtr<Promise> lock(const String& orientation);
   void unlock() {}
   static bool isOrientationLockType(StringView value);

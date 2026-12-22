@@ -1,10 +1,10 @@
 // Deterministic denial stubs. Owner: webapi-device-stubs. Behaviour and messages: see stubs.h and
-// tests/probes/webapi-device-stubs/stubs.chrome.json (Chrome 157, insecure context unless noted).
+// tests/probes/webapi-device-stubs/ (headless Chrome 159; the permission table is names.chrome.json).
 #include "webapi/stubs/stubs.h"
 
 #include <algorithm>
 #include <array>
-#include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/event_loop.h"
@@ -12,14 +12,64 @@
 #include "dom/execution_context.h"
 #include "webapi/stubs/device_events.h"
 
-#if CPP_HTML_ENABLE_JS
-#include "js/quickjs_interop.h"
-#include "js/realm.h"
-#endif
-
 namespace web::webapi {
 
 namespace {
+
+enum class Reject : uint8_t { None, TypeError, NotSupportedError };
+
+// One row per PermissionName Chrome 159 accepts, plus the names it rejects with a specific TypeError. `statusName` and
+// `state` are what Chrome reports for a top-level secure context; `message` is the text after
+// "Failed to execute 'query' on 'Permissions': " for rejected rows.
+struct PermissionRow {
+  std::string_view name;
+  std::string_view statusName;
+  PermissionState state;
+  Reject reject;
+  std::string_view message;
+};
+
+constexpr PermissionState G = PermissionState::Granted;
+constexpr PermissionState P = PermissionState::Prompt;
+
+constexpr std::array kPermissionTable = {
+    PermissionRow{"accelerometer", "sensors", G, Reject::None, ""},
+    PermissionRow{"ambient-light-sensor", "", G, Reject::TypeError, "GenericSensorExtraClasses flag is not enabled."},
+    PermissionRow{"background-fetch", "background_fetch", G, Reject::None, ""},
+    PermissionRow{"background-sync", "background_sync", G, Reject::None, ""},
+    PermissionRow{"camera", "video_capture", P, Reject::None, ""},
+    PermissionRow{"captured-surface-control", "captured-surface-control", P, Reject::None, ""},
+    PermissionRow{"clipboard-read", "clipboard_read", P, Reject::None, ""},
+    PermissionRow{"clipboard-write", "clipboard_write", G, Reject::None, ""},
+    PermissionRow{"display-capture", "display_capture", P, Reject::None, ""},
+    PermissionRow{"fullscreen", "", G, Reject::TypeError, "Fullscreen Permission only supports allowWithoutGesture:true."},
+    PermissionRow{"geolocation", "geolocation", P, Reject::None, ""},
+    PermissionRow{"gyroscope", "sensors", G, Reject::None, ""},
+    PermissionRow{"idle-detection", "idle_detection", P, Reject::None, ""},
+    PermissionRow{"keyboard-lock", "keyboard-lock", G, Reject::None, ""},
+    PermissionRow{"local-fonts", "local_fonts", P, Reject::None, ""},
+    PermissionRow{"local-network-access", "local-network-access", P, Reject::None, ""},
+    PermissionRow{"magnetometer", "sensors", G, Reject::None, ""},
+    PermissionRow{"microphone", "audio_capture", P, Reject::None, ""},
+    PermissionRow{"midi", "midi", P, Reject::None, ""},
+    PermissionRow{"nfc", "", G, Reject::TypeError, "Web NFC is not enabled."},
+    PermissionRow{"notifications", "notifications", P, Reject::None, ""},
+    PermissionRow{"payment-handler", "payment_handler", G, Reject::None, ""},
+    PermissionRow{"persistent-storage", "durable_storage", P, Reject::None, ""},
+    PermissionRow{"pointer-lock", "pointer-lock", G, Reject::None, ""},
+    // push is accepted only with userVisibleOnly:true (queryName's flag); the status is then the notifications one.
+    PermissionRow{"push", "notifications", P, Reject::NotSupportedError,
+                  "Push Permission without userVisibleOnly:true isn't supported yet."},
+    PermissionRow{"screen-wake-lock", "screen_wake_lock", G, Reject::None, ""},
+    PermissionRow{"speaker-selection", "", G, Reject::TypeError, "The Speaker Selection API is not enabled."},
+    PermissionRow{"storage-access", "storage-access", G, Reject::None, ""},
+    PermissionRow{"window-management", "window-management", P, Reject::None, ""},
+};
+
+// ScreenOrientation §4.3: the OrientationLockType enumeration.
+constexpr std::array kOrientationLockTypes = {
+    "any",          "natural",          "landscape",          "portrait",
+    "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary"};
 
 // True when `value` (UTF-16) spells one of the ASCII table entries exactly.
 template <class Table>
@@ -34,15 +84,27 @@ bool inAsciiTable(StringView value, const Table& table) {
   return false;
 }
 
-RefPtr<Promise> rejected(DOMExceptionCode code, const char* message) {
+// Any other name (bluetooth, usb, hid, ...) is not a PermissionName for Chrome 159 and rejects with TypeError.
+const PermissionRow* findPermission(StringView name) {
+  for (const PermissionRow& row : kPermissionTable) {
+    if (name.size() == row.name.size() &&
+        std::equal(name.begin(), name.end(), row.name.begin(),
+                   [](char16_t a, char b) { return a == static_cast<char16_t>(static_cast<unsigned char>(b)); })) {
+      return &row;
+    }
+  }
+  return nullptr;
+}
+
+RefPtr<Promise> rejected(DOMExceptionCode code, const std::string& message) {
   RefPtr<Promise> p = Promise::create();
-  p->rejectWithDOMException(code, message);
+  p->rejectWithDOMException(code, message.c_str());
   return p;
 }
 
-RefPtr<Promise> rejectedWithTypeError(String message) {
+RefPtr<Promise> rejectedWithTypeError(const std::string& message) {
   ExceptionState es;
-  es.throwTypeError(std::move(message));
+  es.throwTypeError(String::fromUtf8(message));
   return Promise::rejected(PromiseRejection::from(es));
 }
 
@@ -51,73 +113,32 @@ std::function<void(const String&)>& writeHook() {
   return *hook;
 }
 
-// Permissions §3: the PermissionName enumeration (the names Chrome 157 accepts).
-constexpr std::array kPermissionNames = {
-    "accelerometer",      "ambient-light-sensor", "background-fetch",   "background-sync",    "bluetooth",
-    "camera",             "captured-surface-control", "clipboard-read", "clipboard-write",   "compute-pressure",
-    "device-info",        "display-capture",     "file-system-access", "fullscreen",         "geolocation",
-    "gyroscope",          "hid",                 "idle-detection",     "keyboard-lock",      "local-fonts",
-    "magnetometer",       "microphone",         "midi",               "nfc",
-    "notifications",      "payment-handler",     "persistent-storage", "pointer-lock",       "push",
-    "screen-wake-lock",   "serial",              "speaker-selection",  "storage-access",     "top-level-storage-access",
-    "usb",                "window-management",   "window-placement",   "xr-spatial-tracking"};
-
-// ScreenOrientation §4.3: the OrientationLockType enumeration.
-constexpr std::array kOrientationLockTypes = {
-    "any",          "natural",          "landscape",          "portrait",
-    "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary"};
-
 }  // namespace
 
-bool isPermissionName(StringView name) { return inAsciiTable(name, kPermissionNames); }
+bool isPermissionName(StringView name) { return findPermission(name) != nullptr; }
 
-// Permissions §5.1 query() step 2 reads `name` from the descriptor (WebIDL §3.2 dictionary conversion): a missing name
-// is a TypeError, and a name that is not a PermissionName is a TypeError with Chrome's message.
-namespace {
-std::optional<String> descriptorName(const js::ScriptValue& descriptor) {
-#if CPP_HTML_ENABLE_JS
-  if (js::Realm* realm = js::Realm::current()) {
-    JSContext* ctx = js::context(*realm);
-    JSValue name = JS_GetPropertyStr(ctx, js::raw(descriptor), "name");
-    if (JS_IsException(name)) {
-      JS_FreeValue(ctx, JS_GetException(ctx));
-      return std::nullopt;
-    }
-    if (JS_IsUndefined(name)) {
-      JS_FreeValue(ctx, name);
-      return std::nullopt;
-    }
-    std::optional<String> text = js::toStringValue(ctx, name);
-    if (!text) JS_FreeValue(ctx, JS_GetException(ctx));
-    JS_FreeValue(ctx, name);
-    return text;
-  }
-#else
-  (void)descriptor;
-#endif
-  return std::nullopt;
-}
-}  // namespace
-
-RefPtr<Promise> Permissions::query(const js::ScriptValue& permissionDesc) {
-  std::optional<String> name = descriptorName(permissionDesc);
-  if (!name) {
-    return rejectedWithTypeError(String(
-        "Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from 'PermissionDescriptor': "
-        "Required member is undefined."));
-  }
-  return queryName(*name);
+// The state Chrome 159 reports for a row: the table's state in a secure context; in an insecure one everything is
+// "denied" except storage-access, which stays "prompt" (names.chrome.json against names_insecure.chrome.json).
+PermissionState stateFor(const PermissionRow& row, bool secureContext) {
+  if (secureContext) return row.state;
+  return row.name == "storage-access" ? PermissionState::Prompt : PermissionState::Denied;
 }
 
-RefPtr<Promise> Permissions::queryName(const String& name) {
-  // Permissions §5.1 step 2: a name that is not a PermissionName rejects with TypeError (WebIDL §3.2 conversion).
-  if (!isPermissionName(name)) {
-    return rejectedWithTypeError(String::fromUtf8(
-        std::string("Failed to execute 'query' on 'Permissions': Failed to read the 'name' property from "
-                    "'PermissionDescriptor': The provided value '") +
-        name.toUtf8() + "' is not a valid enum value of type PermissionName."));
+RefPtr<Promise> Permissions::queryName(const String& name, bool userVisibleOnly, bool secureContext) {
+  const std::string prefix = "Failed to execute 'query' on 'Permissions': ";
+  const PermissionRow* row = findPermission(name);
+  if (row == nullptr) {
+    return rejectedWithTypeError(prefix +
+                                 "Failed to read the 'name' property from 'PermissionDescriptor': The provided value '" +
+                                 name.toUtf8() + "' is not a valid enum value of type PermissionName.");
   }
-  RefPtr<PermissionStatus> status = PermissionStatus::create(name);
+  // push resolves only with userVisibleOnly:true (its row is the notifications status).
+  if (row->reject == Reject::NotSupportedError && !userVisibleOnly) {
+    return rejected(DOMExceptionCode::NotSupportedError, prefix + std::string(row->message));
+  }
+  if (row->reject == Reject::TypeError) return rejectedWithTypeError(prefix + std::string(row->message));
+  RefPtr<PermissionStatus> status =
+      PermissionStatus::create(String::fromUtf8(std::string(row->statusName)), stateFor(*row, secureContext));
   return Promise::resolved(PromiseValue(WrappableRef::of(status.get())));
 }
 
@@ -129,36 +150,46 @@ RefPtr<Geolocation> Geolocation::create(dom::ExecutionContext& context) {
 
 // Geolocation §6.4 "call back with error": queued as a task, PERMISSION_DENIED. Chrome refuses insecure origins with
 // the same code and a different message before it consults the permission.
-void Geolocation::getCurrentPosition(RefPtr<RefCountedBase>, RefPtr<PositionErrorCallback> errorCallback) {
+void Geolocation::getCurrentPosition(RefPtr<PositionErrorCallback> errorCallback) {
   if (!errorCallback || !context_) return;
   const char* message = context_->isSecureContext() ? "User denied Geolocation"
                                                    : "Only secure origins are allowed (see: https://goo.gl/Y0ZkNV).";
-  context_->eventLoop().postTask(TaskSource::UserInteraction,
-                                 [errorCallback, message] { errorCallback->call(1, message); },
-                                 &context_->taskGroup());
+  context_->eventLoop().postTask(
+      TaskSource::UserInteraction,
+      [errorCallback, message] { errorCallback->call(makeRef<GeolocationPositionError>(1, String(message))); },
+      &context_->taskGroup());
 }
 
-long Geolocation::watchPosition(RefPtr<RefCountedBase> success, RefPtr<PositionErrorCallback> errorCallback) {
-  getCurrentPosition(std::move(success), std::move(errorCallback));
+long Geolocation::watchPosition(RefPtr<PositionErrorCallback> errorCallback) {
+  getCurrentPosition(std::move(errorCallback));
   return nextWatchId_++;
 }
 
 RefPtr<Promise> Notification::requestPermission() { return Promise::resolved(PromiseValue(String("denied"))); }
 
-RefPtr<Promise> Clipboard::readText() { return rejected(DOMExceptionCode::NotAllowedError, "Read permission denied."); }
-RefPtr<Promise> Clipboard::read() { return rejected(DOMExceptionCode::NotAllowedError, "Read permission denied."); }
-RefPtr<Promise> Clipboard::write() { return rejected(DOMExceptionCode::NotAllowedError, "Write permission denied."); }
+RefPtr<Promise> Clipboard::readText() {
+  return rejected(DOMExceptionCode::NotAllowedError, "Failed to execute 'readText' on 'Clipboard': Read permission denied.");
+}
+RefPtr<Promise> Clipboard::read() {
+  return rejected(DOMExceptionCode::NotAllowedError, "Failed to execute 'read' on 'Clipboard': Read permission denied.");
+}
+RefPtr<Promise> Clipboard::write(bool hasItems) {
+  if (!hasItems) return Promise::resolved(PromiseValue());
+  return rejected(DOMExceptionCode::NotAllowedError, "Failed to execute 'write' on 'Clipboard': Write permission denied.");
+}
+// Without an installed hook there is no clipboard to write to: Chrome 159 rejects in a secure context too (headless).
 RefPtr<Promise> Clipboard::writeText(const String& text) {
-  if (writeHook()) writeHook()(text);
+  if (!writeHook()) {
+    return rejected(DOMExceptionCode::NotAllowedError, "Failed to execute 'writeText' on 'Clipboard': Write permission denied.");
+  }
+  writeHook()(text);
   return Promise::resolved(PromiseValue());
 }
 void Clipboard::setWriteHook(std::function<void(const String&)> hook) { writeHook() = std::move(hook); }
 
-RefPtr<Promise> rejectFullscreenRequest() {
-  return rejectedWithTypeError(String("Permissions check failed"));
-}
+RefPtr<Promise> rejectFullscreenRequest() { return rejectedWithTypeError("Permissions check failed"); }
 RefPtr<Promise> rejectExitFullscreenRequest() {
-  return rejectedWithTypeError(String("Failed to execute 'exitFullscreen' on 'Document': Document not active"));
+  return rejectedWithTypeError("Failed to execute 'exitFullscreen' on 'Document': Document not active");
 }
 RefPtr<Promise> rejectPointerLockRequest() {
   return rejected(DOMExceptionCode::NotAllowedError, "A user gesture is required to request Pointer Lock.");
@@ -168,9 +199,8 @@ bool ScreenOrientation::isOrientationLockType(StringView value) { return inAscii
 
 RefPtr<Promise> ScreenOrientation::lock(const String& orientation) {
   if (!isOrientationLockType(orientation)) {
-    return rejectedWithTypeError(String::fromUtf8(
-        std::string("Failed to execute 'lock' on 'ScreenOrientation': The provided value '") + orientation.toUtf8() +
-        "' is not a valid enum value of type OrientationLockType."));
+    return rejectedWithTypeError("Failed to execute 'lock' on 'ScreenOrientation': The provided value '" +
+                                 orientation.toUtf8() + "' is not a valid enum value of type OrientationLockType.");
   }
   return rejectOrientationLock();
 }
