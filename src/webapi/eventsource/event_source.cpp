@@ -246,7 +246,7 @@ void EventSource::dispatchMessage(const EventStreamParser::Event& e) {
   init.origin = String::fromUtf8(eventOrigin_);
   init.lastEventId = e.lastEventId;
   if (context_) init.data = makeMessageData(*context_, MessageDataKind::String, e.data, nullptr);
-  dispatchEvent(*makeRef<dom::MessageEvent>(AtomicString(e.type.toUtf8().c_str()), init));
+  dispatchEvent(*makeRef<dom::MessageEvent>(AtomicString(e.type), init));
 }
 
 // The stream ended: §9.2.2 "when the connection ends" reestablishes it.

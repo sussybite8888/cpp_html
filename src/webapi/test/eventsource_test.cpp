@@ -306,6 +306,35 @@ TEST(Sse, MessagesArriveInOrderWithTypesAndIds) {
   s->close();
 }
 
+TEST(Sse, EventNamesAreNotLatin1OrCutAtNul) {
+  Fixture f;
+  auto s = f.open("/es/event-names");
+  Rec rec(*s);
+  std::vector<std::string> heard;
+  const std::pair<std::string, const char*> names[] = {{"caf\xC3\xA9", "cafe-acute"}, {"caf\xC3\x83\xC2\xA9", "mojibake"},
+                                                       {std::string("a\0b", 3), "a-nul-b"}, {"a", "a"}, {"message", "message"}};
+  for (const auto& [type, label] : names)
+    s->addEventListener(AtomicString::fromUtf8(type),
+                        adoptRef(new dom::NativeEventListener([&heard, label = label](dom::Event&) { heard.push_back(label); })), false);
+  EXPECT_TRUE(f.env.runUntil([&] { return rec.count("message") >= 3; }));
+  EXPECT_EQ(heard, (std::vector<std::string>{"cafe-acute", "a-nul-b", "message"}));
+  s->close();
+}
+
+// The loader preflights a cross-origin request carrying Last-Event-ID, as it would an author header; Fetch preflights
+// only with the unsafe-request flag, which EventSource does not set. Needs a change in src/loader.
+TEST(Sse, CrossOriginReconnectSendsNoPreflight) {
+  TEST_SKIP_UNTIL("loader");
+  Env other("http://example.com/page");
+  ExceptionState es;
+  auto s = EventSource::create(other.ctx(), String::fromUtf8(server().origin() + "/es/cors-reconnect?k=" + freshKey("cors")),
+                               EventSourceInit(), es);
+  Rec rec(*s);
+  EXPECT_TRUE(other.runUntil([&] { return rec.count("message") >= 2 || s->readyState() == 2; }));
+  EXPECT_EQ(rec.joined(), std::string("open,message:message:first:a1,error,open,message:message:lastid=a1:a1"));
+  s->close();
+}
+
 TEST(Sse, ReconnectsWithRetryAndLastEventId) {
   Fixture f;
   auto s = f.open("/es/reconnect?k=" + freshKey("one"));

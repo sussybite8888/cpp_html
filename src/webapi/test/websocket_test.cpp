@@ -9,8 +9,10 @@
 
 #include <cstdlib>
 #include <memory>
+#include <thread>
 
 #include "base/event_loop.h"
+#include "base/time.h"
 #include "dom/document.h"
 #include "dom/events/ui_events.h"
 #include "framework/test.h"
@@ -215,6 +217,8 @@ struct Fixture {
   ~Fixture() {
     ws::testHooks().forceSockets = false;
     ws::testHooks().closeTimeoutSeconds = 2.0;
+    ws::testHooks().openPumpSeconds = 1.0;
+    ws::testHooks().maxUnconsumed = 1u << 20;
   }
   RefPtr<WebSocket> open(const std::string& path, const WebSocketProtocols& protocols = String()) {
     ExceptionState es;
@@ -775,6 +779,121 @@ TEST(Ws, DiscardingAWebSocketOrItsContextIsSafe) {
     b->send(WebSocketSendData(String("x")), es2);  // still callable
   }
   f.env.runFor(0.1);
+}
+
+// --- virtual time, floods and stuck peers ---------------------------------------------------------------------------
+
+// Drives a virtual-time loop as the headless renderer does (one task at a time, then wait), bounded in real time.
+template <class F>
+bool driveVirtual(Env& env, F done, double seconds = 15) {
+  EventLoop& loop = env.host.eventLoop();
+  double deadline = monotonicNow() + seconds;
+  while (!done() && monotonicNow() < deadline)
+    if (!loop.runOneTask()) loop.waitForWork(0.02);
+  return done();
+}
+
+// Opens `path` under virtual time and expects timers of 100 ms and 1 s to run although the socket stays busy.
+struct VirtualRun {
+  VirtualRun(Fixture& f, const std::string& path) {
+    EventLoop& loop = f.env.host.eventLoop();
+    loop.setVirtualTime(true);
+    socket = f.open(path);
+    rec = std::make_unique<Rec>(*socket);
+    for (double delay : {0.1, 1.0}) loop.postDelayedTask(TaskSource::Timer, delay, [this] { ++fired; });
+  }
+  RefPtr<WebSocket> socket;
+  std::unique_ptr<Rec> rec;
+  int fired = 0;
+};
+
+TEST(Ws, VirtualTimeTimersRunWhileTheServerPushes) {
+  Fixture f;  // the default budget
+  VirtualRun run(f, "/push?ms=20&n=1000");
+  EXPECT_TRUE(driveVirtual(f.env, [&] { return run.fired == 2; })) << run.fired;
+  EXPECT_GT(run.rec->texts.size(), 1u);
+  EXPECT_LT(run.rec->texts.size(), 1000u);  // while the server was still pushing
+}
+
+TEST(Ws, VirtualTimeTimersRunDuringAPingPong) {
+  ws::testHooks().openPumpSeconds = 0.2;
+  Fixture f;
+  VirtualRun run(f, "/echo");
+  size_t echoes = 0;
+  auto again = [&](dom::Event&) {
+    ++echoes;
+    ExceptionState es;
+    run.socket->send(WebSocketSendData(String("ping")), es);
+  };
+  run.socket->addEventListener(AtomicString("open"), adoptRef(new dom::NativeEventListener(again)), false);
+  run.socket->addEventListener(AtomicString("message"), adoptRef(new dom::NativeEventListener(again)), false);
+  EXPECT_TRUE(driveVirtual(f.env, [&] { return run.fired == 2; })) << run.fired;
+  EXPECT_GT(echoes, 2u);
+}
+
+TEST(Ws, VirtualTimeTimersRunUnderAFirehose) {
+  ws::testHooks().openPumpSeconds = 0.2;
+  ws::testHooks().maxUnconsumed = 256u << 10;
+  Fixture f;
+  VirtualRun run(f, "/push?ms=0&n=2000000");
+  EXPECT_TRUE(driveVirtual(f.env, [&] { return run.fired >= 1; })) << run.fired;
+  EXPECT_LT(run.rec->texts.size(), 2000000u);
+}
+
+TEST(Ws, PingFloodDoesNotGrowTheOutputBuffer) {
+  Fixture f;
+  ws::testHooks().peakOutput = 0;
+  auto s = f.open("/ping-flood?n=60000");  // 7.6 MB of Pings, none of the Pongs read until the end
+  Rec rec(*s);
+  EXPECT_TRUE(f.env.runUntil([&] { return !rec.texts.empty(); }, 30)) << rec.joined();
+  EXPECT_LT(ws::testHooks().peakOutput.load(), 4096u);
+  ExceptionState es;
+  s->close(1000, std::nullopt, es);
+  EXPECT_TRUE(f.env.runUntil([&] { return rec.closed(); }));
+  EXPECT_EQ(rec.events.back(), std::string("close:1000:1:"));
+}
+
+TEST(Ws, EmptyMessageFloodIsThrottled) {
+  Fixture f;
+  constexpr size_t kLimit = 256u << 10, kMessages = 50000;
+  // One read of 2-byte frames may overshoot the limit.
+  constexpr size_t kBound = kLimit + (16384 / 2 + 1) * (ws::Connection::kMessageOverhead + 4);
+  ws::testHooks().maxUnconsumed = kLimit;
+  ws::testHooks().peakUnconsumed = 0;
+  auto s = f.open("/tiny?n=" + std::to_string(kMessages));
+  Rec rec(*s);
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));  // the page is busy: nothing is dispatched
+  EXPECT_GE(ws::testHooks().peakUnconsumed.load(), kLimit);
+  EXPECT_LE(ws::testHooks().peakUnconsumed.load(), kBound);
+  EXPECT_TRUE(f.env.runUntil([&] { return rec.texts.size() == kMessages + 1; }, 60)) << rec.texts.size();
+  EXPECT_EQ(rec.texts.back(), std::string("end"));
+  EXPECT_LE(ws::testHooks().peakUnconsumed.load(), kBound);
+}
+
+TEST(Ws, ManyLargeSendsSurvivePartialWrites) {
+  bothTransports([](Fixture& f) {
+    auto s = f.open("/echo");
+    Rec rec(*s);
+    s->setBinaryType(BinaryType::ArrayBuffer);
+    EXPECT_TRUE(f.env.runUntil([&] { return s->state() == WebSocket::State::Open; }));
+    ExceptionState es;
+    for (size_t i = 0; i < 24; ++i) s->send(WebSocketSendData(pattern(200000 + i)), es);
+    EXPECT_TRUE(f.env.runUntil([&] { return rec.bins.size() == 24; }, 30)) << rec.bins.size();
+    for (size_t i = 0; i < rec.bins.size(); ++i) EXPECT_TRUE(rec.bins[i] == strOf(pattern(200000 + i))) << i;
+    EXPECT_EQ(s->bufferedAmount(), 0u);
+  });
+}
+
+TEST(Ws, CloseEndsWhenThePeerStopsReading) {
+  ws::testHooks().closeTimeoutSeconds = 0.3;
+  Fixture f;
+  auto s = f.open("/close-noread");
+  Rec rec(*s);
+  EXPECT_TRUE(f.env.runUntil([&] { return s->state() == WebSocket::State::Open; }));
+  ExceptionState es;
+  s->send(WebSocketSendData(Bytes(16u << 20, 7)), es);  // more than the socket buffers take
+  EXPECT_TRUE(f.env.runUntil([&] { return rec.closed(); }, 8)) << rec.joined();
+  EXPECT_EQ(rec.events.back(), std::string("close:1006:0:"));
 }
 
 // TLS needs a server with a certificate the system trusts: set CPP_HTML_WSS_URL to a wss: echo endpoint to run this

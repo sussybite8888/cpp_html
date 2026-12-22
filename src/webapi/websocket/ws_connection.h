@@ -52,6 +52,11 @@ struct ConnectionEvent {
 struct TestHooks {
   std::atomic<double> closeTimeoutSeconds{2.0};  // §7.1.4 how long to wait for the server's Close frame
   std::atomic<bool> forceSockets{false};         // use BSD sockets for ws: even when libcurl is available
+  // Real time an open socket may hold virtual time back, over its whole life (websocket.cpp pumpVirtualTime).
+  std::atomic<double> openPumpSeconds{1.0};
+  // Flood control: cost of delivered but not yet dispatched messages before the thread stops reading.
+  std::atomic<size_t> maxUnconsumed{1u << 20};
+  std::atomic<size_t> peakUnconsumed{0}, peakOutput{0};  // observed maxima, for the flood tests
 };
 TestHooks& testHooks();
 
@@ -74,8 +79,10 @@ class Connection : public std::enable_shared_from_this<Connection> {
   void close(uint16_t code, std::string reason);
   // Drops the connection: a Close frame with 1001 is sent when the connection is open, the sink is silenced.
   void abort();
-  // The DOM side took `bytes` of delivered messages: lets the thread read on (flow control).
+  // The DOM side took one delivered message of `bytes` payload: lets the thread read on (flow control).
   void consumed(size_t bytes);
+  // What a queued message costs besides its payload (the event and its task), so that empty messages throttle too.
+  static constexpr size_t kMessageOverhead = 256;
 
  private:
   struct Queued {

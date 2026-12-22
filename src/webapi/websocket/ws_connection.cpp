@@ -16,9 +16,15 @@ namespace web::webapi::ws {
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr int kConnectTimeoutMs = 30000, kHandshakeTimeoutMs = 30000;
-constexpr size_t kMaxUnconsumed = 32u << 20;  // delivered but not yet dispatched bytes before the thread stops reading
+constexpr size_t kReadChunk = 16384;          // also bounds what one read can queue past the flood-control limit
+constexpr size_t kCompactAt = 65536;          // sent bytes at the front of the output buffer worth erasing
 constexpr int kMaxLiveConnections = 255;      // Chrome's per-process cap on WebSocket connections
 std::atomic<int> gLive{0};
+
+void raise(std::atomic<size_t>& peak, size_t value) {
+  size_t seen = peak.load();
+  while (value > seen && !peak.compare_exchange_weak(seen, value)) {}
+}
 
 uint32_t randomU32() {
   static thread_local std::random_device device;
@@ -107,8 +113,9 @@ void Connection::abort() {
 }
 
 void Connection::consumed(size_t bytes) {
-  size_t before = unconsumed_.fetch_sub(bytes);
-  if (before >= kMaxUnconsumed && before - bytes < kMaxUnconsumed) wake();
+  size_t cost = bytes + kMessageOverhead, limit = testHooks().maxUnconsumed.load();
+  size_t before = unconsumed_.fetch_sub(cost);
+  if (before >= limit && before - cost < limit) wake();
 }
 
 // The thread's state: one run() call.
@@ -132,7 +139,8 @@ struct Runner {
 
   // Waits for the socket (read and/or write readiness) or the wake pipe.
   void wait(bool wantRead, bool wantWrite, int timeoutMs) {
-    pollfd fds[2] = {{t->pollFd(), static_cast<short>((wantRead ? POLLIN : 0) | (wantWrite ? POLLOUT : 0)), 0},
+    // Wanting neither, the socket is left out: a hang-up would otherwise be reported at once, over and over.
+    pollfd fds[2] = {{wantRead || wantWrite ? t->pollFd() : -1, static_cast<short>((wantRead ? POLLIN : 0) | (wantWrite ? POLLOUT : 0)), 0},
                      {c.wake_[0], POLLIN, 0}};
     ::poll(fds, 2, timeoutMs);
     if (fds[1].revents & POLLIN) {
@@ -175,7 +183,7 @@ struct Runner {
     }
     Bytes head;
     HandshakeResponse response;
-    std::vector<uint8_t> buffer(16384);
+    std::vector<uint8_t> buffer(kReadChunk);
     for (;;) {
       if (c.aborted_) return t->close();
       size_t n = 0;
@@ -209,13 +217,24 @@ struct Runner {
     Clock::time_point closeDeadline;
     uint16_t peerCode = 1005;
     std::string peerReason;
-    std::vector<uint8_t> buffer(65536);
+    std::vector<uint8_t> buffer(kReadChunk);
+    // §5.5.3: only the most recent unanswered Ping needs a Pong. One waits here and at most one is unsent in `out`
+    // (ending at pongEnd), so a server that floods pings and never reads cannot grow the buffer.
+    Bytes pong;
+    bool pongPending = false;
+    size_t pongEnd = 0;
     auto frame = [&](Opcode op, ByteSpan payload, uint64_t counted) {
       appendClientFrame(out, op, payload, true, randomU32());
       if (counted) marks.emplace_back(out.size(), counted);
     };
+    auto framePong = [&] {
+      frame(Opcode::Pong, pong, 0);
+      pongPending = false;
+      pongEnd = out.size();
+    };
     auto startClose = [&](ByteSpan body) {
       if (closeSent) return;
+      if (pongPending) framePong();  // nothing may follow the Close frame
       closeSent = true;
       closeDeadline = Clock::now() + std::chrono::milliseconds(static_cast<long>(testHooks().closeTimeoutSeconds.load() * 1000));
       frame(Opcode::Close, body, 0);
@@ -228,13 +247,17 @@ struct Runner {
           case Incoming::Kind::Binary: {
             ConnectionEvent e;
             e.kind = item.kind == Incoming::Kind::Text ? ConnectionEvent::Kind::Text : ConnectionEvent::Kind::Binary;
-            c.unconsumed_.fetch_add(item.data.size());
+            size_t cost = item.data.size() + Connection::kMessageOverhead;
+            raise(testHooks().peakUnconsumed, c.unconsumed_.fetch_add(cost) + cost);
             e.data = std::move(item.data);
             emit(std::move(e));
             break;
           }
           case Incoming::Kind::Ping:  // §5.5.2: answer with a Pong carrying the same body
-            if (!closeSent) frame(Opcode::Pong, item.data, 0);
+            if (!closeSent) {
+              pong = std::move(item.data);
+              pongPending = true;
+            }
             break;
           case Incoming::Kind::Pong:
             break;
@@ -288,6 +311,8 @@ struct Runner {
           else frame(q.opcode, q.payload, q.payload.size());
         }
       }
+      if (pongPending && outOff >= pongEnd) framePong();
+      raise(testHooks().peakOutput, out.size());
       while (outOff < out.size()) {
         size_t n = 0;
         Transport::Result r = t->write(out.data() + outOff, out.size() - outOff, n);
@@ -309,28 +334,42 @@ struct Runner {
       bool flushed = outOff == out.size();
       if (flushed) {
         out.clear();
+        outOff = pongEnd = 0;
+      } else if (outOff >= kCompactAt && outOff >= out.size() / 2) {  // a slow link: drop the prefix already sent
+        out.erase(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(outOff));
+        for (auto& mark : marks) mark.first -= outOff;
+        pongEnd -= std::min(pongEnd, outOff);
         outOff = 0;
       }
       if (closeSent && closeRecv && flushed) return closed(true, peerCode, std::move(peerReason), false);
-      if (closeSent && !closeRecv && Clock::now() >= closeDeadline) return closed(false, 1006, "", false);
+      // Also with the server's Close in hand: a peer that stops reading must not leave ours unsent for ever.
+      if (closeSent && Clock::now() >= closeDeadline) return closed(false, 1006, "", false);
 
-      bool throttled = c.unconsumed_.load() >= kMaxUnconsumed;
+      size_t limit = testHooks().maxUnconsumed.load();
+      bool throttled = c.unconsumed_.load() >= limit;
+      bool more = false;  // TLS may hold decrypted bytes that poll() cannot see
       if (!throttled && !closeRecv) {
+        more = true;
         for (int round = 0; round < 16; ++round) {
           size_t n = 0;
           Transport::Result r = t->read(buffer.data(), buffer.size(), n);
-          if (r == Transport::Result::WouldBlock) break;
+          if (r == Transport::Result::WouldBlock) {
+            more = false;
+            break;
+          }
           if (r != Transport::Result::Ok) return closed(false, 1006, "", false);  // dropped without a Close frame
           parser.feed(ByteSpan(buffer.data(), n), items);
           if (process()) return;
-          if (closeRecv || parser.failed()) break;
+          if (closeRecv || parser.failed() || c.unconsumed_.load() >= limit) break;
         }
       }
+      if (pongPending && outOff >= pongEnd) framePong();
       bool pendingWrite = outOff != out.size();
       if (closeRecv && !pendingWrite) continue;  // the echo (or our own Close) is out: finish at the top
       int timeout = -1;
-      if (closeSent && !closeRecv) timeout = msUntil(closeDeadline);
-      else if (throttled) timeout = 50;
+      if (closeSent) timeout = msUntil(closeDeadline);
+      if (throttled) timeout = timeout < 0 ? 50 : std::min(timeout, 50);
+      if (more && !closeRecv && c.unconsumed_.load() < limit) timeout = 0;
       wait(!throttled && !closeRecv, pendingWrite, timeout);
     }
   }

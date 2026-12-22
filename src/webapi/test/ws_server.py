@@ -6,6 +6,8 @@ picks the behaviour; every path that accepts the upgrade then echoes (text, bina
   /echo  /headers (first message: the request headers as JSON)  /proto?select=x  /proto-bad  /ext  /badaccept  /noupgrade
   /reject?code=403  /slow?ms=300  /on-open?text=hi  /server-close?code=4001&reason=bye  /server-drop  /ping
   /fragments  /burst?n=100&size=1000  /ignore-close  /close-on-text (text "close:NNNN:why" makes the server close)
+  /push?ms=20&n=500 (texts "p0", "p1", ... that far apart; ms=0: as fast as possible)  /tiny?n=1000 (empty texts, "end")
+  /ping-flood?n=100000 (Pings of 125 bytes without reading, then "done")  /close-noread (Close, then never reads)
   /bad?kind=masked|rsv|opcode|badutf8|ctrl-frag|big-ctrl|close1|closecode|closeutf8|nonminimal|toobig|cont|interleave|partial|fragutf8
 """
 import argparse, base64, hashlib, json, os, socketserver, struct, sys, threading, time
@@ -126,6 +128,29 @@ class Handler(socketserver.BaseRequestHandler):
         elif path == "/burst":
             for i in range(int(q.get("n", "100"))):
                 self.send(frame(1, (("m%d:" % i) + "x" * int(q.get("size", "1000"))).encode()))
+        elif path == "/push":
+            for i in range(int(q.get("n", "500"))):
+                self.send(frame(1, b"p%d" % i))
+                if int(q.get("ms", "20")):
+                    time.sleep(int(q.get("ms", "20")) / 1000)
+        elif path == "/tiny":
+            n = int(q.get("n", "1000"))
+            for i in range(0, n, 1000):
+                self.send(frame(1) * min(1000, n - i))
+            self.send(frame(1, b"end"))
+        elif path == "/ping-flood":
+            batch = frame(9, b"x" * 125) * 1000
+            for i in range(int(q.get("n", "100000")) // 1000):
+                self.send(batch)
+            self.send(frame(1, b"done"))
+            while self.read_frame()[1] != 8:  # the Pongs, now that they are read
+                pass
+            return self.send(close_frame(1000))
+        elif path == "/close-noread":
+            time.sleep(0.3)  # let the client fill the socket
+            self.send(close_frame(1000))
+            time.sleep(10)
+            return
         elif path == "/bad":
             return self.bad(q["kind"])
         self.echo(path)

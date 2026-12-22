@@ -92,20 +92,29 @@ void WebSocket::detach() {
 }
 
 // Virtual time (headless runs) only advances while nothing is in flight, and the loop cannot see a connection thread:
-// it would jump to the page's next timer before the handshake or an echo reply arrives. While one is expected (CONNECTING,
-// CLOSING, or a short window after a send or a message) a ready task keeps the loop from idling, pausing 1 ms of real time
-// per turn. The principled fix is a pause counter on EventLoop (reported as a contract change request).
+// it would jump to the page's next timer before the handshake or an echo reply arrives. While one is expected
+// (CONNECTING, CLOSING, both bounded by their timeouts, or a short window after a send or a message while OPEN) a ready
+// task keeps the loop from idling, pausing 1 ms of real time per turn. The OPEN case also has a budget for the life of
+// the socket that traffic cannot renew: a server that keeps pushing, or a page that answers every message, would
+// otherwise stop the page's timers for good. The principled fix is a pause counter on EventLoop (a contract change
+// request).
+bool WebSocket::openBudgetSpent() const {
+  return std::chrono::duration<double>(openPumped_).count() >= ws::testHooks().openPumpSeconds.load();
+}
+
 void WebSocket::pumpVirtualTime() {
   if (pumping_ || !context_ || !context_->eventLoop().virtualTimeEnabled()) return;
-  bool busy = state_ == State::Connecting || state_ == State::Closing ||
-              (state_ == State::Open && std::chrono::steady_clock::now() < awaitingUntil_);
+  auto posted = std::chrono::steady_clock::now();
+  bool open = state_ == State::Open;
+  bool busy = state_ == State::Connecting || state_ == State::Closing || (open && posted < awaitingUntil_ && !openBudgetSpent());
   if (!busy) return;
   pumping_ = true;
   RefPtr<WebSocket> keep(this);
   context_->eventLoop().postTask(TaskSource::WebSocket,
-                                 [keep] {
+                                 [keep, posted, open] {
                                    keep->pumping_ = false;
                                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                   if (open) keep->openPumped_ += std::chrono::steady_clock::now() - posted;
                                    keep->pumpVirtualTime();
                                  },
                                  &context_->taskGroup());
@@ -114,6 +123,16 @@ void WebSocket::pumpVirtualTime() {
 void WebSocket::expectReply(int milliseconds) {
   awaitingUntil_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
   pumpVirtualTime();
+}
+
+// Past the budget, a server that never pauses still keeps a task queued, and virtual time only moves when the loop
+// idles: let it pass with the real time the traffic takes, so that timers fire under a flood too.
+void WebSocket::passTimeUnderTraffic() {
+  if (!context_ || !context_->eventLoop().virtualTimeEnabled() || !openBudgetSpent()) return;
+  auto now = std::chrono::steady_clock::now();
+  double elapsed = std::chrono::duration<double>(now - lastDelivery_).count();
+  lastDelivery_ = now;
+  if (context_->fetcher().inFlightCount() == 0) context_->eventLoop().advanceVirtualTime(std::min(elapsed, 0.01));
 }
 
 void WebSocket::contextDestroyed(dom::ExecutionContext&) {
@@ -246,6 +265,7 @@ void WebSocket::deliverMessage(ws::ConnectionEvent&& event) {
     }
     dispatchEvent(*makeRef<dom::MessageEvent>(AtomicString("message"), init));
     expectReply(50);  // more of a burst may follow
+    passTimeUnderTraffic();
   }
   if (connection) connection->consumed(size);
 }

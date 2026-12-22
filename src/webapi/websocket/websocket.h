@@ -81,6 +81,8 @@ class WebSocket final : public dom::EventTarget, public dom::ContextDestroyedObs
   void detach();
   void pumpVirtualTime();
   void expectReply(int milliseconds);
+  void passTimeUnderTraffic();
+  bool openBudgetSpent() const;
 
   dom::ExecutionContext* context_;  // null once destroyed
   url::URL url_;
@@ -93,7 +95,8 @@ class WebSocket final : public dom::EventTarget, public dom::ContextDestroyedObs
   std::shared_ptr<ws::Connection> connection_;
   MessageTap tap_;
   bool pumping_ = false;
-  std::chrono::steady_clock::time_point awaitingUntil_;
+  std::chrono::steady_clock::time_point awaitingUntil_, lastDelivery_;
+  std::chrono::steady_clock::duration openPumped_{};  // real time spent holding virtual time while OPEN
   bool finishing_ = false;  // the error and close events are being dispatched: script must not be collected before them
 };
 

@@ -8,6 +8,8 @@
 #   /es/hold               one event, then holds the stream open
 #   /es/status?code=C      status C with Content-Type text/event-stream;  /es/wrong-type: 200 text/plain;  /es/no-content: 204
 #   /es/cors-ok            like /es/hold with Access-Control-Allow-Origin: *
+#   /es/cors-reconnect?k=KEY  like /es/reconnect with Access-Control-Allow-Origin: *; OPTIONS (a preflight) gets 405
+#   /es/event-names        events typed "caf\u00e9" and "a\0b", then a plain one; then holds the stream open
 #   /es/redirect           302 to /es/hold
 import json, time
 
@@ -42,6 +44,18 @@ def reconnect(h):
         stream(h, [("data: lastid=%s\n\n" % h.headers.get("Last-Event-ID", "")).encode()], hold=0.3)
 
 
+def cors_reconnect(h):
+    allow = [("Access-Control-Allow-Origin", "*")]
+    if h.command == "OPTIONS":  # EventSource requests are never preflighted (HTML 9.2.2; no unsafe-request flag)
+        return h.respond(405, allow, "")
+    key = h.q("k", "x")
+    HITS[key] = HITS.get(key, 0) + 1
+    if HITS[key] == 1:
+        stream(h, [b"retry: 40\nid: a1\ndata: first\n\n"], extra=allow)
+    else:
+        stream(h, [("data: lastid=%s\n\n" % h.headers.get("Last-Event-ID", "")).encode()], hold=0.3, extra=allow)
+
+
 def seq(h):
     n, size = int(h.q("n", "200")), int(h.q("size", "1000"))
     start = int(h.headers.get("Last-Event-ID", "-1")) + 1
@@ -60,5 +74,7 @@ ROUTES = {
     "/es/wrong-type": lambda h: h.respond(200, [("Content-Type", "text/plain")], "data: no\n\n"),
     "/es/no-content": lambda h: h.respond(204, [("Content-Type", "text/event-stream")], ""),
     "/es/cors-ok": lambda h: stream(h, [b"data: cors\n\n"], hold=1.0, extra=[("Access-Control-Allow-Origin", "*")]),
+    "/es/cors-reconnect": cors_reconnect,
+    "/es/event-names": lambda h: stream(h, ["event: caf\u00e9\ndata: 1\n\nevent: a\0b\ndata: 2\n\ndata: end\n\n".encode()], hold=1.0),
     "/es/redirect": lambda h: h.respond(302, [("Location", "/es/hold")], ""),
 }
