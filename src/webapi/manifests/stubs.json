@@ -1,0 +1,94 @@
+{
+ "interfaces": {
+  "Permissions": {
+   "idl": [
+    "permissions.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "class": "web::webapi::Permissions",
+   "members": {
+    "query": {}
+   }
+  },
+  "PermissionStatus": {
+   "idl": [
+    "permissions.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "class": "web::webapi::PermissionStatus",
+   "members": {
+    "state": {},
+    "name": {}
+   },
+   "unimplemented": [
+    "onchange"
+   ]
+  },
+  "Geolocation": {
+   "idl": [
+    "geolocation.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "class": "web::webapi::Geolocation",
+   "members": {
+    "clearWatch": {}
+   },
+   "unimplemented": [
+    "getCurrentPosition",
+    "watchPosition"
+   ]
+  },
+  "Clipboard": {
+   "idl": [
+    "clipboard-apis.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "class": "web::webapi::Clipboard",
+   "members": {
+    "readText": {},
+    "writeText": {}
+   },
+   "unimplemented": [
+    "read",
+    "write"
+   ]
+  },
+  "ScreenOrientation": {
+   "idl": [
+    "screen-orientation.idl"
+   ],
+   "header": "webapi/stubs/stubs.h",
+   "class": "web::webapi::ScreenOrientation",
+   "members": {
+    "type": {},
+    "angle": {},
+    "unlock": {}
+   },
+   "unimplemented": [
+    "onchange",
+    "lock"
+   ]
+  }
+ },
+ "enums": {
+  "PermissionState": {
+   "header": "webapi/stubs/stubs.h",
+   "enum": "web::webapi::PermissionState",
+   "values": {
+    "granted": "Granted",
+    "denied": "Denied",
+    "prompt": "Prompt"
+   }
+  },
+  "OrientationType": {
+   "header": "webapi/stubs/stubs.h",
+   "enum": "web::webapi::OrientationType",
+   "values": {
+    "portrait-primary": "PortraitPrimary",
+    "portrait-secondary": "PortraitSecondary",
+    "landscape-primary": "LandscapePrimary",
+    "landscape-secondary": "LandscapeSecondary"
+   }
+  }
+ }
+}
