@@ -10,6 +10,7 @@
 #include "css/parser/tokenizer.h"
 #include "css/properties/property_parser.h"
 #include "css/values/css_value.h"
+#include "fonts/opentype/color.h"
 #include "fonts/shaper.h"
 #include "fonts/shaping/ot_shape.h"
 #include "style/font_builder.h"
@@ -348,6 +349,9 @@ float alignOffset(CanvasTextAlign a, bool rtl, float width) {
 
 bool isWordSeparator(char16_t c) { return c == 0x20 || c == 0xA0; }
 
+// §4.12.5.1.12: text is not drawn when maxWidth is given and is not a positive finite number (Chrome: also Infinity).
+bool validMaxWidth(std::optional<double> maxWidth) { return !maxWidth || (std::isfinite(*maxWidth) && *maxWidth > 0); }
+
 // CSS Fonts 4 §6.3 synthesized small caps: fonts::shape() draws the case-changed runs with a second font, the same face at
 // lround(0.7 * size), but does not record which glyphs; the shaper's rule (Blink OpenTypeCapsSupport + SmallCapsIterator) is
 // applied again per cluster, as paint-text does.
@@ -418,6 +422,86 @@ class SmallCapsFonts {
   unicode::Script script_ = unicode::Script::Common;
   std::deque<Entry> entries_;
 };
+
+// --- colour glyphs (emoji: sbix / CBDT strikes and COLR layers) ----------------------------------------------------
+
+bool isColorGlyph(const fonts::Font& font, fonts::GlyphId id) {
+  return (font.data().colorGlyphs() || font.data().bitmapGlyphs()) && font.data().hasColorGlyph(id);
+}
+
+// What paint/text/text_glyphs.cpp measured of Chrome on macOS (canvas2d does not depend on paint): CoreText draws Apple
+// Color Emoji larger than the em at small sizes, by the rounded advance of one em over the em, at device size.
+float appleEmojiStretch(float ppem) {
+  const float em = ppem <= 16 ? ppem * 1.25f : ppem < 24 ? (ppem + 24) / 2 : ppem;
+  return ppem > 0 ? std::floor(em + 0.5f) / ppem : 1.0f;
+}
+
+// The strike of a bitmap glyph and the user-space rectangle it covers relative to the glyph origin on the baseline, at
+// `deviceScale` device px per unit (the placement rules of emitColorGlyph in paint/text/text_glyphs.cpp). `snap` adds the
+// sub-pixel drop Chrome's rendering has but its metrics do not.
+RefPtr<gfx::Bitmap> bitmapGlyph(const fonts::Font& font, fonts::GlyphId id, float deviceScale, bool snap, gfx::Rect& rect) {
+  const float ppem = font.size() * deviceScale;
+  float scale = 0;
+  gfx::Point offset;
+  RefPtr<gfx::Bitmap> bitmap = font.data().colorBitmap(id, ppem, &scale, &offset);
+  if (!bitmap || !(scale > 0)) return nullptr;
+  const String& name = font.data().styleInfo().postScriptName;
+  const bool apple = name == String("AppleColorEmoji") || name == String(".AppleColorEmojiUI");
+  const float stretch = apple ? std::clamp(appleEmojiStretch(ppem), 1.0f, 1.5f) : 1.0f;
+  const float unit = scale / deviceScale;
+  const float w = static_cast<float>(bitmap->width()) * unit * stretch, h = static_cast<float>(bitmap->height()) * unit * stretch;
+  float below = 0;
+  if (apple) below = ppem * (0.11f + 0.56f * (stretch - 1)) + (snap ? 0.8f * std::clamp((ppem - 16) / 8, 0.0f, 1.0f) : 0.0f);
+  const float bottom = (offset.y + static_cast<float>(bitmap->height())) * unit + below / deviceScale;
+  rect = gfx::Rect(offset.x * unit, bottom - h, w, h);
+  return bitmap;
+}
+
+// The ink of a colour glyph for measureText, y down relative to the origin. Bitmap glyphs: Skia's glyph bounds, whole
+// pixels around the image with one more on each side.
+gfx::Rect colorGlyphBounds(const fonts::Font& font, fonts::GlyphId id) {
+  gfx::Rect r;
+  if (bitmapGlyph(font, id, 1, false, r)) {
+    const float x0 = std::floor(r.x) - 1, y0 = std::floor(r.y) - 1, x1 = std::ceil(r.right()) + 1, y1 = std::ceil(r.bottom()) + 1;
+    return gfx::Rect(x0, y0, x1 - x0, y1 - y0);
+  }
+  const fonts::opentype::ColorGlyphs* colors = font.data().colorGlyphs();
+  if (!colors) return r;
+  if (std::optional<gfx::Rect> box = colors->clipBox(id)) {  // font units, y up
+    const float k = font.size() / static_cast<float>(font.data().unitsPerEm());
+    return gfx::Rect(box->x * k, -box->bottom() * k, box->width * k, box->height * k);
+  }
+  bool first = true;
+  for (const fonts::ColorGlyphLayer& layer : colors->layersV0(id)) {
+    const gfx::Rect b = font.glyphBoundsPx(layer.glyph);
+    if (b.isEmpty()) continue;
+    r = first ? b : r.unionRect(b);
+    first = false;
+  }
+  if (first) r = gfx::Rect(0, -font.size(), std::max(font.advance(id), 0.0f), font.size() * 1.25f);
+  return r;
+}
+
+// Colour glyphs keep their own colours; only the paint's alpha applies to them (the alpha of a gradient or pattern
+// does not reach them).
+void drawColorGlyph(gfx::ExtCanvas& canvas, const fonts::Font& font, fonts::GlyphId id, gfx::Point origin, float deviceScale,
+                    const gfx::Paint& paint) {
+  const float alpha = paint.kind == gfx::Paint::Kind::Solid ? paint.color.a : 1.0f;
+  if (!(alpha > 0)) return;
+  canvas.save();
+  canvas.setGlobalAlpha(canvas.globalAlpha() * alpha);
+  gfx::Rect r;
+  if (RefPtr<gfx::Bitmap> bitmap = bitmapGlyph(font, id, deviceScale, true, r)) {
+    canvas.drawBitmap(*bitmap, gfx::Rect(origin.x + r.x, origin.y + r.y, r.width, r.height),
+                      gfx::Rect(0, 0, static_cast<float>(bitmap->width()), static_cast<float>(bitmap->height())), gfx::ImageSampling::HighQuality);
+  } else if (const fonts::opentype::ColorGlyphs* colors = font.data().colorGlyphs()) {
+    gfx::Color foreground = paint.kind == gfx::Paint::Kind::Solid ? paint.color : gfx::Color::black();
+    foreground.a = 1;
+    canvas.concatTransform(gfx::AffineTransform::translation(origin.x, origin.y));
+    colors->paint(id, canvas, font.size(), foreground);
+  }
+  canvas.restore();
+}
 
 }  // namespace
 
@@ -535,7 +619,8 @@ CanvasTextLine layoutCanvasText(const CanvasState::Entry& state, const CanvasTex
       out.font = glyphFont;
       out.id = g.glyph;
       out.origin = gfx::Point(pen + g.offset.x, g.offset.y);
-      gfx::Rect bounds = glyphFont->glyphBoundsPx(g.glyph);
+      out.color = isColorGlyph(*glyphFont, g.glyph);
+      gfx::Rect bounds = out.color ? colorGlyphBounds(*glyphFont, g.glyph) : glyphFont->glyphBoundsPx(g.glyph);
       if (!bounds.isEmpty()) {
         bounds.x += out.origin.x;
         bounds.y += out.origin.y;
@@ -584,9 +669,9 @@ RefPtr<TextMetrics> measureCanvasText(const CanvasState::Entry& state, const Can
 
 gfx::Rect canvasTextInkBounds(const CanvasTextLine& line, const CanvasState::Entry& state, double x, double y,
                               std::optional<double> maxWidth) {
-  if (line.glyphs.empty() || line.ink.isEmpty() || !line.primary) return gfx::Rect();
+  if (line.glyphs.empty() || line.ink.isEmpty() || !line.primary || !validMaxWidth(maxWidth)) return gfx::Rect();
   float scale = 1;
-  if (maxWidth && *maxWidth > 0 && line.width > *maxWidth) scale = static_cast<float>(*maxWidth / line.width);
+  if (maxWidth && line.width > *maxWidth) scale = static_cast<float>(*maxWidth / line.width);
   const float align = alignOffset(state.textAlign, line.rtl, line.width);
   const float base = baselineOffset(state.textBaseline, *line.primary);
   const float left = static_cast<float>(x) + (align + line.ink.x) * scale;
@@ -617,7 +702,7 @@ void contrastFor(gfx::Color fill, float& gamma, float& emboldenPerEm) {
 void drawCanvasText(gfx::ExtCanvas& canvas, const CanvasTextLine& line, const CanvasState::Entry& state, double x, double y,
                     std::optional<double> maxWidth, const gfx::Paint& paint, const gfx::StrokeStyle* stroke) {
   if (line.glyphs.empty() || !line.primary) return;
-  if (maxWidth && !(*maxWidth > 0)) return;  // §4.12.5.1.12 step: "if maxWidth is not undefined and is <= 0 or NaN, return"
+  if (!validMaxWidth(maxWidth)) return;
   float scale = 1;
   if (maxWidth && line.width > *maxWidth) scale = static_cast<float>(*maxWidth / line.width);
   const float align = alignOffset(state.textAlign, line.rtl, line.width);
@@ -637,9 +722,14 @@ void drawCanvasText(gfx::ExtCanvas& canvas, const CanvasTextLine& line, const Ca
     std::vector<gfx::ExtCanvas::GlyphDraw> draws;
     for (const CanvasTextLine::Glyph& g : line.glyphs) {
       if (g.font != font) continue;
+      const gfx::Point origin(static_cast<float>(x) + align + g.origin.x, static_cast<float>(y) + base + g.origin.y);
+      if (g.color) {  // filled and stroked text alike show the glyph's own image
+        drawColorGlyph(canvas, *font, g.id, origin, std::isfinite(deviceScale) && deviceScale > 0 ? deviceScale : 1, paint);
+        continue;
+      }
       const gfx::Path& outline = font->glyphPath(g.id);
       if (outline.isEmpty()) continue;
-      draws.push_back({&outline, gfx::Point(static_cast<float>(x) + align + g.origin.x, static_cast<float>(y) + base + g.origin.y), font->uniqueId(), g.id});
+      draws.push_back({&outline, origin, font->uniqueId(), g.id});
     }
     if (draws.empty()) continue;
     if (stroke) {

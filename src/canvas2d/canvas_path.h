@@ -42,6 +42,9 @@ class CanvasPath {
  protected:
   CanvasPath() = default;
   gfx::Path path_;
+  // Set by a context while its transform is singular: path segments are then ignored, as Chrome does (a Path2D, which
+  // has no transform, never sets it).
+  bool frozen_ = false;
 };
 
 }  // namespace web::canvas2d

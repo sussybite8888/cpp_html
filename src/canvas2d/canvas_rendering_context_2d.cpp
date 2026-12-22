@@ -15,6 +15,8 @@ void CanvasRenderingContext2D::resize(int width, int height) {
   didDraw();
 }
 
+const dom::Node* CanvasRenderingContext2D::canvasNode() const { return &canvas_; }
+
 const dom::Document* CanvasRenderingContext2D::hostDocument() const { return &canvas_.document(); }
 
 // Blink resolves relative font units, `inherit` direction and currentcolor against the canvas element's computed style

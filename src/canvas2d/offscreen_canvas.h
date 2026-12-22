@@ -1,6 +1,8 @@
 // OffscreenCanvas and OffscreenCanvasRenderingContext2D (HTML §4.12.5.2, §4.12.5.3). Main thread only in this engine:
-// there is no worker to transfer one to.
+// there is no worker yet; structuredClone's transfer list moves one (serialization.cpp).
 #pragma once
+
+#include <optional>
 
 #include "base/promise.h"
 #include "canvas2d/canvas_2d_base.h"
@@ -45,6 +47,17 @@ class OffscreenCanvas final : public dom::EventTarget {
  public:
   static RefPtr<OffscreenCanvas> create(uint64_t width, uint64_t height);
   static const js::SerializableOps& serializableOps();  // [Transferable] only: structured cloning throws DataCloneError
+  // Transferred away (HTML §4.12.5.2 transfer steps): the object is 0 x 0 and unusable.
+  bool isDetached() const { return detached_; }
+  // The transfer steps: InvalidStateError with a context. Hands back the placeholder link and detaches the canvas.
+  struct Moved {
+    uint64_t width = 0, height = 0;
+    bool originClean = true;
+    WeakPtr<ImageBitmapRenderingContext> placeholder;
+  };
+  std::optional<Moved> detach(ExceptionState&);
+  // The transfer-receiving steps: a new canvas with what `detach` returned.
+  static RefPtr<OffscreenCanvas> receive(const Moved&);
   ~OffscreenCanvas() override;  // out of line: ImageBitmapRenderingContext is incomplete here
   uint64_t width() const { return width_; }
   uint64_t height() const { return height_; }
@@ -65,7 +78,8 @@ class OffscreenCanvas final : public dom::EventTarget {
   // Moves the pixels into an ImageBitmap and clears the canvas; InvalidStateError without a 2d context.
   RefPtr<ImageBitmap> transferToImageBitmap(ExceptionState&);
   // convertToBlob(options): the pixels encoded as PNG or JPEG (other types fall back to PNG, HTML §4.12.5.2); resolves
-  // with a Blob, rejects with SecurityError when tainted and IndexSizeError for an empty canvas.
+  // with a Blob, rejects with SecurityError when tainted, InvalidStateError without a context and IndexSizeError for an
+  // empty canvas.
   RefPtr<Promise> convertToBlob(const ImageEncodeOptions& options = {});
 
   HTML_DECLARE_EVENT_HANDLER_ACCESSOR(contextlost)
@@ -82,6 +96,7 @@ class OffscreenCanvas final : public dom::EventTarget {
   void resizeContext();
   uint64_t width_, height_;
   bool originClean_ = true;
+  bool detached_ = false;
   RefPtr<OffscreenCanvasRenderingContext2D> context_;
   RefPtr<ImageBitmapRenderingContext> bitmapContext_;
   WeakPtr<ImageBitmapRenderingContext> placeholder_;

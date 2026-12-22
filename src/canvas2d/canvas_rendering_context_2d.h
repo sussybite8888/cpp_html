@@ -31,6 +31,7 @@ class CanvasRenderingContext2D final : public html::CanvasRenderingContext, publ
   const dom::Document* hostDocument() const override;
 
  protected:
+  const dom::Node* canvasNode() const override;
   void contentDidChange() override { didDraw(); canvas_.didDraw(); }
   void originTainted() override { canvas_.setOriginClean(false); }
 

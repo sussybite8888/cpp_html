@@ -8,12 +8,39 @@ namespace web::canvas2d {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kTau = 2 * kPi;
 
 template <typename... Ds>
 bool allFinite(Ds... values) {
   return (std::isfinite(values) && ...);
 }
 gfx::Point pt(double x, double y) { return gfx::Point(static_cast<float>(x), static_cast<float>(y)); }
+
+// The angles gfx::Path::ellipse gets (float). The sweep has to be decided in double, as Blink does (CanonicalizeAngle,
+// AdjustEndAngle): in float, 2*pi is not a multiple of gfx's turn and an anticlockwise full circle would sweep nothing.
+// HTML §4.12.5.1.8: a difference of a whole turn or more in the drawing direction is the full circumference; so is any
+// other non-zero multiple of a turn (Chrome: arc(.., 0, 2*PI, true) is a circle); equal angles are empty.
+struct Angles {
+  float start, end;
+};
+Angles anglesFor(double start, double end, bool anticlockwise) {
+  double from = std::fmod(start, kTau);
+  if (from < 0) from += kTau;
+  if (from >= kTau) from -= kTau;
+  const double to = end + (from - start);
+  double sweep = to - from;
+  if (!anticlockwise) {
+    if (sweep >= kTau) sweep = kTau;
+    else if (sweep < 0) sweep = kTau - std::fmod(-sweep, kTau);
+  } else {
+    if (sweep <= -kTau) sweep = -kTau;
+    else if (sweep > 0) sweep = std::fmod(sweep, kTau) - kTau;
+  }
+  const float a0 = static_cast<float>(from);
+  // gfx clamps anything beyond a turn to exactly one turn.
+  if (std::fabs(sweep) >= kTau) return {a0, a0 + (sweep < 0 ? -7.0f : 7.0f)};
+  return {a0, a0 + static_cast<float>(sweep)};
+}
 
 }  // namespace
 
@@ -22,23 +49,23 @@ void CanvasPath::closePath() {
 }
 
 void CanvasPath::moveTo(double x, double y) {
-  if (allFinite(x, y)) path_.moveTo(pt(x, y));
+  if (!frozen_ && allFinite(x, y)) path_.moveTo(pt(x, y));
 }
 
 void CanvasPath::lineTo(double x, double y) {
-  if (!allFinite(x, y)) return;
+  if (frozen_ || !allFinite(x, y)) return;
   // "Ensure there is a subpath": without one, lineTo is a moveTo.
   path_.hasCurrentPoint() ? path_.lineTo(pt(x, y)) : path_.moveTo(pt(x, y));
 }
 
 void CanvasPath::quadraticCurveTo(double cpx, double cpy, double x, double y) {
-  if (!allFinite(cpx, cpy, x, y)) return;
+  if (frozen_ || !allFinite(cpx, cpy, x, y)) return;
   if (!path_.hasCurrentPoint()) path_.moveTo(pt(cpx, cpy));
   path_.quadTo(pt(cpx, cpy), pt(x, y));
 }
 
 void CanvasPath::bezierCurveTo(double c1x, double c1y, double c2x, double c2y, double x, double y) {
-  if (!allFinite(c1x, c1y, c2x, c2y, x, y)) return;
+  if (frozen_ || !allFinite(c1x, c1y, c2x, c2y, x, y)) return;
   if (!path_.hasCurrentPoint()) path_.moveTo(pt(c1x, c1y));
   path_.cubicTo(pt(c1x, c1y), pt(c2x, c2y), pt(x, y));
 }
@@ -47,6 +74,7 @@ void CanvasPath::bezierCurveTo(double c1x, double c1y, double c2x, double c2y, d
 void CanvasPath::arcTo(double x1, double y1, double x2, double y2, double radius, ExceptionState& es) {
   if (!allFinite(x1, y1, x2, y2, radius)) return;
   if (radius < 0) return es.throwDOMException(DOMExceptionCode::IndexSizeError, "The radius provided (" + String::number(radius) + ") is negative.");
+  if (frozen_) return;
   if (!path_.hasCurrentPoint()) path_.moveTo(pt(x1, y1));
   double x0 = path_.currentPoint().x, y0 = path_.currentPoint().y;
   double cross = (x1 - x0) * (y2 - y1) - (y1 - y0) * (x2 - x1);
@@ -66,7 +94,7 @@ void CanvasPath::arcTo(double x1, double y1, double x2, double y2, double radius
 }
 
 void CanvasPath::rect(double x, double y, double w, double h) {
-  if (!allFinite(x, y, w, h)) return;
+  if (frozen_ || !allFinite(x, y, w, h)) return;
   path_.moveTo(pt(x, y));
   path_.lineTo(pt(x + w, y));
   path_.lineTo(pt(x + w, y + h));
@@ -78,15 +106,19 @@ void CanvasPath::rect(double x, double y, double w, double h) {
 void CanvasPath::arc(double x, double y, double radius, double start, double end, bool anticlockwise, ExceptionState& es) {
   if (!allFinite(x, y, radius, start, end)) return;
   if (radius < 0) return es.throwDOMException(DOMExceptionCode::IndexSizeError, "The radius provided (" + String::number(radius) + ") is negative.");
-  path_.arc(pt(x, y), static_cast<float>(radius), static_cast<float>(start), static_cast<float>(end), anticlockwise);
+  if (frozen_) return;
+  const Angles a = anglesFor(start, end, anticlockwise);
+  path_.arc(pt(x, y), static_cast<float>(radius), a.start, a.end, anticlockwise);
 }
 
 void CanvasPath::ellipse(double x, double y, double rx, double ry, double rotation, double start, double end, bool anticlockwise,
                          ExceptionState& es) {
   if (!allFinite(x, y, rx, ry, rotation, start, end)) return;
   if (rx < 0 || ry < 0) return es.throwDOMException(DOMExceptionCode::IndexSizeError, "The major or minor radius provided is negative.");
-  path_.ellipse(pt(x, y), gfx::Size(static_cast<float>(rx), static_cast<float>(ry)), static_cast<float>(rotation),
-                static_cast<float>(start), static_cast<float>(end), anticlockwise);
+  if (frozen_) return;
+  const Angles a = anglesFor(start, end, anticlockwise);
+  path_.ellipse(pt(x, y), gfx::Size(static_cast<float>(rx), static_cast<float>(ry)), static_cast<float>(rotation), a.start, a.end,
+                anticlockwise);
 }
 
 // roundRect: radii normalisation and corner scaling of §4.12.5.1.8 steps 3-14.
@@ -102,6 +134,7 @@ void CanvasPath::roundRect(double x, double y, double w, double h, const RoundRe
     if (c.x < 0 || c.y < 0) return es.throwRangeError("Radii cannot be negative.");
     given.push_back(c);
   }
+  if (frozen_) return;
   // Order: top-left, top-right, bottom-right, bottom-left.
   Corner tl = given[0], tr = given[given.size() > 1 ? 1 : 0], br = given[given.size() > 2 ? 2 : 0], bl = given[given.size() > 3 ? 3 : given.size() == 2 ? 1 : 0];
   if (given.size() == 3) tr = bl = given[1];

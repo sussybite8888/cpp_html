@@ -44,7 +44,7 @@ class ImageBitmapRenderingContext final : public html::CanvasRenderingContext {
   OffscreenCanvas* offscreen_;
   bool alpha_;
   RefPtr<const gfx::Bitmap> pixels_;
-  OffscreenCanvas* mirrored_ = nullptr;  // the offscreen canvas that owns the pixels shown (it outlives this context)
+  RefPtr<OffscreenCanvas> mirrored_;  // the offscreen canvas that owns the pixels shown: kept alive for the placeholder
   WeakPtrFactory<ImageBitmapRenderingContext> weak_{this};
 };
 

@@ -117,6 +117,7 @@ RefPtr<Promise> createImageBitmapFromImageData(const ImageData& data, std::optio
   if (crop && (crop->width == 0 || crop->height == 0)) return rejectedRange("The crop rectangle has a zero dimension.");
   if ((options.resizeWidth && *options.resizeWidth == 0) || (options.resizeHeight && *options.resizeHeight == 0))
     return rejected(DOMExceptionCode::InvalidStateError, "The resize dimension is zero.");
+  if (data.isDetached()) return rejected(DOMExceptionCode::InvalidStateError, "The source data has been detached.");
   RefPtr<gfx::Bitmap> pixels = data.toBitmap();
   return finish(cropAndResizeBitmap(*pixels, crop, options), true);
 }

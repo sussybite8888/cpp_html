@@ -183,6 +183,8 @@ class BaseRenderingContext2D : public CanvasPath, public CanvasTextHost {
 
  protected:
   BaseRenderingContext2D(int width, int height, const CanvasRenderingContext2DSettings& settings);
+  // The <canvas> element of the context (null for an OffscreenCanvas).
+  virtual const dom::Node* canvasNode() const { return nullptr; }
   // The pixels changed (the context bumps its content version).
   virtual void contentDidChange() = 0;
   // A cross-origin source was drawn: the canvas element is no longer origin-clean.
@@ -210,8 +212,11 @@ class BaseRenderingContext2D : public CanvasPath, public CanvasTextHost {
   void drawImageResolved(const ResolvedImageSource&, std::optional<gfx::Rect> source, gfx::Point destOrigin,
                          std::optional<gfx::Size> destSize, ExceptionState&);
   void markDirty();
-  // Applies the CTM change old -> current to the current path, which stays fixed in canvas space (Blink).
-  void ctmChanged(const gfx::AffineTransform& old);
+  // Applies the CTM change old -> current to the current path, which stays fixed in canvas space (Blink). `absolute`:
+  // the matrix was replaced (setTransform, restore), not multiplied.
+  void ctmChanged(const gfx::AffineTransform& old, bool absolute);
+  // Flattens the pixels of `r` onto black: an alpha: false canvas stays opaque under every compositing operator.
+  void keepOpaque(const gfx::IntRect& r);
   void applyFontState();
   // §4.12.5.1.6 steps: render, filter, shadow, composite. `userBounds` bounds what `draw` paints, in user space.
   void paintShape(const gfx::Rect& userBounds, const DrawFn& draw);
@@ -223,6 +228,13 @@ class BaseRenderingContext2D : public CanvasPath, public CanvasTextHost {
   bool originClean_ = true;
   unsigned layerDepth_ = 0;
   size_t droppedSaves_ = 0;
+  // What each level of the state stack holds (the base level first): its saved state and the clip mask it made. Levels
+  // share the masks they did not replace, so the sum bounds the memory of save() + clip() loops.
+  struct LevelBytes {
+    size_t state = 0, mask = 0;
+  };
+  std::vector<LevelBytes> levels_{LevelBytes{}};
+  size_t savedBytes_ = 0;
   CanvasState state_;
   std::unique_ptr<::Canvas> backing_;
   std::unique_ptr<gfx::ExtCanvas> ext_;

@@ -332,9 +332,20 @@ TEST(Canvas2D, ImageDataAndPixelAccess) {
   EXPECT_EQ(negative->height(), 2);
   ImageDataSettings float16;
   float16.pixelFormat = ImageDataPixelFormat::RgbaFloat16;
-  EXPECT_TRUE(ImageData::create(1u, 1u, float16, es) == nullptr);  // not supported here: NotSupportedError
-  EXPECT_EQ(es.code(), DOMExceptionCode::NotSupportedError);
-  es.clear();
+  RefPtr<ImageData> half = ImageData::create(1u, 1u, float16, es);
+  ASSERT_TRUE(half != nullptr);
+  EXPECT_EQ(half->data().size(), 8u);
+  RefPtr<gfx::Bitmap> red = ctx->getImageData(1, 1, 1, 1, float16, es)->toBitmap();  // half floats and back
+  EXPECT_EQ(red->row(0)[0], 10);
+  EXPECT_EQ(red->row(0)[1], 20);
+  EXPECT_EQ(red->row(0)[2], 30);
+  ImageDataSettings p3;
+  p3.colorSpace = PredefinedColorSpace::DisplayP3;
+  RefPtr<ImageData> wide = ImageData::create(Bytes{234, 51, 35, 255}, 1u, std::nullopt, p3, es);
+  RefPtr<gfx::Bitmap> narrow = wide->toBitmap();  // display-p3 (234, 51, 35) is sRGB red
+  EXPECT_NEAR(narrow->row(0)[0], 255, 1);
+  EXPECT_NEAR(narrow->row(0)[1], 0, 2);
+  EXPECT_NEAR(narrow->row(0)[2], 0, 2);
   EXPECT_TRUE(ImageData::create(1u << 20, 1u << 20, {}, es) == nullptr);  // too large: RangeError, never an allocation
   EXPECT_EQ(es.kind(), ExceptionState::Kind::RangeError);
 }

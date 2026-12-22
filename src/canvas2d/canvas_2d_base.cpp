@@ -19,6 +19,7 @@ constexpr int64_t kMaxEffectPixels = int64_t{1} << 24;    // the offscreen bitma
 constexpr size_t kMaxSaveDepth = size_t{1} << 17;         // save() beyond this is remembered but not stored
 constexpr size_t kMaxLineDashSegments = size_t{1} << 15;  // a longer dash array is ignored (no real page needs one)
 constexpr float kMaxEffectReach = 1 << 14;                // blur radii and offsets of shadows and filters are bounded
+constexpr size_t kMaxSavedBytes = size_t{256} << 20;       // saved states and their clip masks; save() beyond it is not stored
 
 template <typename... Ds>
 bool allFinite(Ds... values) {
@@ -123,14 +124,47 @@ bool dashedStrokeContains(const gfx::Path& path, gfx::Point p, const gfx::Stroke
   return false;
 }
 
-// Runs `draw` with the canvas mirrored about the centre of `rect`.
-template <class F>
-void mirrored(gfx::ExtCanvas& canvas, const gfx::Rect& rect, bool flipX, bool flipY, F&& draw) {
-  if (!flipX && !flipY) return draw();
-  canvas.save();
-  canvas.concatTransform(gfx::AffineTransform(flipX ? -1 : 1, 0, 0, flipY ? -1 : 1, flipX ? 2.0 * rect.x + rect.width : 0.0, flipY ? 2.0 * rect.y + rect.height : 0.0));
-  draw();
-  canvas.restore();
+// Every point of the path is the same one: Chrome strokes nothing for such a path (a zero-length subpath beside other
+// segments does get its round or square cap, so subpaths are not pruned one by one; behaviour.chrome.json "prune").
+bool isSinglePoint(const gfx::Path& p) {
+  std::optional<gfx::Point> first;
+  for (const gfx::Path::Element& e : p.elements()) {
+    const int n = e.verb == gfx::Path::Verb::Close ? 0 : e.verb == gfx::Path::Verb::Cubic ? 3 : e.verb == gfx::Path::Verb::Quad ? 2 : 1;
+    for (int i = 0; i < n; ++i) {
+      if (!first) first = e.points[i];
+      else if (!(*first == e.points[i])) return false;
+    }
+  }
+  return true;
+}
+
+// HTML §4.12.5.1.8 isPointInPath: points on the path count as inside. Chrome applies it to outlines that enclose an
+// area (not to a lone line).
+bool onAreaOutline(const gfx::Path& path, gfx::Point p) {
+  constexpr double kEpsilon = 1e-3;
+  for (const std::vector<gfx::Point>& line : path.flatten(0.1f)) {
+    double ux = 0, uy = 0, length = 0;  // the first edge's direction, to see whether the subpath leaves its line
+    bool area = false;
+    for (const gfx::Point& q : line) {
+      const double dx = q.x - line.front().x, dy = q.y - line.front().y;
+      if (length == 0) {
+        ux = dx;
+        uy = dy;
+        length = std::hypot(dx, dy);
+      } else if (std::fabs(ux * dy - uy * dx) / length > kEpsilon) {
+        area = true;
+        break;
+      }
+    }
+    if (!area) continue;
+    for (size_t i = 0, n = line.size(); i < n; ++i) {  // the last step closes the subpath
+      const gfx::Point a = line[i], b = line[(i + 1) % n];
+      const double dx = b.x - a.x, dy = b.y - a.y, squared = dx * dx + dy * dy;
+      const double t = squared > 0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / squared, 0.0, 1.0) : 0.0;
+      if (std::hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)) <= kEpsilon) return true;
+    }
+  }
+  return false;
 }
 
 int64_t areaOf(const gfx::IntRect& r) { return r.isEmpty() ? 0 : static_cast<int64_t>(r.width) * r.height; }
@@ -148,8 +182,11 @@ void BaseRenderingContext2D::resizeBacking(int width, int height) {
   height_ = std::max(height, 0);
   state_.reset();
   path_ = gfx::Path();
+  frozen_ = false;
   layerDepth_ = 0;
   droppedSaves_ = 0;
+  levels_.assign(1, LevelBytes{});
+  savedBytes_ = 0;
   originClean_ = true;
   cache_ = nullptr;
   cacheValid_ = false;
@@ -189,10 +226,14 @@ gfx::Color BaseRenderingContext2D::currentColorFor(const String& text) const {
 // --- state ---------------------------------------------------------------------------------------------------------
 
 void BaseRenderingContext2D::save() {
-  if (state_.depth() + droppedSaves_ >= kMaxSaveDepth) {  // a runaway loop of save() calls must not exhaust memory
+  // A runaway loop of save() calls (with clip(), or a long dash list) must not exhaust memory.
+  if (droppedSaves_ > 0 || state_.depth() >= kMaxSaveDepth || savedBytes_ >= kMaxSavedBytes) {
     ++droppedSaves_;
     return;
   }
+  const size_t bytes = sizeof(CanvasState::Entry) + state_.current().lineDash.size() * sizeof(double);
+  levels_.push_back({bytes, 0});
+  savedBytes_ += bytes;
   state_.save();
   if (ready()) ext_->save();
 }
@@ -203,10 +244,12 @@ void BaseRenderingContext2D::restore() {
     return;
   }
   if (!state_.restore()) return;
+  savedBytes_ -= levels_.back().state + levels_.back().mask;
+  levels_.pop_back();
   if (!ready()) return;
   const gfx::AffineTransform before = ext_->transform();
   ext_->restore();
-  ctmChanged(before);
+  ctmChanged(before, true);
 }
 
 void BaseRenderingContext2D::reset() {
@@ -236,48 +279,51 @@ void BaseRenderingContext2D::endLayer(ExceptionState& es) {
 
 // --- transforms (§4.12.5.1.3): a non-finite argument makes the call a no-op ------------------------------------------
 
-void BaseRenderingContext2D::ctmChanged(const gfx::AffineTransform& old) {
-  if (path_.isEmpty() || !ready()) return;
+// Blink keeps the path in the user space of the last invertible matrix: while the matrix is singular the path is left
+// alone, and coming back through setTransform, resetTransform or restore reads it as canvas coordinates.
+void BaseRenderingContext2D::ctmChanged(const gfx::AffineTransform& old, bool absolute) {
   const gfx::AffineTransform now = ext_->transform();
-  if (now == old) return;
-  std::optional<gfx::AffineTransform> inverse = now.inverse();
-  if (!inverse) return;
-  path_ = path_.transformed(*inverse * old);
+  const bool wasInvertible = old.isInvertible();
+  frozen_ = !now.isInvertible();
+  if (path_.isEmpty() || now == old) return;
+  if (std::optional<gfx::AffineTransform> inverse = now.inverse()) path_ = path_.transformed(wasInvertible ? *inverse * old : *inverse);
+  else if (absolute && wasInvertible) path_ = path_.transformed(old);
 }
 
+// The relative transforms do nothing while the matrix is singular (Chrome): only replacing it can recover.
 void BaseRenderingContext2D::scale(double x, double y) {
-  if (!ready() || !allFinite(x, y)) return;
+  if (!ready() || frozen_ || !allFinite(x, y)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->concatTransform(gfx::AffineTransform::scaling(x, y));
-  ctmChanged(old);
+  ctmChanged(old, false);
 }
 
 void BaseRenderingContext2D::rotate(double angle) {
-  if (!ready() || !allFinite(angle)) return;
+  if (!ready() || frozen_ || !allFinite(angle)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->concatTransform(gfx::AffineTransform::rotation(angle));
-  ctmChanged(old);
+  ctmChanged(old, false);
 }
 
 void BaseRenderingContext2D::translate(double x, double y) {
-  if (!ready() || !allFinite(x, y)) return;
+  if (!ready() || frozen_ || !allFinite(x, y)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->concatTransform(gfx::AffineTransform::translation(x, y));
-  ctmChanged(old);
+  ctmChanged(old, false);
 }
 
 void BaseRenderingContext2D::transform(double a, double b, double c, double d, double e, double f) {
-  if (!ready() || !allFinite(a, b, c, d, e, f)) return;
+  if (!ready() || frozen_ || !allFinite(a, b, c, d, e, f)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->concatTransform(gfx::AffineTransform(a, b, c, d, e, f));
-  ctmChanged(old);
+  ctmChanged(old, false);
 }
 
 void BaseRenderingContext2D::setTransform(double a, double b, double c, double d, double e, double f) {
   if (!ready() || !allFinite(a, b, c, d, e, f)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->setTransform(gfx::AffineTransform(a, b, c, d, e, f));
-  ctmChanged(old);
+  ctmChanged(old, true);
 }
 
 void BaseRenderingContext2D::setTransform(const dom::DOMMatrix2DInit& init, ExceptionState& es) {
@@ -286,14 +332,14 @@ void BaseRenderingContext2D::setTransform(const dom::DOMMatrix2DInit& init, Exce
   if (!t || !ready()) return;  // a non-finite member: the call does nothing (§4.12.5.1.3)
   const gfx::AffineTransform old = ext_->transform();
   ext_->setTransform(*t);
-  ctmChanged(old);
+  ctmChanged(old, true);
 }
 
 void BaseRenderingContext2D::resetTransform() {
   if (!ready()) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->setTransform(gfx::AffineTransform());
-  ctmChanged(old);
+  ctmChanged(old, true);
 }
 
 RefPtr<dom::DOMMatrix> BaseRenderingContext2D::getTransform() const {
@@ -437,6 +483,23 @@ void BaseRenderingContext2D::compositeBitmap(const gfx::Bitmap& bitmap, gfx::Int
                    gfx::Rect(0, 0, static_cast<float>(bitmap.width()), static_cast<float>(bitmap.height())), gfx::ImageSampling::Nearest, 1,
                    state_.current().blend);
   ext_->restore();
+  if (!hasAlpha() && state_.current().blend != gfx::BlendMode::SourceOver) keepOpaque(gfx::IntRect(at.x, at.y, bitmap.width(), bitmap.height()));
+}
+
+void BaseRenderingContext2D::keepOpaque(const gfx::IntRect& rect) {
+  const gfx::IntRect r = rect.intersection(gfx::IntRect(0, 0, width_, height_));
+  if (r.isEmpty()) return;
+  RefPtr<gfx::Bitmap> pixels = ext_->readPixels(r);
+  bool changed = false;
+  uint8_t* p = pixels->data();
+  for (size_t i = 0, n = static_cast<size_t>(pixels->width()) * pixels->height(); i < n; ++i, p += 4) {
+    if (p[3] == 255) continue;
+    for (int k = 0; k < 3; ++k) p[k] = static_cast<uint8_t>((p[k] * p[3] + 127) / 255);
+    p[3] = 255;
+    changed = true;
+  }
+  // cpp_canvas's putImageData replaces pixels whatever the clip and transform are.
+  if (changed) backing_->putImageData(pixels->bytes(), r.width, r.height, r.x, r.y);
 }
 
 // Porter-Duff operators that also change the destination where the source is transparent (source-in, copy, ...): every
@@ -459,6 +522,7 @@ void BaseRenderingContext2D::compositeWhole(const gfx::Bitmap& src, gfx::IntPoin
   ext_->setGlobalAlpha(1);
   ext_->writePixels(*dst, gfx::IntPoint(r.x, r.y));  // honours the clip coverage
   ext_->restore();
+  if (!hasAlpha()) keepOpaque(r);
 }
 
 void BaseRenderingContext2D::paintShape(const gfx::Rect& userBounds, const DrawFn& draw) {
@@ -572,16 +636,22 @@ void BaseRenderingContext2D::fillRect(double x, double y, double w, double h) {
 void BaseRenderingContext2D::strokeRect(double x, double y, double w, double h) {
   if (!ready() || !allFinite(x, y, w, h) || (w == 0 && h == 0)) return;
   gfx::Path p;
-  p.moveTo(gfx::Point(static_cast<float>(x), static_cast<float>(y)));
-  p.lineTo(gfx::Point(static_cast<float>(x + w), static_cast<float>(y)));
-  if (w != 0 && h != 0) {  // a zero-sized side strokes as a line (§4.12.5.1.4)
+  if (w != 0 && h != 0) {
+    p.moveTo(gfx::Point(static_cast<float>(x), static_cast<float>(y)));
+    p.lineTo(gfx::Point(static_cast<float>(x + w), static_cast<float>(y)));
     p.lineTo(gfx::Point(static_cast<float>(x + w), static_cast<float>(y + h)));
     p.lineTo(gfx::Point(static_cast<float>(x), static_cast<float>(y + h)));
     p.close();
-  } else {
-    p.lineTo(gfx::Point(static_cast<float>(x + w), static_cast<float>(y + h)));
+    return strokeGfxPath(p);
   }
+  // A zero-sized side strokes as a line whose ends are the joins of the degenerate rectangle: round joins give round
+  // ends, miter and bevel joins of a reversal add nothing (the line cap does not apply to a closed outline).
+  p.moveTo(gfx::Point(static_cast<float>(x), static_cast<float>(y)));
+  p.lineTo(gfx::Point(static_cast<float>(x + w), static_cast<float>(y + h)));
+  const CanvasLineCap cap = state_.current().lineCap;
+  state_.current().lineCap = state_.current().lineJoin == CanvasLineJoin::Round ? CanvasLineCap::Round : CanvasLineCap::Butt;
   strokeGfxPath(p);
+  state_.current().lineCap = cap;
 }
 
 void BaseRenderingContext2D::fillGfxPath(const gfx::Path& p, CanvasFillRule rule) {
@@ -592,7 +662,7 @@ void BaseRenderingContext2D::fillGfxPath(const gfx::Path& p, CanvasFillRule rule
 }
 
 void BaseRenderingContext2D::strokeGfxPath(const gfx::Path& p) {
-  if (!ready() || p.isEmpty()) return;
+  if (!ready() || p.isEmpty() || isSinglePoint(p)) return;
   const FillStrokeStyle style = state_.current().strokeStyle;
   const gfx::Color color = state_.current().strokeColor;
   const gfx::StrokeStyle line = strokeStyleFromState();
@@ -600,14 +670,21 @@ void BaseRenderingContext2D::strokeGfxPath(const gfx::Path& p) {
 }
 
 void BaseRenderingContext2D::clipGfxPath(const gfx::Path& p, CanvasFillRule rule) {
-  if (ready()) ext_->clipPath(p, ruleOf(rule));
+  if (!ready()) return;
+  ext_->clipPath(p, ruleOf(rule));
+  // cpp_canvas holds a mask over the clip's bounds (one byte per pixel and two ints per row), replacing this level's.
+  const gfx::IntRect bounds = ext_->clipBounds().intersection(gfx::IntRect(0, 0, width_, height_));
+  const size_t bytes = static_cast<size_t>(areaOf(bounds)) + 8 * static_cast<size_t>(std::max(bounds.height, 0));
+  savedBytes_ += bytes - levels_.back().mask;
+  levels_.back().mask = bytes;
 }
 
 bool BaseRenderingContext2D::pointInPath(const gfx::Path& p, double x, double y, CanvasFillRule rule) {
   if (!ready() || !allFinite(x, y)) return false;
   std::optional<gfx::AffineTransform> inverse = ext_->transform().inverse();  // canvas point -> user space
   if (!inverse) return false;
-  return p.contains(inverse->map(gfx::Point(static_cast<float>(x), static_cast<float>(y))), ruleOf(rule));
+  const gfx::Point point = inverse->map(gfx::Point(static_cast<float>(x), static_cast<float>(y)));
+  return p.contains(point, ruleOf(rule)) || onAreaOutline(p, point);
 }
 
 bool BaseRenderingContext2D::pointInStroke(const gfx::Path& p, double x, double y) {
@@ -632,7 +709,8 @@ bool BaseRenderingContext2D::isPointInStroke(const Path2D& p, double x, double y
 // descendant of the canvas (its fallback content). Chrome draws the platform focus ring (a 2 px dark ring here).
 void BaseRenderingContext2D::focusRing(const gfx::Path& p, dom::Element& element) {
   if (!ready() || p.isEmpty()) return;
-  if (element.document().focusedElement() != &element) return;
+  const dom::Node* canvas = canvasNode();
+  if (element.document().focusedElement() != &element || !canvas || &element == canvas || !element.isDescendantOf(canvas)) return;
   const gfx::Color ring = gfx::Color::fromRGBA8(16, 16, 16, 255);
   gfx::StrokeStyle line;
   line.width = 2;
@@ -726,8 +804,9 @@ void BaseRenderingContext2D::drawImage(const ResolvedImageSource& s, double sx, 
                     gfx::Point(static_cast<float>(dx), static_cast<float>(dy)), gfx::Size(static_cast<float>(dw), static_cast<float>(dh)), es);
 }
 
-// §4.12.5.1.7 drawImage: without a destination size the destination is the source size. Negative sizes mirror the
-// rectangles; the source is clipped to the image and the destination shrinks proportionally.
+// §4.12.5.1.7 drawImage: without a destination size the destination is the source size. A negative size only names the
+// rectangle from its other corner (the image keeps its direction); the source is clipped to the image and the
+// destination shrinks proportionally.
 void BaseRenderingContext2D::drawImageResolved(const ResolvedImageSource& source, std::optional<gfx::Rect> sourceRect, gfx::Point destOrigin,
                                                std::optional<gfx::Size> destSize, ExceptionState& es) {
   if (source.broken) return es.throwDOMException(DOMExceptionCode::InvalidStateError, "The image argument is a closed or broken image.");
@@ -736,9 +815,6 @@ void BaseRenderingContext2D::drawImageResolved(const ResolvedImageSource& source
   gfx::Rect s = sourceRect.value_or(image);
   gfx::Rect d(destOrigin, destSize.value_or(s.size()));
   if (s.width == 0 || s.height == 0 || d.width == 0 || d.height == 0) return;
-  // The corners of the source rectangle map to the corners of the destination rectangle: one negative size and not the
-  // other mirrors the image.
-  const bool flipX = (s.width < 0) != (d.width < 0), flipY = (s.height < 0) != (d.height < 0);
   if (s.width < 0) { s.x += s.width; s.width = -s.width; }
   if (s.height < 0) { s.y += s.height; s.height = -s.height; }
   if (d.width < 0) { d.x += d.width; d.width = -d.width; }
@@ -757,10 +833,10 @@ void BaseRenderingContext2D::drawImageResolved(const ResolvedImageSource& source
     const float px = source.bitmap->width() / source.width, py = source.bitmap->height() / source.height;
     const gfx::Rect pixels(clipped.x * px, clipped.y * py, clipped.width * px, clipped.height * py);
     RefPtr<const gfx::Bitmap> bitmap = source.bitmap;
-    paintShape(d, [&](gfx::ExtCanvas& c) { mirrored(c, d, flipX, flipY, [&] { c.drawBitmap(*bitmap, d, pixels, sampling); }); });
+    paintShape(d, [&](gfx::ExtCanvas& c) { c.drawBitmap(*bitmap, d, pixels, sampling); });
   } else {
     RefPtr<gfx::Image> vector = source.vector;
-    paintShape(d, [&](gfx::ExtCanvas& c) { mirrored(c, d, flipX, flipY, [&] { vector->drawSampled(c, d, clipped, sampling, 0); }); });
+    paintShape(d, [&](gfx::ExtCanvas& c) { vector->drawSampled(c, d, clipped, sampling, 0); });
   }
 }
 
@@ -798,7 +874,7 @@ RefPtr<ImageData> BaseRenderingContext2D::getImageData(int sx, int sy, int sw, i
   if (x1 <= x0 || y1 <= y0) return out;
   RefPtr<gfx::Bitmap> pixels = ext_->readPixels(gfx::IntRect(static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x1 - x0), static_cast<int>(y1 - y0)));
   for (int64_t row = 0; row < y1 - y0 && row < pixels->height(); ++row)
-    std::memcpy(out->data().data() + (((y0 - y + row) * w) + (x0 - x)) * 4, pixels->row(static_cast<int>(row)), static_cast<size_t>(x1 - x0) * 4);
+    out->writeSrgb(static_cast<int>(x0 - x), static_cast<int>(y0 - y + row), pixels->row(static_cast<int>(row)), static_cast<int>(x1 - x0));
   return out;
 }
 
@@ -808,18 +884,19 @@ void BaseRenderingContext2D::putImageData(const ImageData& data, int dx, int dy,
 
 // §4.12.5.1.14 putImageData: replaces pixels, ignoring the transform, clip, alpha and compositing.
 void BaseRenderingContext2D::putImageData(const ImageData& data, int dx, int dy, int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight,
-                                          ExceptionState&) {
+                                          ExceptionState& es) {
+  if (data.isDetached()) return es.throwDOMException(DOMExceptionCode::InvalidStateError, "The source data has been detached.");
   if (!ready()) return;
   int64_t x = dirtyX, y = dirtyY, w = dirtyWidth, h = dirtyHeight;
   if (w < 0) { x += w; w = -w; }
   if (h < 0) { y += h; h = -h; }
-  int64_t x0 = std::max<int64_t>(x, 0), y0 = std::max<int64_t>(y, 0), x1 = std::min<int64_t>(x + w, data.width()), y1 = std::min<int64_t>(y + h, data.height());
+  // The dirty rectangle within the data and within the canvas (in the data's coordinates).
+  const int64_t x0 = std::max<int64_t>({x, 0, -int64_t{dx}}), y0 = std::max<int64_t>({y, 0, -int64_t{dy}});
+  const int64_t x1 = std::min<int64_t>({x + w, data.width(), int64_t{width_} - dx}), y1 = std::min<int64_t>({y + h, data.height(), int64_t{height_} - dy});
   if (x1 <= x0 || y1 <= y0) return;
-  // The destination rectangle must stay within what writePixels can address.
-  const int64_t destX = static_cast<int64_t>(dx) + x0, destY = static_cast<int64_t>(dy) + y0;
-  if (destX >= width_ || destY >= height_ || destX + (x1 - x0) <= 0 || destY + (y1 - y0) <= 0) return;
-  RefPtr<gfx::Bitmap> region = data.toBitmap()->cropped(gfx::IntRect(static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x1 - x0), static_cast<int>(y1 - y0)));
-  ext_->writePixels(*region, gfx::IntPoint(static_cast<int>(destX), static_cast<int>(destY)));
+  RefPtr<gfx::Bitmap> region = data.toBitmap(gfx::IntRect(static_cast<int>(x0), static_cast<int>(y0), static_cast<int>(x1 - x0), static_cast<int>(y1 - y0)));
+  // cpp_canvas's putImageData, like the web's, replaces pixels whatever the clip is (ExtCanvas::writePixels does not).
+  backing_->putImageData(region->bytes(), region->width(), region->height(), static_cast<int>(dx + x0), static_cast<int>(dy + y0));
   markDirty();
 }
 

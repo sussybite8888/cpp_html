@@ -54,6 +54,7 @@ struct CanvasTextLine {
     RefPtr<fonts::Font> font;
     fonts::GlyphId id = 0;
     gfx::Point origin;  // glyph origin relative to the line start, y down from the baseline
+    bool color = false;  // an emoji or other colour glyph: drawn as its image or layers, not its outline
   };
   std::vector<Glyph> glyphs;
   float width = 0;

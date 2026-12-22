@@ -40,9 +40,14 @@ test(function() {
   c.drawImage(two, 5, 0, 5, 10, 0, 0, 20, 20);  // the blue half scaled up
   assert_equals(px(c, 10, 10), BLUE);
   c.clearRect(0, 0, 40, 40);
-  c.drawImage(two, 0, 0, 10, 10, 30, 30, -10, -10);  // negative destination size mirrors the rectangle
-  assert_equals(px(c, 22, 25), BLUE, 'mirrored: the right half of the source is now on the left');
-  assert_equals(px(c, 28, 25), GREEN);
+  c.drawImage(two, 0, 0, 10, 10, 30, 30, -10, -10);  // a negative size only names the rectangle: no mirroring
+  assert_equals(px(c, 22, 25), GREEN);
+  assert_equals(px(c, 28, 25), BLUE);
+  c.drawImage(two, 10, 10, -10, -10, 20, 0, -20, 20);  // negative source and destination sizes
+  assert_equals(px(c, 4, 5), GREEN);
+  assert_equals(px(c, 16, 5), BLUE);
+  c.drawImage(two, 10, 0, -5, 10, 0, 0, 20, 20);  // the source rectangle 5..10: the blue half
+  assert_equals(px(c, 4, 5), BLUE);
   c.drawImage(two, 100, 100, 5, 5, 0, 0, 5, 5);  // source outside the image: nothing
   c.drawImage(two, 0, 0, 0, 5, 0, 0, 5, 5);     // empty source: nothing
   c.drawImage(two, NaN, 0);
@@ -413,9 +418,13 @@ promise_test(function(t) {
     var h = ctx(3, 3);
     h.drawImage(bitmap, 0, 0);
     assert_equals(px(h, 1, 1), '0,0,0,255');
-    return new OffscreenCanvas(3, 3).convertToBlob({ type: 'image/jpeg', quality: 0.5 });
+    var t2 = new OffscreenCanvas(3, 3);
+    t2.getContext('2d');
+    return t2.convertToBlob({ type: 'image/jpeg', quality: 0.5 });
   }).then(function(blob) {
     assert_equals(blob.type, 'image/jpeg');
-    return promise_rejects_dom(t, 'IndexSizeError', new OffscreenCanvas(0, 3).convertToBlob());
+    var empty = new OffscreenCanvas(0, 3);
+    empty.getContext('2d');
+    return promise_rejects_dom(t, 'IndexSizeError', empty.convertToBlob());
   });
 }, 'convertToBlob and createImageBitmap(Blob)');

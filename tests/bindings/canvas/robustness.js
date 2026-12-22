@@ -73,3 +73,31 @@ promise_test(function(t) {
     createImageBitmap(c.canvas, -(2 ** 31), 0, 5, 5).then(function(b) { assert_equals(b.width, 5); }),
   ]);
 }, 'createImageBitmap with absurd sizes');
+
+// Each saved state with a clip holds its own mask (about 1 MB here): without a bound on their memory these loops need
+// well over 1 GB.
+test(function() {
+  var c = ctx(1000, 1000);
+  for (var i = 0; i < 1200; ++i) {
+    c.save();
+    c.beginPath();
+    c.arc(500, 500, 500, 0, Math.PI * 2);
+    c.clip();
+  }
+  c.fillStyle = '#f00';
+  c.fillRect(0, 0, 1000, 1000);
+  assert_equals(c.getImageData(500, 500, 1, 1).data[0], 255);
+  assert_equals(c.getImageData(1, 1, 1, 1).data[3], 0);
+  for (i = 0; i < 1200; ++i) c.restore();
+  c.fillRect(0, 0, 1000, 1000);
+  assert_equals(c.getImageData(1, 1, 1, 1).data[3], 255, 'every restore() matched its save()');
+}, 'thousands of nested save() + clip() stay bounded');
+
+test(function() {
+  var c = ctx();
+  c.setLineDash(new Array(32768).fill(1));
+  for (var i = 0; i < 4000; ++i) c.save();
+  c.lineWidth = 3;
+  for (i = 0; i < 4000; ++i) c.restore();
+  assert_equals(c.lineWidth, 1);
+}, 'saved dash lists stay bounded');

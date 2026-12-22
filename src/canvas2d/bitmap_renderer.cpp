@@ -41,7 +41,7 @@ void ImageBitmapRenderingContext::transferFromImageBitmap(RefPtr<ImageBitmap> bi
 
 RefPtr<const gfx::Bitmap> ImageBitmapRenderingContext::bitmap() const { return mirrored_ ? mirrored_->currentBitmap() : pixels_; }
 
-void ImageBitmapRenderingContext::mirrorOffscreen(OffscreenCanvas& offscreen) { mirrored_ = &offscreen; }
+void ImageBitmapRenderingContext::mirrorOffscreen(OffscreenCanvas& offscreen) { mirrored_ = RefPtr<OffscreenCanvas>(&offscreen); }
 
 void ImageBitmapRenderingContext::offscreenDidDraw() {
   didDraw();

@@ -1,7 +1,7 @@
 // Hand-written members of the canvas interfaces the generator cannot express:
 //   * HTMLCanvasElement.getContext and OffscreenCanvas.getContext (the RenderingContext unions, `any options` converted to
 //     the creation dictionary of the requested context type, HTML §4.12.5.1 / §4.12.5.2);
-//   * ImageData.data (a Uint8ClampedArray over the ImageData's own pixels, the same object on every read);
+//   * the ImageData constructor (it keeps the caller's array) and ImageData.data (the same typed array on every read);
 //   * createImageBitmap (the ImageBitmapSource union, overloads with a crop rectangle, a promise result).
 #include <memory>
 
@@ -232,6 +232,11 @@ JSValue OffscreenCanvas_getContext(JSContext* ctx, JSValueConst thisVal, int arg
     support::prefixException(es, prefix);
     return js::throwException(ctx, es);
   }
+  if (canvas->isDetached()) {
+    es.throwDOMException(DOMExceptionCode::InvalidStateError, "The OffscreenCanvas has been transferred.");
+    support::prefixException(es, prefix);
+    return js::throwException(ctx, es);
+  }
   ScriptWrappable* result = nullptr;
   switch (id) {
     case canvas2d::OffscreenRenderingContextId::N2d: {
@@ -253,9 +258,60 @@ JSValue OffscreenCanvas_getContext(JSContext* ctx, JSValueConst thisVal, int arg
   return wrap(ctx, thisVal, result);
 }
 
-// readonly attribute ImageDataArray data (HTML §4.12.5.1.14): the Uint8ClampedArray of the pixels, created on the first read
-// and returned on every later one. From then on it is the source of truth: ImageData reads the pixels back from it
-// (ImageData::data() const), so writes to the array reach putImageData and createImageBitmap.
+// new ImageData(sw, sh, settings) and new ImageData(data, sw, sh, settings) (HTML §4.12.5.1.14). The second form uses
+// the caller's Uint8ClampedArray or Float16Array itself: `data` returns it and later writes to it are seen. The overload
+// is chosen by the first argument (WebIDL §3.6): one of the two array types, else a number.
+JSValue ImageData_constructor(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
+  if (JS_IsUndefined(newTarget)) return support::throwConstructWithoutNew(ctx, "ImageData");
+  js::BindingCallScope scope(ctx);
+  ExceptionState es;
+  const char* prefix = "Failed to construct 'ImageData': ";
+  auto fail = [&]() {
+    support::prefixException(es, prefix);
+    return js::throwException(ctx, es);
+  };
+  if (argc < 2) return support::throwNotEnoughArguments(ctx, prefix, 2, argc);
+  const int type = JS_IsObject(argv[0]) ? JS_GetTypedArrayType(argv[0]) : -1;
+  const bool overData = type == JS_TYPED_ARRAY_UINT8C || type == JS_TYPED_ARRAY_FLOAT16;
+  uint32_t numbers[2] = {0, 0};  // sw and sh of the first form, sw and sh? of the second
+  std::optional<uint32_t> height;
+  numbers[0] = js::toUnsignedLong(ctx, argv[overData ? 1 : 0], js::IntegerConversion::Normal, es);
+  if (es.hadException()) return fail();
+  if (!overData) numbers[1] = js::toUnsignedLong(ctx, argv[1], js::IntegerConversion::Normal, es);
+  else if (argc > 2 && !JS_IsUndefined(argv[2])) height = js::toUnsignedLong(ctx, argv[2], js::IntegerConversion::Normal, es);
+  if (es.hadException()) return fail();
+  canvas2d::ImageDataSettings settings;
+  const int settingsIndex = overData ? 3 : 2;
+  if (argc > settingsIndex && !JS_IsUndefined(argv[settingsIndex]) && !JS_IsNull(argv[settingsIndex]))
+    DictionaryTraits<canvas2d::ImageDataSettings>::fromJS(ctx, argv[settingsIndex], settings, es);
+  if (es.hadException()) return fail();
+  RefPtr<canvas2d::ImageData> image;
+  if (!overData) {
+    image = canvas2d::ImageData::create(numbers[0], numbers[1], settings, es);
+  } else {
+    const bool wantsFloat = settings.pixelFormat == canvas2d::ImageDataPixelFormat::RgbaFloat16;
+    if (wantsFloat != (type == JS_TYPED_ARRAY_FLOAT16)) {
+      es.throwDOMException(DOMExceptionCode::InvalidStateError, type == JS_TYPED_ARRAY_FLOAT16 ? "Float16Array must use rgba-float16 pixelFormat."
+                                                                                         : "Uint8ClampedArray must use rgba-unorm8 pixelFormat.");
+      return fail();
+    }
+    size_t offset = 0, length = 0, size = 0;
+    JSValue buffer = JS_GetTypedArrayBuffer(ctx, argv[0], &offset, &length, nullptr);
+    if (JS_IsException(buffer)) return JS_EXCEPTION;  // detached: the engine's TypeError
+    const uint8_t* bytes = JS_GetArrayBuffer(ctx, &size, buffer);
+    Bytes data;
+    if (bytes && offset + length <= size) data.assign(bytes + offset, bytes + offset + length);
+    JS_FreeValue(ctx, buffer);
+    image = canvas2d::ImageData::create(std::move(data), numbers[0], height, settings, es);
+    if (image) js::setSlot(image->dataArraySlot(), ctx, argv[0]);
+  }
+  if (es.hadException()) return fail();
+  return support::constructed(ctx, newTarget, kImageDataWrapperTypeInfo, image);
+}
+
+// readonly attribute ImageDataArray data (HTML §4.12.5.1.14): the array the object was constructed over, else one of the
+// pixel format created on the first read; the same one on every read. It is the source of truth from then on: ImageData
+// reads the pixels back from it (ImageData::data() const), so writes to it reach putImageData and createImageBitmap.
 JSValue ImageData_get_data(JSContext* ctx, JSValueConst thisVal) {
   js::BindingCallScope scope(ctx);
   ExceptionState es;
@@ -265,7 +321,8 @@ JSValue ImageData_get_data(JSContext* ctx, JSValueConst thisVal) {
   const Bytes& bytes = self->data();
   JSValue buffer = JS_NewArrayBufferCopy(ctx, bytes.data(), bytes.size());
   if (JS_IsException(buffer)) return buffer;
-  JSValue array = JS_NewTypedArray(ctx, 1, &buffer, JS_TYPED_ARRAY_UINT8C);
+  const bool half = self->pixelFormat() == canvas2d::ImageDataPixelFormat::RgbaFloat16;
+  JSValue array = JS_NewTypedArray(ctx, 1, &buffer, half ? JS_TYPED_ARRAY_FLOAT16 : JS_TYPED_ARRAY_UINT8C);
   JS_FreeValue(ctx, buffer);
   if (JS_IsException(array)) return array;
   js::setSlot(self->dataArraySlot(), ctx, array);

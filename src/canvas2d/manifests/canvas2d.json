@@ -6,7 +6,7 @@
   "CanvasGradient": {"idl": ["html.idl"], "header": "canvas2d/canvas_gradient.h", "class": "web::canvas2d::CanvasGradient"},
   "CanvasPattern": {"idl": ["html.idl"], "header": "canvas2d/canvas_pattern.h", "class": "web::canvas2d::CanvasPattern"},
   "TextMetrics": {"idl": ["html.idl"], "header": "canvas2d/text_metrics.h", "class": "web::canvas2d::TextMetrics", "members": {"emHeightAscent": {"hidden": true}, "emHeightDescent": {"hidden": true}}},
-  "ImageData": {"idl": ["html.idl"], "header": "canvas2d/image_data.h", "class": "web::canvas2d::ImageData", "members": {"data": {"custom": true}}},
+  "ImageData": {"idl": ["html.idl"], "header": "canvas2d/image_data.h", "class": "web::canvas2d::ImageData", "members": {"constructor": {"custom": true}, "data": {"custom": true}}},
   "Path2D": {"idl": ["html.idl"], "header": "canvas2d/path2d.h", "class": "web::canvas2d::Path2D", "members": {"roundRect": {"custom": true}}},
   "ImageBitmap": {"idl": ["html.idl"], "header": "canvas2d/image_bitmap.h", "class": "web::canvas2d::ImageBitmap"},
   "ImageBitmapRenderingContext": {"idl": ["html.idl"], "header": "canvas2d/bitmap_renderer.h", "class": "web::canvas2d::ImageBitmapRenderingContext"},

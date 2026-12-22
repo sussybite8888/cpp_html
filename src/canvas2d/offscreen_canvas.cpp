@@ -44,24 +44,52 @@ void OffscreenCanvas::resizeContext() {
   originClean_ = true;
 }
 
+std::optional<OffscreenCanvas::Moved> OffscreenCanvas::detach(ExceptionState& es) {
+  if (detached_) {
+    es.throwDOMException(DOMExceptionCode::DataCloneError, "An OffscreenCanvas that was already transferred cannot be transferred again.");
+    return std::nullopt;
+  }
+  if (context_ || bitmapContext_) {
+    es.throwDOMException(DOMExceptionCode::InvalidStateError, "An OffscreenCanvas with a rendering context cannot be transferred.");
+    return std::nullopt;
+  }
+  Moved moved{width_, height_, originClean_, std::move(placeholder_)};
+  placeholder_.reset();
+  width_ = height_ = 0;
+  detached_ = true;
+  return moved;
+}
+
+RefPtr<OffscreenCanvas> OffscreenCanvas::receive(const Moved& moved) {
+  RefPtr<OffscreenCanvas> canvas = create(moved.width, moved.height);
+  canvas->originClean_ = moved.originClean;
+  if (ImageBitmapRenderingContext* renderer = moved.placeholder.get()) {
+    renderer->mirrorOffscreen(*canvas);
+    canvas->placeholder_ = moved.placeholder;
+  }
+  return canvas;
+}
+
 void OffscreenCanvas::setWidth(uint64_t width) {
+  if (detached_) return;
   width_ = width;
   resizeContext();
 }
 
 void OffscreenCanvas::setHeight(uint64_t height) {
+  if (detached_) return;
   height_ = height;
   resizeContext();
 }
 
 RefPtr<OffscreenCanvasRenderingContext2D> OffscreenCanvas::getContext2D(const CanvasRenderingContext2DSettings& settings) {
-  if (bitmapContext_) return nullptr;
+  if (bitmapContext_ || detached_) return nullptr;
   if (!context_) context_ = OffscreenCanvasRenderingContext2D::create(*this, settings);
   return context_;
 }
 
 RefPtr<ImageBitmapRenderingContext> OffscreenCanvas::getBitmapRenderer(const ImageBitmapRenderingContextSettings& settings) {
-  if (context_) return nullptr;
+  if (context_ || detached_) return nullptr;
   if (!bitmapContext_) bitmapContext_ = ImageBitmapRenderingContext::createForOffscreen(*this, settings.alpha);
   return bitmapContext_;
 }
@@ -95,6 +123,7 @@ RefPtr<Promise> OffscreenCanvas::convertToBlob(const ImageEncodeOptions& options
     return p;
   };
   if (!originClean_) return reject(DOMExceptionCode::SecurityError, "Tainted canvases may not be exported.");
+  if (!context_ && !bitmapContext_) return reject(DOMExceptionCode::InvalidStateError, "The OffscreenCanvas has no rendering context.");
   if (width_ == 0 || height_ == 0) return reject(DOMExceptionCode::IndexSizeError, "The canvas has a zero width or height.");
   RefPtr<const gfx::Bitmap> pixels = currentBitmap();
   if (!pixels || width_ * height_ > kMaxEncodePixels) return reject(DOMExceptionCode::EncodingError, "The canvas is too large to encode.");

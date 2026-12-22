@@ -59,7 +59,9 @@ void CanvasGradient::addColorStop(double offset, const String& color, ExceptionS
 
 gfx::Gradient CanvasGradient::toGradient() const {
   gfx::Gradient g = gradient_;
-  if (g.stops.empty()) g.stops.push_back({0, gfx::Color::transparent()});  // no stops paints transparent black
+  // No stops paints transparent black, and so does a linear gradient between two equal points (§4.12.5.1.10).
+  if (g.kind == gfx::Gradient::Kind::Linear && g.start == g.end) g.stops.clear();
+  if (g.stops.empty()) g.stops.push_back({0, gfx::Color::transparent()});
   return g;
 }
 

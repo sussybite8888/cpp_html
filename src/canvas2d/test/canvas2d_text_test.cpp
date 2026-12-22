@@ -268,3 +268,32 @@ TEST(Canvas2DText, WidthsMatchChromeWordByWord) {
   ASSERT_GT(total, 1000);
   EXPECT_GE(ok * 100 / total, 90) << ok << " of " << total;
 }
+
+// Colour glyphs (Apple Color Emoji, sbix): drawn in their own colours and measured as Chrome does (behaviour.chrome.json
+// "emoji": at 40px width 40, actualBoundingBox left 1, ascent 37, descent 6; at 16px 20, 1, 17, 5).
+TEST(Canvas2DText, ColourGlyphs) {
+  RefPtr<OffscreenCanvas> canvas = OffscreenCanvas::create(80, 80);
+  RefPtr<OffscreenCanvasRenderingContext2D> c = canvas->getContext2D();
+  if (!fontsAvailable()) return;
+  c->setFont("16px Helvetica");
+  const String face = String::fromUtf8("\xF0\x9F\x98\x80");
+  RefPtr<TextMetrics> small = c->measureText(face);
+  EXPECT_NEAR(small->actualBoundingBoxAscent(), 17, 0.01);
+  EXPECT_NEAR(small->actualBoundingBoxDescent(), 5, 0.01);
+  c->setFont("40px sans-serif");
+  RefPtr<TextMetrics> m = c->measureText(face);
+  EXPECT_NEAR(m->width(), 40, 0.5);
+  EXPECT_NEAR(m->actualBoundingBoxLeft(), 1, 0.01);
+  EXPECT_NEAR(m->actualBoundingBoxAscent(), 37, 0.01);
+  EXPECT_NEAR(m->actualBoundingBoxDescent(), 6, 0.01);
+  c->setFillStyle(String("#000000"));
+  c->fillText(face, 5, 55);
+  RefPtr<const gfx::Bitmap> bmp = c->bitmap();
+  int coloured = 0;
+  for (int y = 0; y < bmp->height(); ++y)
+    for (int x = 0; x < bmp->width(); ++x) {
+      const gfx::Color px = bmp->pixel(x, y);
+      if (px.a8() > 64 && (px.r8() != px.g8() || px.g8() != px.b8())) ++coloured;
+    }
+  EXPECT_GT(coloured, 500);
+}

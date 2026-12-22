@@ -1,0 +1,281 @@
+{
+  "arc": [
+    "1111/1111",
+    "1111/1111",
+    "1111/1111",
+    "1111/1111",
+    "1111/1111",
+    "1111/1111",
+    "0000/0000",
+    "0000/0000",
+    "1111/1111",
+    "1011/1011",
+    "1011/1011",
+    "1011/1011",
+    "1011/1011",
+    "1111/1111",
+    "0000/0000",
+    "1111/1111",
+    "0111/0111",
+    "1110/1110",
+    "annulus 0,0,0,0 0,0,0,255"
+  ],
+  "negativeDrawImage": [
+    "255,0,0,255 | 0,0,255,255",
+    "255,0,0,255 | 0,0,255,255",
+    "255,0,0,255 | 0,0,255,255",
+    "255,0,0,255 | 0,0,255,255",
+    "255,0,0,255 | 0,0,255,255",
+    "255,0,0,255 | 255,0,0,255"
+  ],
+  "putClip": [
+    "255,0,0,128 255,0,0,128",
+    "255,0,0,128 255,0,0,128"
+  ],
+  "opaque": [
+    "source-over 100,50,153,255 200,100,50,255",
+    "destination-out 100,50,25,255 200,100,50,255",
+    "destination-in 100,50,25,255 0,0,0,255",
+    "source-in 0,0,128,255 0,0,0,255",
+    "source-out 0,0,0,255 0,0,0,255",
+    "destination-atop 100,50,25,255 0,0,0,255",
+    "xor 100,50,25,255 200,100,50,255",
+    "copy 0,0,128,255 0,0,0,255",
+    "destination-over 200,100,50,255 200,100,50,255",
+    "source-atop 100,50,153,255 200,100,50,255",
+    "multiply 100,50,50,255 200,100,50,255",
+    "lighter 200,100,178,255 200,100,50,255",
+    "image-copy 0,128,0,255 0,0,0,255"
+  ],
+  "zeroGradient": [
+    "fillRect 0",
+    "fill 0",
+    "stroke 0",
+    "strokeRect 0",
+    "fillText 0",
+    "strokeText 0"
+  ],
+  "singular": [
+    "0,0,0,255 0,0,0,0",
+    "0,0,0,255 0,0,0,0",
+    "0,0,0,255 0,0,0,0",
+    "0,0,0,0 0,0,0,0",
+    "0,0,0,255 0,0,0,0",
+    "0,0,0,0 0,0,0,0",
+    "0,0,0,0 0,0,0,0",
+    "0,0,0,116 0,0,0,0"
+  ],
+  "prune": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    280,
+    352,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    300,
+    400,
+    "miter 200",
+    "miter 200",
+    "round 276",
+    "round 276",
+    "bevel 200",
+    "bevel 200",
+    0
+  ],
+  "edges": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+  ],
+  "imageData": [
+    true,
+    true,
+    8,
+    4,
+    2,
+    "200,0,0,255",
+    "200,100,0,255",
+    true,
+    0,
+    4,
+    "InvalidStateError",
+    "ok"
+  ],
+  "detachedBitmap": "InvalidStateError",
+  "detachedOwn": "InvalidStateError: Failed to execute 'putImageData' on 'CanvasRenderingContext2D': The source data has been detached.",
+  "transfer": [
+    0,
+    0,
+    4,
+    2,
+    true,
+    0,
+    "DataCloneError",
+    0,
+    0,
+    30,
+    20,
+    true,
+    "DataCloneError",
+    "InvalidStateError",
+    "InvalidStateError",
+    3,
+    "DataCloneError",
+    0,
+    7,
+    8
+  ],
+  "convertNoContext": "InvalidStateError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': The OffscreenCanvas has no rendering context.",
+  "colorSpace": [
+    "#f00 display-p3 234,51,35,255 display-p3 234,51,35,255 255,0,0,255 255,0,0,255 234,51,35,255",
+    "#0f0 display-p3 117,251,76,255 display-p3 117,251,76,255 2,255,0,255 2,255,0,255 117,251,76,255",
+    "#00f display-p3 0,0,245,255 display-p3 0,0,245,255 0,0,255,255 0,0,255,255 0,0,245,255",
+    "#808080 display-p3 128,128,128,255 display-p3 128,128,128,255 128,128,128,255 128,128,128,255 128,128,128,255",
+    "rgb(200, 100, 50) display-p3 187,105,62,255 display-p3 187,105,62,255 200,100,50,255 200,100,50,255 187,105,62,255",
+    "rgba(255, 0, 0, 0.5) display-p3 234,51,35,128 display-p3 233,52,36,128 254,4,2,128 255,0,0,128 233,52,36,128"
+  ],
+  "float16": [
+    "Float16Array",
+    8,
+    "rgba-float16",
+    "Float16Array",
+    "1,0.501953125,0,1",
+    "128,255,0,255",
+    "0,0,255,128",
+    "Float16Array"
+  ],
+  "emoji": [
+    {
+      "text": "😀",
+      "font": "40px sans-serif",
+      "w": 40,
+      "l": 1,
+      "rr": 42,
+      "a": 37,
+      "d": 6,
+      "n": 1064,
+      "coloured": 1056,
+      "box": [
+        7,
+        22,
+        43,
+        58
+      ]
+    },
+    {
+      "text": "😀",
+      "font": "16px Helvetica",
+      "w": 20,
+      "l": 1,
+      "rr": 21,
+      "a": 17,
+      "d": 5,
+      "n": 276,
+      "coloured": 276,
+      "box": [
+        6,
+        40,
+        23,
+        57
+      ]
+    },
+    {
+      "text": "❤️",
+      "font": "40px sans-serif",
+      "w": 40,
+      "l": 1,
+      "rr": 42,
+      "a": 37,
+      "d": 6,
+      "n": 980,
+      "coloured": 973,
+      "box": [
+        6,
+        22,
+        43,
+        59
+      ]
+    },
+    {
+      "text": "🇺🇸",
+      "font": "40px sans-serif",
+      "w": 40,
+      "l": 1,
+      "rr": 42,
+      "a": 37,
+      "d": 6,
+      "n": 835,
+      "coloured": 785,
+      "box": [
+        7,
+        27,
+        42,
+        52
+      ]
+    },
+    {
+      "text": "a😀b",
+      "font": "40px Helvetica",
+      "w": 84.4921875,
+      "l": -1.6015625,
+      "rr": 82.96875,
+      "a": 37,
+      "d": 6,
+      "n": 1636,
+      "coloured": 1056,
+      "box": [
+        6,
+        22,
+        87,
+        58
+      ]
+    },
+    {
+      "text": "👨‍👩‍👧",
+      "font": "40px sans-serif",
+      "w": 40,
+      "l": 1,
+      "rr": 42,
+      "a": 37,
+      "d": 6,
+      "n": 1536,
+      "coloured": 1040,
+      "box": [
+        5,
+        20,
+        44,
+        59
+      ]
+    }
+  ],
+  "maxWidth": [
+    "Infinity nothing",
+    "-Infinity nothing",
+    "NaN nothing",
+    "0 nothing",
+    "-1 nothing",
+    "1e+300 drawn"
+  ]
+}
