@@ -10,6 +10,7 @@
 #include "base/event_loop.h"
 #include "dom/events/create_event.h"
 #include "dom/execution_context.h"
+#include "url/url.h"
 #include "webapi/stubs/device_events.h"
 
 namespace web::webapi {
@@ -144,28 +145,87 @@ RefPtr<Promise> Permissions::queryName(const String& name, bool userVisibleOnly,
 
 RefPtr<Geolocation> Geolocation::create(dom::ExecutionContext& context) {
   auto g = makeRef<Geolocation>();
-  g->context_ = &context;
+  if (!context.isContextDestroyed()) {
+    g->context_ = &context;
+    context.addContextDestroyedObserver(g.get());
+  }
   return g;
+}
+
+Geolocation::~Geolocation() {
+  if (context_) context_->removeContextDestroyedObserver(this);
+}
+
+void Geolocation::contextDestroyed(dom::ExecutionContext&) {
+  context_ = nullptr;
+  pendingWatches_.clear();
 }
 
 // Geolocation §6.4 "call back with error": queued as a task, PERMISSION_DENIED. Chrome refuses insecure origins with
 // the same code and a different message before it consults the permission.
-void Geolocation::getCurrentPosition(RefPtr<PositionErrorCallback> errorCallback) {
-  if (!errorCallback || !context_) return;
+void Geolocation::deny(long watchId, RefPtr<PositionErrorCallback> errorCallback) {
   const char* message = context_->isSecureContext() ? "User denied Geolocation"
-                                                   : "Only secure origins are allowed (see: https://goo.gl/Y0ZkNV).";
+                                                    : "Only secure origins are allowed (see: https://goo.gl/Y0ZkNV).";
   context_->eventLoop().postTask(
       TaskSource::UserInteraction,
-      [errorCallback, message] { errorCallback->call(makeRef<GeolocationPositionError>(1, String(message))); },
+      [self = RefPtr<Geolocation>(this), watchId, errorCallback, message] {
+        if (watchId != 0 && self->pendingWatches_.erase(watchId) == 0) return;  // cleared before the task ran
+        errorCallback->call(makeRef<GeolocationPositionError>(1, String(message)));
+      },
       &context_->taskGroup());
 }
 
-long Geolocation::watchPosition(RefPtr<PositionErrorCallback> errorCallback) {
-  getCurrentPosition(std::move(errorCallback));
-  return nextWatchId_++;
+void Geolocation::getCurrentPosition(RefPtr<PositionErrorCallback> errorCallback) {
+  if (errorCallback && context_) deny(0, std::move(errorCallback));
 }
 
-RefPtr<Promise> Notification::requestPermission() { return Promise::resolved(PromiseValue(String("denied"))); }
+long Geolocation::watchPosition(RefPtr<PositionErrorCallback> errorCallback) {
+  long id = nextWatchId_++;
+  if (errorCallback && context_) {
+    pendingWatches_.insert(id);
+    deny(id, std::move(errorCallback));
+  }
+  return id;
+}
+
+// Notifications §4 "new Notification()": the options' URLs resolve against the context's base URL (a failed parse is
+// the empty string); the permission is not "granted", so a task fires "error" at the object and nothing is shown.
+RefPtr<Notification> Notification::create(dom::ExecutionContext& context, const String& title,
+                                          NotificationOptions options) {
+  if (!options.icon.isEmpty()) {
+    url::URL icon = url::URL::parse(StringView(options.icon), &context.baseURL());
+    options.icon = icon.isValid() ? String::fromUtf8(icon.serialize()) : String::emptyString();
+  }
+  RefPtr<Notification> n = adoptRef(new Notification(title, std::move(options)));
+  if (!context.isContextDestroyed()) {
+    n->errorPending_ = true;
+    context.eventLoop().postTask(
+        TaskSource::UserInteraction,
+        [n] {
+          n->errorPending_ = false;
+          n->dispatchSimpleEvent(AtomicString("error"));
+        },
+        &context.taskGroup());
+  }
+  return n;
+}
+
+// Notifications §4.2 requestPermission(): the deprecated callback runs before the promise's reactions (Chrome 159).
+RefPtr<Promise> Notification::requestPermission(dom::ExecutionContext* context,
+                                                RefPtr<NotificationPermissionCallback> callback) {
+  if (!callback || !context || context->isContextDestroyed()) {
+    return Promise::resolved(PromiseValue(String("denied")));
+  }
+  RefPtr<Promise> promise = Promise::create();
+  context->eventLoop().postTask(
+      TaskSource::UserInteraction,
+      [promise, callback] {
+        callback->call(String("denied"));
+        promise->resolve(PromiseValue(String("denied")));
+      },
+      &context->taskGroup());
+  return promise;
+}
 
 RefPtr<Promise> Clipboard::readText() {
   return rejected(DOMExceptionCode::NotAllowedError, "Failed to execute 'readText' on 'Clipboard': Read permission denied.");

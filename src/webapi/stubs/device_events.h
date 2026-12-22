@@ -1,6 +1,6 @@
 // DeviceOrientationEvent (Device Orientation §4.1) and DeviceMotionEvent (Device Orientation §4.2): real Events with
-// the sensor members that a sensorless device reports as null (Chrome 159 headless). Created through createEvent
-// (DOM §4.5) after registerDeviceEventInterfaces(). Owner: webapi-device-stubs.
+// the sensor members that a sensorless device reports as null (Chrome 159 headless). Created by the constructors and
+// through createEvent (DOM §4.5) after registerDeviceEventInterfaces(). Owner: webapi-device-stubs.
 #pragma once
 
 #include <optional>
@@ -69,21 +69,21 @@ class DeviceMotionEvent final : public dom::Event {
   struct Init : dom::EventInit {
     RefPtr<DeviceMotionEventAcceleration> acceleration, accelerationIncludingGravity;
     RefPtr<DeviceMotionEventRotationRate> rotationRate;
-    std::optional<double> interval;
+    double interval = 0;
   };
   DeviceMotionEvent(const AtomicString& type, const Init& init);
   explicit DeviceMotionEvent(const AtomicString& type) : DeviceMotionEvent(type, Init{}) {}
-  // Nullable interface members: a sensorless device reports null, so these are always null for created events.
+  // Nullable interface members: a sensorless device reports null, so these are null for createEvent() events.
   RefPtr<DeviceMotionEventAcceleration> acceleration() const { return acceleration_; }
   RefPtr<DeviceMotionEventAcceleration> accelerationIncludingGravity() const { return accelerationIncludingGravity_; }
   RefPtr<DeviceMotionEventRotationRate> rotationRate() const { return rotationRate_; }
-  std::optional<double> interval() const { return interval_; }
+  double interval() const { return interval_; }
   const char* interfaceName() const override { return "DeviceMotionEvent"; }
 
  private:
   RefPtr<DeviceMotionEventAcceleration> acceleration_, accelerationIncludingGravity_;
   RefPtr<DeviceMotionEventRotationRate> rotationRate_;
-  std::optional<double> interval_;
+  double interval_ = 0;
 };
 
 }  // namespace web::webapi

@@ -20,11 +20,9 @@
    "class": "web::webapi::PermissionStatus",
    "members": {
     "state": {},
-    "name": {}
-   },
-   "unimplemented": [
-    "onchange"
-   ]
+    "name": {},
+    "onchange": {}
+   }
   },
   "Geolocation": {
    "idl": [
@@ -74,39 +72,21 @@
     "maxActions": {
      "static": true
     },
-    "onclick": {
-     "hidden": true
-    },
-    "onshow": {
-     "hidden": true
-    },
-    "onerror": {
-     "hidden": true
-    },
-    "onclose": {
-     "hidden": true
-    },
-    "dir": {
-     "hidden": true
-    },
-    "lang": {
-     "hidden": true
-    },
-    "body": {
-     "hidden": true
-    },
+    "onclick": {},
+    "onshow": {},
+    "onerror": {},
+    "onclose": {},
+    "dir": {},
+    "lang": {},
+    "body": {},
     "navigate": {
      "hidden": true
     },
-    "tag": {
-     "hidden": true
-    },
+    "tag": {},
     "image": {
      "hidden": true
     },
-    "icon": {
-     "hidden": true
-    },
+    "icon": {},
     "badge": {
      "hidden": true
     },
@@ -131,9 +111,7 @@
     "actions": {
      "hidden": true
     },
-    "close": {
-     "hidden": true
-    }
+    "close": {}
    }
   },
   "Clipboard": {
@@ -165,11 +143,9 @@
     "unlock": {},
     "lock": {
      "custom": true
-    }
-   },
-   "unimplemented": [
-    "onchange"
-   ]
+    },
+    "onchange": {}
+   }
   },
   "DeviceOrientationEvent": {
    "idl": [
@@ -203,9 +179,7 @@
     "acceleration": {},
     "accelerationIncludingGravity": {},
     "rotationRate": {},
-    "interval": {
-     "hidden": true
-    },
+    "interval": {},
     "requestPermission": {
      "hidden": true
     }
@@ -279,12 +253,22 @@
   },
   "Document": {
    "idl": [
-    "fullscreen.idl"
+    "fullscreen.idl",
+    "pointerlock.idl"
    ],
    "header": "webapi/stubs/stubs.h",
    "freeFunctions": "web::webapi",
    "members": {
     "exitFullscreen": {
+     "custom": true
+    },
+    "exitPointerLock": {
+     "custom": true
+    },
+    "fullscreen": {
+     "custom": true
+    },
+    "fullscreenEnabled": {
      "custom": true
     }
    }
@@ -303,6 +287,15 @@
   }
  },
  "enums": {
+  "NotificationDirection": {
+   "header": "webapi/stubs/stubs.h",
+   "enum": "web::webapi::NotificationDirection",
+   "values": {
+    "auto": "Auto",
+    "ltr": "Ltr",
+    "rtl": "Rtl"
+   }
+  },
   "PermissionState": {
    "header": "webapi/stubs/stubs.h",
    "enum": "web::webapi::PermissionState",

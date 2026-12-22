@@ -4,22 +4,28 @@
 //     state being "denied" in an insecure context (except storage-access, "prompt");
 //     names Chrome does not accept reject TypeError, and push without userVisibleOnly rejects NotSupportedError;
 //   Geolocation -> GeolocationPositionError code 1 (PERMISSION_DENIED) delivered on a task;
-//   Notification "denied", maxActions 2, constructible (no notification is shown);
+//   Notification "denied", maxActions 2, constructible: nothing is shown and, as in Chrome, an "error" event is queued
+//     because the permission is not granted; requestPermission also calls the legacy callback;
 //   navigator.vibrate -> false; navigator.clipboard exists only in secure contexts (Clipboard API §5.1);
 //   Clipboard.readText/read reject NotAllowedError; writeText goes through the installed clipboard hook;
 //   Element.requestFullscreen rejects TypeError, Document.exitFullscreen rejects TypeError, fullscreenElement is null;
+//   document.fullscreen false, fullscreenEnabled true where there is a browsing context, exitPointerLock() a no-op;
 //   requestPointerLock rejects NotAllowedError (Pointer Lock §3.1); screen.orientation: landscape-primary, angle 0,
 //   lock() rejects NotSupportedError (Screen Orientation §4.3), unlock() is a no-op;
-//   DeviceMotionEvent / DeviceOrientationEvent are real Events whose sensor members are null (no sensors).
+//   DeviceMotionEvent / DeviceOrientationEvent are real Events; with no sensors, the members of a created event are
+//     null (interval 0) and a constructed one reports its init dictionary.
+// Behaviour of the members: members.chrome.json.
 // Owner: webapi-device-stubs. The JS bindings are in stubs_bindings.cpp; createEvent factories are registered by
 // registerDeviceEventInterfaces(), which runs from a static initializer in stubs.cpp and may be called again.
 #pragma once
 
 #include <functional>
 #include <optional>
+#include <set>
 
 #include "base/event_loop.h"
 #include "dom/execution_context.h"
+#include "html/event_handlers.h"
 #include "webapi/webapi_types.h"
 
 namespace web::webapi {
@@ -40,10 +46,22 @@ class PermissionStatus final : public dom::EventTarget {
   PermissionState state() const { return state_; }
   const String& name() const { return name_; }
 
+  // onchange is accepted and stored; the state of a stub permission never changes, so nothing fires it.
+  dom::EventListener* attributeEventHandler(const AtomicString& type) override { return handlers_.get(type); }
+  void setAttributeEventHandler(const AtomicString& type, RefPtr<dom::EventListener> listener) {
+    handlers_.set(this, type, std::move(listener));
+  }
+  HTML_DECLARE_EVENT_HANDLER_ACCESSOR(change)
+  void traceJS(JSTracer& tracer) const override {
+    dom::EventTarget::traceJS(tracer);
+    handlers_.trace(tracer);
+  }
+
  private:
   PermissionStatus(String name, PermissionState state) : name_(std::move(name)), state_(state) {}
   String name_;
   PermissionState state_;
+  html::EventHandlerMap handlers_;
 };
 
 // Permissions §5.1 query(permissionDesc). The descriptor is read by the custom binding (stubs_bindings.cpp), which
@@ -79,40 +97,96 @@ class PositionErrorCallback : public RefCounted<PositionErrorCallback> {
   virtual void call(RefPtr<GeolocationPositionError> error) = 0;
 };
 
-// Geolocation API §5: every request calls the error callback with PERMISSION_DENIED (code 1) on a task.
-class Geolocation final : public RefCounted<Geolocation>, public ScriptWrappable {
+// Geolocation API §5: every request calls the error callback with PERMISSION_DENIED (code 1) on a task. A request
+// made after the context is destroyed (a detached document) is ignored.
+class Geolocation final : public RefCounted<Geolocation>,
+                          public ScriptWrappable,
+                          public dom::ContextDestroyedObserver {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
   static RefPtr<Geolocation> create(dom::ExecutionContext& context);
+  ~Geolocation() override;
   void getCurrentPosition(RefPtr<PositionErrorCallback> errorCallback);
   long watchPosition(RefPtr<PositionErrorCallback> errorCallback);
-  void clearWatch(long) {}
+  // §5.3 clearWatch(): the watch's queued callback no longer runs.
+  void clearWatch(long watchId) { pendingWatches_.erase(watchId); }
+  void contextDestroyed(dom::ExecutionContext&) override;
 
  private:
-  dom::ExecutionContext* context_ = nullptr;
+  // Queues the denial for one request; watchId 0 is a one-shot request.
+  void deny(long watchId, RefPtr<PositionErrorCallback> errorCallback);
+
+  dom::ExecutionContext* context_ = nullptr;  // null once destroyed
   long nextWatchId_ = 1;
+  std::set<long> pendingWatches_;  // watches whose callback is queued and not cleared
 };
 
 // Notifications API §4 NotificationPermission.
 enum class NotificationPermission : uint8_t { Default, Granted, Denied };
 
-// Notifications API §4: permission is always "denied"; the constructor succeeds and shows nothing (Chrome 159).
+// Notifications API §2 NotificationDirection.
+enum class NotificationDirection : uint8_t { Auto, Ltr, Rtl };
+
+// The NotificationOptions members this stub reports back (the others are ignored).
+struct NotificationOptions {
+  String body = String::emptyString();
+  NotificationDirection dir = NotificationDirection::Auto;
+  String lang = String::emptyString();
+  String tag = String::emptyString();
+  String icon = String::emptyString();  // as given; create() resolves it against the context's base URL
+};
+
+// Notifications API §4 NotificationPermissionCallback, as a native callback (the JS adapter is in stubs_bindings.cpp).
+class NotificationPermissionCallback : public RefCounted<NotificationPermissionCallback> {
+ public:
+  virtual ~NotificationPermissionCallback() = default;
+  virtual void call(const String& permission) = 0;
+};
+
+// Notifications API §4: permission is always "denied"; the constructor succeeds, shows nothing and queues the "error"
+// event of the "not granted" step (Chrome 159). close() has nothing to close.
 class Notification final : public dom::EventTarget {
   DEFINE_WRAPPERTYPEINFO();
 
  public:
-  static RefPtr<Notification> create(dom::ExecutionContext&, const String& title) {
-    return adoptRef(new Notification(title));
-  }
+  static RefPtr<Notification> create(dom::ExecutionContext& context, const String& title,
+                                     NotificationOptions options = {});
   const String& title() const { return title_; }
+  const String& body() const { return options_.body; }
+  NotificationDirection dir() const { return options_.dir; }
+  const String& lang() const { return options_.lang; }
+  const String& tag() const { return options_.tag; }
+  const String& icon() const { return options_.icon; }
+  void close() {}
   static NotificationPermission permission() { return NotificationPermission::Denied; }
-  static RefPtr<Promise> requestPermission();
+  // Resolves "denied". With a legacy callback, a task calls it first and then resolves the promise.
+  static RefPtr<Promise> requestPermission(dom::ExecutionContext* context = nullptr,
+                                           RefPtr<NotificationPermissionCallback> callback = nullptr);
   static unsigned long maxActions() { return 2; }
 
+  dom::EventListener* attributeEventHandler(const AtomicString& type) override { return handlers_.get(type); }
+  void setAttributeEventHandler(const AtomicString& type, RefPtr<dom::EventListener> listener) {
+    handlers_.set(this, type, std::move(listener));
+  }
+  HTML_DECLARE_EVENT_HANDLER_ACCESSOR(click)
+  HTML_DECLARE_EVENT_HANDLER_ACCESSOR(show)
+  HTML_DECLARE_EVENT_HANDLER_ACCESSOR(error)
+  HTML_DECLARE_EVENT_HANDLER_ACCESSOR(close)
+  void traceJS(JSTracer& tracer) const override {
+    dom::EventTarget::traceJS(tracer);
+    handlers_.trace(tracer);
+  }
+  // The wrapper (and so its listeners) stays alive until the queued "error" event has been dispatched.
+  bool mayHavePendingActivity() const override { return true; }
+  bool hasPendingActivity() const override { return errorPending_; }
+
  private:
-  explicit Notification(String title) : title_(std::move(title)) {}
+  Notification(String title, NotificationOptions options) : title_(std::move(title)), options_(std::move(options)) {}
   String title_;
+  NotificationOptions options_;
+  html::EventHandlerMap handlers_;
+  bool errorPending_ = false;
 };
 
 // Clipboard API §5: the object exists only in secure contexts (navigator.clipboard is [SecureContext]).
@@ -122,10 +196,10 @@ class Clipboard final : public dom::EventTarget {
  public:
   static RefPtr<Clipboard> create() { return adoptRef(new Clipboard()); }
   RefPtr<Promise> readText();                // rejects NotAllowedError
-  RefPtr<Promise> writeText(const String&);  // through the installed clipboard hook
+  RefPtr<Promise> writeText(const String&);  // through the installed clipboard hook, else rejects NotAllowedError
   RefPtr<Promise> read();                    // rejects NotAllowedError
   RefPtr<Promise> write(bool hasItems);      // resolves for an empty item list; ClipboardItem is not implemented
-  // Installed by the browser (status-w4) to Editor::setClipboardText; without a hook writeText drops the text.
+  // To be installed by the browser (status-w4) with Editor::setClipboardText; without a hook writeText rejects.
   static void setWriteHook(std::function<void(const String&)> hook);
 
  private:
@@ -159,8 +233,20 @@ class ScreenOrientation final : public dom::EventTarget {
   void unlock() {}
   static bool isOrientationLockType(StringView value);
 
+  // onchange is accepted and stored; the orientation never changes.
+  dom::EventListener* attributeEventHandler(const AtomicString& type) override { return handlers_.get(type); }
+  void setAttributeEventHandler(const AtomicString& type, RefPtr<dom::EventListener> listener) {
+    handlers_.set(this, type, std::move(listener));
+  }
+  HTML_DECLARE_EVENT_HANDLER_ACCESSOR(change)
+  void traceJS(JSTracer& tracer) const override {
+    dom::EventTarget::traceJS(tracer);
+    handlers_.trace(tracer);
+  }
+
  private:
   ScreenOrientation() = default;
+  html::EventHandlerMap handlers_;
 };
 RefPtr<Promise> rejectOrientationLock();
 
