@@ -220,9 +220,14 @@ RefPtr<const gfx::Bitmap> BaseRenderingContext2D::currentBitmap() const {
   return cache_;
 }
 
-// The canvas element's colour is only looked up (a style computation) when the text can refer to it.
-gfx::Color BaseRenderingContext2D::currentColorFor(const String& text) const {
-  return text.toLowerASCII().contains(u"current") ? currentColor() : gfx::Color::black();
+// The canvas element's colour is only looked up when the text can refer to it. A plain `currentcolor` keeps the
+// declared colour's own serialization (oklch() stays oklch(), as in Chrome).
+std::optional<ParsedCanvasColor> BaseRenderingContext2D::parseColor(const String& text) const {
+  const String lower = text.toLowerASCII();
+  if (!lower.contains(u"current")) return parseCanvasColor(text, gfx::Color::black());
+  std::optional<ParsedCanvasColor> own = currentColor();
+  if (own && lower.stripWhitespace() == "currentcolor") return own;
+  return parseCanvasColor(text, own ? own->color : gfx::Color::black());
 }
 
 // --- state ---------------------------------------------------------------------------------------------------------
@@ -296,6 +301,7 @@ void BaseRenderingContext2D::scale(double x, double y) {
   if (!ready() || frozen_ || !allFinite(x, y)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->concatTransform(gfx::AffineTransform::scaling(x, y));
+  state_.current().raster.concat(x, 0, 0, y);
   ctmChanged(old, false);
 }
 
@@ -303,6 +309,7 @@ void BaseRenderingContext2D::rotate(double angle) {
   if (!ready() || frozen_ || !allFinite(angle)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->concatTransform(gfx::AffineTransform::rotation(angle));
+  state_.current().raster.rotate(angle);
   ctmChanged(old, false);
 }
 
@@ -317,6 +324,7 @@ void BaseRenderingContext2D::transform(double a, double b, double c, double d, d
   if (!ready() || frozen_ || !allFinite(a, b, c, d, e, f)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->concatTransform(gfx::AffineTransform(a, b, c, d, e, f));
+  state_.current().raster.concat(a, b, c, d);
   ctmChanged(old, false);
 }
 
@@ -324,6 +332,7 @@ void BaseRenderingContext2D::setTransform(double a, double b, double c, double d
   if (!ready() || !allFinite(a, b, c, d, e, f)) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->setTransform(gfx::AffineTransform(a, b, c, d, e, f));
+  state_.current().raster = {static_cast<float>(a), static_cast<float>(b), static_cast<float>(c), static_cast<float>(d)};
   ctmChanged(old, true);
 }
 
@@ -333,6 +342,10 @@ void BaseRenderingContext2D::setTransform(const dom::DOMMatrix2DInit& init, Exce
   if (!t || !ready()) return;  // a non-finite member: the call does nothing (§4.12.5.1.3)
   const gfx::AffineTransform old = ext_->transform();
   ext_->setTransform(*t);
+  // Chrome's DOMMatrix has exact zeros at quarter turns; ours keeps cos(pi/2) = 6e-17 (new DOMMatrix().rotate(90)).
+  // One difference follows: setTransform(getTransform()) after rotate(Math.PI / 2) stays unantialiased here.
+  auto exactZero = [](double v) { return std::fabs(v) <= 1e-15 ? 0.0f : static_cast<float>(v); };
+  state_.current().raster = {exactZero(t->a), exactZero(t->b), exactZero(t->c), exactZero(t->d)};
   ctmChanged(old, true);
 }
 
@@ -340,6 +353,7 @@ void BaseRenderingContext2D::resetTransform() {
   if (!ready()) return;
   const gfx::AffineTransform old = ext_->transform();
   ext_->setTransform(gfx::AffineTransform());
+  state_.current().raster = {};
   ctmChanged(old, true);
 }
 
@@ -376,7 +390,7 @@ void BaseRenderingContext2D::setGlobalCompositeOperation(const String& op) {
 
 void BaseRenderingContext2D::setStyle(FillStrokeStyle& style, gfx::Color& color, FillStrokeStyle value) {
   if (const String* text = std::get_if<String>(&value)) {
-    std::optional<ParsedCanvasColor> parsed = parseCanvasColor(*text, currentColorFor(*text));
+    std::optional<ParsedCanvasColor> parsed = parseColor(*text);
     if (!parsed) return;  // an unparsable colour leaves the style unchanged (§4.12.5.1.5)
     color = parsed->color;
     style = parsed->serialized;
@@ -426,7 +440,7 @@ void BaseRenderingContext2D::setShadowOffsetY(double v) { if (allFinite(v)) stat
 void BaseRenderingContext2D::setShadowBlur(double v) { if (allFinite(v) && v >= 0) state_.current().shadowBlur = v; }
 
 void BaseRenderingContext2D::setShadowColor(const String& color) {
-  if (std::optional<ParsedCanvasColor> c = parseCanvasColor(color, currentColorFor(color))) {
+  if (std::optional<ParsedCanvasColor> c = parseColor(color)) {
     state_.current().shadowColor = c->color;
     state_.current().shadowColorText = c->serialized;
   }
@@ -434,7 +448,7 @@ void BaseRenderingContext2D::setShadowColor(const String& color) {
 
 std::optional<ParsedCanvasFilter> BaseRenderingContext2D::parseFilter(const String& text) const {
   const std::unique_ptr<css::CalcResolver> lengths = canvasLengthResolver(*this, effectiveCanvasFont(state_.current()), 1);
-  return parseCanvasFilter(text, *lengths, currentColorFor(text));
+  return parseCanvasFilter(text, *lengths, gfx::Color::black());  // Chrome: currentcolor in a canvas filter is black
 }
 
 void BaseRenderingContext2D::setFilter(const String& text) {
@@ -872,7 +886,8 @@ void BaseRenderingContext2D::drawImageResolved(const ResolvedImageSource& input,
     // Source rectangles are in CSS px of the image; the bitmap of a high-density <img> has more pixels.
     const float px = source.bitmap->width() / source.width, py = source.bitmap->height() / source.height;
     const gfx::Rect pixels(clipped.x * px, clipped.y * py, clipped.width * px, clipped.height * py);
-    const ImagePlacement placed = placeImage(ext_->transform(), source.bitmap, d, pixels, sampling);
+    const gfx::AffineTransform transform = state_.current().raster.straighten(ext_->transform());
+    const ImagePlacement placed = placeImage(transform, source.bitmap, d, pixels, sampling);
     paintShape(placed.cover, [&](gfx::ExtCanvas& c) {
       if (clearing_) return c.fillRect(placed.cover, gfx::Color::black());
       if (!placed.clip) return c.drawBitmap(*placed.bitmap, placed.dest, placed.source, sampling);

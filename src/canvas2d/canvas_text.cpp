@@ -758,22 +758,34 @@ void contrastFor(gfx::Color fill, float& gamma, float& emboldenPerEm) {
 
 // Chrome draws stroked glyphs as coverage masks too, and there a luminance-keyed mask gamma thins dark text: coverage c
 // becomes k c + (1 - k) c^5 (fitted to Chrome's ink at 12 to 100 px; glyphs over 256 px are drawn as paths, without it).
+// Skia quantizes the luminance to four levels, so red strokes as heavy as black and yellow as light as white
+// (tests/probes/canvas2d/review3.chrome.json "textWeight").
 constexpr float kMaxMaskFontSize = 256;
 float strokeLinearShare(gfx::Color color) {
-  struct Point {
-    float luminance, k;
-  };
-  constexpr Point kPoints[] = {{0.0f, 0.5f}, {0.4f, 0.62f}, {0.6f, 0.8f}, {0.8f, 1.0f}, {1.0f, 1.0f}};
+  constexpr float kShares[] = {0.5f, 0.63f, 0.8f, 1.0f};
   const float l = std::clamp(0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b, 0.0f, 1.0f);
-  size_t i = 0;
-  while (i + 2 < std::size(kPoints) && l > kPoints[i + 1].luminance) ++i;
-  const float t = std::clamp((l - kPoints[i].luminance) / (kPoints[i + 1].luminance - kPoints[i].luminance), 0.0f, 1.0f);
-  return kPoints[i].k + (kPoints[i + 1].k - kPoints[i].k) * t;
+  return kShares[std::min(3, static_cast<int>(l * 4))];
 }
 
-// Strokes `draws` in a solid colour with the coverage adjusted by `k` (strokeLinearShare); false (nothing drawn) when the area is too
-// large for an offscreen mask.
-bool strokeGlyphsAdjusted(gfx::ExtCanvas& canvas, const std::vector<gfx::ExtCanvas::GlyphDraw>& draws, gfx::Color color,
+// The colour Skia keys its glyph mask gamma on: a solid paint's own, a gradient's average stop (asLuminanceColor), and
+// a middle gray for a pattern.
+gfx::Color luminanceColorOf(const gfx::Paint& paint) {
+  if (paint.kind == gfx::Paint::Kind::Solid) return paint.color;
+  const gfx::Color gray = gfx::Color::fromRGBA8(153, 153, 153, 255);
+  if (paint.kind != gfx::Paint::Kind::Gradient || !paint.gradient || paint.gradient->stops.empty()) return gray;
+  float r = 0, g = 0, b = 0;
+  for (const gfx::ColorStop& stop : paint.gradient->stops) {
+    r += stop.color.r;
+    g += stop.color.g;
+    b += stop.color.b;
+  }
+  const float n = static_cast<float>(paint.gradient->stops.size());
+  return gfx::Color(r / n, g / n, b / n, 1);
+}
+
+// Strokes `draws` with the coverage adjusted by `k` (strokeLinearShare); false (nothing drawn) when the area is too
+// large for offscreen bitmaps.
+bool strokeGlyphsAdjusted(gfx::ExtCanvas& canvas, const std::vector<gfx::ExtCanvas::GlyphDraw>& draws, const gfx::Paint& paint,
                           const gfx::StrokeStyle& stroke, float k) {
   gfx::Rect bounds;
   bool first = true;
@@ -801,19 +813,30 @@ bool strokeGlyphsAdjusted(gfx::ExtCanvas& canvas, const std::vector<gfx::ExtCanv
   uint8_t table[256];
   for (int i = 0; i < 256; ++i) {
     const float c = i / 255.0f;
-    table[i] = static_cast<uint8_t>(std::lround(255 * (k * c + (1 - k) * c * c * c * c * c) * color.a));
+    table[i] = static_cast<uint8_t>(std::lround(255 * (k * c + (1 - k) * c * c * c * c * c)));
   }
-  uint8_t* p = pixels->data();
-  const uint8_t red = color.r8(), green = color.g8(), blue = color.b8();
-  for (size_t i = 0, n = static_cast<size_t>(pixels->width()) * pixels->height(); i < n; ++i, p += 4) {
-    p[0] = red;
-    p[1] = green;
-    p[2] = blue;
-    p[3] = table[p[3]];
+  // The paint over the same pixels (its gradient and pattern coordinates are in the target's device space); the adjusted
+  // coverage then scales its alpha.
+  gfx::Paint shifted = paint;
+  const gfx::AffineTransform toSurface = gfx::AffineTransform::translation(-r.x, -r.y);
+  if (paint.kind == gfx::Paint::Kind::Gradient && paint.gradient) {
+    gfx::Gradient gradient = *paint.gradient;
+    gradient.transform = toSurface * gradient.transform;
+    shifted.gradient = std::make_shared<const gfx::Gradient>(std::move(gradient));
   }
+  shifted.imageTransform = toSurface * paint.imageTransform;
+  ::Canvas colors = ::Canvas::createVirtual(r.width, r.height);
+  colors.clear(::Color{0, 0, 0, 0});
+  gfx::ExtCanvas fill(colors);
+  fill.fillRect(gfx::Rect(0, 0, static_cast<float>(r.width), static_cast<float>(r.height)), shifted);
+  RefPtr<gfx::Bitmap> painted = fill.readPixels(gfx::IntRect(0, 0, r.width, r.height));
+  const uint8_t* p = pixels->data();
+  uint8_t* q = painted->data();
+  for (size_t i = 0, n = static_cast<size_t>(pixels->width()) * pixels->height(); i < n; ++i, p += 4, q += 4)
+    q[3] = static_cast<uint8_t>((q[3] * table[p[3]] + 127) / 255);
   canvas.save();
   canvas.setTransform(gfx::AffineTransform());
-  canvas.drawBitmap(*pixels, gfx::Rect(static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.width), static_cast<float>(r.height)),
+  canvas.drawBitmap(*painted, gfx::Rect(static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.width), static_cast<float>(r.height)),
                     gfx::Rect(0, 0, static_cast<float>(r.width), static_cast<float>(r.height)), gfx::ImageSampling::Nearest);
   canvas.restore();
   return true;
@@ -855,24 +878,19 @@ void drawCanvasText(gfx::ExtCanvas& canvas, const CanvasTextLine& line, const Ca
     }
     if (draws.empty()) continue;
     if (stroke) {
-      const float k = paint.kind == gfx::Paint::Kind::Solid ? strokeLinearShare(paint.color) : 1;
-      if (k < 0.99f && font->size() * deviceScale <= kMaxMaskFontSize && strokeGlyphsAdjusted(canvas, draws, paint.color, *stroke, k))
+      const float k = strokeLinearShare(luminanceColorOf(paint));
+      if (k < 0.99f && font->size() * deviceScale <= kMaxMaskFontSize && strokeGlyphsAdjusted(canvas, draws, paint, *stroke, k))
         continue;
       canvas.strokeGlyphs(draws, paint, *stroke);
       continue;
     }
-    const bool solid = paint.kind == gfx::Paint::Kind::Solid;
-    if (solid) {
-      float gamma = 1, embolden = 0;
-      contrastFor(paint.color, gamma, embolden);
-      canvas.setTextContrast(gamma);
-      canvas.setTextEmbolden(embolden * font->size() * (std::isfinite(deviceScale) && deviceScale > 0 ? deviceScale : 1));
-    }
+    float gamma = 1, embolden = 0;
+    contrastFor(luminanceColorOf(paint), gamma, embolden);
+    canvas.setTextContrast(gamma);
+    canvas.setTextEmbolden(embolden * font->size() * (std::isfinite(deviceScale) && deviceScale > 0 ? deviceScale : 1));
     canvas.drawGlyphs(draws, paint);
-    if (solid) {
-      canvas.setTextContrast(1);
-      canvas.setTextEmbolden(0);
-    }
+    canvas.setTextContrast(1);
+    canvas.setTextEmbolden(0);
     if (font->syntheticBold()) {  // Skia's fake bold: the outline grows by syntheticBoldExtra() (less 0.43 px, as paint-text measured)
       const float extra = font->syntheticBoldExtra() - 0.43f;
       if (extra > 0) {

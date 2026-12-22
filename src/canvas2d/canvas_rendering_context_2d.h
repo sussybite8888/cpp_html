@@ -25,8 +25,8 @@ class CanvasRenderingContext2D final : public html::CanvasRenderingContext, publ
   // The context's wrapper keeps its canvas element alive (`ctx.canvas`), and the element's wrapper keeps the context's.
   const ScriptWrappable* wrapperOwner() const override { return &canvas_; }
 
-  // The canvas element's `color` (currentcolor), computed style and document, for colours and relative font units.
-  gfx::Color currentColor() const override;
+  // The canvas element's `color` declaration (currentcolor), computed style and document, for relative font units.
+  std::optional<ParsedCanvasColor> currentColor() const override;
   const style::ComputedStyle* elementStyle() const override;
   const dom::Document* hostDocument() const override;
   fonts::WebFontProvider* webFontProvider() const override;

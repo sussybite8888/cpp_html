@@ -137,6 +137,55 @@ test(function() {
   canvas.remove();
 }, 'currentcolor resolves against the canvas element');
 
+// Chrome reads only the inline `color` declaration of a connected canvas (review3.chrome.json "currentColor").
+test(function() {
+  var sheet = document.createElement('style');
+  sheet.textContent = 'body { color: #fff } .s { color: rgb(9, 8, 7) } .i { color: rgb(20, 30, 40) !important }';
+  document.head.appendChild(sheet);
+  function colors(setup, detached) {
+    var e = document.createElement('canvas');
+    setup(e);
+    if (!detached) document.body.appendChild(e);
+    var g = e.getContext('2d');
+    g.fillStyle = '#123';
+    g.fillStyle = 'currentcolor';
+    g.shadowColor = '#123';
+    g.shadowColor = ' CurrentColor ';
+    g.strokeStyle = '#123';
+    g.strokeStyle = 'color-mix(in srgb, currentcolor, currentcolor)';
+    var out = [g.fillStyle, g.shadowColor, g.strokeStyle];
+    e.remove();
+    return out;
+  }
+  var black = ['#000000', '#000000', 'color(srgb 0 0 0)'].join();
+  var none = {
+    inherited: function() {}, sheet: function(e) { e.className = 's'; }, inherit: function(e) { e.style.color = 'inherit'; },
+    'var()': function(e) { e.style.setProperty('--x', 'red'); e.style.color = 'var(--x)'; },
+    currentcolor: function(e) { e.style.color = 'currentcolor'; }, system: function(e) { e.style.color = 'LinkText'; },
+    'color-mix': function(e) { e.style.color = 'color-mix(in srgb, red, blue)'; },
+    'light-dark': function(e) { e.style.color = 'light-dark(red, blue)'; }
+  };
+  for (var name in none) assert_equals(colors(none[name]).join(), black, name);
+  assert_equals(colors(function(e) { e.style.color = 'rgb(1, 2, 3)'; }, true).join(), black, 'detached');
+  assert_equals(colors(function(e) { e.className = 'i'; e.style.color = 'rgb(1, 2, 3)'; })[0], '#010203', 'inline, not computed');
+  assert_equals(colors(function(e) { e.style.color = 'RebeccaPurple'; })[0], '#663399');
+  assert_equals(colors(function(e) { e.style.display = 'none'; e.style.color = 'hsl(120 100% 25% / 0.5)'; })[1], 'rgba(0, 128, 0, 0.5)');
+  assert_equals(colors(function(e) { e.style.color = 'oklch(0.5 0.1 40)'; })[0], 'oklch(0.5 0.1 40)');
+  sheet.remove();
+}, 'currentcolor reads the inline declaration only');
+
+test(function() {
+  var e = document.createElement('canvas');
+  e.style.color = 'blue';
+  document.body.appendChild(e);
+  var c = e.getContext('2d');
+  c.filter = 'drop-shadow(10px 0 0 currentcolor)';
+  c.fillStyle = '#0f0';
+  c.fillRect(0, 0, 5, 5);
+  assert_equals(Array.from(c.getImageData(12, 2, 1, 1).data).join(), '0,0,0,255');
+  e.remove();
+}, 'currentcolor in a filter is black');
+
 test(function() {
   var c = ctx();
   var cases = [['globalAlpha', [0.5, 2, -1, NaN, Infinity, '0.3'], [0.5, 0.5, 0.5, 0.5, 0.5, 0.3]],

@@ -179,8 +179,8 @@ class BaseRenderingContext2D : public CanvasPath, public CanvasTextHost {
   int backingWidth() const { return width_; }
   int backingHeight() const { return height_; }
 
-  // The canvas element's computed `color` for currentcolor, and its style for relative font units (CanvasTextHost).
-  virtual gfx::Color currentColor() const { return gfx::Color::black(); }
+  // What `currentcolor` stands for in this context (nullopt: black).
+  virtual std::optional<ParsedCanvasColor> currentColor() const { return std::nullopt; }
 
  protected:
   BaseRenderingContext2D(int width, int height, const CanvasRenderingContext2DSettings& settings);
@@ -200,7 +200,7 @@ class BaseRenderingContext2D : public CanvasPath, public CanvasTextHost {
  private:
   using DrawFn = std::function<void(gfx::ExtCanvas&)>;
   bool ready() const { return ext_ != nullptr; }
-  gfx::Color currentColorFor(const String& text) const;
+  std::optional<ParsedCanvasColor> parseColor(const String& text) const;
   gfx::Paint paintFor(gfx::ExtCanvas& canvas, const FillStrokeStyle& style, gfx::Color color);
   gfx::StrokeStyle strokeStyleFromState() const;
   void fillGfxPath(const gfx::Path&, CanvasFillRule);

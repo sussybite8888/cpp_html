@@ -283,3 +283,49 @@ test(function() {
   assert_true(dark > 0);
   assert_true(dark < light * 0.8, dark + ' vs ' + light);
 }, 'thin strokeText');
+
+// Gradient and pattern paints weigh like a solid colour of the same luminance (review3.chrome.json "textWeight").
+test(function() {
+  function ink(paint, stroke) {
+    var c = ctx(160, 110);
+    c.font = 'bold 40px Arial';
+    c.lineWidth = 3;
+    var style = paint(c);
+    if (stroke) {
+      c.strokeStyle = style;
+      c.strokeText('OX', 4, 90);
+    } else {
+      c.fillStyle = style;
+      c.fillText('OX', 4, 90);
+    }
+    var d = c.getImageData(0, 0, 160, 110).data, sum = 0;
+    for (var i = 3; i < d.length; i += 4) sum += d[i];
+    return sum;
+  }
+  function solid(color) { return function() { return color; }; }
+  function gradient(a, b) {
+    return function(c) {
+      var g = c.createLinearGradient(0, 0, 80, 0);
+      g.addColorStop(0, a);
+      g.addColorStop(1, b);
+      return g;
+    };
+  }
+  [true, false].forEach(function(stroke) {
+    var black = ink(solid('#000'), stroke), white = ink(solid('#fff'), stroke), how = stroke ? 'stroke' : 'fill';
+    assert_approx_equals(ink(gradient('#f00', '#00f'), stroke), black, black * 0.02, how + ' dark gradient');
+    assert_approx_equals(ink(gradient('#fff', '#fff'), stroke), white, white * 0.02, how + ' white gradient');
+    var half = 'rgba(255,0,0,0.5)';
+    assert_approx_equals(ink(gradient(half, half), stroke), black / 2, black * 0.04, how + ' translucent gradient');
+    var pattern = ink(function(c) {
+      var tile = document.createElement('canvas');
+      tile.width = tile.height = 4;
+      tile.getContext('2d').fillRect(0, 0, 4, 4);
+      return c.createPattern(tile, 'repeat');
+    }, stroke);
+    var gray = ink(solid('#999999'), stroke);
+    assert_approx_equals(pattern, gray, gray * 0.02, how + ' pattern: a middle gray');
+  });
+  var redBlue = ink(gradient('#f00', '#00f'), true);
+  assert_approx_equals(redBlue, 187926, 187926 * 0.08, "Chrome's ink");
+}, 'text weight under gradients and patterns');

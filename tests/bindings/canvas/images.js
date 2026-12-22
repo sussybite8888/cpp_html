@@ -472,6 +472,76 @@ test(function() {
   assert_equals(thin.getImageData(3, 1, 1, 1).data[3], 128, 'thinner than a pixel: antialiased');
 }, 'drawImage flipped, rotated and thinner than a pixel');
 
+// 'hard' when the drawn image has only fully covered and untouched pixels (review3.chrome.json "quarterTurns").
+function edgesAfter(f) {
+  var c = ctx(48, 48);
+  c.translate(24.4, 24.4);
+  f(c);
+  c.drawImage(solid(8, 8, '#000'), 0, 0);
+  var d = c.getImageData(0, 0, 48, 48).data, painted = 0, partial = 0;
+  for (var i = 3; i < d.length; i += 4) {
+    if (d[i]) ++painted;
+    if (d[i] > 0 && d[i] < 255) ++partial;
+  }
+  return painted === 0 ? 'none' : partial ? 'aa' : 'hard';
+}
+
+test(function() {
+  var P = Math.PI;
+  var hard = {
+    'rotate(PI/2)': function(c) { c.rotate(P / 2); }, 'rotate(-PI/2)': function(c) { c.rotate(-P / 2); },
+    'rotate(PI)': function(c) { c.rotate(P); }, 'rotate(3PI/2)': function(c) { c.rotate(3 * P / 2); },
+    'rotate(2PI)': function(c) { c.rotate(2 * P); }, 'rotate(90 PI/180)': function(c) { c.rotate(90 * P / 180); },
+    'four quarter turns': function(c) { for (var i = 0; i < 4; ++i) c.rotate(P / 2); },
+    'two eighth turns': function(c) { c.rotate(P / 4); c.rotate(P / 4); },
+    'there and back': function(c) { c.rotate(0.3); c.rotate(-0.3); },
+    'rotate(1e-5)': function(c) { c.rotate(1e-5); }, 'rotate(PI/2 + 1e-5)': function(c) { c.rotate(P / 2 + 1e-5); },
+    'scale then quarter': function(c) { c.scale(1.3, 0.7); c.rotate(P / 2); },
+    'quarter then scale': function(c) { c.rotate(P / 2); c.scale(1.3, 0.7); },
+    'mirror and half turn': function(c) { c.scale(-1, 1); c.rotate(P); },
+    'DOMMatrix rotate(90)': function(c) { c.setTransform(new DOMMatrix().translate(24.4, 24.4).rotate(90)); },
+    'restore': function(c) { c.save(); c.rotate(0.3); c.restore(); c.rotate(P / 2); },
+    'resetTransform': function(c) { c.rotate(0.3); c.resetTransform(); c.translate(24.4, 24.4); c.rotate(P / 2); }
+  };
+  for (var name in hard) assert_equals(edgesAfter(hard[name]), 'hard', name);
+  var aa = {
+    'rotate(2e-5)': function(c) { c.rotate(2e-5); }, 'rotate(PI/2 + 2e-5)': function(c) { c.rotate(P / 2 + 2e-5); },
+    '90 steps of one degree': function(c) { for (var i = 0; i < 90; ++i) c.rotate(P / 180); },
+    'setTransform 1e-7': function(c) { c.setTransform(1, 1e-7, -1e-7, 1, 24.4, 24.4); },
+    'setTransform 1e-9 quarter': function(c) { c.setTransform(1e-9, 1, -1, 1e-9, 24.4, 24.4); },
+    'transform 1e-7': function(c) { c.transform(1, 1e-7, -1e-7, 1, 0, 0); },
+    'skew 1e-7': function(c) { c.transform(1, 0, 1e-7, 1, 0, 0); }
+  };
+  for (var other in aa) assert_equals(edgesAfter(aa[other]), 'aa', other);
+}, 'drawImage edges under rotations by quarter turns');
+
+// The finding's case: an 8x8 image turned by a quarter at a fractional offset, and tiles turned about their centres.
+test(function() {
+  var c = ctx(32, 16);
+  c.translate(20.4, 2.4);
+  c.rotate(Math.PI / 2);
+  c.drawImage(solid(8, 8, '#000'), 0, 0);
+  var row = [], x;
+  for (x = 11; x <= 20; ++x) row.push(c.getImageData(x, 6, 1, 1).data[3]);
+  assert_equals(row.join(), '0,255,255,255,255,255,255,255,255,0');
+  [1.1, 1.3, 0.77].forEach(function(k) {
+    var g = ctx(72, 72);
+    g.scale(k, k);
+    var tile = solid(16, 16, '#000');
+    for (var i = 0; i < 3; ++i)
+      for (var j = 0; j < 3; ++j) {
+        g.save();
+        g.translate(i * 16 + 8, j * 16 + 8);
+        g.rotate(Math.PI / 2 * ((i + j) % 4));
+        g.drawImage(tile, -8, -8);
+        g.restore();
+      }
+    var side = Math.floor(48 * k), d = g.getImageData(0, 0, side, side).data;
+    for (var n = 3; n < d.length; n += 4)
+      if (d[n] !== 255) assert_unreached('seam at scale ' + k + ', pixel ' + (n - 3) / 4 + ': ' + d[n]);
+  });
+}, 'turned tiles leave no seams');
+
 test(function() {
   // Snapped edges sample where the unrounded rectangle would, clamped to the bitmap's edge pixels.
   var two = document.createElement('canvas');

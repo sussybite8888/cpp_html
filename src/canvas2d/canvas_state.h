@@ -12,6 +12,7 @@
 #include "fonts/font_database.h"
 #include "gfx/canvas_ext.h"
 #include "gfx/color.h"
+#include "gfx/matrix.h"
 #include "gfx/path.h"
 
 namespace web::canvas2d {
@@ -28,8 +29,23 @@ struct ParsedCanvasColor {
 // when that keeps the 8-bit value, else three), and the CSS serialization of the computed colour for lab(), oklch(),
 // color() and the like.
 std::optional<ParsedCanvasColor> parseCanvasColor(const String& text, gfx::Color currentColor);
+// A declaration Chrome's canvas takes as its currentcolor: an absolute colour (not var(), a keyword that depends on the
+// element, color-mix() or light-dark()), else nullopt.
+std::optional<ParsedCanvasColor> parseCanvasDeclaredColor(const String& text);
 // "#rrggbb" for opaque colours, "rgba(r, g, b, a)" otherwise.
 String serializeCanvasColor(gfx::Color color);
+
+// The linear part of the transform as Chrome's rasterizer (Skia) holds it: float, composed call by call, rotate() with
+// sines and cosines within 1/65536 of zero snapped to zero. It alone decides whether drawImage antialiases:
+// rotate(Math.PI / 2) keeps rectangles straight, setTransform(getTransform()) afterwards does not
+// (tests/probes/canvas2d/review3.chrome.json "quarterTurns").
+struct RasterMatrix {
+  float a = 1, b = 0, c = 0, d = 1;
+  void concat(double ta, double tb, double tc, double td);
+  void rotate(double radians);
+  // `exact` with the terms this matrix has as zero set to zero, when they are rounding noise in `exact`.
+  gfx::AffineTransform straighten(gfx::AffineTransform exact) const;
+};
 
 class CanvasState {
  public:
@@ -38,6 +54,7 @@ class CanvasState {
     // fillStyle / strokeStyle: strings keep their canonical serialization; the colour is cached for drawing.
     FillStrokeStyle fillStyle = String("#000000"), strokeStyle = String("#000000");
     gfx::Color fillColor = gfx::Color::black(), strokeColor = gfx::Color::black();
+    RasterMatrix raster;  // follows the transform that gfx::ExtCanvas holds
     // compositing and smoothing
     double globalAlpha = 1;
     String compositeOperation = "source-over";
