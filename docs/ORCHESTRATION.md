@@ -692,3 +692,11 @@ and the rest-A3 change requests, report rest-A to the user, and go on to rest-B.
 - "Failed loading SDL3 library." dialogs come from sanitizer builds of html_view. Homebrew's SDL2 is sdl2-compat, which
   dlopens SDL3 through its own rpath; ThreadSanitizer's dlopen interceptor breaks that lookup. Fix: a libSDL3.dylib
   symlink next to the sanitizer executable.
+
+## cpp_canvas 41fdc95 (2026-12-22)
+
+The user asked for the newest cpp_canvas: 142b8aa -> 41fdc95, 12 commits (an OpenGL 3.3 and a WebGL2 backend, an on-canvas
+error banner, window title/icon/title bar). The engine compiled unchanged. The native GPU path is opt-in
+(canvasAttachGpu, or cpp_canvas's own Window) and cpp_html uses neither, so it still rasterizes in software. ctest: only
+the 13 known fonts_unit tests fail; run_pages identical, and all 697 corpus images byte-identical to those of 142b8aa.
+Not tested: the browser build, where cpp_canvas now draws element canvases with WebGL2.
