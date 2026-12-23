@@ -671,13 +671,14 @@ webapi-streams, sonnet takes webapi-device-stubs over from haiku with an opus ve
 Paused by the user (2026-12-21, about midnight) by stopping rest-A3 (wf_67ab7ecc-d1a). Nothing is running; the watchdog is
 stopped. webapi-device-stubs merged (main 2ebbc4e, gate green except the 13 known font tests); rest-A3's whole-tree check
 did not run. State of the rest (reports in _tools/restA3_partial_results.json):
-- canvas2d: pkg/canvas2d 411801a, clean, rebased on 2ebbc4e. Its fixer finished and reports a green acceptance; only its
-  re-verification was cut off. Resume as verifyOnly.
+- canvas2d: MERGED on the user's request (2026-12-22, 87d3364). Gate: full build clean, ctest 60/61, only the 13 known font
+  tests red. Its last fix round (87d3364: quarter-turn drawImage edges, currentcolor, gradient text weight) had no
+  independent re-verification; have the next verifier or status-w4 look at that commit.
 - webapi-streams: head 5e2718f plus UNCOMMITTED edits of an interrupted fixer (src/webapi/streams/*, gc.js; ordering.js and
   parity.js are deleted in the index, apparently to shrink the package: check that their cases are kept elsewhere). Open
   blocker: use-after-free when a tee branch is teed again and an inner branch is piped (_tools/fix_findings.json). Resume as
   fixFirst, and tell the fixer about the uncommitted edits.
-To resume: start _tools/watchdog.sh in the background; make rest-A4 args from _tools/restA3_args.json with these two packages;
+To resume: start _tools/watchdog.sh in the background; make rest-A4 args from _tools/restA3_args.json with webapi-streams only;
 run _tools/embed_args.py; launch by scriptPath. Then status-w4 and fonts-os-refresh in one run, route _tools/restA2_ccrs.json
 and the rest-A3 change requests, report rest-A to the user, and go on to rest-B.
 
